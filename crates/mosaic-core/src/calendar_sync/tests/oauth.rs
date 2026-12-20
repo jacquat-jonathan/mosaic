@@ -798,14 +798,27 @@ impl SecretStore for Flaky {
     }
 }
 
+/// The refresh tokens the token endpoint was sent, oldest first.
+fn refresh_tokens_sent(oauth: &FakeOAuth) -> Vec<String> {
+    oauth
+        .requests()
+        .iter()
+        .filter(|request| request.path == "/token")
+        .map(|request| FakeOAuth::parameters(&format!("http://form.test/?{}", request.body)))
+        .filter(|form| form.get("grant_type").map(String::as_str) == Some("refresh_token"))
+        .map(|form| form["refresh_token"].clone())
+        .collect()
+}
+
 #[test]
-fn a_replaced_refresh_token_that_cant_be_stored_stops_the_request_and_keeps_the_old_entry() {
+fn a_replaced_refresh_token_that_cant_be_stored_is_kept_for_the_process_and_stored_later() {
     let oauth = FakeOAuth::start();
     let secrets = Flaky::default();
     let tokens = sign_in(&oauth);
     secrets
         .set("calsync-account", tokens.refresh.expose())
         .unwrap();
+    // Each refresh replaces the refresh token, and the one that was sent stops working.
     oauth.quirks(|quirks| quirks.rotate = true);
     secrets.refuse_writes.store(true, Ordering::SeqCst);
     let cache = TokenCache::new();
@@ -820,16 +833,229 @@ fn a_replaced_refresh_token_that_cant_be_stored_stops_the_request_and_keeps_the_
         secrets.inner.all()["calsync-account"],
         tokens.refresh.expose()
     );
-    // The service has moved on: the old entry no longer works, which reads as a refused
-    // sign-in (the account then asks to be signed in again).
-    secrets.refuse_writes.store(false, Ordering::SeqCst);
-    assert_eq!(signed(&bearer, &inside).unwrap_err(), ProviderError::Auth);
-    // A Keychain that can't be read is not a refused sign-in.
-    secrets.delete("calsync-account");
+    assert!(cache.holds_unsaved("calsync-account"));
+    let [rotated] = oauth.live_refresh_tokens().try_into().unwrap();
+    // While the Keychain still refuses, every request fails without a question to the
+    // service: the write is tried again first.
+    let asked = oauth.token_calls("refresh_token");
     assert_eq!(
         signed(&bearer, &inside).unwrap_err(),
         ProviderError::Keychain
     );
+    let next_pass = self::bearer(&oauth, &cache, &secrets);
+    assert_eq!(
+        signed(&next_pass, &inside).unwrap_err(),
+        ProviderError::Keychain
+    );
+    assert_eq!(oauth.token_calls("refresh_token"), asked);
+    // Once it takes it, the kept token is stored and renews; the replaced one is never sent
+    // again.
+    secrets.refuse_writes.store(false, Ordering::SeqCst);
+    assert!(signed(&next_pass, &inside).is_ok());
+    assert!(!cache.holds_unsaved("calsync-account"));
+    let sent = refresh_tokens_sent(&oauth);
+    assert_eq!(sent, [tokens.refresh.expose().to_string(), rotated.clone()]);
+    assert_eq!(
+        oauth.live_refresh_tokens(),
+        [secrets.inner.all()["calsync-account"].clone()]
+    );
+    // A Keychain that can't be read is not a refused sign-in.
+    secrets.delete("calsync-account");
+    cache.expire("calsync-account");
+    assert_eq!(
+        signed(&next_pass, &inside).unwrap_err(),
+        ProviderError::Keychain
+    );
+}
+
+#[test]
+fn a_pass_stores_a_kept_refresh_token_before_its_first_request_even_with_a_live_access_token() {
+    let oauth = FakeOAuth::start();
+    let secrets = Flaky::default();
+    let tokens = sign_in(&oauth);
+    secrets
+        .set("calsync-account", tokens.refresh.expose())
+        .unwrap();
+    oauth.quirks(|quirks| quirks.rotate = true);
+    let cache = TokenCache::new();
+    let inside = format!("{RESOURCE}/caldav/v2/");
+    // The rotation comes with a renewal after a refusal; the Keychain refuses the new token.
+    let first = bearer(&oauth, &cache, &secrets);
+    let (_, used) = signed(&first, &inside).unwrap();
+    secrets.refuse_writes.store(true, Ordering::SeqCst);
+    assert_eq!(
+        block_on(first.refused(used)).unwrap_err(),
+        ProviderError::Keychain
+    );
+    // The access token of before is still in the slot, but the next pass doesn't sign with it
+    // until the kept refresh token is stored.
+    assert!(cache.holds("calsync-account"));
+    let pass = bearer(&oauth, &cache, &secrets);
+    assert_eq!(signed(&pass, &inside).unwrap_err(), ProviderError::Keychain);
+    secrets.refuse_writes.store(false, Ordering::SeqCst);
+    assert!(signed(&pass, &inside).is_ok());
+    assert!(!cache.holds_unsaved("calsync-account"));
+    assert_eq!(
+        oauth.live_refresh_tokens(),
+        [secrets.inner.all()["calsync-account"].clone()]
+    );
+}
+
+#[test]
+fn after_a_restart_with_a_kept_token_unsaved_the_account_asks_to_be_signed_in_again() {
+    let oauth = FakeOAuth::start();
+    let secrets = Flaky::default();
+    let tokens = sign_in(&oauth);
+    secrets
+        .set("calsync-account", tokens.refresh.expose())
+        .unwrap();
+    oauth.quirks(|quirks| quirks.rotate = true);
+    secrets.refuse_writes.store(true, Ordering::SeqCst);
+    let inside = format!("{RESOURCE}/caldav/v2/");
+    let before = TokenCache::new();
+    assert_eq!(
+        signed(&bearer(&oauth, &before, &secrets), &inside).unwrap_err(),
+        ProviderError::Keychain
+    );
+    // A new process has its own cache: only the replaced token is in the Keychain, and the
+    // service refuses it.
+    secrets.refuse_writes.store(false, Ordering::SeqCst);
+    let after = TokenCache::new();
+    assert_eq!(
+        signed(&bearer(&oauth, &after, &secrets), &inside).unwrap_err(),
+        ProviderError::Auth
+    );
+}
+
+#[test]
+fn a_renewal_under_way_when_the_account_is_signed_in_again_keeps_nothing() {
+    let oauth = FakeOAuth::start();
+    let secrets = stored(&oauth);
+    oauth.quirks(|quirks| quirks.rotate = true);
+    let cache = TokenCache::new();
+    let inside = format!("{RESOURCE}/caldav/v2/");
+    let again = sign_in(&oauth);
+    let renewal = bearer(&oauth, &cache, &secrets);
+    oauth.hold_token_answers(true);
+    let asked = oauth.token_calls("refresh_token");
+    let held = std::thread::scope(|scope| {
+        let renewing = scope.spawn(|| signed(&renewal, &inside));
+        // The renewal is at the token endpoint when the sign-in again completes.
+        let until = Instant::now() + Duration::from_secs(10);
+        while oauth.token_calls("refresh_token") == asked && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(oauth.token_calls("refresh_token"), asked + 1);
+        cache
+            .replace("calsync-account", &again, || {
+                secrets.set("calsync-account", again.refresh.expose())
+            })
+            .unwrap();
+        oauth.hold_token_answers(false);
+        renewing.join().unwrap()
+    });
+    // The renewal's answer is dropped: nothing of it in the Keychain or the slot.
+    assert_eq!(held.unwrap_err(), ProviderError::Auth);
+    assert_eq!(
+        secrets.all()["calsync-account"],
+        again.refresh.expose().to_string()
+    );
+    assert!(!cache.holds_unsaved("calsync-account"));
+    let (header, _) = signed(&bearer(&oauth, &cache, &secrets), &inside).unwrap();
+    assert_eq!(header, format!("Bearer {}", again.access.expose()));
+    assert_eq!(oauth.token_calls("refresh_token"), asked + 1);
+    // A sign-in again whose Keychain write fails leaves the slot as it was.
+    let failing = Flaky::default();
+    failing.refuse_writes.store(true, Ordering::SeqCst);
+    let third = sign_in(&oauth);
+    assert!(
+        cache
+            .replace("calsync-account", &third, || failing
+                .set("calsync-account", third.refresh.expose()))
+            .is_err()
+    );
+    let (header, _) = signed(&bearer(&oauth, &cache, &secrets), &inside).unwrap();
+    assert_eq!(header, format!("Bearer {}", again.access.expose()));
+}
+
+#[test]
+fn a_removed_account_leaves_no_token_to_send_and_a_new_account_starts_empty() {
+    let oauth = FakeOAuth::start();
+    let secrets = Flaky::default();
+    let tokens = sign_in(&oauth);
+    secrets
+        .set("calsync-account", tokens.refresh.expose())
+        .unwrap();
+    oauth.quirks(|quirks| quirks.rotate = true);
+    secrets.refuse_writes.store(true, Ordering::SeqCst);
+    let cache = TokenCache::new();
+    let inside = format!("{RESOURCE}/caldav/v2/");
+    assert_eq!(
+        signed(&bearer(&oauth, &cache, &secrets), &inside).unwrap_err(),
+        ProviderError::Keychain
+    );
+    let [kept] = oauth.live_refresh_tokens().try_into().unwrap();
+    // Removing the account forgets the slot and hands back the token the Keychain didn't
+    // take, which is the one the service knows now.
+    let forgotten = cache.forget("calsync-account").unwrap();
+    assert_eq!(forgotten.expose(), kept);
+    assert!(!cache.holds("calsync-account"));
+    assert!(!cache.holds_unsaved("calsync-account"));
+    secrets.delete("calsync-account");
+    // A renewal under way when the account is removed keeps nothing either.
+    secrets.refuse_writes.store(false, Ordering::SeqCst);
+    let other = TokenCache::new();
+    let stored = sign_in(&oauth);
+    secrets
+        .set("calsync-other", stored.refresh.expose())
+        .unwrap();
+    let renewal = OAuthBearer::stored(
+        &other,
+        network(&oauth),
+        config(&oauth),
+        test_client(),
+        vec![Origin::parse(RESOURCE).unwrap()],
+        &secrets,
+        "calsync-other",
+    );
+    oauth.hold_token_answers(true);
+    let asked = oauth.token_calls("refresh_token");
+    let held = std::thread::scope(|scope| {
+        let renewing = scope.spawn(|| signed(&renewal, &inside));
+        let until = Instant::now() + Duration::from_secs(10);
+        while oauth.token_calls("refresh_token") == asked && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(oauth.token_calls("refresh_token"), asked + 1);
+        assert_eq!(other.forget("calsync-other"), None);
+        secrets.delete("calsync-other");
+        oauth.hold_token_answers(false);
+        renewing.join().unwrap()
+    });
+    assert_eq!(held.unwrap_err(), ProviderError::Auth);
+    assert!(
+        secrets.inner.all().is_empty(),
+        "the removed sign-in came back"
+    );
+    assert!(!other.holds("calsync-other"));
+    // A new account has a secret id of its own and starts with nothing, whatever the removed
+    // one held: without its own sign-in in the Keychain, nothing is sent at all.
+    let before = oauth.requests().len();
+    let fresh = OAuthBearer::stored(
+        &cache,
+        network(&oauth),
+        config(&oauth),
+        test_client(),
+        vec![Origin::parse(RESOURCE).unwrap()],
+        &secrets,
+        "calsync-new",
+    );
+    assert!(!cache.holds("calsync-new") && !cache.holds_unsaved("calsync-new"));
+    assert_eq!(
+        signed(&fresh, &inside).unwrap_err(),
+        ProviderError::Keychain
+    );
+    assert_eq!(oauth.requests().len(), before, "something was sent");
 }
 
 #[test]

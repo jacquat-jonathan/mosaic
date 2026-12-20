@@ -700,9 +700,24 @@ the description is never read. Revoking sends the token in the form body, never 
   renew independently; each then holds its own access token, which a provider allows.
 - **A refresh token the service replaces** (rotation) is written to the Keychain **before**
   the new access token is used. If that write fails, the request and the pass fail with
-  `ProviderError::Keychain`, the new tokens are dropped, and the Keychain keeps the old entry.
-  If the service has by then withdrawn the old refresh token, the next renewal answers
-  `invalid_grant` and the account asks to be signed in again, which is the way out.
+  `ProviderError::Keychain`, the new access token is not used, and the new refresh token is
+  **kept in the account's slot of `TokenCache::shared()`** (memory only) for the life of the
+  process, since the service may already have withdrawn the old one. Every later renewal,
+  and the first request of every pass, writes it to the Keychain first; until that works
+  they fail with `Keychain` again and nothing is sent to the token endpoint. Once written,
+  renewals read the Keychain again. The slot is shared by the account's passes, signing in
+  again and removing it. If Mosaic quits with the token still unsaved, the Keychain holds the
+  replaced one: the next renewal answers `invalid_grant` and the account asks to be signed in
+  again, which is the way out (accepted).
+- **Signing in again and removing an account start a new epoch of its slot** before anything
+  is written (`TokenCache::replace`, `TokenCache::forget`). A renewal that started in an
+  earlier epoch keeps nothing of its answer (no Keychain write, nothing in the slot) and its
+  request fails as a refused sign-in, so it can't put back a token that signing in again
+  replaced or removing deleted. Signing in again takes the new tokens into the slot only after
+  its Keychain write succeeded; removing an account deletes the slot and revokes the token the
+  slot kept unsaved, if any, in place of the Keychain's. A new account has a new secret id
+  and so an empty slot. The app also never runs a sign-in again alongside a pass of the same
+  account (it is refused as "syncing right now"), so the epoch is a backstop.
 - `invalid_grant` on a renewal is `Auth` at once: nothing is tried again until the person
   signs in. A refused client is `Setup(client_refused)`. A busy or unreachable token endpoint
   stops the pass like a busy calendar server.

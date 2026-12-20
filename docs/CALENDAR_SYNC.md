@@ -329,7 +329,9 @@ only, and every place that asks "read-only?" asks it:
 | The app (`SyncEventView.times_only`) | Says the lock covers the times only; the editor and the grid lock those fields. |
 
 An older Mosaic reads `series_times_fixed` as a reason it doesn't know, which is read-only
-altogether: the safe side.
+altogether: the safe side. A title or other edit of such a series still waiting to be sent is
+put back at its next pass and kept as a `read_only_local_change` conflict record, to restore in
+this version (see [Known limits](#known-limits)).
 
 ### Pull-only by default
 
@@ -1142,9 +1144,9 @@ sync and to read sync data, and otherwise behaves like a Mosaic from before sync
 
 Google accounts added no table and no column: an account's provider and settings were already
 free-form, "cannot read changes" is worked out from the log, and the planner's version is
-still 7. A change the service can't take is marked in columns `sync_outbox` already had; an
-older Mosaic reads the marker as a retry planned for the year 9999 and sends nothing of it,
-which is what a current one does too. The one change to a table is the list of statuses `sync_accounts` allows, which now
+still 7. A change the service can't take is marked in columns `sync_outbox` already had; see
+[Known limits](#known-limits) for what an older Mosaic does with the marker and with
+`series_times_fixed`. The one change to a table is the list of statuses `sync_accounts` allows, which now
 includes `needs_setup`. No released Mosaic has created that table, so there is no vault with
 the shorter list outside a development build of this branch, and nothing migrates the table
 (`CREATE TABLE IF NOT EXISTS` leaves an existing one as it is). In such a vault a Google
@@ -1337,6 +1339,20 @@ picked up by the timer, not by an edit.
 ## Known limits
 
 Things that are known, decided and not done, with the reason.
+
+- **A vault opened in a Mosaic from before these markers.** No shipped provider refuses a
+  change as one it can't take, or reports `series_times_fixed`, yet, so no vault has either
+  today. Once one does, an older Mosaic that opens the vault:
+  - shows an event whose change the service couldn't take as "A change made in Mosaic is
+    waiting to be sent", for good: it reads the marker as a retry planned for the year 9999,
+    and it has no `unsendable` to say otherwise;
+  - never sends any further edit made to that event in it: its triggers add a queue entry only
+    when there is none, so the entry stays marked;
+  - loses nothing: when the vault is next opened in this version, the event's changed state
+    wakes the entry and the change is tried again;
+  - treats a series whose times are fixed as read-only altogether, and puts back a queued edit
+    of it, title included, at its next pass, keeping it as a `read_only_local_change` conflict
+    record to restore here.
 
 - **Servers whose ETags `If-Match` doesn't accept** (weak ETags in listings). Their events can
   be read but not changed: the first edit of each is refused, put back, kept as a conflict
@@ -1627,8 +1643,9 @@ host's tests pins it.
   event.
 - **A change the service can't take** (`SyncEventView.unsendable`): the editor says "The
   calendar service can't take this change, so none of it was sent: … Change the event again to
-  retry."; the account card counts such events ("1 change CalDAV can't take was not sent …",
-  from `SyncAccountView.unsendable`); in Week and Month view the event carries a small
+  retry."; the account card counts such events ("1 change <kind> can't take was not sent …",
+  with the kind's name, from `SyncAccountView.unsendable`; no shipped kind refuses this way
+  yet); in Week and Month view the event carries a small
   crossed-out cloud and its spoken name ends with "Not sent: the calendar service can't take
   this change" (`EventMarks`, in the lazily loaded calendar view). All three go once the marker
   is woken.

@@ -606,6 +606,12 @@ comes from what the owner enters, or from the JSON file the provider lets them d
   (compared without stopping at the first difference). With a `code` the sign-in goes on; with
   `error=access_denied` it ends as refused, with another `error` as failed. The state works
   once: the port closes with the first request that carries it.
+- Once that request is accepted, the sign-in's result is what it brought: the time cannot
+  run out while the browser is being told "You can close this window", however long the
+  browser takes to read it. A request that is complete only after the wait ended (timed out
+  or cancelled) is answered 400, so the browser is never told "done" for a sign-in that is
+  not. Cancel still ends the wait at any moment.
+- If the listener cannot be fully started, the port is freed at once.
 - Everything else is answered 400, 404 or 405 with a fixed page and **ignored**: the listener
   keeps waiting. A web page or a program on the computer that tries ports can therefore not
   end a sign-in, and cannot guess the state. There is no count after which the sign-in gives

@@ -44,6 +44,9 @@ pub(super) enum Outcome {
 #[derive(Default)]
 struct Wait {
     outcome: Option<Outcome>,
+    /// The sign-in's own redirect arrived and is being answered: the result is the redirect's,
+    /// and the time can no longer run out.
+    accepted: bool,
     waker: Option<Waker>,
 }
 
@@ -80,6 +83,29 @@ impl Shared {
         if let Some(waker) = wait.waker.take() {
             waker.wake();
         }
+    }
+
+    /// The sign-in's own redirect arrived. `false`: the wait had ended already, so the redirect
+    /// came too late and its browser must not be told that the sign-in is done.
+    fn accept(&self) -> bool {
+        let mut wait = self.wait.lock().unwrap_or_else(|lock| lock.into_inner());
+        wait.accepted = wait.outcome.is_none();
+        wait.accepted
+    }
+
+    /// The time is up. `false`: the redirect was accepted first, so the wait ends with what it
+    /// brought as soon as its browser has been answered, and not with a timeout.
+    fn time_out(&self) -> bool {
+        if self
+            .wait
+            .lock()
+            .unwrap_or_else(|lock| lock.into_inner())
+            .accepted
+        {
+            return false;
+        }
+        self.finish(Outcome::TimedOut);
+        true
     }
 }
 
@@ -233,10 +259,44 @@ fn answer(stream: &mut TcpStream, status: u16) {
     let _ = stream.flush();
 }
 
+/// A second pair of eyes on the clock and on Cancel, so that neither depends on what the
+/// listening thread is busy with: the wait ends on time whatever is connected.
+fn watch_the_clock(watch: Arc<Shared>, deadline: Instant) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("mosaic-sign-in-clock".into())
+        .spawn(move || {
+            loop {
+                if watch.ended() {
+                    return;
+                }
+                if watch.cancelled.load(Ordering::SeqCst) {
+                    return watch.finish(Outcome::Cancelled);
+                }
+                if Instant::now() >= deadline + TICK * 5 && watch.time_out() {
+                    return;
+                }
+                std::thread::sleep(TICK);
+            }
+        })
+        .map(drop)
+}
+
 impl Listener {
     /// Listens on a free port of 127.0.0.1 for a `GET` of `path` that carries `state`, for at
     /// most `timeout`.
     pub(super) fn start(state: Secret, path: String, timeout: Duration) -> std::io::Result<Self> {
+        Self::start_with(state, path, timeout, answer, watch_the_clock)
+    }
+
+    /// [`Listener::start`], with the two parts a test replaces: how a request is answered and
+    /// how the clock is watched.
+    fn start_with(
+        state: Secret,
+        path: String,
+        timeout: Duration,
+        answer: fn(&mut TcpStream, u16),
+        clock: impl FnOnce(Arc<Shared>, Instant) -> std::io::Result<()>,
+    ) -> std::io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
         let address = listener.local_addr()?;
@@ -287,6 +347,12 @@ impl Listener {
                             }
                         }
                         Seen::Ended(outcome) => {
+                            // From here the result is the redirect's: the browser is told
+                            // "done" only when the wait has not ended, and the time cannot
+                            // run out while it is being told. Cancel still ends the wait.
+                            if !background.accept() {
+                                return answer(&mut stream, 400);
+                            }
                             answer(&mut stream, 200);
                             // The state is used up: the port closes before anyone is told.
                             drop(stream);
@@ -296,25 +362,12 @@ impl Listener {
                     }
                 }
             })?;
-        // A second pair of eyes on the clock and on Cancel, so that neither depends on what the
-        // listening thread is busy with: the wait ends on time whatever is connected.
-        let watch = shared.clone();
-        std::thread::Builder::new()
-            .name("mosaic-sign-in-clock".into())
-            .spawn(move || {
-                loop {
-                    if watch.ended() {
-                        return;
-                    }
-                    if watch.cancelled.load(Ordering::SeqCst) {
-                        return watch.finish(Outcome::Cancelled);
-                    }
-                    if Instant::now() >= deadline + TICK * 5 {
-                        return watch.finish(Outcome::TimedOut);
-                    }
-                    std::thread::sleep(TICK);
-                }
-            })?;
+        if let Err(error) = clock(shared.clone(), deadline) {
+            // No sign-in comes of this, and nobody holds a `Listener` whose drop would say so:
+            // the listening thread is told here, and frees the port.
+            shared.cancelled.store(true, Ordering::SeqCst);
+            return Err(error);
+        }
         Ok(Self { address, shared })
     }
 
@@ -540,6 +593,89 @@ mod tests {
         drop(listener);
         assert!(slow.join().unwrap() < Duration::from_secs(3));
         assert!(port.closes());
+    }
+
+    fn redirect(port: u16) -> std::thread::JoinHandle<String> {
+        std::thread::spawn(move || {
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            stream
+                .write_all(
+                    format!(
+                        "GET /?state=the-state&code=abc HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+            let mut answer = String::new();
+            let _ = stream.read_to_string(&mut answer);
+            answer
+        })
+    }
+
+    #[test]
+    fn a_redirect_that_was_accepted_decides_the_sign_in_however_long_its_answer_takes() {
+        // The browser takes its answer slowly: the answer is still being written when the
+        // sign-in's time is up, and for longer than the clock allows the listening thread.
+        fn slowly(stream: &mut TcpStream, status: u16) {
+            std::thread::sleep(Duration::from_millis(700));
+            answer(stream, status);
+        }
+        let listener = Listener::start_with(
+            Secret::new("the-state"),
+            "/".into(),
+            Duration::from_millis(300),
+            slowly,
+            watch_the_clock,
+        )
+        .unwrap();
+        let browser = redirect(listener.port());
+        // The browser is told that the sign-in is done, and it is.
+        assert_eq!(
+            block_on(listener.outcome()),
+            Outcome::Code(Secret::new("abc"))
+        );
+        assert!(browser.join().unwrap().starts_with("HTTP/1.1 200 "));
+        assert!(closes(&listener));
+
+        // A redirect whose request is complete only after the wait ended is not told "done".
+        let listener = Listener::start_with(
+            Secret::new("the-state"),
+            "/".into(),
+            Duration::from_secs(60),
+            answer,
+            watch_the_clock,
+        )
+        .unwrap();
+        let port = listener.port();
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        stream.write_all(b"GET /?state=the-state&code=abc").unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        listener.shared.finish(Outcome::TimedOut);
+        stream
+            .write_all(format!(" HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes())
+            .unwrap();
+        let mut answered = String::new();
+        let _ = stream.read_to_string(&mut answered);
+        assert!(answered.starts_with("HTTP/1.1 400 "), "{answered}");
+        assert_eq!(block_on(listener.outcome()), Outcome::TimedOut);
+        assert!(closes(&listener));
+    }
+
+    #[test]
+    fn a_sign_in_whose_clock_cannot_be_started_frees_its_port() {
+        let mut port = None;
+        let started = Listener::start_with(
+            Secret::new("the-state"),
+            "/".into(),
+            Duration::from_secs(60),
+            answer,
+            |shared, _| {
+                port = Some(PortWatch(shared));
+                Err(std::io::Error::other("no thread to be had"))
+            },
+        );
+        assert!(started.is_err());
+        assert!(port.unwrap().closes());
     }
 
     #[test]

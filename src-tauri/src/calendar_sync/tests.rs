@@ -646,7 +646,7 @@ fn a_failed_pass_sets_a_wait_that_only_a_person_cuts_short_and_never_the_servers
     let (bench, account) = Bench::synced(2);
     bench
         .server
-        .fail_next(Some("PROPFIND"), Fault::Status(503, None));
+        .fail_next(Some("PROPFIND"), Fault::Status(500, None));
     let ends = bench.sync(&account.id);
     assert_eq!(ends.len(), 1);
     let SyncOutcome::Failed { retry_at, .. } = outcome(&ends[0]) else {
@@ -656,8 +656,9 @@ fn a_failed_pass_sets_a_wait_that_only_a_person_cuts_short_and_never_the_servers
     let shown = bench.account(&account.id);
     assert_eq!(shown.retry_at, *retry_at);
     assert!(shown.last_error.is_some());
-    // The wait is Mosaic's own, and the view says so.
+    // The wait is Mosaic's own, and the view says so: "Sync now" asks at once.
     assert!(!shown.retry_asked_by_server);
+    assert_eq!(shown.person_retry_at, None);
 
     // Something waits to be sent. Neither the timer nor the change starts a pass, and a pass
     // nobody asked for in person is answered "waiting" by the engine, with nothing sent.
@@ -678,7 +679,7 @@ fn a_failed_pass_sets_a_wait_that_only_a_person_cuts_short_and_never_the_servers
     // It was one pass: the next one the app starts by itself is an ordinary one again.
     bench
         .server
-        .fail_next(Some("PROPFIND"), Fault::Status(503, None));
+        .fail_next(Some("PROPFIND"), Fault::Status(500, None));
     bench.sync(&account.id);
     bench.server.take_requests();
     assert!(matches!(
@@ -698,9 +699,42 @@ fn a_failed_pass_sets_a_wait_that_only_a_person_cuts_short_and_never_the_servers
     ));
     let shown = bench.account(&account.id);
     assert!(shown.retry_at.is_some() && shown.retry_asked_by_server);
+    assert_eq!(shown.person_retry_at, shown.retry_at);
     bench.server.take_requests();
     let ends = bench.sync_now(&account.id);
     assert!(matches!(outcome(&ends[0]), SyncOutcome::Waiting { .. }));
+    assert!(bench.server.take_requests().is_empty());
+}
+
+#[test]
+fn sync_now_does_not_ask_a_busy_server_again_within_a_minute() {
+    let (bench, account) = Bench::synced(2);
+    // Busy, without saying for how long.
+    bench
+        .server
+        .fail_next(Some("PROPFIND"), Fault::Status(503, None));
+    assert!(matches!(
+        outcome(&bench.sync(&account.id)[0]),
+        SyncOutcome::Failed { .. }
+    ));
+    let shown = bench.account(&account.id);
+    assert!(!shown.retry_asked_by_server);
+    let from = shown
+        .person_retry_at
+        .clone()
+        .expect("a person's pass waits");
+    let from = DateTime::parse_from_rfc3339(&from).unwrap();
+    let left = from.with_timezone(&Utc) - Utc::now();
+    assert!(
+        left > Duration::seconds(30) && left <= Duration::minutes(1),
+        "{left}"
+    );
+    // Clicking again and again sends nothing.
+    bench.server.take_requests();
+    for _ in 0..3 {
+        let ends = bench.sync_now(&account.id);
+        assert!(matches!(outcome(&ends[0]), SyncOutcome::Waiting { .. }));
+    }
     assert!(bench.server.take_requests().is_empty());
 }
 
@@ -861,7 +895,7 @@ fn only_an_account_that_has_something_to_send_is_asked_after_a_change() {
     // and not of the other account, which has nothing to do with it.
     bench
         .server
-        .fail_next(Some("PROPFIND"), Fault::Status(503, None));
+        .fail_next(Some("PROPFIND"), Fault::Status(500, None));
     assert!(matches!(
         outcome(&bench.sync(&account.id)[0]),
         SyncOutcome::Failed { .. }

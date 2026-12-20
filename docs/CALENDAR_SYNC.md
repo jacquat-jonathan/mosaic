@@ -89,7 +89,7 @@ failed. `outcome` is one of:
 | `disabled` | The account is switched off. |
 | `needs_credentials` | The server refused the sign-in, or the account's secret is not in the Keychain (see [Secrets](#secrets)). Nothing is sent until `update_password` (CalDAV) or `reauthorize` (Google) succeeds. The queue is kept. |
 | `vault_copy` | This vault is a copy of the one the account was connected in. See [Copies of a vault](#copies-of-a-vault). |
-| `waiting` | An earlier pass failed or the server asked to wait. Nothing is sent before `until`, except by a pass a person asked for when the wait is Mosaic's own (below). |
+| `waiting` | An earlier pass failed or the server asked to wait. Nothing is sent before `until`, except by a pass a person asked for when the wait is Mosaic's own (below; a minute after a "busy" without a time). |
 | `failed` | The pass stopped early (server busy or unreachable). Everything queued is still queued; `retry_at` says when the next pass will run. |
 
 Waiting after failures: 1 minute, doubling per failure in a row, at most 6 hours. A `Retry-After`
@@ -105,8 +105,17 @@ API or fixed their network is not made to wait up to six hours. It never skips a
 "the calendar server is busy and asked Mosaic to wait" (`SERVER_ASKED_TO_WAIT`) instead of "the
 calendar server is busy", and `server_asked_to_wait(&account)` says the stored wait is of that
 kind. The whole stored wait counts as the server's then, also where Mosaic's own wait after
-that many failures was the longer of the two, because which part was whose is not stored. A
-person's pass that fails is counted like any other, so the next wait is longer.
+that many failures was the longer of the two, because which part was whose is not stored.
+When the server said it is busy **without** saying how long (a 429 or 503 without
+`Retry-After`, Google's 403 `rateLimitExceeded` and its kin), a person's pass waits
+`PERSON_AFTER_BUSY` (one minute) after that failure, and no longer: clicking "Sync now" again and
+again sends at most one request a minute to a server that is rate-limiting, and Mosaic's own
+longer wait after several such failures is still skipped. The failure time is not stored; it is
+`backoff_until` minus Mosaic's own wait for that many failures, which is exactly what such a
+failure stored. `person_may_pass_at(&account)` gives the time a person's pass may run (`None`:
+at once). Any other failure (unreachable, a setup problem, a refusal) does not hold a person's
+pass back at all. A person's pass that fails is counted like any other, so the next wait is
+longer.
 
 The engine does not schedule anything. The app decides when to run a pass, and must run **at
 most one pass per account at a time**. `PlannerService::sync_has_outbound_work()` says whether
@@ -1416,10 +1425,13 @@ host's tests pins it.
   change never ask the engine sooner than `retry_at` allows. "Sync now" (and "Try now") is a
   person asking: the scheduler marks the account's next pass as theirs (the one it starts, or
   the one it queues behind a running pass), and the host passes `AskedBy::Person` for that one
-  pass. It skips Mosaic's own wait and never the server's (`retry_asked_by_server` in the
-  account's view says which the wait is, and the card words it: "Mosaic tries again by itself
-  at …; Sync now tries at once" or "The server asked Mosaic to wait: it tries again at …, and
-  Sync now does not try sooner"). It is still one pass per account at a time. The passes that
+  pass. It skips Mosaic's own wait and never the server's, and after a "busy" without a time it
+  waits a minute from that failure (`retry_asked_by_server` and `person_retry_at` in the
+  account's view say which, and the card words it: "Mosaic tries again by itself at …; Sync now
+  tries at once", "Mosaic tries again by itself at …; Sync now tries from …, a minute after the
+  server said it was busy", or "The server asked Mosaic to wait: it tries again at …, and Sync
+  now does not try sooner"). A click within that minute runs a pass that ends as `waiting`
+  with nothing sent. It is still one pass per account at a time. The passes that
   follow a confirmation, a relist, a switched-on calendar or a resumed account are not marked.
 - **After a calendar's first pass**, which only pulls, one more follows at once to send what
   was put into the calendar in Mosaic meanwhile.

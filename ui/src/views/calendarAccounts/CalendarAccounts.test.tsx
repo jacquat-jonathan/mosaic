@@ -839,8 +839,24 @@ describe("the account list", () => {
     await waitFor(() => expect(within(account("iCloud")).getByRole("button", { name: "Sync now" })).toBeTruthy());
     expect(within(account("iCloud")).getByText("Last sync failed")).toBeTruthy();
     expect(within(account("iCloud")).getByText(said)).toBeTruthy();
+    // The server said it is busy without saying how long: the button waits a minute after that.
+    await hook("account", {
+      set: {
+        last_error: "the calendar server is busy",
+        retry_asked_by_server: false,
+        person_retry_at: new Date(Date.now() + 60_000).toISOString(),
+      },
+    });
+    const busy =
+      /Mosaic tries again by itself at .*; Sync now tries from .*, a minute after the server said it was busy\./;
+    expect(await within(account("iCloud")).findByText(busy)).toBeTruthy();
+    await user.click(within(account("iCloud")).getByRole("button", { name: "Sync now" }));
+    await waitFor(() => expect(within(account("iCloud")).getByRole("button", { name: "Sync now" })).toBeTruthy());
+    expect(within(account("iCloud")).getByText("Last sync failed")).toBeTruthy();
     // Mosaic's own wait is the one the button skips.
-    await hook("account", { set: { last_error: "the calendar server didn't answer", retry_asked_by_server: false } });
+    await hook("account", {
+      set: { last_error: "the calendar server didn't answer", retry_asked_by_server: false, person_retry_at: null },
+    });
     await screen.findByText(/Mosaic tries again by itself at .*; Sync now tries at once\./);
     await user.click(within(account("iCloud")).getByRole("button", { name: "Sync now" }));
     await waitFor(() => expect(within(account("iCloud")).getByText("Up to date")).toBeTruthy());

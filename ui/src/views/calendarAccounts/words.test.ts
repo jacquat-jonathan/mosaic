@@ -23,6 +23,7 @@ const account = (over: Partial<SyncAccountView> = {}): SyncAccountView => ({
   last_error: null,
   retry_at: null,
   retry_asked_by_server: false,
+  person_retry_at: null,
   running: false,
   needs_client: false,
   calendars: [],
@@ -97,6 +98,14 @@ test("an account's state is said in a few words with what to expect", () => {
   );
   expect(accountStatus(account({ status: "needs_setup", status_detail: "enable it", ...asked })).detail).toMatch(
     /^Enable it\. The server asked Mosaic to wait: it tries again at .*, and Try now does not try sooner\.$/,
+  );
+  // The server said it is busy without saying how long: "Sync now" waits a minute after that.
+  const busy = { last_error: "the calendar server is busy", retry_at: "2026-11-02T09:04:00.000Z" };
+  expect(accountStatus(account({ ...busy, person_retry_at: "2026-11-02T09:01:00.000Z" })).detail).toMatch(
+    /^The calendar server is busy\. Mosaic tries again by itself at .*; Sync now tries from .*, a minute after the server said it was busy\.$/,
+  );
+  expect(accountStatus(account({ ...busy, person_retry_at: busy.retry_at })).detail).toMatch(
+    /^The calendar server is busy\. Mosaic tries again by itself at .*, and Sync now does not try sooner\.$/,
   );
   expect(accountStatus(account({ last_sync_at: "2026-11-02T09:00:00Z" })).label).toBe("Up to date");
   expect(accountStatus(account())).toMatchObject({ label: "Not synced yet" });

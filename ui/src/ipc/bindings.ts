@@ -1515,6 +1515,12 @@ export type SyncAccountView = {
 	 *  Mosaic's own wait after a failed pass, which "Sync now" does not wait for.
 	 */
 	retry_asked_by_server: boolean,
+	/**
+	 *  "Sync now" ("Try now") asks the server no sooner than this: `retry_at` when the server
+	 *  asked to wait, a minute after a failure where the server said it is busy without saying
+	 *  how long, otherwise nothing (it asks at once).
+	 */
+	person_retry_at: string | null,
 	/**  A pass of this account is running now. */
 	running: boolean,
 	/**

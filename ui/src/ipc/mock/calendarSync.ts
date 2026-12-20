@@ -183,6 +183,7 @@ export function mockSyncConnect(kind: "caldav" | "google", name: string, user: s
     last_error: null,
     retry_at: null,
     retry_asked_by_server: false,
+    person_retry_at: null,
     calendars,
     secret: true,
     running: false,
@@ -386,7 +387,8 @@ export function mockSyncPreview(account: MockSyncAccount, calendarIds: string[])
   if (account.running) throw err("invalid", BUSY);
   if (account.status === "disabled" || account.status === "needs_credentials")
     return { account_id: account.id, dry_run: true, outcome: { kind: account.status }, calendars: [] };
-  if (M.sync.vaultCopy) return { account_id: account.id, dry_run: true, outcome: { kind: "vault_copy" }, calendars: [] };
+  if (M.sync.vaultCopy)
+    return { account_id: account.id, dry_run: true, outcome: { kind: "vault_copy" }, calendars: [] };
   if (withoutSecret(account, false))
     return {
       account_id: account.id,
@@ -417,12 +419,22 @@ export function mockSyncPass(account: MockSyncAccount) {
   account.person = false;
   // Like the engine: an account that waited only for a missing secret syncs again once it is back.
   if (!M.sync.vaultCopy && waitsForMissingSecret(account) && secretThere(account))
-    Object.assign(account, { status: "active", status_detail: null, retry_at: null, last_error: null });
+    Object.assign(account, {
+      status: "active",
+      status_detail: null,
+      retry_at: null,
+      retry_asked_by_server: false,
+      person_retry_at: null,
+      last_error: null,
+    });
   if (M.sync.vaultCopy || account.status === "disabled" || account.status === "needs_credentials") return;
   // Like the engine: Mosaic's own wait after a failed pass is for passes nobody asked for; a
-  // wait the server asked for holds whoever asks.
-  const waits = !!account.retry_at && Date.parse(account.retry_at) > Date.now();
+  // wait the server asked for holds whoever asks, and a person's pass waits a minute after the
+  // server said it is busy (`person_retry_at`).
+  const until = (value: string | null) => !!value && Date.parse(value) > Date.now();
+  const waits = until(account.retry_at);
   if (waits && !(person && !account.retry_asked_by_server)) return;
+  if (person && until(account.person_retry_at)) return;
   if (withoutSecret(account, true)) return;
   const at = plannerNow();
   let changed = false,
@@ -525,6 +537,7 @@ export function mockSyncPass(account: MockSyncAccount) {
   account.last_error = null;
   account.retry_at = null;
   account.retry_asked_by_server = false;
+  account.person_retry_at = null;
   if (account.status === "needs_setup") {
     account.status = "active";
     account.status_detail = null;

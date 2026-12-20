@@ -534,9 +534,13 @@ fn a_rate_limited_google_pass_waits_and_lists_nothing_again() {
         assert_eq!(bench.events().len(), 12);
         assert_eq!(cursor(&bench), before);
         assert_eq!(account(&bench).status, SyncAccountStatus::Active);
-        // Until then nothing is sent at all.
+        // Until then nothing is sent at all, and "Sync now" sends nothing within a minute.
         assert!(matches!(
             bench.run(SyncMode::Apply).outcome,
+            SyncOutcome::Waiting { .. }
+        ));
+        assert!(matches!(
+            bench.sync_now().outcome,
             SyncOutcome::Waiting { .. }
         ));
         assert!(bench.server.take_requests().is_empty());

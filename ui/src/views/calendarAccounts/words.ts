@@ -32,13 +32,18 @@ export type Tone = "neutral" | "warning" | "error";
 
 /**
  * When a failed account is tried again, and whether asking now helps: the button skips the wait
- * Mosaic set itself, and never one the server asked for.
+ * Mosaic set itself, and never one the server asked for. After the server said it is busy without
+ * saying how long, the button asks no sooner than a minute after that (`person_retry_at`).
  */
 function retry(account: SyncAccountView, button: "Sync now" | "Try now"): string {
   if (!account.retry_at) return "";
-  return account.retry_asked_by_server
-    ? `The server asked Mosaic to wait: it tries again at ${when(account.retry_at)}, and ${button} does not try sooner.`
-    : `Mosaic tries again by itself at ${when(account.retry_at)}; ${button} tries at once.`;
+  if (account.retry_asked_by_server)
+    return `The server asked Mosaic to wait: it tries again at ${when(account.retry_at)}, and ${button} does not try sooner.`;
+  if (account.person_retry_at && account.person_retry_at < account.retry_at)
+    return `Mosaic tries again by itself at ${when(account.retry_at)}; ${button} tries from ${when(account.person_retry_at)}, a minute after the server said it was busy.`;
+  if (account.person_retry_at)
+    return `Mosaic tries again by itself at ${when(account.retry_at)}, and ${button} does not try sooner.`;
+  return `Mosaic tries again by itself at ${when(account.retry_at)}; ${button} tries at once.`;
 }
 
 /** An account's state in a few words, the sentence that goes with it, and how loud to say it. */

@@ -9,7 +9,9 @@ use crate::calendar_sync::engine::SyncEngine;
 use crate::calendar_sync::testing::{
     FakeCalDav, Fault, HOST, MemorySecrets, OTHER_SITE_HOST, PARTITION_HOST, PutEtag, Recorded,
 };
-use crate::calendar_sync::{AskedBy, NoSecret, ProviderError, SyncMode, SyncOutcome, secret_id};
+use crate::calendar_sync::{
+    AskedBy, NoSecret, PERSON_AFTER_BUSY, ProviderError, SyncMode, SyncOutcome, secret_id,
+};
 use crate::planner::{PlannerService, SyncAccountStatus, SyncAction};
 use chrono::Duration;
 
@@ -701,17 +703,59 @@ fn a_person_who_asks_skips_mosaics_own_wait_and_never_the_servers() {
         SyncOutcome::Waiting { .. }
     ));
     assert!(bench.server.requests().is_empty());
-    // A person's pass goes out now. When it fails too, the failures are still counted.
+    // The server said it is busy: a person's pass within a minute of that asks it nothing,
+    // however often they click.
+    for _ in 0..3 {
+        assert!(matches!(
+            bench.sync_now().outcome,
+            SyncOutcome::Waiting { .. }
+        ));
+    }
+    assert!(bench.server.requests().is_empty());
+    // After that minute, a person's pass goes out. When it fails too, the failures are still
+    // counted, and Mosaic's own wait grows.
+    bench.clock.advance(PERSON_AFTER_BUSY);
     bench.server.fail_next(None, Fault::Status(503, None));
     assert!(matches!(
         bench.sync_now().outcome,
         SyncOutcome::Failed { .. }
     ));
     assert!(!bench.server.take_requests().is_empty());
-    assert_eq!(bench.planner.sync_accounts().unwrap()[0].failures, 2);
+    let account = bench.planner.sync_accounts().unwrap().remove(0);
+    assert_eq!(account.failures, 2);
+    // Its wait is Mosaic's own two minutes; a person's pass waits one of them.
+    let until = chrono::DateTime::parse_from_rfc3339(account.backoff_until.as_deref().unwrap())
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    assert_eq!(
+        crate::calendar_sync::person_may_pass_at(&account),
+        Some(until - Duration::minutes(2) + PERSON_AFTER_BUSY)
+    );
+    assert!(matches!(
+        bench.sync_now().outcome,
+        SyncOutcome::Waiting { .. }
+    ));
+    assert!(bench.server.requests().is_empty());
+    // A minute later the person's pass goes out, before Mosaic's own two minutes are over.
+    bench.clock.advance(PERSON_AFTER_BUSY);
+    assert!(matches!(
+        bench.run(SyncMode::Apply).outcome,
+        SyncOutcome::Waiting { .. }
+    ));
     assert_eq!(bench.sync_now().outcome, SyncOutcome::Completed);
     let account = bench.planner.sync_accounts().unwrap().remove(0);
     assert_eq!((account.failures, account.backoff_until), (0, None));
+    // Any other failure does not hold a person's pass back at all.
+    bench.server.fail_next(None, Fault::Status(500, None));
+    assert!(matches!(
+        bench.run(SyncMode::Apply).outcome,
+        SyncOutcome::Failed { .. }
+    ));
+    assert_eq!(
+        crate::calendar_sync::person_may_pass_at(&bench.planner.sync_accounts().unwrap()[0]),
+        None
+    );
+    assert_eq!(bench.sync_now().outcome, SyncOutcome::Completed);
 
     // The server says how long to stay away: nobody's pass is sent before that.
     bench

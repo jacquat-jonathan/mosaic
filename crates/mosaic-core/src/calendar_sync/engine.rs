@@ -50,6 +50,40 @@ pub enum AskedBy {
 pub fn server_asked_to_wait(account: &SyncAccount) -> bool {
     account.backoff_until.is_some() && account.last_error.as_deref() == Some(SERVER_ASKED_TO_WAIT)
 }
+/// How long after the server said it is busy without saying for how long (a 429 or 503 without
+/// `Retry-After`, Google's 403 `rateLimitExceeded`) a pass a person asks for waits, so that
+/// clicking "Sync now" again and again does not send a request each time to a server that is
+/// rate-limiting. Mosaic's own, longer wait after several such failures is still skipped.
+pub const PERSON_AFTER_BUSY: Duration = Duration::minutes(1);
+
+/// Mosaic's own wait after `failures` failed passes in a row: a minute, doubling, up to six hours.
+fn own_wait(failures: u32) -> Duration {
+    Duration::minutes(1)
+        .checked_mul(1 << failures.min(16).saturating_sub(1))
+        .unwrap_or(MAX_ACCOUNT_BACKOFF)
+        .min(MAX_ACCOUNT_BACKOFF)
+}
+
+/// The earliest time a pass a person asks for ("Sync now", "Try now") runs, or `None` when it
+/// runs at once. It is the account's whole wait when the server said how long to stay away
+/// ([`server_asked_to_wait`]); [`PERSON_AFTER_BUSY`] after the failure when the server said it
+/// is busy without saying how long; otherwise a person's pass does not wait.
+pub fn person_may_pass_at(account: &SyncAccount) -> Option<DateTime<Utc>> {
+    let until = DateTime::parse_from_rfc3339(account.backoff_until.as_deref()?)
+        .ok()?
+        .with_timezone(&Utc);
+    if server_asked_to_wait(account) {
+        return Some(until);
+    }
+    let busy = ProviderError::Busy { retry_after: None }.to_string();
+    if account.last_error.as_deref() != Some(busy.as_str()) {
+        return None;
+    }
+    // The wait was set when that pass failed, and was Mosaic's own: it says when that was.
+    let failed_at = until - own_wait(account.failures);
+    Some(until.min(failed_at + PERSON_AFTER_BUSY))
+}
+
 /// How often one queued event is looked at again within a pass (after a conflict was settled).
 const PUSH_ROUNDS: usize = 3;
 /// How many answers a provider may split one calendar's changes into within one pass. Each is
@@ -559,15 +593,16 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         let now = self.clock.now();
         // The wait after a failed pass. Mosaic's own is for passes nobody asked for: a person
         // who chose "Sync now" (after setting something up, say) is not made to wait hours for
-        // it. A wait the server asked for is kept whoever asks.
-        let own_wait_skipped = asked_by == AskedBy::Person && !server_asked_to_wait(&account);
-        if !own_wait_skipped
-            && let Some(until) = &account.backoff_until
-            && DateTime::parse_from_rfc3339(until).is_ok_and(|until| until > now)
+        // it. A wait the server asked for is kept whoever asks, and a server that said it is
+        // busy is not asked again by a person within a minute of saying so.
+        let waits_until = match asked_by {
+            AskedBy::Person => person_may_pass_at(&account).map(|until| stamp(until)),
+            AskedBy::Schedule => account.backoff_until.clone(),
+        };
+        if let Some(until) = waits_until
+            && DateTime::parse_from_rfc3339(&until).is_ok_and(|until| until > now)
         {
-            report.outcome = SyncOutcome::Waiting {
-                until: until.clone(),
-            };
+            report.outcome = SyncOutcome::Waiting { until };
             return Ok(report);
         }
         match self.pass(&account, dry_run, also, &mut report).await {
@@ -609,10 +644,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                 let mut retry_at = None;
                 if !dry_run {
                     let failures = account.failures.saturating_add(1);
-                    let mut wait = Duration::minutes(1)
-                        .checked_mul(1 << failures.min(16).saturating_sub(1))
-                        .unwrap_or(MAX_ACCOUNT_BACKOFF)
-                        .min(MAX_ACCOUNT_BACKOFF);
+                    let mut wait = own_wait(failures);
                     if let ProviderError::Busy {
                         retry_after: Some(asked),
                     } = &error

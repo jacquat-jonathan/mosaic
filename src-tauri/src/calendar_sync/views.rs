@@ -160,6 +160,10 @@ pub(crate) struct SyncAccountView {
     /// `retry_at` is a wait the server asked for: "Sync now" waits for it too. Otherwise it is
     /// Mosaic's own wait after a failed pass, which "Sync now" does not wait for.
     pub retry_asked_by_server: bool,
+    /// "Sync now" ("Try now") asks the server no sooner than this: `retry_at` when the server
+    /// asked to wait, a minute after a failure where the server said it is busy without saying
+    /// how long, otherwise nothing (it asks at once).
+    pub person_retry_at: Option<String>,
     /// A pass of this account is running now.
     pub running: bool,
     /// The account waits to be signed in again, and the Google sign-in client that needs is
@@ -189,6 +193,9 @@ impl SyncAccountView {
             text("username")
         };
         let asked_by_server = mosaic_core::calendar_sync::server_asked_to_wait(&account);
+        let person_retry_at = mosaic_core::calendar_sync::person_may_pass_at(&account)
+            .filter(|until| *until > now)
+            .map(|until| until.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
         let retry_at = account.backoff_until.filter(|until| {
             chrono::DateTime::parse_from_rfc3339(until).is_ok_and(|until| until > now)
         });
@@ -207,6 +214,7 @@ impl SyncAccountView {
             last_sync_at: account.last_sync_at,
             last_error: account.last_error,
             retry_asked_by_server: asked_by_server && retry_at.is_some(),
+            person_retry_at,
             retry_at,
             running,
             needs_client: false,

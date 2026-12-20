@@ -31,8 +31,11 @@ throwaway calendar, and keep a calendar that matters **read-only in Mosaic** for
 - Mosaic syncs shortly after it starts, every 15 minutes while it is open, and a few seconds
   after you change a synced event. After a sync that failed, Mosaic waits before it tries
   again by itself: a minute at first, longer each time, up to six hours. **Sync now** (**Try
-  now** on an account that waits for setup) does not wait for that and asks at once. The one
-  wait it keeps is one the server itself asked for; the account then says so, and until when.
+  now** on an account that waits for setup) does not wait for that and asks at once, with two
+  exceptions. It keeps a wait the server itself asked for; the account then says so, and until
+  when. And when the server said it was busy without saying for how long, **Sync now** asks
+  again no sooner than a minute after that (clicking before then sends nothing); the account
+  says from when.
 - Passwords and sign-ins are stored in your macOS Keychain and nowhere else. They are not in
   the vault, so a vault opened on another Mac has its accounts but not their passwords: see
   [On another Mac](#on-another-mac-or-when-the-keychain-entry-is-gone).

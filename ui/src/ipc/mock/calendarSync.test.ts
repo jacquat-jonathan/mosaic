@@ -461,11 +461,22 @@ describe("calendars and passes", () => {
     expect(await calendarSync.now(account.id)).toEqual({ started: [account.id], queued: [] });
     expect(await events()).toEqual([]);
     expect(await shown()).toMatchObject({ last_error: "busy", retry_asked_by_server: true });
+    // Busy without saying how long: the person's pass waits a minute after that.
+    await hook("account", {
+      set: { retry_asked_by_server: false, person_retry_at: new Date(Date.now() + 60_000).toISOString() },
+    });
+    await calendarSync.now(account.id);
+    expect(await events()).toEqual([]);
     // Mosaic's own wait: the person's pass goes out, and clears it.
-    await hook("account", { set: { retry_asked_by_server: false } });
+    await hook("account", { set: { retry_asked_by_server: false, person_retry_at: null } });
     await calendarSync.now(account.id);
     expect(await events()).toHaveLength(3);
-    expect(await shown()).toMatchObject({ last_error: null, retry_at: null, retry_asked_by_server: false });
+    expect(await shown()).toMatchObject({
+      last_error: null,
+      retry_at: null,
+      retry_asked_by_server: false,
+      person_retry_at: null,
+    });
     // It was one pass: a change made in Mosaic afterwards waits for the time like any other.
     await hook("account", { set: { last_error: "no answer", retry_at: later() } });
     await hook("server_removes", { calendar: "Personal", count: 1 });

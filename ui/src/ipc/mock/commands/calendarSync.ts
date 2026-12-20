@@ -90,6 +90,7 @@ export const calendarSyncCommands = {
       last_error: null,
       retry_at: null,
       retry_asked_by_server: false,
+      person_retry_at: null,
       secret: true,
     });
     mockSyncRequest(account);
@@ -153,6 +154,7 @@ export const calendarSyncCommands = {
       last_error: null,
       retry_at: null,
       retry_asked_by_server: false,
+      person_retry_at: null,
       secret: true,
     });
     mockSyncRequest(account);

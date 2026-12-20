@@ -30,8 +30,11 @@ pub(super) const RESTORE_PREFIX: &str = ".mosaic-restore-";
 /// How long a staging folder in the temporary folder is left alone whoever holds it: a second
 /// guard beside the lock a running backup keeps on its folders.
 pub(super) const STALE_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
-/// A folder being filled by another thread can gain a file while it is removed: tried again.
+/// A folder being filled by another thread can gain a file while it is removed: tried again,
+/// with a short pause between attempts so that thread can get to its next (failing) step. At
+/// most about a fifth of a second per folder.
 const REMOVE_ATTEMPTS: usize = 20;
+const REMOVE_PAUSE: Duration = Duration::from_millis(10);
 
 /// What a process that was told to stop found ([`remove_staging`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,7 +140,10 @@ impl Live {
         let mut state = self.state_for_stop();
         state.stopping = true;
         for path in &state.paths {
-            for _ in 0..REMOVE_ATTEMPTS {
+            for attempt in 0..REMOVE_ATTEMPTS {
+                if attempt > 0 {
+                    std::thread::sleep(REMOVE_PAUSE);
+                }
                 let removed = match fs::symlink_metadata(path) {
                     Err(_) => break,
                     Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),

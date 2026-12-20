@@ -1616,6 +1616,24 @@ host's tests pins it.
   Deleted; the row says why. Those are all the ways the UI changes an event: the editor's
   Save and Archive, the grid's move, resize and Delete, and the archive's two buttons. An event whose create
   the server refused for good says so (`create_refused`); changing it sends it again.
+- **A series whose times are fixed** (`SyncEventView.times_only`, reason `series_times_fixed`):
+  the editor says "The times and repetition of this series can't be changed here because …",
+  disables All day, the start and end fields, Repeat, Every, Repeat until and "This and
+  following", and saves the series with its stored times, so a title edit can't read as a
+  change to them. One occurrence ("This occurrence") opens with every field free. In the grid,
+  dragging or resizing the series itself is refused ("… can't be moved here because …");
+  moving or resizing one of its occurrences, Delete and the archive's buttons work as for any
+  event.
+- **A change the service can't take** (`SyncEventView.unsendable`): the editor says "The
+  calendar service can't take this change, so none of it was sent: … Change the event again to
+  retry."; the account card counts such events ("1 change CalDAV can't take was not sent …",
+  from `SyncAccountView.unsendable`); in Week and Month view the event carries a small
+  crossed-out cloud and its spoken name ends with "Not sent: the calendar service can't take
+  this change" (`EventMarks`, in the lazily loaded calendar view). All three go once the marker
+  is woken.
+- **How an account signs in** comes from its kind in the host's list (`sign_in`: `password` or
+  `browser`), not from its name: "Needs you to sign in again", Reconnect through the browser
+  and the remove dialog's wording follow it, so a second browser kind needs no change here.
 - **Recent sync activity**: the log, on request.
 
 ### Decisions that were open

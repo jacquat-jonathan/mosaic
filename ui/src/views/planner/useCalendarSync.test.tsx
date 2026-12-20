@@ -116,6 +116,35 @@ test("synced calendars and each event's state follow the accounts and the planne
   stop();
 });
 
+test("an event whose change the service can't take is marked in the grid, and no other", async () => {
+  const account = await connect();
+  const personal = account.calendars.find((item) => item.name === "Personal")!;
+  await calendarSync.setCalendar(personal.id, { enabled: true });
+  const made = await calendarSync.createEvent(
+    {
+      title: "Retreat",
+      description: "",
+      location: "",
+      meeting_url: null,
+      participants: [],
+      epic_id: null,
+      color: null,
+      all_day: false,
+      start_value: "2026-11-02T09:00:00Z",
+      end_value: "2026-11-02T10:00:00Z",
+      timezone: "UTC",
+      recurrence_rule: null,
+    },
+    personal.id,
+  );
+  const { result } = renderHook(() => useCalendarSync("/mock/vault", () => true));
+  await waitFor(() => expect(result.current.info(made.id)).not.toBeNull());
+  expect(result.current.mark(made.id)).toBeNull();
+  await act(() => hook("unsendable", { event_id: made.id, sentence: "it can't repeat this way" }));
+  await waitFor(() => expect(result.current.mark(made.id)).toEqual({ unsent: "it can't repeat this way" }));
+  expect(result.current.mark("no-such-event")).toBeNull();
+});
+
 test("accounts that can't be read leave the calendar as it is without them", async () => {
   await connect();
   const overview = vi.spyOn(calendarSync, "overview").mockRejectedValue({ code: "io", message: "no" });
@@ -163,6 +192,15 @@ test("what needs the person is said above the calendar, one sentence each", asyn
     "Sync of “Personal” stopped before deleting 1 event. Nothing is deleted until you decide.",
     "Sync replaced 1 change you made in Mosaic. Your versions are kept for you to restore.",
   ]);
+  // How an account signs in again comes from its kind in the host's list, whatever it is called.
+  expect(
+    syncAttention({
+      ...conflicted,
+      open_conflicts: 0,
+      kinds: [{ id: "other", name: "Other", description: "", sign_in: "browser", presets: [] }],
+      accounts: conflicted.accounts.map((item) => ({ ...item, kind: "other", calendars: [] })),
+    }),
+  ).toEqual(["“iCloud” is not syncing: it needs you to sign in again."]);
 
   // A copy of a vault says that one thing, in the core's words, and takes no new events.
   await hook("vault_copy");

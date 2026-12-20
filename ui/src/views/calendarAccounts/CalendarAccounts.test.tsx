@@ -1062,6 +1062,37 @@ describe("the account list", () => {
     expect((await events()).some((item) => item.title === "Trip (theirs)")).toBe(true);
   });
 
+  test("changes the account's service can't take are counted on its card", async () => {
+    const { calendar } = await connectAndSync();
+    const walk = {
+      title: "Walk",
+      description: "",
+      location: "",
+      meeting_url: null,
+      participants: [],
+      epic_id: null,
+      color: null,
+      all_day: false,
+      start_value: "2026-11-02T09:00:00Z",
+      end_value: "2026-11-02T10:00:00Z",
+      timezone: "UTC",
+      recurrence_rule: null,
+    };
+    const first = await calendarSync.createEvent(walk, calendar.id),
+      second = await calendarSync.createEvent({ ...walk, title: "Run" }, calendar.id);
+    await show();
+    expect(within(account("iCloud")).queryByText(/can't take/)).toBeNull();
+    await act(() => hook("unsendable", { event_id: first.id, sentence: "it can't repeat this way" }));
+    const one = "1 change CalDAV can't take was not sent. Open the event to see why; changing it tries again.";
+    expect((await within(account("iCloud")).findByText(one)).getAttribute("data-tone")).toBe("warning");
+    await act(() => hook("unsendable", { event_id: second.id, sentence: "it can't repeat this way" }));
+    expect(
+      await within(account("iCloud")).findByText(
+        "2 changes CalDAV can't take were not sent. Open the event to see why; changing it tries again.",
+      ),
+    ).toBeTruthy();
+  });
+
   test("recent activity is listed on request", async () => {
     const user = userEvent.setup();
     const { calendar } = await connectAndSync();

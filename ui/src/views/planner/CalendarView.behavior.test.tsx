@@ -1097,4 +1097,43 @@ describe("calendar accounts in the calendar", () => {
     await act(async () => invoke(childProps.week, "onEventMove", recurring, "2026-10-29", 11));
     await waitFor(() => expect(api.replacePlannerEventOccurrence).toHaveBeenCalled());
   });
+
+  it("moves an occurrence, and deletes, of a series whose times are fixed, but never moves the series", async () => {
+    vi.spyOn(calendarSync, "overview").mockResolvedValue(overview([syncedCalendar()]));
+    const fixed: Partial<SyncEventView> = {
+      read_only: "series_times_fixed",
+      read_only_explanation: "its occurrences would be lost",
+      times_only: true,
+    };
+    const infos = vi
+      .spyOn(calendarSync, "eventInfos")
+      .mockResolvedValue([info("series-1", fixed), info("series-recurring", fixed)]);
+    render(<CalendarView initialMode="week" />);
+    await screen.findByTestId("week-view");
+    await waitFor(() => expect(infos).toHaveBeenCalled());
+    const timed = calendarRange.events[0],
+      recurring = calendarRange.events[1];
+    // Moving the event itself would change the series' times.
+    await act(async () => invoke(childProps.week, "onEventMove", timed, "2026-10-29", 11));
+    expect(
+      await screen.findByText("“Planning” can't be moved here because its occurrences would be lost."),
+    ).toBeTruthy();
+    expect(api.updatePlannerEvent).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    // One occurrence moves on its own.
+    await act(async () => invoke(childProps.week, "onEventMove", recurring, "2026-10-29", 11));
+    await waitFor(() => expect(api.replacePlannerEventOccurrence).toHaveBeenCalled());
+    // The archive treats it as any other event.
+    fireEvent.click(screen.getByText("Calendars"));
+    fireEvent.click(screen.getByRole("button", { name: "Archived local events…" }));
+    const readOnly = (
+      childProps.archives as { readOnly(event: { id: string; series_id: string | null }): string | null }
+    ).readOnly;
+    expect(readOnly({ id: "series-1", series_id: null })).toBeNull();
+    act(() => invoke(childProps.archives, "onClose"));
+    // And it can go to the Trash.
+    await act(async () => invoke(childProps.week, "onEventDelete", timed));
+    await waitFor(() => expect(api.trashPlannerEvent).toHaveBeenCalled());
+    expect(screen.queryByText(/can't be (moved|changed) here/)).toBeNull();
+  });
 });

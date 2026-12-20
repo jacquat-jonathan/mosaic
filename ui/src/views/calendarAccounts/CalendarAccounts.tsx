@@ -25,6 +25,8 @@ import { DesignSystemScope } from "../DesignSystemScope";
 import { AddAccountDialog } from "./AddAccountDialog";
 import {
   accountStatus,
+  signInOf,
+  unsendableCount,
   additions,
   calendarStatus,
   conflictReason,
@@ -157,7 +159,7 @@ export default function CalendarAccounts() {
     });
   };
   const reconnect = (account: SyncAccountView, from?: HTMLElement | null) => {
-    if (account.kind !== "google") return ask({ kind: "password", account }, from);
+    if (signInOf(overview?.kinds ?? [], account) !== "browser") return ask({ kind: "password", account }, from);
     // Signing in again needs the client: when this Mac's Keychain doesn't have it, it comes first.
     if (account.needs_client) return ask({ kind: "client", account }, from);
     ask({ kind: "reauthorize", account }, from);
@@ -249,14 +251,17 @@ export default function CalendarAccounts() {
           </p>
         )}
         {overview?.accounts.map((account) => {
-          const status = accountStatus(account);
+          const signIn = signInOf(overview.kinds, account),
+            status = accountStatus(account, signIn),
+            kindName = overview.kinds.find((kind) => kind.id === account.kind)?.name ?? account.kind,
+            unsendable = unsendableCount(account, kindName);
           return (
             <article key={account.id} className="calendar-account" aria-label={account.name}>
               <header>
                 <div className="calendar-account-title">
                   <h4>{account.name}</h4>
                   <span className="mds-hint">
-                    {overview.kinds.find((kind) => kind.id === account.kind)?.name ?? account.kind}
+                    {kindName}
                     {account.user && account.user !== account.name ? ` · ${account.user}` : ""}
                   </span>
                 </div>
@@ -265,6 +270,11 @@ export default function CalendarAccounts() {
               {status.detail && (
                 <p className="calendar-account-status" data-tone={status.tone}>
                   {status.detail}
+                </p>
+              )}
+              {unsendable && (
+                <p className="calendar-account-status" data-tone="warning">
+                  {unsendable}
                 </p>
               )}
               <div className="calendar-account-actions">
@@ -622,7 +632,10 @@ export default function CalendarAccounts() {
         <Dialog
           open
           title={`Remove ${asking.account.name}?`}
-          description={REMOVING[asking.account.kind === "google" ? "google" : "password"]}
+          description={
+            REMOVING[asking.account.kind] ??
+            (signInOf(overview?.kinds ?? [], asking.account) === "browser" ? REMOVING.browser : REMOVING.password)
+          }
           onClose={close}
           dismissible={!busy}
           returnFocusRef={opener}
@@ -710,8 +723,11 @@ export default function CalendarAccounts() {
   );
 }
 
-/** What removing an account does and does not undo outside Mosaic, by how the account signs in. */
-const REMOVING = {
+/** What removing an account does and does not undo outside Mosaic, by kind, then by how the
+ *  account signs in. */
+const REMOVING: Record<string, string> = {
+  browser:
+    "Mosaic stops syncing this account, asks its service to end Mosaic's access and deletes the sign-in from your Keychain. Nothing changes in the calendars on the server.",
   password:
     "Mosaic stops syncing this account and deletes its app password from your Keychain. The app password still works at your provider until you revoke it there, where you made it. Nothing changes in the calendars on the server.",
   google:

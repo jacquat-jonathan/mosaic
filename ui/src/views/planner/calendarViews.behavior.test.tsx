@@ -9,6 +9,7 @@ import type {
   PlannerWorkSession,
 } from "../../ipc/types";
 import { EVENT_DRAG, SESSION_DRAG } from "./calendarModel";
+import { type EventMark, EventMarks } from "./eventMarks";
 import { spokenDate } from "./calendarKeys";
 
 // The fixtures are in UTC: draw them on a UTC clock wherever the tests run.
@@ -571,6 +572,83 @@ describe("week calendar", () => {
     render(<WeekView {...p} />);
     fireEvent.click(screen.getAllByRole("button", { name: /^Create event/ })[0], { detail: 0 });
     expect(p.onEmptyRange).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("events whose change the calendar service can't take", () => {
+  const marks = (seriesId: string): EventMark | null =>
+    seriesId === "series-1" || seriesId === "all-series" ? { unsent: "it has too many participants" } : null;
+  const handlers = {
+    onEvent: vi.fn(),
+    onSession: vi.fn(),
+    onOverlay: vi.fn(),
+    onEventMove: vi.fn(),
+    onSessionMove: vi.fn(),
+    onEventDelete: vi.fn(),
+  };
+  const notSent = ". Not sent: the calendar service can't take this change";
+
+  it("carry a mark and say so in their names in Week and Month view, and no other event does", () => {
+    render(
+      <EventMarks.Provider value={marks}>
+        <WeekView
+          {...handlers}
+          days={[new Date("2026-10-28T12:00:00")]}
+          data={range()}
+          overlays={[]}
+          show={{ events: true, sessions: true, due: true }}
+          selectedRange={null}
+          onEmptyRange={vi.fn()}
+          onTaskDrop={vi.fn()}
+          onEventResize={vi.fn()}
+          onSessionResize={vi.fn()}
+          onSessionCancel={vi.fn()}
+        />
+      </EventMarks.Provider>,
+    );
+    const marked = screen.getAllByRole("button", { name: new RegExp(`${notSent}$`) });
+    expect(marked.map((item) => item.getAttribute("aria-label")?.split(",")[0])).toEqual(["All day", "Planning"]);
+    for (const item of marked) expect(item.querySelector("svg.planner-unsent-mark")).toBeTruthy();
+    const second = screen.getByRole("button", { name: /^Second, / });
+    expect(second.querySelector("svg.planner-unsent-mark")).toBeNull();
+    cleanup();
+
+    render(
+      <EventMarks.Provider value={marks}>
+        <MonthView
+          {...handlers}
+          days={[new Date("2026-10-28T12:00:00")]}
+          anchor={new Date("2026-10-01T12:00:00")}
+          data={range()}
+          overlays={[]}
+          today="2026-10-28"
+          show={{ events: true, sessions: true, due: true }}
+          onDay={vi.fn()}
+          onTaskDrop={vi.fn()}
+          onSessionDelete={vi.fn()}
+        />
+      </EventMarks.Provider>,
+    );
+    const inMonth = screen.getAllByRole("button", { name: new RegExp(`${notSent}$`) });
+    expect(inMonth.length).toBe(2);
+    expect(inMonth[0].querySelector("svg.planner-unsent-mark")?.getAttribute("aria-hidden")).toBe("true");
+    // Outside the calendar view nothing is marked.
+    cleanup();
+    render(
+      <MonthView
+        {...handlers}
+        days={[new Date("2026-10-28T12:00:00")]}
+        anchor={new Date("2026-10-01T12:00:00")}
+        data={range()}
+        overlays={[]}
+        today="2026-10-28"
+        show={{ events: true, sessions: true, due: true }}
+        onDay={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onSessionDelete={vi.fn()}
+      />,
+    );
+    expect(screen.queryAllByRole("button", { name: new RegExp(`${notSent}$`) })).toEqual([]);
   });
 });
 

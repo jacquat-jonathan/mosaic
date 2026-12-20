@@ -211,3 +211,10 @@
   color: var(--muted);
   font-size: 12px;
 }
+
+/* An event whose change the calendar service can't take (see eventMarks.tsx). */
+.planner-unsent-mark {
+  flex-shrink: 0;
+  margin-left: 4px;
+  color: var(--mds-danger, var(--muted));
+}

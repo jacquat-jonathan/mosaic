@@ -199,10 +199,28 @@ A pass holds deletions back, **deleting nothing**, when one calendar would lose
 - more than **10** events *and* more than **20 %** of its events, or
 - **every** event, when it has at least 3
 
-(`GUARD_MIN_DELETIONS`, `GUARD_MAX_PERCENT`, `GUARD_EVERYTHING_FROM` in `engine.rs`). This holds
-in both directions. On a pull, the count covers events whose item is gone, cancelled events and
-events taken out of an item that still exists. When a provider answers in parts, what earlier
-parts of the same pass already moved to the Trash counts with what the current part would.
+(`GUARD_MIN_DELETIONS`, `GUARD_MAX_PERCENT`, `GUARD_EVERYTHING_FROM` in `engine.rs`,
+`deletion_guard_trips`). This holds in both directions, per calendar and per pass:
+
+- **Pull** (deletions arriving from the server): the count is the events Mosaic would move to
+  its Trash: events whose item is gone, cancelled events and events taken out of an item that
+  still exists. An event that was changed in Mosaic meanwhile and may be changed is not
+  counted, since it is kept and sent back rather than deleted. The calendar's size is the
+  events of that calendar Mosaic shows (synced and not in its Trash). When a provider answers
+  in parts, what earlier parts of the same pass already moved to the Trash counts with what
+  the current part would, on both sides of the comparison.
+- **Push** (deletions made in Mosaic being sent): the count is the deletions queued for that
+  calendar when the pass starts, whoever made them: the person, an AI app through the MCP
+  server, or the `mosaic` command (moving a synced event to the Trash, or its row deleted
+  outright). The calendar's size is the events Mosaic knows the server has (`sync_remote_count`,
+  the ones about to be deleted included).
+
+**What goes without a question.** Both conditions of the first rule must hold, so up to 10
+deletions, or up to a fifth of a larger calendar, are made without asking: in a calendar of 500
+events, up to 100 at one pass (101 are held), and at the next pass up to a fifth of the 400 that
+are left (80), and so on; in one of 2,000, up to 400. A calendar of fewer than 3 events can lose
+all of them unasked, and one of 3 to 11 events can lose all but one. Each pass is counted on
+its own, so deletions spread over several passes are never added up.
 
 - Pull: nothing of that calendar's pull is applied, its cursor does not move, and nothing is
   pushed for it either. The report and the calendar carry `needs_confirmation`
@@ -1279,8 +1297,10 @@ connecting a calendar that matters, in Settings › Calendar accounts.
    win and Mosaic's must be offered as a conflict to restore.
 10. **Delete** one event on each side, sync, and check Trash in Mosaic for the one deleted on
     the service.
-11. **Guard**: delete twelve of the test events on the service at once. The pass must stop and
-    ask. Confirm, sync, check they are in Mosaic's Trash.
+11. **Guard**: delete twelve of the test events on the service at once (more than 10, and more
+    than a fifth of the calendar). The pass must stop and ask. Confirm, sync, check they are in
+    Mosaic's Trash. Then move 10 of the test events to Mosaic's Trash: they are deleted on the
+    service at the next sync **without** a question (10 is not more than 10).
 12. **Interrupt**: quit Mosaic (or cut the network) in the middle of a sync, start again, and
     check that nothing is doubled on either side.
 13. **Password**: revoke the app-specific password. Mosaic must pause the account and ask for
@@ -1353,9 +1373,11 @@ queued like a person's change; the app's watcher sees the planner database chang
 not running, the first pass of the next launch does). A read-only event is refused by the
 planner with its reason, and an agent can't link an event to a calendar. The
 [deletion guard](#deletion-guard) is the only limit on what is sent: it holds back the
-deletions queued for one calendar in one pass when they are more than 10 and more than 20 %
-of the calendar's events (or all of at least 3), and nothing below that, and never an edit.
-Ten deletions per calendar and pass therefore go out without a question, pass after pass.
+deletions queued for one calendar in one pass when they are more than 10 **and** more than 20 %
+of the calendar's events (or all of at least 3), and nothing below that, and never an edit. Up
+to 10 deletions per calendar and pass, or up to a fifth of a larger calendar (100 of a calendar
+of 500 events), therefore go out without a question, and as many again of what is left at the
+next pass.
 There is no rate limit and no per-agent switch; the owner's levers are "Read-only in
 Mosaic" per calendar and pausing the account. The owner's guide says so
 ([CONNECT_A_CALENDAR.md](CONNECT_A_CALENDAR.md#what-ai-apps-and-the-command-line-can-change)),

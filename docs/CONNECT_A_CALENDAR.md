@@ -23,9 +23,11 @@ throwaway calendar, and keep a calendar that matters **read-only in Mosaic** for
   Mosaic can never send e-mail to other people. The event says why when you open it.
 - When the same event was changed in Mosaic and in the account, the account's version is
   shown and yours is kept under **Versions that sync replaced** in the settings, to restore.
-- If a sync would delete a large part of a calendar (more than 10 events and more than a
+- If a sync would delete a large part of a calendar (more than 10 events **and** more than a
   fifth of it, or all of a calendar with at least 3), it stops and asks. Nothing is deleted
-  until you confirm; the default is to keep the events.
+  until you confirm; the default is to keep the events. Fewer deletions go without a question:
+  up to 10, or up to a fifth of a large calendar (100 of a calendar of 500 events), at each
+  sync. See [What AI apps and the command line can change](#what-ai-apps-and-the-command-line-can-change).
 - Mosaic syncs shortly after it starts, every 15 minutes while it is open, and a few seconds
   after you change a synced event. After a sync that failed, Mosaic waits before it tries
   again by itself: a minute at first, longer each time, up to six hours. **Sync now** (**Try
@@ -124,14 +126,17 @@ and a synced event is an event like any other there. So:
 - They are not told which events are synced.
 
 What the stop-and-ask for deletions does here: it counts the deletions that are waiting to be
-sent for one calendar at one sync. More than 10 events that are also more than a fifth of the
-calendar, or every event of a calendar that has at least 3, are held back, all of them, until
-you confirm in Settings; edits made at the same time are still sent.
+sent for one calendar at one sync, yours and theirs together. When they are more than 10
+events **and** more than a fifth of the calendar, or every event of a calendar that has at
+least 3, they are held back, all of them, until you confirm in Settings; edits made at the
+same time are still sent.
 
-What it does not do: it does not stop fewer deletions than that. Up to 10 events of a
-calendar can be deleted from the account at one sync without a question, and 10 more at the
-next. It never stops edits, however many. Events deleted this way are still in Mosaic's
-Trash.
+What it does not do: it does not stop fewer deletions than that. At each sync, up to 10 events
+of a calendar, or up to a fifth of the calendar if that is more, can be deleted from the
+account without a question. In a calendar of 500 events that is up to 100 at one sync, then up
+to 80 of the 400 left at the next sync, and so on; a calendar of 3 to 11 events can lose all
+but one. Each sync is counted on its own. It never stops edits, however many. Events deleted
+this way are still in Mosaic's Trash.
 
 If that is more than you want an AI app to be able to do, make the calendar **Read-only in
 Mosaic** (its events then can't be changed or deleted in Mosaic by anyone, you included), or

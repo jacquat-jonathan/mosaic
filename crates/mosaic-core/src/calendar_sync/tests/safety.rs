@@ -567,6 +567,21 @@ pub(super) fn the_deletion_guard_has_documented_limits() {
     assert!(!deletion_guard_trips(2, 3));
     assert!(!deletion_guard_trips(0, 0));
     assert!(!deletion_guard_trips(0, 100));
+    // What goes without a question, as the guides state it: up to 10, or up to a fifth of a
+    // large calendar, at each pass, and again of what is left at the next one.
+    assert!(!deletion_guard_trips(10, 10_000));
+    assert!(!deletion_guard_trips(100, 500));
+    assert!(deletion_guard_trips(101, 500));
+    assert!(!deletion_guard_trips(80, 400));
+    assert!(deletion_guard_trips(81, 400));
+    assert!(!deletion_guard_trips(400, 2000));
+    // A calendar of 3 to 11 events can lose all but one; one of 12 loses 10 at most.
+    for total in 3..=11 {
+        assert!(!deletion_guard_trips(total - 1, total), "{total}");
+        assert!(deletion_guard_trips(total, total), "{total}");
+    }
+    assert!(!deletion_guard_trips(10, 12));
+    assert!(deletion_guard_trips(11, 12));
 }
 
 fn with_events(count: u32) -> Bench {

@@ -79,6 +79,8 @@ again_with_a_google_account!(safety:
     the_deletion_guard_has_documented_limits,
     many_deletions_from_the_server_wait_for_confirmation_and_nothing_is_deleted_meanwhile,
     a_confirmation_does_not_cover_more_deletions_than_were_shown,
+    a_confirmation_covers_the_deletions_that_were_shown_and_no_others,
+    a_confirmation_to_send_deletions_covers_the_events_that_were_shown_and_no_others,
     a_confirmation_is_for_the_report_the_person_saw_and_no_later_one,
     many_events_cancelled_on_the_server_wait_for_confirmation_like_deleted_ones,
     an_event_whose_item_can_no_longer_be_read_stays_and_is_read_only_until_it_reads_again,

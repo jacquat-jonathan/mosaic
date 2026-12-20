@@ -6,7 +6,14 @@ import { api } from "../ipc/api";
 import type { VaultInfo } from "../ipc/types";
 import { setWindowCloser, setWindowKindForTests, useNoteWindows } from "../noteWindow";
 import { type Buffer, resetBuffersForTests } from "./buffers";
-import { JOURNAL_DELAY_MS, journalNow, NOTE_WINDOWS_KEY, readJournal, recoverUnsavedEdits } from "./journal";
+import {
+  JOURNAL_DELAY_MS,
+  journalNow,
+  NOTE_WINDOW_KEY_PREFIX,
+  readJournal,
+  recoverUnsavedEdits,
+  resetJournalWindowForTests,
+} from "./journal";
 import { resetLayoutForTests } from "./layout";
 import { resetUiForTests, useUi } from "./ui";
 import { closeNoteWindows, leaveWorkspace, NOTE_WINDOWS_POLL_MS, startQuitGuard } from "./unsaved";
@@ -39,6 +46,16 @@ function show(...buffers: Buffer[]) {
 const onDisk = (path: string, content = "on disk"): Read =>
   ({ path, kind: "markdown", content, hash: `hash of ${content}`, size: content.length, mtime: 1 }) as Read;
 
+const entry = (path: string, content: string, time: number) => ({
+  vault: "a",
+  root: "/a",
+  path,
+  kind: "markdown",
+  baseHash: "hash of on disk",
+  content,
+  time,
+});
+
 let closed: boolean[];
 
 beforeEach(() => {
@@ -47,6 +64,7 @@ beforeEach(() => {
   resetLayoutForTests();
   resetBuffersForTests();
   localStorage.clear();
+  resetJournalWindowForTests();
   useNoteWindows.setState({ paths: [] });
   useVault.setState({ vault, offline: false });
   ws().detach();
@@ -205,56 +223,31 @@ describe("a note in a window of its own", () => {
     off();
   });
 
-  test("journals its unsaved edits apart from the main window's", () => {
+  test("journals its unsaved edits under a key no other window writes", () => {
     vi.useFakeTimers();
-    localStorage.setItem(
-      NOTE_WINDOWS_KEY,
-      JSON.stringify({
-        "a\u0000Other.md": {
-          vault: "a",
-          root: "/a",
-          path: "Other.md",
-          kind: "markdown",
-          baseHash: "b",
-          content: "x",
-          time: 1,
-        },
-      }),
-    );
+    const other = `${NOTE_WINDOW_KEY_PREFIX}another-window`;
+    const theirs = JSON.stringify({ "a\u0000Other.md": entry("Other.md", "x", 1) });
+    localStorage.setItem(other, theirs);
     show(note("Notes/Plan.md", { content: "mine", dirty: true }));
     journalNow();
     expect(localStorage.getItem("mosaic:unsaved-journal")).toBeNull();
-    expect(
-      Object.values(readJournal())
-        .map((e) => e.path)
-        .sort(),
-    ).toEqual(["Notes/Plan.md", "Other.md"]);
-    // Saved: its own entry goes; the other note window's entry is that window's.
+    expect(Object.values(readJournal()).map((e) => e.path)).toEqual(["Notes/Plan.md"]);
+    expect(localStorage.getItem(other)).toBe(theirs);
+    // Saved: its own entry goes, and its key with it; the other note window's journal is that window's.
     show(note("Notes/Plan.md"));
     journalNow();
-    expect(Object.values(readJournal()).map((e) => e.path)).toEqual(["Other.md"]);
+    expect(Object.keys(localStorage)).toEqual([other]);
+    expect(localStorage.getItem(other)).toBe(theirs);
     expect(JOURNAL_DELAY_MS).toBeGreaterThan(0);
   });
 
   test("never offers a journal back itself", async () => {
     const ask = vi.spyOn(useUi.getState(), "ask");
-    localStorage.setItem(
-      NOTE_WINDOWS_KEY,
-      JSON.stringify({
-        "a\u0000Other.md": {
-          vault: "a",
-          root: "/a",
-          path: "Other.md",
-          kind: "markdown",
-          baseHash: "b",
-          content: "x",
-          time: 1,
-        },
-      }),
-    );
+    const other = `${NOTE_WINDOW_KEY_PREFIX}another-window`;
+    localStorage.setItem(other, JSON.stringify({ "a\u0000Other.md": entry("Other.md", "x", 1) }));
     await recoverUnsavedEdits();
     expect(ask).not.toHaveBeenCalled();
-    expect(localStorage.getItem(NOTE_WINDOWS_KEY)).not.toBeNull();
+    expect(localStorage.getItem(other)).not.toBeNull();
   });
 });
 
@@ -320,21 +313,13 @@ describe("the main window, for the notes in windows of their own", () => {
   });
 
   test("offers back what note windows left unsaved when the app last closed", async () => {
-    const entry = (path: string, content: string, time: number) => ({
-      vault: "a",
-      root: "/a",
-      path,
-      kind: "markdown",
-      baseHash: "hash of on disk",
-      content,
-      time,
-    });
     localStorage.setItem(
-      NOTE_WINDOWS_KEY,
-      JSON.stringify({
-        "a\u0000Win.md": entry("Win.md", "typed in its window", 5),
-        "a\u0000Both.md": entry("Both.md", "newer, from the window", 9),
-      }),
+      `${NOTE_WINDOW_KEY_PREFIX}one`,
+      JSON.stringify({ "a\u0000Win.md": entry("Win.md", "typed in its window", 5) }),
+    );
+    localStorage.setItem(
+      `${NOTE_WINDOW_KEY_PREFIX}two`,
+      JSON.stringify({ "a\u0000Both.md": entry("Both.md", "newer, from the window", 9) }),
     );
     localStorage.setItem(
       "mosaic:unsaved-journal",
@@ -346,8 +331,29 @@ describe("the main window, for the notes in windows of their own", () => {
       "Recover unsaved changes to “Win.md”?",
       "Recover unsaved changes to “Both.md”?",
     ]);
-    expect(localStorage.getItem(NOTE_WINDOWS_KEY)).toBeNull();
+    expect(Object.keys(localStorage).filter((k) => k.startsWith(NOTE_WINDOW_KEY_PREFIX))).toEqual([]);
     expect(ws().buffers["Win.md"]).toMatchObject({ content: "typed in its window", dirty: true });
     expect(ws().buffers["Both.md"]).toMatchObject({ content: "newer, from the window", dirty: true });
+  });
+
+  test("leaves the journal of a note whose window is still open to that window", async () => {
+    // Whatever makes the main window look for journals while note windows are open (a reconnect that
+    // would offer them, say): a note being edited in its window is not a note to recover.
+    const open = `${NOTE_WINDOW_KEY_PREFIX}open`;
+    const theirs = JSON.stringify({ "a\u0000Open.md": entry("Open.md", "being typed", 5) });
+    localStorage.setItem(open, theirs);
+    localStorage.setItem(
+      `${NOTE_WINDOW_KEY_PREFIX}gone`,
+      JSON.stringify({ "a\u0000Gone.md": entry("Gone.md", "left behind", 4) }),
+    );
+    useNoteWindows.setState({ paths: ["Open.md"] });
+    const ask = vi.spyOn(useUi.getState(), "ask").mockResolvedValue(true);
+    await recoverUnsavedEdits();
+    expect(ask.mock.calls.map(([q]) => q.title)).toEqual(["Recover unsaved changes to “Gone.md”?"]);
+    expect(localStorage.getItem(open)).toBe(theirs);
+    expect(ws().buffers["Open.md"]).toBeUndefined();
+    // And the main journal never took the open window's entry over.
+    journalNow();
+    expect(Object.keys(readJournal())).toEqual(["a\u0000Gone.md"]);
   });
 });

@@ -26,8 +26,84 @@ Updater tests use fixture Ed25519 keys to reject unsigned/modified/wrong-key man
 | Screenshot capture | Window-only capture attempted | Grant recording permission if host refuses; inspect diagnostics |
 | Planner corruption/recovery (02) | Adapter fixtures in PR 02 | Run native failure/recovery journey after 02 integration |
 | Session asset revocation (03/06) | Protocol/security fixtures in PR 06 | Extend native journey to old-URL rejection and HTML relative assets after integration |
+| Note windows and the menu (macOS only) | Host tests on Tauri's test runtime (registry, quit gate, which window may call what) and the lock discipline of `menu.rs` on Linux; the journey moves one note to a window and closes it | The checks under [Note windows, backups and the spell checker](#note-windows-backups-and-the-spell-checker-by-hand) |
+| Encrypted backups | Core, CLI, host and mock tests; the save dialog itself is not driven natively | The same section |
+| Spell checker language | The fallback decision is tested with a stand-in spell checker; `NSSpellChecker` itself only compiles in this job | The same section |
 
 The asset journey calls the application `fileUrl` helper rather than hardcoding a protocol, so it exercises the session protocol when merged with 06. The integrated baseline offers partial planner availability, covered by adapter tests; the native corruption/recovery cases still require the scenarios in the matrix. Session/asset revocation is in the main baseline (`src-tauri/src/assets.rs`), but the native journey does not yet exercise old-URL rejection or HTML relative assets; add those scenarios to the smoke run. CLI/MCP and ordinary UI coverage continue independently.
+
+## Note windows, backups and the spell checker, by hand
+
+The journey above opens one note window and closes it. What only AppKit, a second WKWebView or
+a real terminal can show is checked by a person on a Mac before a release that touches these
+areas. Use a vault with a few notes and a second vault to switch to.
+
+Note windows:
+
+1. Open three notes in windows of their own (File › Open in New Window, ⇧⌘O). Click from
+   window to window quickly for ten seconds while typing in each, then open the File, Edit and
+   View menus in each. The app never hangs or shows the spinning cursor, and the menu follows
+   the front window: Save and Close Tab act on a note window's note, and Open in New Window,
+   Split Right and Toggle Sidebar are dimmed there and enabled again in the main window. (A
+   menu item changed while a menu lock was held would hang here. The order of locks is tested
+   on Linux; the AppKit calls only run on a Mac.)
+2. With a note in its own window, rename it and then move it to another folder from the main
+   window's file tree. The window keeps its text, takes the new title, and never says the note
+   was deleted. Repeat with unsaved text in the window: it stays and is saved under the new
+   name.
+3. Rename the same note from Finder while its window is open. If the window says the note was
+   deleted, note it: an outside rename reaches the app as two separate changes and may still be
+   read as a deletion (known, older than note windows).
+4. Type in two note windows without saving, then force-quit the app (⌥⌘⎋). On the next launch
+   both notes' unsaved text is offered back, each once.
+5. Make an unresolvable change in a note window (edit the file in another editor, then type in
+   the window so the Conflict bar shows), and choose another vault in the main window. The
+   window comes forward and asks what to do; **Cancel** there leaves it open, and the main
+   window stays in its vault with its tabs. Nothing is lost. Resolve the conflict and switch
+   again: the window closes and the other vault opens.
+6. Delete a note from its own window (Command Palette › Move current file to the Trash). The
+   window closes and the main
+   window offers **Undo**; Undo brings the note back in a tab.
+7. Use a note window for a minute: type, follow a wiki link (it opens in the main window),
+   toggle a task, insert an image, search from the palette. Nothing fails with a message that starts
+   "not allowed:". Such a message in ordinary use is a command missing from a note window's
+   list in `src-tauri/src/surface.rs`.
+8. Quit with ⌘Q while a note window has unsaved text: it is saved, and the app quits. Quit
+   again with a conflict showing in a window: the app waits for the answer and stays open on
+   Cancel.
+
+Backups:
+
+9. Settings › Vault folders › Back up…, with **Encrypt with a passphrase** on. The save dialog
+   is a sheet of the main window, opens with the vault's name and `.mosaic-backup.age`, and
+   **Cancel** returns to the dialog with the passphrase still typed. VoiceOver announces
+   "Choose where to save the backup." and then that the backup is being encrypted. Safari-style
+   password autofill is not offered for either field.
+10. Choose a file that already exists and confirm macOS's "Replace?" question: Mosaic then
+    refuses with "already exists" and overwrites nothing (known rough edge: two questions).
+11. In Terminal, run `mosaic backup create --encrypt <file>` on a large vault and press ⌃C
+    while it works. It prints that it stopped and that its unencrypted working copy was removed,
+    exits with status 130, and `ls -la "$TMPDIR" | grep mosaic-backup` shows nothing; no
+    `.partial` file is left beside the destination. While it runs, the folder under `$TMPDIR`
+    has mode `drwx------`.
+12. `mosaic backup create --encrypt --passphrase-stdin <file>` typed straight into Terminal is
+    refused before anything is read; with the passphrase piped in (`printf '%s\n' … |`) it
+    works. Without the option the passphrase is asked for twice and is not shown.
+13. Quit the app (⌘Q) while a backup of a large vault is running from Settings: nothing named
+    `.mosaic-backup-*` is left in `$TMPDIR` or beside the destination.
+14. Restore the encrypted backup with `mosaic backup restore` into an empty folder and open it.
+
+Spell checker:
+
+15. Settings › Editor & files › Language lists the Mac's spell-check languages, the preferred
+    ones first. Choose one and misspell a word in that language and in English: only that
+    language is checked, in the main window, a note window and quick capture alike. Choose
+    **Automatic** and both are checked again.
+16. Remove the chosen language's dictionary in System Settings › Keyboard › Text Input ›
+    Spelling (or copy `settings.json` from a Mac that has a language this one lacks) and start
+    the app: Settings › Editor & files says the Mac doesn't offer that language, the setting is
+    back on Automatic, and spelling is checked in the language the Mac detects rather than in
+    the last language set.
 
 ## Local reference validation
 

@@ -16,6 +16,7 @@ python3 -m unittest discover -s scripts/tests -p 'test_native_measure.py'
 node --test scripts/tests/release-invariants.test.mjs
 node --test scripts/tests/ci-workflows.test.mjs
 node --test scripts/performance/report.test.mjs
+node --test scripts/dev/css-rules.test.mjs
 
 pnpm --dir ui lint
 pnpm --dir ui check:biome

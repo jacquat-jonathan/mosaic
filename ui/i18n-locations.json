@@ -1743,7 +1743,7 @@
 "Planning template in use": [{"file":"src/views/VaultFoldersSettings.tsx","line":320,"component":"PlanningTemplateRow","comment":"\"Use the planning template\": creates the daily planning template (with the sections Morning plan and End of day fill) unless it exists, and makes it the daily template. A template already in use stays in the vault; switching from it is asked first."}],
 "Planning view": [{"file":"src/views/specialTabs.ts","line":40,"component":"names"}],
 "Planning view name": [{"file":"src/state/planning.ts","line":47,"component":"title"}],
-"Preferred width {count} pixels": [{"file":"src/views/Resizer.tsx","line":31,"component":"Resizer"}],
+"Preferred width {count} pixel\u0005Preferred width {count} pixels": [{"file":"src/views/Resizer.tsx","line":31,"component":"Resizer"}],
 "Preparing restart…": [{"file":"src/views/AboutSettings.tsx","line":256,"component":"Updates"},{"file":"src/views/UpdatePrompt.tsx","line":53,"component":"actions"}],
 "Present": [{"file":"src/viewers/canvas/CanvasEditor.tsx","line":890,"component":"CanvasFlow","comment":"biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline"}],
 "Press enter or space to select a node. Press delete to remove it and escape to cancel.": [{"file":"src/viewers/canvas/CanvasEditor.tsx","line":172,"component":"flowAriaLabels","comment":"React Flow's own words (its controls, and what it tells a screen reader), in the interface language."}],

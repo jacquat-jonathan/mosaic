@@ -8,6 +8,15 @@ use crate::calendar_subscriptions::{Addresses, ensure_reachable};
 use reqwest::Url;
 use std::time::Duration;
 
+// A test network reaches servers on this computer over plain HTTP. It is for tests of this
+// crate and of the app and the command-line tool, which name the feature among their
+// dev-dependencies only; an optimised build that has it is a mistake in a manifest.
+#[cfg(all(feature = "test-support", not(debug_assertions), not(test)))]
+compile_error!(
+    "mosaic-core's `test-support` feature (calendar servers on this computer, over plain HTTP) \
+     must not be part of a release build"
+);
+
 /// One request, body included. Longer than a feed download: a listing of a large calendar is
 /// computed by the server before the first byte arrives.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -118,8 +127,13 @@ pub struct Origin {
 }
 
 impl Origin {
-    /// The origin of an address, when it has a host and a known port.
+    /// The origin of an address, when it has a host and a known port. An address that carries
+    /// a user name or a password has none: such an address is never one of a service's own,
+    /// whoever asks (`https://apidata.googleusercontent.com@evil.example/` reads like one).
     pub fn of(url: &Url) -> Option<Self> {
+        if !url.username().is_empty() || url.password().is_some() {
+            return None;
+        }
         Some(Self {
             scheme: url.scheme().to_ascii_lowercase(),
             host: url.host_str()?.to_ascii_lowercase(),
@@ -155,5 +169,76 @@ mod tests {
         assert!(!at("http://apidata.googleusercontent.com/"));
         assert!(!at("https://apidata.googleusercontent.com.evil.example/"));
         assert_eq!(Origin::parse("not an address"), None);
+    }
+
+    /// The part of a manifest under `[dev-dependencies]`, and the rest of it.
+    fn dev_and_rest(manifest: &str) -> (String, String) {
+        let (mut dev, mut rest, mut inside) = (String::new(), String::new(), false);
+        for line in manifest.lines() {
+            if line.starts_with('[') {
+                inside = line.trim() == "[dev-dependencies]";
+            }
+            let part = if inside { &mut dev } else { &mut rest };
+            part.push_str(line);
+            part.push('\n');
+        }
+        (dev, rest)
+    }
+
+    #[test]
+    fn only_tests_of_the_app_and_the_command_line_tool_get_the_test_network() {
+        // `Network::local` (loopback servers, plain HTTP) exists with the `test-support`
+        // feature. Dev-dependencies are not part of what `cargo build` or `tauri build` makes
+        // (the workspace uses a feature resolver that keeps them apart), so the feature may be
+        // named there and nowhere else; and no feature of either crate may switch it on.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for manifest in ["src-tauri/Cargo.toml", "crates/mosaic-cli/Cargo.toml"] {
+            let text = std::fs::read_to_string(root.join(manifest)).unwrap();
+            let (_, rest) = dev_and_rest(&text);
+            assert!(
+                !rest.contains("test-support"),
+                "{manifest} names test-support outside [dev-dependencies]"
+            );
+        }
+        let workspace = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        assert!(!workspace.contains("test-support"));
+        assert!(
+            workspace.contains("resolver = \"3\"") || workspace.contains("resolver = \"2\""),
+            "dev-dependency features leak into builds without the newer feature resolver"
+        );
+        let own = std::fs::read_to_string(root.join("crates/mosaic-core/Cargo.toml")).unwrap();
+        assert!(own.contains("test-support = []"));
+        assert!(
+            !own.contains("default = ["),
+            "mosaic-core has no default features, so test-support is never on by default"
+        );
+        // The check reads manifests the way it claims to.
+        let (dev, rest) = dev_and_rest("[dependencies]\na = 1\n[dev-dependencies]\nb = 2\n[x]\n");
+        assert_eq!(
+            (dev.contains("b = 2"), rest.contains("b = 2")),
+            (true, false)
+        );
+        assert!(rest.contains("a = 1") && rest.contains("[x]"));
+    }
+
+    #[test]
+    fn an_address_with_a_user_name_or_a_password_is_within_no_origin() {
+        let google = [Origin::parse("https://apidata.googleusercontent.com").unwrap()];
+        let at = |address: &str| within(&google, &Url::parse(address).unwrap());
+        // The right host, with credentials in front of it: refused here, not only by `admit`.
+        for address in [
+            "https://someone@apidata.googleusercontent.com/caldav/v2/",
+            "https://someone:secret@apidata.googleusercontent.com/caldav/v2/",
+            "https://:secret@apidata.googleusercontent.com/caldav/v2/",
+            // Another host made to read like the right one.
+            "https://apidata.googleusercontent.com@evil.example/caldav/v2/",
+            "https://apidata.googleusercontent.com:443@evil.example/",
+        ] {
+            assert!(!at(address), "{address}");
+            assert_eq!(Origin::parse(address), None, "{address}");
+        }
+        assert!(at(
+            "https://apidata.googleusercontent.com/caldav/v2/someone@example.com/"
+        ));
     }
 }

@@ -78,7 +78,7 @@ elsewhere off it. So each Chrome shard runs its share of that folder against the
 server with one worker, then its share of every other spec (`--grep-invert '^chrome flows/'`)
 against a plain dev server with three workers. Running the other specs
 instrumented, as before, produced the same maps at a fraction of the speed. The **E2E WebKit**
-shards run every spec without instrumentation: it slows every test, and on the scarce macOS
+shards run every spec except the Chrome-only accessibility scan (`ui/e2e/a11y.spec.ts`) without instrumentation: it slows every test, and on the scarce macOS
 runners it would mostly repeat Chrome's maps. Maps are keyed by absolute checkout paths (`/Users/runner/work/...`
 on macOS, `/home/runner/work/...` on Linux), so `coverage report` still first runs
 `scripts/rebase-coverage-maps.py` to key every map by this checkout's `ui/src`, for maps
@@ -152,6 +152,20 @@ other a11y suppression reason, on `biome-ignore-all`/`-start`/`-end` for a11y ru
 To regenerate the record after a large rewrite, drop the `a11y baseline` comments, run
 `biome lint --only=a11y/<rule> --suppress --reason="a11y baseline" src e2e` from `ui/` for each of
 the five rules, then `biome format --write`, and rebuild the record from the comments.
+
+`ui/e2e/a11y.spec.ts` scans 38 states of the mock app (main views, menus, dialogs, every Settings
+section) with axe's WCAG 2.0-2.2 A and AA rules, in the **E2E Chrome** shards only (the `webkit`
+project ignores it). Every rule must pass except the entries in `axe.allowed` of
+`ui/a11y-baseline.json`: per state, a rule, a selector every failing element must match, and the
+exact number of failing elements, so a new element failing it, or a fixed one, fails the test
+until the entry is updated. They cover `nested-interactive` (workspace tabs and calendar items
+hold their own buttons) and `label-content-name-mismatch` (buttons whose spoken name differs from
+their visible text, such as shortcut keys; renaming them changes what tests and screen-reader users
+call them, so it is separate work). The three rules that depend on fonts, colour and layout
+(`color-contrast`, `target-size`, `scrollable-region-focusable`) never fail: each state is scanned
+for them in light and dark, and the test attaches the difference from
+`ui/e2e/a11y-layout.recorded.json` (annotation `layout a11y`). `A11Y_RECORD=1` with one worker lists
+every state's problems instead of failing and rewrites that record.
 
 ## Integration with other architecture PRs
 

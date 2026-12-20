@@ -126,7 +126,8 @@ jobs:
         if: matrix.browser == 'webkit'
         run: pnpm --dir ui exec playwright install webkit
       # Browser coverage comes from Chrome only: instrumenting the app slows every test, and WebKit
-      # on the scarce macOS runners would only repeat the same maps. WebKit still runs every spec.
+      # on the scarce macOS runners would only repeat the same maps. WebKit runs every spec except
+      # the Chrome-only accessibility scan (e2e/a11y.spec.ts).
       # Only the specs in ui/e2e/flows/ collect coverage, so only they run against the instrumented
       # dev server; the other specs run against a plain one with more workers. Both runs always happen, each
       # with its own report folders (Playwright empties them per run), and either failing fails it.

@@ -575,6 +575,7 @@ export class CheckboxWidget extends WidgetType {
     box.type = "checkbox";
     box.className = "cm-task";
     box.checked = this.checked;
+    box.setAttribute("aria-label", "Done");
     box.addEventListener("mousedown", (e) => e.preventDefault());
     box.addEventListener("click", (e) => {
       e.preventDefault();

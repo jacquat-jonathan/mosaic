@@ -130,7 +130,7 @@ export function ScheduleTaskDialog({
             />
           )}
           {/* Enter in a field schedules, as the button does. */}
-          <button type="submit" hidden disabled={busy || invalid || !!refusal} />
+          <button type="submit" hidden aria-label="Submit" disabled={busy || invalid || !!refusal} />
         </form>
       </Dialog>
     </DesignSystemScope>

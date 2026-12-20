@@ -128,7 +128,7 @@ export function ColumnLimitDialog({
             }}
           />
           {/* Enter in the field saves, as the button does. */}
-          <button type="submit" hidden disabled={busy} />
+          <button type="submit" hidden aria-label="Submit" disabled={busy} />
         </form>
       </Dialog>
     </DesignSystemScope>

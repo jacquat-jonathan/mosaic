@@ -149,5 +149,177 @@
     "src/views/planner/WeekView.tsx": {
       "useFocusableInteractive": 8
     }
+  },
+  "axe": {
+    "allowed": {
+      "activity": {
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 2
+        }
+      },
+      "board": {
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 1
+        }
+      },
+      "calendar-month": {
+        "label-content-name-mismatch": {
+          "match": ".planner-month-cell",
+          "count": 1
+        },
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 1
+        }
+      },
+      "calendar-week": {
+        "label-content-name-mismatch": {
+          "match": ".planner-time-day, .planner-timed-item",
+          "count": 2
+        },
+        "nested-interactive": {
+          "match": ".planner-timed-item, .tab",
+          "count": 3
+        }
+      },
+      "canvas": {
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 4
+        }
+      },
+      "chat": {
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 3
+        }
+      },
+      "editor-live": {
+        "label-content-name-mismatch": {
+          "match": "[title=\"Numbered list\"]",
+          "count": 1
+        },
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 1
+        }
+      },
+      "editor-selection": {
+        "label-content-name-mismatch": {
+          "match": "[title=\"Numbered list\"]",
+          "count": 1
+        },
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 1
+        }
+      },
+      "event-editor": {
+        "label-content-name-mismatch": {
+          "match": ".planner-time-day, .planner-timed-item",
+          "count": 2
+        },
+        "nested-interactive": {
+          "match": ".planner-timed-item, .tab",
+          "count": 3
+        }
+      },
+      "graph": {
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 1
+        }
+      },
+      "settings-about": {
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 1
+        }
+      },
+      "settings-ai": {
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 1
+        }
+      },
+      "settings-appearance": {
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 1
+        }
+      },
+      "settings-calendar": {
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 1
+        }
+      },
+      "settings-editor": {
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 1
+        }
+      },
+      "settings-shortcuts": {
+        "label-content-name-mismatch": {
+          "match": ".shortcut-binding",
+          "count": 9
+        },
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 1
+        }
+      },
+      "settings-templates": {
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 1
+        }
+      },
+      "settings-vault": {
+        "label-content-name-mismatch": {
+          "match": "[aria-label=\"Set agents folder path\"]",
+          "count": 1
+        },
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 1
+        }
+      },
+      "settings-workspace": {
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 1
+        }
+      },
+      "shape-palette": {
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 4
+        }
+      },
+      "task-editor": {
+        "label-content-name-mismatch": {
+          "match": ".reminder-field, [aria-label^=\"Move task \"]",
+          "count": 3
+        },
+        "nested-interactive": {
+          "match": ".tab",
+          "count": 1
+        }
+      },
+      "work-session-editor": {
+        "label-content-name-mismatch": {
+          "match": ".planner-time-day, .planner-timed-item",
+          "count": 2
+        },
+        "nested-interactive": {
+          "match": ".planner-timed-item, .tab",
+          "count": 3
+        }
+      }
+    }
   }
 }

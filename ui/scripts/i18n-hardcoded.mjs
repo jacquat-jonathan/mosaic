@@ -245,7 +245,7 @@ export function scan(code, file) {
    * The table a member chain (`LABELS[kind].label`, `STEPS[0]`) or a name reads from, unless what it
    * reads is proven not to be a label (fails closed): every value it reaches is a `notLabel`, or it
    * ends on one of NON_TEXT_PROPERTIES (`STEPS.length`, `LABELS[k].icon`) where no value it reaches
-   * mentions a label.
+   * mentions a label (where the shape can't be followed, only on `.length`).
    */
   const tableOf = (node) => {
     const steps = [];
@@ -258,7 +258,9 @@ export function scan(code, file) {
     const reached = reach(labelTables.get(n.name), steps);
     if (reached?.every((value) => notLabel(value, labelTables))) return null;
     const last = steps.at(-1);
-    if (NON_TEXT_PROPERTIES.includes(last) && !reached?.some((value) => mentionsLabel(value, labelTables))) return null;
+    // Where the shape can't be followed nothing is proven: only `.length` passes then.
+    if (NON_TEXT_PROPERTIES.includes(last) && (reached ? !reached.some((value) => mentionsLabel(value, labelTables)) : last === 'length'))
+      return null;
     return n.name;
   };
   const rawLabel = (node, where) => {

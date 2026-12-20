@@ -181,6 +181,7 @@ test("the gate knows exactly the functions that mark interface text", () => {
   expect([...(FUNCTIONS as string[])].sort()).toEqual(["msg", "msgc", "t", "tc", "tn", "tnc", "tx"]);
 });
 
+// It parses the whole tree: 30 s allows for a loaded machine.
 test("the gate finds no interface literal outside t, tn, tc, tnc, tx, msg and msgc, and every marker allows something", () => {
   const { findings, markers, untranslated, userLabel, unused } = scanAll();
   const hint = "wrap it in t()/msg() (src/i18n), or mark it `// i18n-ignore: <reason>` and update MARKERS";
@@ -192,7 +193,7 @@ test("the gate finds no interface literal outside t, tn, tc, tnc, tx, msg and ms
   expect(markers, "the number of i18n-ignore markers changed: update MARKERS in the same diff").toBe(MARKERS);
   expect(untranslated, "the number of data-untranslated elements changed: update UNTRANSLATED").toBe(UNTRANSLATED);
   expect(userLabel, "the number of data-user-label elements changed: update USER_LABEL").toBe(USER_LABEL);
-});
+}, 30_000);
 
 test("the gate counts the elements the pseudo-locale run skips, whatever their value", () => {
   const counted = found(
@@ -305,6 +306,28 @@ test("the gate finds each kind of text the plan names", () => {
     "label from T without t() (JSX child)",
     "label from T without t() (JSX child)",
     "label from T without t() (JSX child)",
+  ]);
+  // Where the shape can't be followed, a non-text property proves nothing: only .length passes.
+  expect(
+    whats(`
+      const W = msg("First");
+      const S1 = { ...BASE, icon: msg("x") };
+      const S2 = { icon: msg("x"), ...BASE };
+      const C = { [K]: 1, id: msg("x") };
+      const G = { get icon() { return msg("x"); } };
+      const A = { icon: msg("x") };
+      const B = { icon: Icon };
+      const F = flag ? A : B;
+      const BUILT = Object.fromEntries(KINDS.map((k) => [k, { icon: msg("x") }]));
+      const P = () => <p>{S1.icon} {S2.icon} {C.id} {G.icon} {F.icon} {BUILT[k].icon} {BUILT.length}</p>;
+    `),
+  ).toEqual([
+    "label from S1 without t() (JSX child)",
+    "label from S2 without t() (JSX child)",
+    "label from C without t() (JSX child)",
+    "label from G without t() (JSX child)",
+    "label from F without t() (JSX child)",
+    "label from BUILT without t() (JSX child)",
   ]);
   // Tables that name each other: the walk ends, and both reads are reported.
   expect(

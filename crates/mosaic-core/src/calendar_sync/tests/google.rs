@@ -1959,12 +1959,26 @@ fn no_token_code_verifier_or_client_secret_is_ever_said_or_stored() {
 
     let mut secrets = oauth.secrets();
     secrets.push(CLIENT_SECRET.to_string());
-    secrets.extend(states);
+    secrets.extend(states.iter().cloned());
     // Codes, verifiers, access tokens, refresh tokens (rotated ones too), the secret, states.
     assert!(secrets.len() > 30, "{}", secrets.len());
     for kind in ["4/0A", "ya29.", "1//0"] {
         assert!(secrets.iter().any(|secret| secret.starts_with(kind)));
     }
+    // The verifier of every exchange is in the list, of those that were refused too.
+    let exchanges = oauth.token_calls("authorization_code");
+    assert!(exchanges > oauth.live_refresh_tokens().len() + 2);
+    assert_eq!(
+        secrets
+            .iter()
+            .filter(|secret| secret.len() == 43
+                && !states.contains(secret)
+                && !["4/0A", "ya29.", "1//0"]
+                    .iter()
+                    .any(|kind| secret.starts_with(kind)))
+            .count(),
+        exchanges
+    );
     for secret in &secrets {
         for spelling in spellings(secret) {
             assert!(!said.contains(&spelling), "said: {spelling}");

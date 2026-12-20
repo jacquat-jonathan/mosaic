@@ -1453,6 +1453,20 @@ impl OAuthState {
     }
 
     fn handle(&mut self, request: &Recorded) -> Reply {
+        let form: HashMap<String, String> =
+            reqwest::Url::parse(&format!("http://form.test/?{}", request.body))
+                .map(|url| url.query_pairs().into_owned().collect())
+                .unwrap_or_default();
+        let field = |name: &str| form.get(name).cloned().unwrap_or_default();
+        // What an exchange was sent is secret whether or not the exchange works: a verifier
+        // or a code of a refused one must not show up anywhere either.
+        if request.path == "/token" && field("grant_type") == "authorization_code" {
+            for sent in [field("code_verifier"), field("code")] {
+                if !sent.is_empty() && !self.secrets.contains(&sent) {
+                    self.secrets.push(sent);
+                }
+            }
+        }
         if let Some((status, body)) = self.faults.pop_front() {
             let mut reply = Reply::new(status);
             reply.body = body;
@@ -1461,11 +1475,6 @@ impl OAuthState {
         if request.method != "POST" {
             return Reply::new(405);
         }
-        let form: HashMap<String, String> =
-            reqwest::Url::parse(&format!("http://form.test/?{}", request.body))
-                .map(|url| url.query_pairs().into_owned().collect())
-                .unwrap_or_default();
-        let field = |name: &str| form.get(name).cloned().unwrap_or_default();
         match request.path.as_str() {
             "/token" => {
                 if field("client_id") != CLIENT_ID || field("client_secret") != CLIENT_SECRET {
@@ -1493,7 +1502,6 @@ impl OAuthState {
                         }
                         code.used = true;
                         let scope = code.scope.clone();
-                        self.secrets.push(verifier);
                         let refresh = (!self.quirks.no_refresh_token).then(|| {
                             let token = self.mint("refresh");
                             self.refresh.insert(token.clone(), (true, scope.clone()));

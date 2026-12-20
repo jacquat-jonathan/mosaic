@@ -291,6 +291,82 @@ fn a_code_works_once_and_only_for_the_sign_in_it_was_made_for() {
     assert_eq!(oauth.live_refresh_tokens().len(), 1);
 }
 
+/// What the token endpoint answers a form sent to it directly: the status and the body.
+fn exchange(oauth: &FakeOAuth, form: &[(&str, &str)]) -> (u16, String) {
+    use std::io::{Read, Write};
+    let body = reqwest::Url::parse_with_params("http://form.test/", form)
+        .unwrap()
+        .query()
+        .unwrap_or_default()
+        .to_string();
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", oauth.port())).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    stream
+        .write_all(
+            format!(
+                "POST /token HTTP/1.1\r\nHost: {GOOGLE_TOKEN_HOST}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    let mut answer = String::new();
+    let _ = stream.read_to_string(&mut answer);
+    let status = answer.split(' ').nth(1).unwrap().parse().unwrap();
+    (status, answer)
+}
+
+#[test]
+fn a_code_is_refused_when_only_the_verifier_is_not_the_one_it_was_asked_with() {
+    let oauth = FakeOAuth::start();
+    // Each sign-in asks with a state and a challenge of its own.
+    let (one, other) = (begin(&oauth), begin(&oauth));
+    let (asked, asked_by_other) = (
+        FakeOAuth::parameters(one.url()),
+        FakeOAuth::parameters(other.url()),
+    );
+    assert_ne!(asked["state"], asked_by_other["state"]);
+    assert_ne!(asked["code_challenge"], asked_by_other["code_challenge"]);
+    other.canceller().cancel();
+
+    // The code of this sign-in, its client, its secret and its redirect address, exactly as
+    // Mosaic would send them, with a verifier that is well-formed and not the one behind the
+    // challenge. Nothing but the verifier can be what the service refuses.
+    let back = oauth.consent(one.url());
+    let code = parameter(&back, "code");
+    let form = |verifier: &str| {
+        exchange(
+            &oauth,
+            &[
+                ("grant_type", "authorization_code"),
+                ("code", &code),
+                ("client_id", CLIENT_ID),
+                ("client_secret", CLIENT_SECRET),
+                ("redirect_uri", &asked["redirect_uri"]),
+                ("code_verifier", verifier),
+            ],
+        )
+    };
+    let (status, answer) = form(&"v".repeat(43));
+    assert_eq!(status, 400, "{answer}");
+    assert!(answer.contains("invalid_grant"), "{answer}");
+    assert!(oauth.live_refresh_tokens().is_empty());
+    // The challenge itself is no verifier either.
+    let (status, _) = form(&asked["code_challenge"]);
+    assert_eq!(status, 400);
+    one.canceller().cancel();
+
+    // The same form with the sign-in's own verifier is what a sign-in that works sends: one
+    // exchange, accepted, with the verifier the challenge was made from.
+    let pending = begin(&oauth);
+    let back = oauth.consent(pending.url());
+    assert_eq!(self::status(&back), Some(200));
+    block_on(pending.finish(&network(&oauth))).unwrap();
+    assert_eq!(oauth.live_refresh_tokens().len(), 1);
+}
+
 #[test]
 fn a_sign_in_nobody_finishes_times_out_and_one_that_is_cancelled_stops() {
     let oauth = FakeOAuth::start();

@@ -645,6 +645,21 @@ mod download_tests {
     }
 
     #[test]
+    fn a_feed_folded_inside_a_character_reads_as_the_text_it_folds() {
+        // "Café" with the fold between the two bytes of "é" (C3 A9), as RFC 5545 allows.
+        let folded = b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:f\r\nSUMMARY:Caf\xc3\r\n \xa9\r\nDTSTART:20260310T090000Z\r\nDTEND:20260310T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let content = decode_feed(folded, "text/calendar").unwrap();
+        assert!(content.contains("SUMMARY:Café\r\n"), "{content}");
+        let feed = ParsedFeed::parse(&content, "UTC").unwrap();
+        let shown = feed
+            .overlay("s", "S", None, "2026-03-10", "2026-03-10")
+            .unwrap();
+        assert_eq!(shown[0].title, "Café");
+        // Text that is invalid however it is unfolded is still refused.
+        assert!(decode_feed(b"SUMMARY:\xc3\r\n x", "text/calendar").is_err());
+    }
+
+    #[test]
     fn http_417_retries_once_with_compatible_headers_and_downloads_ics() {
         let content = "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n";
         let (url, server) = serve(vec![

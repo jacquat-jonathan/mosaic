@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   CalendarOverlayOccurrence,
@@ -82,6 +82,7 @@ vi.mock("./UnscheduledTray", () => ({
 }));
 
 import { CalendarView } from "./CalendarView";
+import { PLANNER_ANNOUNCER_ID } from "./plannerAnnouncer";
 
 const invoke = (props: object | null, name: string, ...args: unknown[]) => {
   const callback = (props as Record<string, (...values: unknown[]) => unknown>)[name];
@@ -406,9 +407,9 @@ describe("planner calendar container", () => {
     );
 
     act(() => invoke(childProps.week, "onSessionResize", allDaySession, 30));
-    act(() => invoke(childProps.week, "onSessionMove", timedSession, "2026-10-30", 11));
-    act(() => invoke(childProps.week, "onSessionMove", allDaySession, "2026-10-30", null));
-    act(() => invoke(childProps.week, "onSessionCancel", timedSession));
+    act(() => void invoke(childProps.week, "onSessionMove", timedSession, "2026-10-30", 11));
+    act(() => void invoke(childProps.week, "onSessionMove", allDaySession, "2026-10-30", null));
+    act(() => void invoke(childProps.week, "onSessionCancel", timedSession));
     await waitFor(() => expect(api.cancelPlannerWorkSession).toHaveBeenCalled());
 
     act(() => invoke(childProps.week, "onTaskDrop", task.id, "2026-10-30", null));
@@ -430,9 +431,9 @@ describe("planner calendar container", () => {
     await act(async () => invoke(childProps.overlay, "onImport"));
     await waitFor(() => expect(api.createPlannerEvent).toHaveBeenCalled());
 
-    act(() => invoke(childProps.week, "onEventDelete", recurring));
+    act(() => void invoke(childProps.week, "onEventDelete", recurring));
     await waitFor(() => expect(api.cancelPlannerEventOccurrence).toHaveBeenCalled());
-    act(() => invoke(childProps.week, "onEventDelete", timed));
+    act(() => void invoke(childProps.week, "onEventDelete", timed));
     await waitFor(() => expect(api.trashPlannerEvent).toHaveBeenCalled());
   });
 
@@ -445,7 +446,7 @@ describe("planner calendar container", () => {
     vi.mocked(api.updatePlannerWorkSession).mockResolvedValue(written);
     // The reload after the write never finishes here.
     vi.mocked(api.plannerCalendarRange).mockReturnValue(new Promise(() => {}));
-    act(() => invoke(childProps.week, "onSessionMove", moved, "2026-10-30", 9));
+    act(() => void invoke(childProps.week, "onSessionMove", moved, "2026-10-30", 9));
     await waitFor(() => {
       const shown = (childProps.week as { data: PlannerCalendarRange }).data.work_sessions.find(
         (item) => item.session.id === moved.id,
@@ -740,6 +741,127 @@ describe("planner calendar container", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("the calendar from the keyboard", () => {
+  const week = async () => {
+    render(<CalendarView initialMode="week" />);
+    await screen.findByTestId("week-view");
+    await waitFor(() => expect(api.plannerEvents).toHaveBeenCalled());
+    await waitFor(() => expect((childProps.week as { data: PlannerCalendarRange }).data.events).toHaveLength(3));
+  };
+  const said = () => document.getElementById(PLANNER_ANNOUNCER_ID)?.textContent ?? "";
+
+  it("tells a keyboard move whether the event or the session was written, as a drop writes it", async () => {
+    await week();
+    const timed = calendarRange.events[0],
+      recurring = calendarRange.events[1],
+      timedSession = calendarRange.work_sessions[0].session;
+    let written: unknown;
+    await act(async () => {
+      written = await invoke(childProps.week, "onEventMove", timed, "2026-10-30", 14);
+    });
+    expect(written).toBe(true);
+    expect(api.updatePlannerEvent).toHaveBeenCalledTimes(1);
+    // An occurrence of a repeating event moves alone, as a drop moves it.
+    await act(async () => {
+      written = await invoke(childProps.week, "onEventMove", recurring, "2026-10-30", 14);
+    });
+    expect(written).toBe(true);
+    expect(api.replacePlannerEventOccurrence).toHaveBeenCalledWith(
+      "series-recurring",
+      1,
+      recurring.occurrence_key,
+      expect.objectContaining({ recurrence_rule: null }),
+    );
+    await act(async () => {
+      written = await invoke(childProps.week, "onSessionMove", timedSession, "2026-10-30", 11);
+    });
+    expect(written).toBe(true);
+
+    vi.mocked(api.updatePlannerEvent).mockRejectedValueOnce({ code: "conflict", message: "The event changed" });
+    await act(async () => {
+      written = await invoke(childProps.week, "onEventMove", timed, "2026-10-29", 14);
+    });
+    expect(written).toBe(false);
+    expect(await screen.findByText("The event changed")).toBeTruthy();
+    vi.mocked(api.updatePlannerWorkSession).mockRejectedValueOnce({ code: "conflict", message: "The session changed" });
+    await act(async () => {
+      written = await invoke(childProps.week, "onSessionMove", timedSession, "2026-10-29", 11);
+    });
+    expect(written).toBe(false);
+    // An event whose series isn't loaded can't be moved.
+    await act(async () => {
+      written = await invoke(childProps.week, "onEventMove", { ...timed, series_id: "gone" }, "2026-10-29", 14);
+    });
+    expect(written).toBe(false);
+    await act(async () => {
+      written = await invoke(childProps.week, "onEventDelete", timed);
+    });
+    expect(written).not.toBe(false);
+    expect(api.trashPlannerEvent).toHaveBeenCalled();
+  });
+
+  it("follows the focus to another week, and starts a new event on a day, at an hour or all day", async () => {
+    await week();
+    act(() => invoke(childProps.week, "onNavigate", "2027-03-10"));
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toContain("2027");
+    expect((childProps.week as { days: Date[] }).days.map((date) => date.getDate())).toEqual([8, 9, 10, 11, 12]);
+    expect((childProps.week as { weekdaysOnly: boolean }).weekdaysOnly).toBe(true);
+
+    await act(async () => invoke(childProps.week, "onEmptyRange", "2027-03-10", 9, 10, true));
+    expect(childProps.eventEditor).toMatchObject({
+      initialStart: "2027-03-10",
+      initialEnd: "2027-03-11",
+      initialAllDay: true,
+    });
+    await act(async () => invoke(childProps.week, "onEmptyRange", "2027-03-10", 13, 15));
+    expect(childProps.eventEditor).toMatchObject({ initialAllDay: false });
+    expect(
+      Date.parse((childProps.eventEditor as { initialEnd: string }).initialEnd) -
+        Date.parse((childProps.eventEditor as { initialStart: string }).initialStart),
+    ).toBe(2 * 3_600_000);
+
+    cleanup();
+    render(<CalendarView initialMode="month" />);
+    await screen.findByTestId("month-view");
+    act(() => invoke(childProps.month, "onNavigate", "2027-05-03"));
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toContain("2027");
+    await act(async () => invoke(childProps.month, "onCreate", "2027-05-04"));
+    expect(Date.parse((childProps.eventEditor as { initialStart: string }).initialStart)).toBe(
+      new Date(2027, 4, 4, 9).getTime(),
+    );
+    cleanup();
+    render(<CalendarView initialMode="day" />);
+    await screen.findByTestId("week-view");
+    // Day view shows weekends too.
+    expect((childProps.week as { weekdaysOnly: boolean }).weekdaysOnly).toBe(false);
+  });
+
+  it("schedules a task from Open tasks on a chosen day and time, and says so", async () => {
+    await week();
+    const opener = document.createElement("button");
+    document.body.append(opener);
+    act(() => invoke(childProps.tray, "onChooseTime", task, opener));
+    const dialog = screen.getByRole("dialog", { name: "Schedule “Write tests”" });
+    fireEvent.change(within(dialog).getByLabelText("Day"), { target: { value: "2026-11-05" } });
+    fireEvent.change(within(dialog).getByLabelText("Start time"), { target: { value: "13:00" } });
+    fireEvent.submit(dialog.querySelector("form")!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const input = vi.mocked(api.createPlannerWorkSession).mock.lastCall![0];
+    expect(input).toMatchObject({ task_id: task.id, all_day: false });
+    expect(new Date(input.start_value).getHours()).toBe(13);
+    expect(Date.parse(input.end_value) - Date.parse(input.start_value)).toBe(3_600_000);
+    await waitFor(() => expect(said()).toMatch(/^Scheduled “Write tests” for .*\.$/));
+    opener.remove();
+
+    // Cancel leaves everything as it was.
+    vi.mocked(api.createPlannerWorkSession).mockClear();
+    act(() => invoke(childProps.tray, "onChooseTime", task, document.body));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.createPlannerWorkSession).not.toHaveBeenCalled();
   });
 });
 

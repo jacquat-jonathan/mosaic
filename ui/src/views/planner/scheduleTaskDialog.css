@@ -1,0 +1,21 @@
+.mosaic-ds.schedule-task-scope .schedule-task-form {
+  display: grid;
+  gap: var(--mds-space-6);
+}
+.mosaic-ds.schedule-task-scope .schedule-task-all-day {
+  display: flex;
+  align-items: center;
+  gap: var(--mds-space-4);
+  font-size: var(--mds-text-body);
+}
+.mosaic-ds.schedule-task-scope .schedule-task-all-day input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--mds-accent);
+}
+.mosaic-ds.schedule-task-scope .schedule-task-all-day input:focus-visible {
+  outline: var(--mds-focus-width) solid var(--mds-accent);
+  outline-offset: var(--mds-focus-offset);
+}

@@ -68,7 +68,7 @@ formatting matters and avoid comparing nondeterministic IDs/times across impleme
 | Import | Binary/null text content, collision suffix, invalid traversal | Raw bytes, percent-encoded Unicode header, malformed/missing headers, JSON-body rejection, exact stored bytes | Finder drag/drop remains native/manual |
 | Events | Shared `fixtures/events.json` verifies actual mock history/vault/planner emissions | Actual progress/changes/planner structs serialized through Tauri emitter | Transport ordering/lifecycle and WKWebView belong to native smoke/session regressions |
 
-The corpus currently has 66 scenarios. It is risk-focused, not a claim of complete command coverage.
+The corpus currently has 74 scenarios. It is risk-focused, not a claim of complete command coverage.
 Index progress is not simulated by the in-memory mock; its fixture also typechecks against the UI
 consumer. Session/health envelope changes must update `events.json` and both sides' assertions.
 

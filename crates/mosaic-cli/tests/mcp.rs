@@ -190,18 +190,21 @@ fn fixture() -> tempfile::TempDir {
 
 /// The most bytes the tool list may put in a model's context: every tool's name, description and
 /// input schema as compact JSON. A client loads all of it into each session before the first
-/// question, so this is a ratchet. Measured at 95,909 for 118 tools; the rest is headroom for
+/// question, so this is a ratchet. Measured at 97,604 for 119 tools; the rest is headroom for
 /// small wording changes. (Raised from 91,600 for `read_files`, `read_file`'s `heading` and `lines`,
 /// `search`'s `offset` and `vault_guide`'s `topic`: each saves a session far more than its schema
 /// costs, and `--tools` now lets a client list a third of this. Raised from 93,100 for
 /// `get_open_notes` and `open_in_app`, 1,067 bytes together: they let an agent act on "this note"
-/// and show its work, which no other tool does. Raised from 94,200 for `rename_tag`,
-/// `undo_operation` and the `operation` of `list_ai_activity`, 1,617 bytes together: without them
-/// renaming a tag is a patch per note, and undoing it a call per note. Raised from 95,800 for
-/// `replace_in_files`, 1,452 bytes: without it a replace across the vault is a read and a patch per
-/// file, with no preview and no single undo.) To go over it, trim descriptions elsewhere or raise it on purpose in the
+/// and show its work, which no other tool does. Raised from 94,200 by 720 for
+/// `set_planner_column_limit`, the Board columns in `get_planner_summary` and the occurrence tools'
+/// `scope` ("this and following events"): the Board's WIP limits, which an agent can't read or set
+/// otherwise. Raised by 1,600 for `rename_tag`, `undo_operation` and the `operation` of
+/// `list_ai_activity`, 1,617 bytes together: without them renaming a tag is a patch per note, and
+/// undoing it a call per note. Raised by 1,450 for `replace_in_files`, 1,452 bytes: without it a
+/// replace across the vault is a read and a patch per file, with no preview and no single undo.)
+/// To go over it, trim descriptions elsewhere or raise it on purpose in the
 /// same change, and say why. Annotations and titles are not counted: clients read them, models don't.
-const TOOL_LIST_BUDGET_BYTES: usize = 97_250;
+const TOOL_LIST_BUDGET_BYTES: usize = 97_970;
 
 #[test]
 fn the_tool_list_stays_within_its_context_budget() {
@@ -486,7 +489,7 @@ fn a_server_limited_to_some_tool_sets_offers_only_those() {
     // number and the sizes in the README.
     for (set, count) in [
         ("notes", 56),
-        ("planner", 34),
+        ("planner", 35),
         ("calendar", 23),
         ("workflows", 8),
     ] {
@@ -4105,6 +4108,138 @@ fn recurring_occurrences_can_be_cancelled_and_replaced() {
     assert_eq!(moved["series_revision"], 3);
 }
 
+#[test]
+fn this_and_following_occurrences_are_changed_and_cancelled_as_a_new_series() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let (err, series) = c.call("create_planner_event", standup());
+    assert!(!err, "{series}");
+    let id = series["id"].clone();
+    let shown = |c: &mut Client| {
+        let (err, range) = c.call(
+            "get_planner_calendar",
+            json!({ "from": "2026-11-23", "to": "2026-12-20" }),
+        );
+        assert!(!err, "{range}");
+        range["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| {
+                json!([
+                    o["series_id"],
+                    o["title"],
+                    o["start_value"],
+                    o["series_revision"]
+                ])
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // One occurrence can't be given a rule: that is what scope `following` is for.
+    let (err, refused) = c.call(
+        "replace_planner_event_occurrence",
+        json!({
+            "series_id": id, "expected_revision": 1, "occurrence_key": "2026-11-30",
+            "start_value": "2026-11-30T14:00:00+01:00", "end_value": "2026-11-30T14:15:00+01:00",
+            "recurrence_rule": "FREQ=WEEKLY"
+        }),
+    );
+    assert!(err && refused["code"] == "invalid", "{refused}");
+    let (err, refused) = c.call(
+        "replace_planner_event_occurrence",
+        json!({
+            "series_id": id, "expected_revision": 1, "occurrence_key": "2026-11-30",
+            "start_value": "2026-11-30T14:00:00+01:00", "end_value": "2026-11-30T14:15:00+01:00",
+            "scope": "everything"
+        }),
+    );
+    assert!(err, "an unknown scope is refused: {refused}");
+
+    // The rule left out: the series' own continues, at the new time, with its details.
+    let (err, continued) = c.call(
+        "replace_planner_event_occurrence",
+        json!({
+            "series_id": id, "expected_revision": 1, "occurrence_key": "2026-11-30",
+            "title": "Afternoon standup", "scope": "following",
+            "start_value": "2026-11-30T14:00:00+01:00", "end_value": "2026-11-30T14:15:00+01:00"
+        }),
+    );
+    assert!(!err, "{continued}");
+    let new_id = continued["id"].clone();
+    assert_ne!(new_id, id);
+    assert!(continued["series_id"].is_null());
+    assert_eq!(continued["recurrence_rule"], series["recurrence_rule"]);
+    assert_eq!(continued["timezone"], "Europe/Paris");
+    let (_, events) = c.call("list_planner_events", json!({}));
+    assert_eq!(
+        find(&events, "id", &id).unwrap()["recurrence_rule"],
+        "FREQ=WEEKLY;BYDAY=MO;UNTIL=20261123"
+    );
+    assert_eq!(
+        shown(&mut c),
+        [
+            json!([id, "Standup", "2026-11-23T08:30:00.000Z", 2]),
+            json!([new_id, "Afternoon standup", "2026-11-30T13:00:00.000Z", 1]),
+            json!([new_id, "Afternoon standup", "2026-12-07T13:00:00.000Z", 1]),
+            json!([new_id, "Afternoon standup", "2026-12-14T13:00:00.000Z", 1]),
+        ]
+    );
+
+    // "" for the rule makes the chosen occurrence the last event.
+    let (err, last) = c.call(
+        "replace_planner_event_occurrence",
+        json!({
+            "series_id": new_id, "expected_revision": 1, "occurrence_key": "2026-12-14",
+            "title": "Last standup", "scope": "following", "recurrence_rule": "",
+            "start_value": "2026-12-14T14:00:00+01:00", "end_value": "2026-12-14T14:15:00+01:00"
+        }),
+    );
+    assert!(!err, "{last}");
+    assert!(last["recurrence_rule"].is_null(), "{last}");
+
+    let (err, stale) = c.call(
+        "cancel_planner_event_occurrence",
+        json!({
+            "series_id": new_id, "expected_revision": 1, "occurrence_key": "2026-12-07",
+            "scope": "following"
+        }),
+    );
+    assert!(err && stale["code"] == "conflict", "{stale}");
+    let (err, ended) = c.call(
+        "cancel_planner_event_occurrence",
+        json!({
+            "series_id": new_id, "expected_revision": 2, "occurrence_key": "2026-12-07",
+            "scope": "following"
+        }),
+    );
+    assert!(!err, "{ended}");
+    assert_eq!(ended["id"], new_id);
+    assert_eq!(
+        ended["recurrence_rule"],
+        "FREQ=WEEKLY;BYDAY=MO;UNTIL=20261130"
+    );
+    assert_eq!(
+        shown(&mut c),
+        [
+            json!([id, "Standup", "2026-11-23T08:30:00.000Z", 2]),
+            json!([new_id, "Afternoon standup", "2026-11-30T13:00:00.000Z", 3]),
+            json!([last["id"], "Last standup", "2026-12-14T13:00:00.000Z", 1]),
+        ]
+    );
+
+    // From a series' first occurrence, the whole series is archived.
+    let (err, archived) = c.call(
+        "cancel_planner_event_occurrence",
+        json!({
+            "series_id": id, "expected_revision": 2, "occurrence_key": "2026-11-23",
+            "scope": "following"
+        }),
+    );
+    assert!(!err && archived["archived_at"].is_string(), "{archived}");
+    assert_eq!(shown(&mut c).len(), 2);
+}
+
 const ICS: &str = "BEGIN:VCALENDAR\nVERSION:2.0\n\
 BEGIN:VEVENT\nUID:one@example.com\nDTSTART:20261201T100000Z\nDTEND:20261201T110000Z\n\
 SUMMARY:Imported meeting\nLOCATION:Room 4\nEND:VEVENT\n\
@@ -4346,6 +4481,60 @@ fn files_under(dir: &std::path::Path) -> std::collections::BTreeSet<std::path::P
         }
     }
     found
+}
+
+/// An agent reads each Board column's cards and limit in the summary and sets a limit; a limit
+/// never stops a move, and an agent without `planner:` can't set one.
+#[test]
+fn agents_read_and_set_board_column_limits() {
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let (err, columns) = c.call(
+        "set_planner_column_limit",
+        json!({ "status": "in-progress", "limit": 1 }),
+    );
+    assert!(!err, "{columns}");
+    assert_eq!(
+        columns[2],
+        json!({ "status": "in-progress", "tasks": 0, "limit": 1 })
+    );
+    for title in ["One", "Two"] {
+        let (err, task) = c.call(
+            "create_planner_task",
+            json!({ "title": title, "status": "in-progress" }),
+        );
+        assert!(!err, "{task}");
+    }
+    let (_, summary) = c.call("get_planner_summary", json!({}));
+    assert_eq!(summary["tasks"], 2, "{summary}");
+    assert_eq!(summary["columns"][2]["tasks"], 2, "{summary}");
+    assert_eq!(summary["columns"][2]["limit"], 1, "{summary}");
+    assert_eq!(summary["columns"][0]["limit"], Value::Null, "{summary}");
+    let (err, refused) = c.call(
+        "set_planner_column_limit",
+        json!({ "status": "done", "limit": 1000 }),
+    );
+    assert!(err);
+    assert_eq!(refused["code"], "invalid", "{refused}");
+    let (err, cleared) = c.call(
+        "set_planner_column_limit",
+        json!({ "status": "in-progress", "limit": null }),
+    );
+    assert!(!err);
+    assert_eq!(cleared[2]["limit"], Value::Null, "{cleared}");
+
+    let mut restricted = Client::start_restricted(
+        Some(dir.path()),
+        &dir.path().join(".test-settings"),
+        &dir.path().join(".test-cache"),
+        &["Daily"],
+    );
+    let (err, denied) = restricted.call(
+        "set_planner_column_limit",
+        json!({ "status": "new", "limit": 2 }),
+    );
+    assert!(err);
+    assert_eq!(denied["code"], "denied", "{denied}");
 }
 
 #[test]

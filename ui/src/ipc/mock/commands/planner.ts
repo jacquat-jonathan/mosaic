@@ -7,12 +7,13 @@ import type {
   MovePlannerTask,
   PlannerEpic,
   PlannerTask,
+  PlannerTaskStatus,
   PlannerWorkSession,
   UpdatePlannerEpic,
   UpdatePlannerTask,
   UpdatePlannerWorkSession,
 } from "../../types";
-import type { commands, TaskSpan } from "../../bindings";
+import type { BoardColumn, commands, TaskSpan } from "../../bindings";
 import { openSubtaskCount } from "../../../views/planner/plannerModel";
 import { M } from "../state";
 import { err, checkGeneration } from "../files";
@@ -49,7 +50,53 @@ function mockEpicColor(value: string) {
   return color;
 }
 
+/** The highest Board column limit core takes (`MAX_COLUMN_LIMIT`). */
+const MAX_COLUMN_LIMIT = 999;
+const COLUMN_TITLES = { new: "New", blocked: "Blocked", "in-progress": "In progress", "in-qa": "In QA", done: "Done" };
+
+/** Like core's `board_columns`: each column's cards on the active Board (top-level tasks outside the
+ *  archive and Trash, in an epic that is neither) and its limit. */
+function mockBoardColumns(): BoardColumn[] {
+  const epics = new Map(M.plannerEpics.map((epic) => [epic.id, epic]));
+  return (Object.keys(COLUMN_TITLES) as PlannerTaskStatus[]).map((status) => ({
+    status,
+    tasks: M.plannerTasks.filter((task) => {
+      const epic = task.epic_id ? epics.get(task.epic_id) : undefined;
+      return (
+        task.status === status &&
+        !task.parent_id &&
+        !task.archived_at &&
+        !task.trashed_at &&
+        !epic?.archived_at &&
+        !epic?.trashed_at
+      );
+    }).length,
+    limit: M.plannerColumnLimits.get(status) ?? null,
+  }));
+}
+
 export const plannerCommands = {
+  plannerBoardColumns: async (generation) => {
+    checkGeneration(generation);
+    return mockBoardColumns();
+  },
+  plannerSetColumnLimit: async (status, limit, generation) => {
+    checkGeneration(generation);
+    if (limit !== null && !(Number.isInteger(limit) && limit >= 1 && limit <= MAX_COLUMN_LIMIT))
+      throw err("invalid", `a column limit is a whole number from 1 to ${MAX_COLUMN_LIMIT}, or none to remove it`);
+    if ((M.plannerColumnLimits.get(status) ?? null) === limit) return mockBoardColumns();
+    if (limit === null) M.plannerColumnLimits.delete(status);
+    else M.plannerColumnLimits.set(status, limit);
+    const title = COLUMN_TITLES[status];
+    plannerRecord(
+      "board_column",
+      status,
+      "updated",
+      limit === null ? `Removed the ${title} column's limit` : `Set the ${title} column's limit to ${limit}`,
+    );
+    plannerChanged([]);
+    return mockBoardColumns();
+  },
   plannerSummary: async (generation) => {
     checkGeneration(generation);
     return {

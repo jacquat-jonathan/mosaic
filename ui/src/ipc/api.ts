@@ -28,6 +28,7 @@ import type { TemplateConfig, TemplateRequest } from "./types";
 import type {
   CreatePlannerEpic,
   CreatePlannerEvent,
+  OccurrenceScope,
   CreatePlannerTask,
   CreatePlannerTodo,
   UpdatePlannerTodo,
@@ -35,6 +36,7 @@ import type {
   IcalImportPreview,
   MovePlannerTask,
   PlannerChanged,
+  PlannerTaskStatus,
   UpdatePlannerEpic,
   UpdatePlannerEvent,
   UpdatePlannerTask,
@@ -228,6 +230,9 @@ export const api = {
     generation = sessionGeneration(),
   ) => cmd.setTaskWorkflow(path, line, text, expectedState, next, generation),
   plannerSummary: (generation = sessionGeneration()) => cmd.plannerSummary(generation),
+  plannerBoardColumns: (generation = sessionGeneration()) => cmd.plannerBoardColumns(generation),
+  plannerSetColumnLimit: (status: PlannerTaskStatus, limit: number | null, generation = sessionGeneration()) =>
+    cmd.plannerSetColumnLimit(status, limit, generation),
   plannerActivity: (entityKind: "epic" | "task" | "event", entityId: string, generation = sessionGeneration()) =>
     cmd.plannerActivity(entityKind, entityId, generation),
   plannerEpics: (includeArchived = false, includeTrashed = false, generation = sessionGeneration()) =>
@@ -343,14 +348,17 @@ export const api = {
     expectedRevision: number,
     occurrenceKey: string,
     generation = sessionGeneration(),
-  ) => cmd.plannerCancelEventOccurrence(seriesId, expectedRevision, occurrenceKey, generation),
+    scope: OccurrenceScope = "occurrence",
+  ) => cmd.plannerCancelEventOccurrence(seriesId, expectedRevision, occurrenceKey, scope, generation),
+  /** With scope "following", `input` (its repeat rule included) is the series from that occurrence on. */
   replacePlannerEventOccurrence: (
     seriesId: string,
     expectedRevision: number,
     occurrenceKey: string,
     input: CreatePlannerEvent,
     generation = sessionGeneration(),
-  ) => cmd.plannerReplaceEventOccurrence(seriesId, expectedRevision, occurrenceKey, input, generation),
+    scope: OccurrenceScope = "occurrence",
+  ) => cmd.plannerReplaceEventOccurrence(seriesId, expectedRevision, occurrenceKey, input, scope, generation),
   previewPlannerIcal: (
     content: string,
     sourceKind = "ics-file",

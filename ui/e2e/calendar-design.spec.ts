@@ -283,11 +283,12 @@ test("month retains its grid, keyboard event opening and day navigation", async 
   await openCalendar(page, "calendar");
   const calendar = page.getByRole("main", { name: "Calendar", exact: true });
   await expect(calendar.getByRole("gridcell")).toHaveCount(30);
-  await calendar.getByRole("button", { name: "Calendar demo", exact: true }).press("Enter");
+  // An event is named with its title and then its time.
+  await calendar.getByRole("button", { name: /^Calendar demo, / }).press("Enter");
   await expect(page.getByRole("complementary", { name: "Edit Calendar demo", exact: true })).toBeVisible();
   await expect(calendar.getByRole("radio", { name: "Month", exact: true })).toBeChecked();
   await page.getByRole("button", { name: "Close event editor", exact: true }).click();
-  await expect(calendar.getByRole("button", { name: "Calendar demo", exact: true })).toBeFocused();
+  await expect(calendar.getByRole("button", { name: /^Calendar demo, / })).toBeFocused();
   await calendar.getByRole("gridcell").first().press("Enter");
   await expect(calendar.getByRole("radio", { name: "Day", exact: true })).toBeChecked();
   await expect(calendar.getByRole("radio", { name: "Day", exact: true })).toBeFocused();
@@ -366,7 +367,7 @@ test("work session editor preserves exact minutes, all-day moves and focus", asy
   await editor.getByLabel("All day", { exact: true }).check();
   await editor.getByRole("button", { name: "Save", exact: true }).click();
   await expect(editor).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "◷ Session demo", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Work session: Session demo, .* all day$/ })).toBeVisible();
   await expect(page.getByRole("radio", { name: "Day", exact: true })).toBeFocused();
 });
 test("work session editor follows themes and fills narrow panes", async ({ page }, testInfo) => {

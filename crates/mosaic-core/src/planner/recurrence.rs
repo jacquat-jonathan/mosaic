@@ -256,7 +256,9 @@ fn weekday_name(day: Weekday) -> &'static str {
 fn start_of_week(date: NaiveDate, week_start: Weekday) -> NaiveDate {
     let offset =
         (7 + date.weekday().num_days_from_monday() - week_start.num_days_from_monday()) % 7;
-    date - chrono::Duration::days(i64::from(offset))
+    // The first days the calendar can hold have no earlier week start: count from the first day.
+    date.checked_sub_days(Days::new(u64::from(offset)))
+        .unwrap_or(NaiveDate::MIN)
 }
 
 fn occurs(rule: &Rule, base: NaiveDate, date: NaiveDate) -> bool {
@@ -312,7 +314,7 @@ fn matches_pattern(rule: &Rule, base: NaiveDate, date: NaiveDate) -> bool {
         let last_day = (28..=31)
             .rev()
             .find(|day| date.with_day(*day).is_some())
-            .unwrap();
+            .expect("every month has a 28th day");
         if !rule.month_days.iter().any(|day| {
             let wanted = if *day > 0 {
                 *day
@@ -395,6 +397,21 @@ pub(super) fn last_local_date(start: DateTime<Utc>, end: DateTime<Utc>, tz: Tz) 
     last.with_timezone(&tz).date_naive()
 }
 
+/// Most occurrences one expansion returns, as in [`expand_rfc`].
+const MAX_OCCURRENCES: usize = 10_000;
+
+/// Most days one expansion steps through (about 11,000 years): an event that lasts millennia, or
+/// a counted rule that started that long before the range, is refused rather than walked.
+const MAX_DAYS: i64 = 4_000_000;
+
+fn too_costly() -> Error {
+    Error::Invalid("calendar recurrence is too costly to expand".into())
+}
+
+fn too_many() -> Error {
+    Error::Invalid("calendar recurrence exceeds the expansion limit".into())
+}
+
 /// Returns occurrence key, normalized start and normalized end. Recurring timed events are rebuilt
 /// from their local wall clock, which keeps (for example) 09:00 stable across DST transitions.
 pub(super) fn expand(
@@ -431,25 +448,41 @@ pub(super) fn expand(
             .recurrence_rule
             .as_deref()
             .map(parse_rule)
-            .transpose()?
-            .map(|rule| count_resolved(rule, start, to));
+            .transpose()?;
+        if rule.as_ref().is_some_and(|rule| rule.count.is_some())
+            && (to - start).num_days() > MAX_DAYS
+        {
+            return Err(too_costly());
+        }
+        let rule = rule.map(|rule| count_resolved(rule, start, to));
         let mut result = Vec::new();
         let mut date = start.max(
             from.checked_sub_days(Days::new(duration.max(0) as u64))
                 .unwrap_or(from),
         );
+        if (to - date).num_days() > MAX_DAYS {
+            return Err(too_costly());
+        }
         while date <= to {
             if rule
                 .as_ref()
                 .map_or(date == start, |rule| occurs(rule, start, date))
             {
-                let occurrence_end = date + chrono::Duration::days(duration);
+                // An occurrence ending past the last day the calendar can hold isn't shown.
+                let Some(occurrence_end) =
+                    date.checked_add_signed(chrono::Duration::days(duration))
+                else {
+                    break;
+                };
                 if occurrence_end > from && date <= to {
                     result.push((
                         date.to_string(),
                         date.to_string(),
                         occurrence_end.to_string(),
                     ));
+                    if result.len() > MAX_OCCURRENCES {
+                        return Err(too_many());
+                    }
                 }
             }
             date = date
@@ -486,20 +519,31 @@ pub(super) fn expand(
         .recurrence_rule
         .as_deref()
         .map(parse_rule)
-        .transpose()?
-        .map(|rule| count_resolved(rule, base_date, to));
+        .transpose()?;
+    if rule.as_ref().is_some_and(|rule| rule.count.is_some())
+        && (to - base_date).num_days() > MAX_DAYS
+    {
+        return Err(too_costly());
+    }
+    let rule = rule.map(|rule| count_resolved(rule, base_date, to));
     let mut result = Vec::new();
     // An occurrence that started up to its duration (plus its start time and a DST hour)
     // before `from` can still reach it.
     let lookback = u64::try_from(duration.num_days().max(0)).unwrap_or(0) + 2;
     let mut date = base_date.max(from.checked_sub_days(Days::new(lookback)).unwrap_or(from));
+    if (to - date).num_days() > MAX_DAYS {
+        return Err(too_costly());
+    }
     while date <= to {
         if rule
             .as_ref()
             .map_or(date == base_date, |rule| occurs(rule, base_date, date))
         {
             let start = local_datetime(tz, date.and_time(time))?.with_timezone(&Utc);
-            let end = start + duration;
+            // An occurrence ending past the last instant the calendar can hold isn't shown.
+            let Some(end) = start.checked_add_signed(duration) else {
+                break;
+            };
             let local_end_date = last_local_date(start, end, tz);
             if local_end_date >= from && date <= to {
                 result.push((
@@ -507,6 +551,9 @@ pub(super) fn expand(
                     start.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
                     end.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
                 ));
+                if result.len() > MAX_OCCURRENCES {
+                    return Err(too_many());
+                }
             }
         }
         date = date
@@ -644,7 +691,6 @@ fn expand_rfc(
     let set = rrule::RRuleSet::new(wall(walk_start)).rrule(validated);
     // Bound the work as well as the output: steps before the range count too.
     const MAX_STEPS: usize = 1_000_000;
-    const MAX_OCCURRENCES: usize = 10_000;
     let budget = std::time::Duration::from_millis(500);
     let started = std::time::Instant::now();
     let mut locals = Vec::new();
@@ -656,15 +702,11 @@ fn expand_rfc(
         if local >= after {
             locals.push(local);
             if locals.len() > MAX_OCCURRENCES {
-                return Err(Error::Invalid(
-                    "calendar recurrence exceeds the expansion limit".into(),
-                ));
+                return Err(too_many());
             }
         }
         if steps >= MAX_STEPS || (steps % 4096 == 4095 && started.elapsed() > budget) {
-            return Err(Error::Invalid(
-                "calendar recurrence is too costly to expand".into(),
-            ));
+            return Err(too_costly());
         }
     }
     let mut result: Vec<(String, String, String)> = Vec::new();

@@ -535,6 +535,14 @@ epic's `expected_revision`. `archive_planner_epic`, `restore_planner_epic` and `
 are lifecycle steps like the task ones: archive before trashing, and archiving an epic leaves its
 tasks as they are.
 
+Each Board column (`new`, `blocked`, `in-progress`, `in-qa`, `done`) can have a work-in-progress
+limit, the same for everyone who opens the vault. `get_planner_summary` lists the `columns` with
+their `tasks` (the cards on the active Board: top-level tasks outside the archive and Trash, in every
+epic; subtasks are part of their task's card) and `limit` (`null`: none).
+`set_planner_column_limit` sets one (1 to 999) or removes it (`limit: null`). A limit never blocks:
+moving or creating a task in a full column works, and the Board shows the column over its limit.
+Mention it to the person when a move you make takes a column over.
+
 `get_planner_summary` returns the planner's `revision`, which rises with every change, and counts of
 epics, tasks, work sessions and events: compare revisions to see whether anything changed since you
 last looked. `list_planner_activity` is the activity feed for the whole planner, newest first, in
@@ -575,7 +583,10 @@ day. `list_planner_events` lists the events themselves (a recurring series once)
   `update_planner_event` with only the fields to change (`""` removes `meeting_url`, `epic_id`,
   `color` or `recurrence_rule`). To change
   one occurrence use `cancel_planner_event_occurrence` or `replace_planner_event_occurrence` (new
-  start and end, plus any field that differs from the series). `archive_planner_event`,
+  start and end, plus any field that differs from the series). With `scope: "following"` either
+  covers that occurrence and every later one: the series ends before it, and a replacement
+  continues as a new event with its own id (pass `recurrence_rule` to change how it repeats).
+  `archive_planner_event`,
   `trash_planner_event` (after archiving) and `restore_planner_event` work as for tasks.
 - **Work sessions.** `create_planner_work_session` schedules a Board task;
   `update_planner_work_session` moves or resizes it; `cancel_planner_work_session` removes it.

@@ -16,6 +16,10 @@ export const commands = {
 	days: (from: string, to: string, today: string) => __TAURI_INVOKE<Days>("days", { from, to, today }),
 	carryOver: (day: string, path: string | null, newNote: string | null, generation: string) => __TAURI_INVOKE<CarryOver>("carry_over", { day, path, newNote, generation }),
 	plannerSummary: (generation: string) => __TAURI_INVOKE<PlannerSummary>("planner_summary", { generation }),
+	/**  The Board's columns with their card counts and work-in-progress limits. */
+	plannerBoardColumns: (generation: string) => __TAURI_INVOKE<BoardColumn[]>("planner_board_columns", { generation }),
+	/**  Sets a Board column's limit, or removes it with `limit: null`. */
+	plannerSetColumnLimit: (status: TaskStatus, limit: number | null, generation: string) => __TAURI_INVOKE<BoardColumn[]>("planner_set_column_limit", { status, limit, generation }),
 	plannerActivity: (entityKind: string, entityId: string, generation: string) => __TAURI_INVOKE<ActivityEntry[]>("planner_activity", { entityKind, entityId, generation }),
 	plannerEpics: (includeArchived: boolean, includeTrashed: boolean, generation: string) => __TAURI_INVOKE<Epic[]>("planner_epics", { includeArchived, includeTrashed, generation }),
 	plannerTasks: (includeArchived: boolean, includeTrashed: boolean, generation: string) => __TAURI_INVOKE<PlannerTask[]>("planner_tasks", { includeArchived, includeTrashed, generation }),
@@ -78,8 +82,8 @@ export const commands = {
 	plannerArchiveEvent: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_archive_event", { id, expectedRevision, generation }),
 	plannerRestoreEvent: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_restore_event", { id, expectedRevision, generation }),
 	plannerTrashEvent: (id: string, expectedRevision: number, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_trash_event", { id, expectedRevision, generation }),
-	plannerCancelEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_cancel_event_occurrence", { seriesId, expectedRevision, occurrenceKey, generation }),
-	plannerReplaceEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string, input: CreateEvent, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_replace_event_occurrence", { seriesId, expectedRevision, occurrenceKey, input, generation }),
+	plannerCancelEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string, scope: "occurrence" | "following" | null, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_cancel_event_occurrence", { seriesId, expectedRevision, occurrenceKey, scope, generation }),
+	plannerReplaceEventOccurrence: (seriesId: string, expectedRevision: number, occurrenceKey: string, input: CreateEvent, scope: "occurrence" | "following" | null, generation: string) => __TAURI_INVOKE<PlannerEvent>("planner_replace_event_occurrence", { seriesId, expectedRevision, occurrenceKey, input, scope, generation }),
 	plannerIcalPreview: (sourceKind: string, content: string, fallbackTimezone: string, generation: string) => __TAURI_INVOKE<IcalImportPreview>("planner_ical_preview", { sourceKind, content, fallbackTimezone, generation }),
 	plannerIcalImport: (preview: IcalImportPreview, selectedKeys: string[], allowDuplicates: boolean, generation: string) => __TAURI_INVOKE<IcalImportResult>("planner_ical_import", { preview, selectedKeys, allowDuplicates, generation }),
 	plannerIcalExport: (generation: string) => __TAURI_INVOKE<string>("planner_ical_export", { generation }),
@@ -482,6 +486,22 @@ export type Backlink = {
 	/**  The source line containing the link. */
 	context: string,
 	embed: boolean,
+};
+
+/**  One Board column: how many cards it holds and its work-in-progress limit. */
+export type BoardColumn = {
+	status: TaskStatus,
+	/**
+	 *  The cards in this column on the active Board, in every epic and whatever the app's search or
+	 *  filters show: top-level tasks that aren't archived or in Trash, nor in an archived or
+	 *  trashed epic. Subtasks are shown inside their task's card and don't count.
+	 */
+	tasks: number,
+	/**
+	 *  At most this many cards are meant to be in the column; `None`: no limit. Never enforced:
+	 *  moving a task into a full column works and the Board shows it as over its limit.
+	 */
+	limit: number | null,
 };
 
 export type CalendarRange = {
@@ -916,6 +936,12 @@ export type MoveTask = {
 };
 
 export type NewNoteLocation = "current" | "root" | "folder";
+
+/**
+ *  How much of a recurring series a change to one of its occurrences covers: that `occurrence`
+ *  only, or it and every later one (`following`, "This and following events").
+ */
+export type OccurrenceScope = "occurrence" | "following";
 
 /**  Several changes made together, undone together (see `Version::operation`). */
 export type Operation = {

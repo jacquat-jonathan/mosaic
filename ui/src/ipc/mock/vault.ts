@@ -28,6 +28,7 @@ function vaultState() {
     plannerTasks: [...M.plannerTasks],
     plannerTodos: [...M.plannerTodos],
     plannerTodoSections: [...M.plannerTodoSections],
+    plannerColumnLimits: [...M.plannerColumnLimits],
     plannerActivities: [...M.plannerActivities],
     importedIcal: [...M.importedIcal],
     tesseraRuns: [...M.tesseraRuns],
@@ -75,6 +76,7 @@ export function switchVault(root: string) {
   refill(M.plannerTasks, next?.plannerTasks ?? []);
   refill(M.plannerTodos, next?.plannerTodos ?? []);
   refill(M.plannerTodoSections, next?.plannerTodoSections ?? []);
+  refillMap(M.plannerColumnLimits, next?.plannerColumnLimits ?? []);
   refill(M.plannerActivities, next?.plannerActivities ?? []);
   M.importedIcal.clear();
   for (const i of next?.importedIcal ?? []) M.importedIcal.add(i);
@@ -99,6 +101,7 @@ export function resetMock() {
   M.plannerTasks.length = 0;
   M.plannerTodos.length = 0;
   M.plannerTodoSections.length = 0;
+  M.plannerColumnLimits.clear();
   M.plannerEpics.length = 0;
   M.plannerEvents.length = 0;
   M.plannerWorkSessions.length = 0;

@@ -9,6 +9,7 @@ import type {
   PlannerWorkSession,
 } from "../../ipc/types";
 import { EVENT_DRAG, SESSION_DRAG } from "./calendarModel";
+import { spokenDate } from "./calendarKeys";
 
 // The fixtures are in UTC: draw them on a UTC clock wherever the tests run.
 vi.mock("./zonedTime", async (importOriginal) => ({
@@ -170,7 +171,7 @@ describe("month calendar", () => {
     p.data = { ...range(), events: [], work_sessions: [], due_markers: [] };
     p.overlays = [overlay({ color: "#ff2968" })];
     render(<MonthView {...p} />);
-    const item = screen.getByRole("button", { name: "Read only" });
+    const item = screen.getByRole("button", { name: /^Read only, / });
     expect(item.className).toContain("read-only");
     expect(item.style.borderColor).toBe("rgb(255, 41, 104)");
     expect(item.querySelector("svg.planner-overlay-mark")?.getAttribute("aria-hidden")).toBe("true");
@@ -188,7 +189,7 @@ describe("month calendar", () => {
     };
     p.overlays = [];
     render(<MonthView {...p} />);
-    const [first, later] = screen.getAllByRole("button", { name: "Conference" });
+    const [first, later] = screen.getAllByRole("button", { name: /^Conference, / });
     expect(first.getAttribute("draggable")).toBe("true");
     expect(later.getAttribute("draggable")).toBe("false");
   });
@@ -212,8 +213,8 @@ describe("month calendar", () => {
     fireEvent.keyDown(cells[1], { key: "Escape" });
     expect(p.onDay).toHaveBeenCalledTimes(3);
 
-    fireEvent.click(screen.getByRole("button", { name: "Planning" }));
-    fireEvent.click(screen.getByRole("button", { name: "Read only" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Planning, / }));
+    fireEvent.click(screen.getByRole("button", { name: /^Read only, / }));
     const sessionChip = screen.getByRole("button", { name: /Write tests/ });
     fireEvent.click(sessionChip);
     fireEvent.keyDown(sessionChip, { key: "Enter" });
@@ -230,7 +231,7 @@ describe("month calendar", () => {
     p.overlays = [overlay()];
     render(<MonthView {...p} />);
     const cells = screen.getAllByRole("gridcell");
-    const eventButton = screen.getByRole("button", { name: "Planning" });
+    const eventButton = screen.getByRole("button", { name: /^Planning, / });
     const eventTransfer = transfer();
     fireEvent.dragStart(eventButton, { dataTransfer: eventTransfer });
     fireEvent.dragOver(cells[2], { dataTransfer: eventTransfer });
@@ -319,11 +320,11 @@ describe("week calendar", () => {
       }),
     ];
     render(<WeekView {...p} />);
-    const timed = screen.getByRole("button", { name: "Read only" });
+    const timed = screen.getByRole("button", { name: /^Read only, / });
     expect(timed.className).toContain("overlay");
     expect(timed.style.getPropertyValue("--item-color")).toBe("#40e0d0");
     expect(timed.querySelector("svg.planner-overlay-mark")).toBeTruthy();
-    const allDay = screen.getByRole("button", { name: "External all day" });
+    const allDay = screen.getByRole("button", { name: /^External all day, / });
     expect(allDay.style.borderColor).toBe("rgb(255, 41, 104)");
     expect(allDay.querySelector("svg.planner-overlay-mark")).toBeTruthy();
   });
@@ -374,7 +375,7 @@ describe("week calendar", () => {
     };
     p.overlays = [];
     render(<WeekView {...p} />);
-    const [first, second] = screen.getAllByRole("button", { name: "Night shift" });
+    const [first, second] = screen.getAllByRole("button", { name: /^Night shift, / });
     expect(first.getAttribute("draggable")).toBe("true");
     expect(second.getAttribute("draggable")).toBe("false");
     const handles = (item: HTMLElement) =>
@@ -454,7 +455,7 @@ describe("week calendar", () => {
   it("selects empty ranges, handles all drop formats and displays previews", () => {
     const p = props();
     render(<WeekView {...p} />);
-    const hours = screen.getAllByLabelText(/Create event 2026-10-28/);
+    const hours = screen.getAllByLabelText(new RegExp(`^Create event ${spokenDate("2026-10-28")} `));
     const first = hours[0];
     const second = hours[1];
     fireEvent.mouseDown(first, { button: 0 });

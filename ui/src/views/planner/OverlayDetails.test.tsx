@@ -55,3 +55,15 @@ test("the meeting link opens in the browser and leaves the app window where it i
   expect(event.defaultPrevented).toBe(true);
   expect(open).toHaveBeenCalledWith("https://example.com/meeting");
 });
+
+test("a subscribed calendar's repeating event offers no edit, delete or scope choice", () => {
+  const replace = vi.spyOn(ipc.api, "replacePlannerEventOccurrence");
+  const cancel = vi.spyOn(ipc.api, "cancelPlannerEventOccurrence");
+  render(<OverlayDetails occurrence={occurrence} onImport={vi.fn()} onClose={vi.fn()} />);
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(screen.queryByText("This and following events")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Save|Delete|Archive/ })).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(replace).not.toHaveBeenCalled();
+  expect(cancel).not.toHaveBeenCalled();
+});

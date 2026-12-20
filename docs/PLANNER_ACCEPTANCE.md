@@ -15,6 +15,7 @@ publishing; a browser mock is useful evidence, but does not replace native file 
 | Confirm planner recovery | The last valid backup becomes active, the damaged database is retained as `planner-corrupt-<timestamp>.sqlite3`, and Markdown is untouched | Core recovery test plus native confirmation flow |
 | Copy a closed vault | Planner objects and activity history travel with the copy | `a_closed_vault_copy_keeps_planner_content_and_history` |
 | Open a planner from before task dependencies (schema v6) | Dependencies and repeat rules are added once, existing tasks are unchanged, and a second process finding the migration done skips it | `v7_adds_dependencies_and_repeats_to_a_v6_planner_once` |
+| Open a planner with Board column limits in Mosaic 1.2.0 | The limits live in an additive `board_columns` table made with the first limit, without a schema bump: 1.2.0 opens the schema-7 planner, its writes leave the limits alone, and a later version shows them again | `limits_keep_the_planner_readable_and_writable_by_mosaic_1_2_0` |
 | CLI/MCP note-task workflows | `query task:…`, `days` and `carry-over` retain their pre-planner behavior | Full Rust regression suite |
 
 ## Performance budgets
@@ -29,10 +30,18 @@ to catch accidental quadratic queries.
 
 ## Accessibility and interaction
 
-- Board cards are keyboard-focusable; Enter or Space opens the task editor. Native selects expose
-  status, epic and lifecycle filters with labels.
-- Month cells use grid/gridcell semantics and Enter or Space selects a date. Event and overlay items
-  are buttons rather than nested interactive content.
+- Board cards are keyboard-focusable, one Tab stop per column with the arrow keys moving between
+  cards; Enter or Space opens the task editor. Alt+Up/Down reorders the focused card, Alt+Left/Right
+  changes its status and Alt+Shift+Up/Down moves it to the epic above or below, each through the code
+  a pointer drop runs. Native selects expose status, epic and lifecycle filters with labels.
+- The Calendar's Month, Week and Day views are grids with one Tab stop: arrow keys, Home, End, Page
+  Up and Page Down move a focused day or hour, cells and items are named in full (date, title, time),
+  Enter or N creates an event there and Enter or Space on a Month day selects the date. A focused
+  item moves with Alt+arrows and ends earlier or later with Shift+Alt+Up/Down, through the callbacks
+  a drop calls; Delete asks first. Event and overlay items are buttons rather than nested
+  interactive content.
+- Every keyboard move is announced in one polite live region (`plannerAnnouncer.ts`), the focus
+  stays on what moved, and the keys are listed in Settings › Shortcuts and the README.
 - Read-only subscription occurrences have a visible source/lock treatment and remain keyboard
   reachable. Copying one creates a new local event; it never changes the source feed.
 - Archive and Trash are named views with explicit restore controls. Historical editors disable normal
@@ -41,8 +50,20 @@ to catch accidental quadratic queries.
   Home and End move between bars (and the **No dates** list), Enter opens the task. Lateness is shown
   by a dashed border and a warning icon as well as colour.
 - A card's **Waiting on N** and repeat badges carry text for screen readers. Dragging a Board card
-  into a Calendar pane has a keyboard equivalent in the Calendar's Open tasks tray, where a task's
-  button schedules it.
+  into a Calendar pane has a keyboard equivalent: **Schedule…** in the card's menu, or S on the card,
+  asks for the day and time; in the Calendar's Open tasks tray a task's button schedules it and S
+  asks the same question.
+- A Board column over its work-in-progress limit says **Over limit** with an icon as well as the
+  error colours, and its name says it ("In progress, 6 tasks, limit 5, over limit"); a keyboard move
+  that takes a column over adds that to its announcement. A limit never blocks a move.
+- A Board of thousands of tasks draws every card, so the arrow keys, drops, **Select…** and screen
+  readers reach each one; each card says its place in its column (`aria-posinset` / `aria-setsize`).
+  Cards are not skipped with `content-visibility: auto` as the file tree's rows are: cards have
+  different heights, and WebKit shifts what is on screen when cards above it are drawn for the first
+  time. What a card needs from the rest of the Board (its blockers, whether it is its column's Tab
+  stop) is looked up in maps made once per load. Dragging a card to the top or bottom edge scrolls
+  the Board. Tested in `BoardView.behavior.test.tsx` ("a Board of thousands of tasks") and
+  `ui/e2e/board-large.spec.ts`.
 - Status is never conveyed only by epic color: labels, lifecycle text, task state and event source are
   present in text.
 - Dialogs have accessible names, labelled close buttons and in-app confirmations for destructive or

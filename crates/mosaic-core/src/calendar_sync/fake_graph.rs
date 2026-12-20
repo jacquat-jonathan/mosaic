@@ -563,6 +563,9 @@ pub struct GraphQuirks {
     pub master_moves_with_occurrences: bool,
     /// Items per page of listings and delta, when `Prefer: odata.maxpagesize` says nothing.
     pub page_size: Option<usize>,
+    /// Every series' instance listing goes on with this many more occurrences after its own:
+    /// a series with more occurrences than Mosaic reads, without storing that many.
+    pub extra_instances: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -1304,13 +1307,24 @@ impl GraphState {
                 let (Some(from), Some(to)) = (range("startDateTime"), range("endDateTime")) else {
                     return graph_error(400, "ErrorInvalidParameter");
                 };
-                let items: Vec<Value> = self
-                    .live_occurrences(event, from, to)
-                    .into_iter()
-                    .map(|start| {
-                        let full = self.render_occurrence(event, start, text_body);
-                        json!({"id": full["id"], "type": full["type"], "originalStart": full["originalStart"],
-                               "changeKey": full["changeKey"], "@odata.etag": full["@odata.etag"], "isCancelled": false})
+                // Only the page asked for is rendered: the rest of the listing is counted.
+                let starts = self.live_occurrences(event, from, to);
+                let total = starts.len() + self.quirks.extra_instances;
+                let items: Vec<Value> = (0..total)
+                    .map(|index| {
+                        if index < skip || index >= skip + size {
+                            Value::Null
+                        } else if let Some(start) = starts.get(index) {
+                            let full = self.render_occurrence(event, *start, text_body);
+                            json!({"id": full["id"], "type": full["type"], "originalStart": full["originalStart"],
+                                   "changeKey": full["changeKey"], "@odata.etag": full["@odata.etag"], "isCancelled": false})
+                        } else {
+                            let extra = index - starts.len();
+                            let start = from + Duration::minutes(extra as i64);
+                            json!({"id": format!("{}-extra-{extra}", event.id), "type": "occurrence",
+                                   "originalStart": start.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+                                   "changeKey": "extra", "isCancelled": false})
+                        }
                     })
                     .collect();
                 let extra = format!(

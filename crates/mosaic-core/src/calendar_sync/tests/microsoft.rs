@@ -515,6 +515,49 @@ fn an_open_ended_daily_series_and_a_weekly_one_on_the_horizons_weekday_stay_writ
 }
 
 #[test]
+fn a_series_with_more_occurrences_than_mosaic_reads_is_read_only_and_none_is_skipped() {
+    // Graph lists more instances of the series than Mosaic reads: the listing stopped short, so
+    // a date missing from it is not a skip, and the series can't be changed from Mosaic.
+    let outlook = Outlook::with(|graph, work| {
+        let mut daily = weekly(
+            "Daily",
+            "2026-03-02T09:00:00",
+            "2026-03-02T09:15:00",
+            &["monday"],
+            1,
+        );
+        daily["recurrence"] = json!({
+            "pattern": {"type": "daily", "interval": 1, "firstDayOfWeek": "monday"},
+            "range": {"type": "noEnd", "startDate": "2026-03-02",
+                      "recurrenceTimeZone": "W. Europe Standard Time"}});
+        graph.put_event(work, daily);
+        graph.quirks(|quirks| {
+            quirks.extra_instances = crate::calendar_sync::microsoft::codec::MAX_INSTANCES
+        });
+    });
+    outlook.sync();
+    let event = outlook.event("Daily");
+    let info = outlook
+        .planner
+        .store()
+        .unwrap()
+        .sync_event_info(&event.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        info.read_only,
+        Some(crate::calendar_sync::ReadOnlyReason::UnsupportedRecurrence)
+    );
+    // Every day is there: none was taken for a skip.
+    assert_eq!(
+        outlook.starts("Daily", "2026-03-01", "2026-03-31").len(),
+        30
+    );
+    assert_eq!(outlook.starts("Daily", "2031-02-22", "2031-02-28").len(), 7);
+    assert!(outlook.graph.writes().is_empty());
+}
+
+#[test]
 fn an_occurrence_skipped_in_outlook_and_restored_in_mosaic_ends_as_a_conflict_record() {
     // rule: S1
     let outlook = Outlook::with(|graph, work| {

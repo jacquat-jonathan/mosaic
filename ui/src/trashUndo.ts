@@ -117,7 +117,7 @@ async function redoTrash(operation: number) {
     for (const path of redone.restored) closeDeleted(path);
     await useVault.getState().refresh();
     if (!current()) return;
-    announceTrash({ deleted: redone.restored, proposed: [], operation: redone.operation }, closing, true);
+    announceTrash({ deleted: redone.restored, proposed: [], operation: redone.operation, failed: null }, closing, true);
   } catch (cause) {
     if (current()) useUi.getState().showMessage({ text: `Couldn't redo: ${errorMessage(cause)}`, tone: "error" });
   }

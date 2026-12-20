@@ -1,7 +1,7 @@
 // File history, like the core's (crates/mosaic-core/src/history.rs), much simplified.
 
 import type { Version } from "../types";
-import { M, type MockVersion } from "./state";
+import { M, type MockOperation, type MockVersion } from "./state";
 import { files, err, hash, write } from "./files";
 
 export function track(
@@ -68,7 +68,11 @@ export function undoSummary(summary: string): string {
 }
 
 /** Starts an operation: `replace` marks one that later batches of the same replace may join. */
-export function beginOperation(summary: string, bookmarks: [string, string][] = [], replace = false): number {
+export function beginOperation(
+  summary: string,
+  bookmarks: [string, string][] = [],
+  replace?: MockOperation["replace"],
+): number {
   const id = M.nextOperation++;
   M.operations.set(id, { summary, bookmarks, ...(replace ? { replace } : {}) });
   return id;

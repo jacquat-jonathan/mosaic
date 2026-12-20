@@ -22,13 +22,13 @@ import type { commands, DesktopState, SkillStatus, Toolset } from "../bindings";
  *  Trash (history keeps no text of a binary file: its `content` is null). */
 export type MockVersion = Version & { content: string | null; bytes?: string };
 
-/** Changes made together: what they did, the bookmarks they replaced, whether a later batch of a
- *  replace may join them, and for a move to the Trash what it deleted (and its folders) or, for the
- *  undo of one, what that brought back. */
+/** Changes made together: what they did, the bookmarks they replaced, for a replace the query a
+ *  later batch must bring to join them and how many changes its batches asked for so far, and for a
+ *  move to the Trash what it deleted (and its folders) or, for the undo of one, what that brought back. */
 export interface MockOperation {
   summary: string;
   bookmarks: [string, string][];
-  replace?: boolean;
+  replace?: { query: string; made: number };
   trash?: { paths: string[]; folders: string[] };
   untrash?: string[];
 }

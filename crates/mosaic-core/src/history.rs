@@ -146,13 +146,13 @@ thread_local! {
     static OPERATION: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
 }
 
-/// Runs `work`; every version this thread records meanwhile belongs to operation `id`. Per
-/// thread, so a save made by another request at the same moment stays out of it.
 /// The operation this thread is recording into, if any (see `within_operation`).
 pub(crate) fn current_operation() -> Option<i64> {
     OPERATION.with(|op| op.get())
 }
 
+/// Runs `work`; every version this thread records meanwhile belongs to operation `id`. Per
+/// thread, so a save made by another request at the same moment stays out of it.
 pub(crate) fn within_operation<T>(id: i64, work: impl FnOnce() -> T) -> T {
     struct Reset(Option<i64>);
     impl Drop for Reset {
@@ -961,6 +961,17 @@ impl History {
             )
             .map_err(sql_err)?;
         Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Replaces what an operation keeps for its undo and for the calls that add to it.
+    pub fn set_operation_detail(&self, id: i64, detail: &serde_json::Value) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE operations SET detail = ?2 WHERE id = ?1",
+                params![id, detail.to_string()],
+            )
+            .map_err(sql_err)?;
+        Ok(())
     }
 
     /// Forgets an operation that changed nothing.

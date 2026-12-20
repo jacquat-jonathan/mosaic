@@ -1,8 +1,10 @@
 // Moving files and folders to the Trash, and undoing that, like the core's
 // (crates/mosaic-core/src/api/trash.rs): one deletion is one operation, kept only when every file in
-// it can be, and its undo brings everything back or, when a name is taken again, nothing.
+// it can be, and its undo brings everything back or, when a name is taken again, nothing. A move that
+// stops partway says what went and where it stopped; undoing an undo leaves what was edited since.
 
 import type { FailedLink, OperationUndone, Trashed } from "../bindings";
+import type { CoreError } from "../types";
 import { M, type MockOperation, type MockVersion } from "./state";
 import { isTextKind, kindOf } from "../kinds";
 import { dirs, err, exists, files, hash, norm, storedPath, write } from "./files";
@@ -27,7 +29,8 @@ export function mockTrash(paths: string[], summary?: string): Trashed {
   let total = 0;
   for (const p of top) {
     if (!kept) break;
-    if ([...M.hiddenFiles.keys()].some((h) => under(h, p))) kept = null;
+    // Something that isn't there, or holds hidden files, can't be kept whole.
+    if (!exists(p) || [...M.hiddenFiles.keys()].some((h) => under(h, p))) kept = null;
     for (const [path, file] of [...files].filter(([k]) => under(k, p))) {
       total += file.content.length;
       if (!kept || file.content.length > MAX_FILE || kept.files.length >= MAX_FILES || total > MAX_TOTAL) {
@@ -39,10 +42,10 @@ export function mockTrash(paths: string[], summary?: string): Trashed {
     kept?.folders.push(...[...dirs].filter((d) => under(d, p)).sort());
   }
   const deleted: string[] = [];
-  let failure: unknown = null;
+  let failure: { path: string; error: CoreError } | null = null;
   for (const p of top) {
     if (!exists(p)) {
-      failure = err("not_found", `not found: ${p}`);
+      failure = { path: p, error: err("not_found", `not found: ${p}`) };
       break;
     }
     for (const h of [...M.hiddenFiles.keys()]) if (under(h, p)) M.hiddenFiles.delete(h);
@@ -67,8 +70,14 @@ export function mockTrash(paths: string[], summary?: string): Trashed {
   };
   if (operation === null) record();
   else withinOperation(operation, record);
-  if (failure) throw failure;
-  return { deleted, proposed: [], operation };
+  // Nothing went before it stopped: that is the error. Otherwise the result says where it stopped.
+  if (failure && !deleted.length) throw failure.error;
+  return {
+    deleted,
+    proposed: [],
+    operation,
+    failed: failure ? { path: failure.path, error: failure.error.message } : null,
+  };
 }
 
 /** What history keeps of a file's content, like core: a note's text, or a binary file's hash and
@@ -113,11 +122,38 @@ export function undoTrash(
   };
 }
 
-/** Like `FileService::redo_trash`: what the undo brought back goes to the Trash again. */
+/** Like `FileService::redo_trash`: what the undo brought back goes to the Trash again, unless it was
+ *  edited since (or, for a folder, a file in it was edited or added). */
 export function redoTrash(id: number, operation: MockOperation, paths: string[]): OperationUndone {
-  const skipped: FailedLink[] = paths.filter((p) => !exists(p)).map((path) => ({ path, error: "it is gone" }));
-  const present = paths.filter(exists);
-  if (!present.length) throw err("not_found", `operation ${id}`);
+  // What the undo wrote, by path: the hash it had then.
+  const brought = new Map(M.versions.filter((v) => v.operation?.id === id).map((v) => [v.path, v.hash]));
+  const asBrought = (path: string) => brought.get(path) === hash(files.get(path)?.content ?? "");
+  const skipped: FailedLink[] = [];
+  const present: string[] = [];
+  let changed = false;
+  for (const p of paths) {
+    if (!exists(p)) {
+      skipped.push({ path: p, error: "it is gone" });
+      continue;
+    }
+    const other = dirs.has(p)
+      ? [...files.keys()]
+          .filter((k) => under(k, p))
+          .sort()
+          .find((k) => !asBrought(k))
+      : asBrought(p)
+        ? undefined
+        : "it";
+    if (other === undefined) present.push(p);
+    else {
+      changed = true;
+      skipped.push({ path: p, error: `${other} changed since it was brought back` });
+    }
+  }
+  if (!present.length) {
+    if (!changed) throw err("not_found", `operation ${id}`);
+    return { summary: operation.summary, restored: [], skipped, proposed: [], bookmarks: 0, operation: null };
+  }
   const trashed = mockTrash(present, undoSummary(operation.summary));
   return {
     summary: operation.summary,

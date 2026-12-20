@@ -29,7 +29,10 @@ const MAX_READ_BYTES: u64 = 32 * 1024 * 1024;
 /// 7: tags folded to lower case in Rust (`tags.key`), for non-ASCII tags.
 /// 8: link keys are NFC lower case (`links::link_key`), so an NFC link finds an NFD name.
 /// 9: PDF text (pages separated by `pdf_text::PAGE_BREAK`), and `fts_vocab` for similar notes.
-const SCHEMA_VERSION: i64 = 9;
+/// 10: audio and video files have kinds of their own (`audio`, `video`). A sync only looks again
+///     at files whose size or time changed, so their rows would have stayed `other` for
+///     `kind:` queries.
+const SCHEMA_VERSION: i64 = 10;
 
 pub struct Index {
     conn: Connection,
@@ -2273,6 +2276,46 @@ pub(crate) mod tests {
             }
         );
         assert!(!idx.file_set().unwrap().contains(".obsidian/app.json"));
+    }
+
+    #[test]
+    fn an_index_made_before_audio_and_video_had_kinds_is_rebuilt_with_them() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Song.mp3"), b"ID3").unwrap();
+        fs::write(dir.path().join("Clip.mov"), b"moov").unwrap();
+        fs::write(dir.path().join("Note.md"), "# Note\n").unwrap();
+        let v = Vault::open(dir.path()).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let db = cache.path().join("index.db");
+        let mut idx = Index::open_at(&db).unwrap();
+        idx.sync(&v, |_, _| {}).unwrap();
+        drop(idx);
+        // The index as version 9 left it: media was `other`, and the files haven't changed since.
+        let raw = Connection::open(&db).unwrap();
+        raw.execute(
+            "UPDATE files SET kind = 'other' WHERE kind IN ('audio', 'video')",
+            [],
+        )
+        .unwrap();
+        raw.pragma_update(None, "user_version", 9).unwrap();
+        drop(raw);
+        let mut idx = Index::open_at(&db).unwrap();
+        let stats = idx.sync(&v, |_, _| {}).unwrap();
+        assert_eq!((stats.indexed, stats.unchanged), (3, 0));
+        let kinds: Vec<(String, String)> = idx
+            .notes_meta()
+            .unwrap()
+            .into_iter()
+            .map(|n| (n.path, n.kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("Clip.mov".to_string(), "video".to_string()),
+                ("Note.md".to_string(), "markdown".to_string()),
+                ("Song.mp3".to_string(), "audio".to_string()),
+            ]
+        );
     }
 
     #[test]

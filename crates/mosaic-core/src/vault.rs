@@ -535,8 +535,11 @@ impl Vault {
 
     /// An audio or video file, which can be gigabytes: never read. The app streams it through the
     /// asset protocol in ranges; its hash is a fingerprint of its size and modification time, which
-    /// is what telling a changed file from an unchanged one needs (nothing writes over media with
-    /// an expected hash).
+    /// is what telling a changed file from an unchanged one needs. That fingerprint is only ever
+    /// handed out by a read and compared with another read's: nothing takes it back (media is not
+    /// written with an expected hash), and what does compare a media file with an earlier state of
+    /// it (a proposal's base in review, a deletion brought back and deleted again) hashes its
+    /// bytes on both sides (`hash_of`).
     fn media_content(norm: String, abs: &Path) -> Result<FileContent> {
         let meta = fs::metadata(abs).map_err(|e| Error::io(&norm, e))?;
         if meta.is_dir() {

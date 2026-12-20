@@ -31,6 +31,17 @@ const BATCH_BYTES: usize = 16 * 1024 * 1024;
 const CHANGED: &str = "it changed since the preview";
 const GONE: &str = "it is gone";
 const NOT_TEXT: &str = "it can't be read as text";
+const TOO_LARGE: &str = "the result would be over 2 MB, too large to keep a version of";
+
+#[cfg(test)]
+type Hook = Box<dyn Fn(&str)>;
+
+#[cfg(test)]
+thread_local! {
+    /// Called with a file's path after it was read and just before it is written (tests of a
+    /// file that changes in between).
+    static BEFORE_WRITE: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+}
 
 /// A file a replace changes: its hash when the preview read it, and the changes in it.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -200,7 +211,7 @@ impl FileService {
     /// written, if it must not.
     fn replace_refusal(path: &str, before: &str, after: &str) -> Option<String> {
         if after.len() > crate::history::MAX_BYTES {
-            return Some("the result would be over 2 MB, too large to keep a version of".into());
+            return Some(TOO_LARGE.into());
         }
         // A JSON file that was valid stays valid; one already broken is the person's to mend.
         if FileKind::of(std::path::Path::new(path)) == FileKind::Json
@@ -275,21 +286,31 @@ impl FileService {
                 }
                 continue;
             }
+            // The scan stops building replacements once they are more than a file may hold, so
+            // a replacement that would be gigabytes is refused here having cost next to nothing.
+            let refusal = if scan.too_large {
+                Some(TOO_LARGE.to_string())
+            } else if scan.found.is_empty() {
+                None
+            } else {
+                Self::replace_refusal(path, &text, &scan.rewritten(|_| true))
+            };
+            // A file left as it is takes none of the run's limit and doesn't end the run: the
+            // files after it are still reached, now and when the run is made again.
+            if let Some(error) = refusal {
+                out.skipped.push(FailedLink {
+                    path: path.clone(),
+                    error,
+                });
+                continue;
+            }
             if !scan.found.is_empty() {
-                match Self::replace_refusal(path, &text, &scan.rewritten(|_| true)) {
-                    Some(error) => out.skipped.push(FailedLink {
-                        path: path.clone(),
-                        error,
-                    }),
-                    None => {
-                        left -= scan.found.len();
-                        out.files.push(ReplaceFile {
-                            path: path.clone(),
-                            hash,
-                            matches: scan.shown(),
-                        });
-                    }
-                }
+                left -= scan.found.len();
+                out.files.push(ReplaceFile {
+                    path: path.clone(),
+                    hash,
+                    matches: scan.shown(),
+                });
             }
             if scan.more {
                 out.capped = true;
@@ -308,7 +329,9 @@ impl FileService {
     /// write path, so an agent's folder rules and review apply. The files changed are one
     /// operation in the history (`undo_operation`); with `operation` (what an earlier call for
     /// the same replace returned) they join that one, so a replace made a batch at a time is
-    /// still undone in one step.
+    /// still undone in one step. Only the caller's own operation for this very query can be
+    /// joined, and one operation makes at most `MATCH_CAP` changes: a selection that names more,
+    /// or a match numbered past the limit, is `invalid` and nothing is written.
     pub fn replace_in_files(
         &self,
         query: &ReplaceQuery,
@@ -318,38 +341,79 @@ impl FileService {
         self.require_history()?;
         let matcher = Matcher::new(query).map_err(Error::Invalid)?;
         let scope = self.replace_scope(query)?;
+        // The selection is the caller's word: checked whole before anything is written.
+        let mut asked = 0usize;
+        for file in files {
+            if file.matches.iter().any(|index| *index >= MATCH_CAP) {
+                return Err(Error::Invalid(format!(
+                    "{}: a replace numbers its changes in a file from 0 to {}",
+                    file.path,
+                    MATCH_CAP - 1
+                )));
+            }
+            let distinct: HashSet<usize> = file.matches.iter().copied().collect();
+            asked = asked.saturating_add(distinct.len());
+        }
         let tagged: Option<HashSet<String>> = match &scope.tag {
             Some(tag) => Some(self.reading().paths_with_tag(tag)?.into_iter().collect()),
             None => None,
         };
         let agent = self.source() != Source::App;
+        // Who runs it and what it replaces: what a later batch must match to join.
+        let mut detail = serde_json::json!({
+            "replace": query,
+            "by": { "source": self.source().as_str(), "actor": self.actor() },
+            "made": 0,
+        });
         let joined = match operation {
             Some(id) => {
-                let known = self.hist().operation(id)?;
-                if !known.is_some_and(|(_, detail)| detail.get("replace").is_some()) {
-                    return Err(Error::NotFound(format!("replace operation {id}")));
-                }
+                let known = self.hist().operation(id)?.map(|(_, known)| known);
+                // Another caller's operation, or another query's, reads as one that isn't there.
+                let made = known
+                    .filter(|known| {
+                        ["replace", "by"]
+                            .iter()
+                            .all(|key| known.get(key) == detail.get(key))
+                    })
+                    .and_then(|known| known.get("made")?.as_u64())
+                    .ok_or_else(|| Error::NotFound(format!("replace operation {id}")))?;
+                detail["made"] = made.into();
                 Some(id)
             }
             None => None,
         };
-        let operation = joined.or_else(|| {
-            self.hist()
-                .begin_operation(
-                    &crate::replace::summary(query),
-                    &serde_json::json!({ "replace": query }),
-                )
-                .ok()
-        });
+        let made = detail["made"].as_u64().map_or(MATCH_CAP, |n| n as usize);
+        if made.saturating_add(asked) > MATCH_CAP {
+            return Err(Error::Invalid(format!(
+                "One replace makes at most {MATCH_CAP} changes. Run it again for the rest."
+            )));
+        }
+        // Without an operation the replace couldn't be undone as one: it fails before it writes.
+        let operation = match joined {
+            Some(id) => id,
+            None => self
+                .hist()
+                .begin_operation(&crate::replace::summary(query), &detail)?,
+        };
         let mut out = Replaced::default();
         for file in files {
-            let path = &file.path;
             let mut skip = |error: String| {
                 out.skipped.push(FailedLink {
-                    path: path.clone(),
+                    path: file.path.clone(),
                     error,
                 })
             };
+            // The path as the vault lists it: what the scope, the folder rules and the tag are
+            // compared with, whichever way the caller spelled it. One that is no path of the
+            // vault (`..`, a hidden folder) is refused as that.
+            let path = match self.vault.spelled(&file.path) {
+                Ok(path) => path,
+                Err(e) => {
+                    skip(e.to_string());
+                    continue;
+                }
+            };
+            let path = &path;
             // A file hidden from the caller reads as one that isn't there.
             if !scope.visibility.sees(path) {
                 skip(GONE.into());
@@ -378,10 +442,17 @@ impl FileService {
                 continue;
             }
             let chosen: HashSet<usize> = file.matches.iter().copied().collect();
+            // Below `MATCH_CAP`, checked above.
             let Some(limit) = chosen.iter().max().map(|last| last + 1) else {
                 continue;
             };
-            let scan = matcher.scan(&text, limit).map_err(Error::Invalid)?;
+            let scan = matcher
+                .scan_chosen(&text, limit, |index| chosen.contains(&index))
+                .map_err(Error::Invalid)?;
+            if scan.too_large {
+                skip(TOO_LARGE.into());
+                continue;
+            }
             if scan.found.len() < limit {
                 skip(CHANGED.into());
                 continue;
@@ -394,11 +465,15 @@ impl FileService {
                 skip(error);
                 continue;
             }
-            let write = || self.write(path, &after, Some(&hash));
-            let written = match operation {
-                Some(id) => crate::history::within_operation(id, write),
-                None => write(),
-            };
+            #[cfg(test)]
+            BEFORE_WRITE.with(|hook| {
+                if let Some(hook) = hook.borrow().as_ref() {
+                    hook(path)
+                }
+            });
+            let written = crate::history::within_operation(operation, || {
+                self.write(path, &after, Some(&hash))
+            });
             match written {
                 Ok(Written {
                     review: Some(review),
@@ -413,12 +488,12 @@ impl FileService {
                 Err(e) => skip(e.to_string()),
             }
         }
-        if let Some(id) = operation {
-            if joined.is_none() && out.changed.is_empty() {
-                let _ = self.hist().cancel_operation(id);
-            } else {
-                out.operation = Some(id);
-            }
+        if joined.is_none() && out.changed.is_empty() {
+            let _ = self.hist().cancel_operation(operation);
+        } else {
+            detail["made"] = (made + asked).into();
+            let _ = self.hist().set_operation_detail(operation, &detail);
+            out.operation = Some(operation);
         }
         Ok(out)
     }
@@ -972,6 +1047,392 @@ mod tests {
         assert_eq!(done.unsearched, 1);
         assert_eq!(text(&w, "Near.md"), near);
         assert_eq!(text(&w, "Big.md"), big);
+    }
+
+    #[test]
+    fn a_replacement_that_would_be_gigabytes_is_refused_without_being_built() {
+        // `$0` is the whole match: 2,500 of them on a megabyte would be 2.5 GB of preview, and
+        // as much again to write. It is refused for what it would be, having built none of it.
+        let note = format!("{}\n", "x".repeat(1024 * 1024));
+        let (_d, w) = app(&[("Big.md", &note), ("Small.md", "tiny\n")]);
+        let bomb = ReplaceQuery {
+            regex: true,
+            ..query("(?s).+", &"$0".repeat(2_500))
+        };
+        let started = std::time::Instant::now();
+        let preview = w.files.preview_replace_everywhere(&bomb).unwrap();
+        let skipped: Vec<(&str, &str)> = preview
+            .skipped
+            .iter()
+            .map(|s| (s.path.as_str(), s.error.as_str()))
+            .collect();
+        assert_eq!(skipped, [("Big.md", TOO_LARGE)]);
+        // The file after it is still looked at, and is small enough to change.
+        assert_eq!(counts(&preview), [("Small.md", 1)]);
+        assert!(!preview.capped);
+        // Named outright, with the hash it has: skipped the same way.
+        let direct = [ReplaceSelection {
+            path: "Big.md".into(),
+            hash: w.vault.hash_of("Big.md").unwrap().unwrap(),
+            matches: vec![0],
+        }];
+        let done = w.files.replace_in_files(&bomb, &direct, None).unwrap();
+        assert!(done.changed.is_empty() && done.operation.is_none());
+        assert_eq!(done.skipped[0].error, TOO_LARGE);
+        let done = w.files.replace_everywhere(&bomb).unwrap();
+        assert_eq!(done.changed, ["Small.md"]);
+        assert_eq!(done.skipped.len(), 1);
+        assert_eq!(text(&w, "Big.md"), note);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_selection_past_the_limit_is_invalid_and_writes_nothing() {
+        let (_d, w) = app(&[("A.md", "a a a\n"), ("B.md", "a a a\n")]);
+        let q = query("a", "b");
+        let preview = w.files.preview_replace_everywhere(&q).unwrap();
+        let pick = |file: usize, matches: Vec<usize>| ReplaceSelection {
+            matches,
+            ..all(&preview)[file].clone()
+        };
+        // A match numbered at or past the limit, up to the largest number there is.
+        for index in [MATCH_CAP, usize::MAX - 1, usize::MAX] {
+            let err = w
+                .files
+                .replace_in_files(&q, &[pick(0, vec![0, 1]), pick(1, vec![0, index])], None)
+                .unwrap_err();
+            assert_eq!(err.code(), "invalid", "{index}: {err}");
+        }
+        // More matches than one replace makes, however they are spread over the files.
+        let half: Vec<usize> = (0..=MATCH_CAP / 2).collect();
+        let err = w
+            .files
+            .replace_in_files(&q, &[pick(0, half.clone()), pick(1, half.clone())], None)
+            .unwrap_err();
+        assert_eq!(err.code(), "invalid");
+        assert!(err.to_string().contains("5000"), "{err}");
+        assert_eq!(text(&w, "A.md"), "a a a\n");
+        assert_eq!(text(&w, "B.md"), "a a a\n");
+        assert!(w.files.activity(10).unwrap().is_empty());
+        // The limit is the operation's: a later batch can't take it past it. A match named twice
+        // counts once, and the limit itself is allowed.
+        let one = w
+            .files
+            .replace_in_files(&q, &[pick(0, vec![0, 0, 0])], None)
+            .unwrap();
+        assert_eq!(
+            (one.replacements, text(&w, "A.md").as_str()),
+            (1, "b a a\n")
+        );
+        let rest: Vec<usize> = (0..MATCH_CAP - 1).collect();
+        let err = w
+            .files
+            .replace_in_files(&q, &[pick(1, (0..MATCH_CAP).collect())], one.operation)
+            .unwrap_err();
+        assert_eq!(err.code(), "invalid");
+        assert_eq!(text(&w, "B.md"), "a a a\n");
+        // B has three matches, so a selection of 4,999 no longer fits what it holds: skipped as
+        // changed, not refused for its size.
+        let done = w
+            .files
+            .replace_in_files(&q, &[pick(1, rest)], one.operation)
+            .unwrap();
+        assert_eq!(done.skipped[0].error, CHANGED);
+        // And with that the operation has had its 5,000: nothing more joins it.
+        let err = w
+            .files
+            .replace_in_files(&q, &[pick(1, vec![0])], one.operation)
+            .unwrap_err();
+        assert_eq!(err.code(), "invalid");
+        let fresh = w
+            .files
+            .replace_in_files(&q, &[pick(1, vec![0])], None)
+            .unwrap();
+        assert_eq!(fresh.changed, ["B.md"]);
+    }
+
+    #[test]
+    fn a_file_left_as_it_is_does_not_use_up_the_run_or_end_it() {
+        // A JSON list with more matches than a run makes, which the replace would break; a note
+        // that would grow past what a version can hold; and, after both, a note to change.
+        let list = format!("[{}\"q\"]\n", "\"q\",".repeat(MATCH_CAP + 5));
+        let grows = format!("{}\n", "q ".repeat(MATCH_CAP + 5));
+        let (_d, w) = app(&[
+            ("A.json", &list),
+            ("B.md", &grows),
+            ("C.md", "one \"q\" here\n"),
+        ]);
+        let q = query("\"q\"", "q");
+        let preview = w.files.preview_replace_everywhere(&q).unwrap();
+        assert!(!preview.capped);
+        assert_eq!(counts(&preview), [("C.md", 1)]);
+        assert_eq!(preview.skipped.len(), 1);
+        assert_eq!(preview.skipped[0].path, "A.json");
+        let done = w.files.replace_everywhere(&q).unwrap();
+        assert!(!done.capped);
+        assert_eq!(done.changed, ["C.md"]);
+        assert_eq!(text(&w, "C.md"), "one q here\n");
+        assert_eq!(text(&w, "A.json"), list);
+        // A file whose result is too large is passed the same way.
+        let q = query("q", &"y".repeat(1_000));
+        let preview = w.files.preview_replace_everywhere(&q).unwrap();
+        assert!(!preview.capped);
+        assert_eq!(counts(&preview), [("C.md", 1)]);
+        let skipped: Vec<&str> = preview.skipped.iter().map(|s| s.path.as_str()).collect();
+        assert_eq!(skipped, ["A.json", "B.md"]);
+        assert!(preview.skipped.iter().all(|s| s.error == TOO_LARGE));
+    }
+
+    #[test]
+    fn a_file_that_changes_between_its_read_and_its_write_is_left_and_the_rest_go_on() {
+        let (dir, w) = app(&[
+            ("A.md", "old a\n"),
+            ("B.md", "old b\n"),
+            ("C.md", "old c\n"),
+        ]);
+        let root = dir.path().to_path_buf();
+        BEFORE_WRITE.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |path| {
+                if path == "B.md" {
+                    std::fs::write(root.join("B.md"), "old b, saved by another app\n").unwrap();
+                }
+            }))
+        });
+        let done = w.files.replace_everywhere(&query("old", "new"));
+        BEFORE_WRITE.with(|hook| *hook.borrow_mut() = None);
+        let done = done.unwrap();
+        assert_eq!(done.changed, ["A.md", "C.md"]);
+        assert_eq!(done.replacements, 2);
+        assert_eq!(done.skipped.len(), 1);
+        assert_eq!(
+            (
+                done.skipped[0].path.as_str(),
+                done.skipped[0].error.as_str()
+            ),
+            ("B.md", CHANGED)
+        );
+        assert_eq!(text(&w, "B.md"), "old b, saved by another app\n");
+        // The operation holds what was written, and its undo takes exactly that back.
+        let undone = w.files.undo_operation(done.operation.unwrap()).unwrap();
+        assert_eq!(undone.restored, ["A.md", "C.md"]);
+        assert!(undone.skipped.is_empty());
+        assert_eq!(text(&w, "B.md"), "old b, saved by another app\n");
+    }
+
+    #[test]
+    fn a_path_is_read_as_the_vault_spells_it_before_anything_is_decided() {
+        let (dir, w) = app(&[
+            ("Notes/A.md", "old #work\n"),
+            ("Notes/B.md", "old #work\n"),
+            ("Notes/Sub/C.md", "old #work\n"),
+            ("Other/D.md", "old #work\n"),
+        ]);
+        let scoped = ReplaceQuery {
+            path: Some("Notes".into()),
+            tag: Some("work".into()),
+            ..query("old", "new")
+        };
+        let pick = |given: &str, real: &str| ReplaceSelection {
+            path: given.into(),
+            hash: w.vault.hash_of(real).unwrap().unwrap(),
+            matches: vec![0],
+        };
+        // Another spelling of a file in the search is that file; one that climbs out of the
+        // folder searched is no path of the vault, and nothing outside the folder is written.
+        let done = w
+            .files
+            .replace_in_files(
+                &scoped,
+                &[
+                    pick("./Notes/A.md", "Notes/A.md"),
+                    pick("Notes//B.md", "Notes/B.md"),
+                    pick("Notes/./Sub/C.md", "Notes/Sub/C.md"),
+                    pick("Notes/../Other/D.md", "Other/D.md"),
+                    pick("Notes/Sub/../../Other/D.md", "Other/D.md"),
+                    pick("Other/D.md", "Other/D.md"),
+                ],
+                None,
+            )
+            .unwrap();
+        assert_eq!(done.changed, ["Notes/A.md", "Notes/B.md", "Notes/Sub/C.md"]);
+        let skipped: Vec<(&str, &str)> = done
+            .skipped
+            .iter()
+            .map(|s| (s.path.as_str(), s.error.as_str()))
+            .collect();
+        assert_eq!(
+            skipped,
+            [
+                (
+                    "Notes/../Other/D.md",
+                    "invalid path: Notes/../Other/D.md (.. is not allowed)"
+                ),
+                (
+                    "Notes/Sub/../../Other/D.md",
+                    "invalid path: Notes/Sub/../../Other/D.md (.. is not allowed)"
+                ),
+                ("Other/D.md", "it is not part of this search"),
+            ]
+        );
+        assert_eq!(text(&w, "Other/D.md"), "old #work\n");
+        // Where the volume ignores case, another case is the same file, under its listed name.
+        w.files.undo_operation(done.operation.unwrap()).unwrap();
+        let other_case = w
+            .files
+            .replace_in_files(&scoped, &[pick("notes/a.MD", "Notes/A.md")], None)
+            .unwrap();
+        if crate::vault::tests::ignores_case(dir.path()) {
+            assert_eq!(other_case.changed, ["Notes/A.md"]);
+        } else {
+            assert!(other_case.changed.is_empty() && other_case.skipped.len() == 1);
+        }
+    }
+
+    #[test]
+    fn no_spelling_of_a_path_reaches_what_an_agent_may_not_see_or_change() {
+        let files = [
+            ("Open/A.md", "old\n"),
+            ("Private/B.md", "old\n"),
+            ("Locked/C.md", "old\n"),
+        ];
+        let (dir, w) = vault(
+            &files,
+            Source::Agent,
+            vec![
+                rule("Private", Access::Hidden),
+                rule("Locked", Access::ReadOnly),
+            ],
+        );
+        let q = query("old", "new");
+        let hash = crate::vault::hash_bytes(b"old\n");
+        let mut spellings = vec![
+            "./Private/B.md",
+            "Private//B.md",
+            "Private/./B.md",
+            "Open/../Private/B.md",
+            "/Private/B.md",
+            "Locked/./C.md",
+            "Open/../Locked/C.md",
+        ];
+        if crate::vault::tests::ignores_case(dir.path()) {
+            spellings.extend(["private/b.md", "PRIVATE/B.MD", "locked/c.md"]);
+        }
+        let chosen: Vec<ReplaceSelection> = spellings
+            .iter()
+            .map(|path| ReplaceSelection {
+                path: path.to_string(),
+                hash: hash.clone(),
+                matches: vec![0],
+            })
+            .collect();
+        let done = w.files.replace_in_files(&q, &chosen, None).unwrap();
+        assert!(done.changed.is_empty() && done.proposed.is_empty());
+        assert_eq!(done.skipped.len(), spellings.len());
+        for (path, content) in &files {
+            assert_eq!(text(&w, path), *content, "{path}");
+        }
+        // What is hidden reads as gone, however it was spelled, and what is no path of the vault
+        // is refused as that whatever it names: never as "read-only" or "changed".
+        for s in &done.skipped {
+            if s.path.contains("..") || s.path.starts_with('/') {
+                assert!(
+                    s.error.starts_with("invalid path"),
+                    "{}: {}",
+                    s.path,
+                    s.error
+                );
+            } else if s.path.to_lowercase().contains("private") {
+                assert_eq!(s.error, GONE, "{}", s.path);
+            } else {
+                assert!(s.error.contains("read-only"), "{}: {}", s.path, s.error);
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_caller_that_began_a_replace_adds_to_it_and_only_with_its_query() {
+        let dir = tempfile::tempdir().unwrap();
+        for (p, c) in [
+            ("A.md", "old a\n"),
+            ("B.md", "old b\n"),
+            ("C.md", "old c\n"),
+        ] {
+            std::fs::write(dir.path().join(p), c).unwrap();
+        }
+        let support = tempfile::tempdir().unwrap();
+        let db = support.path().join("history.db");
+        let open = || {
+            Workspace::with_history_file(
+                Vault::open(dir.path()).unwrap(),
+                Index::in_memory().unwrap(),
+                &db,
+            )
+        };
+        let person = open();
+        person.sync(|_, _| {}).unwrap();
+        let agent = open().with_source(Source::Agent);
+        agent.set_actor("claude-code");
+        agent.sync(|_, _| {}).unwrap();
+        let other = open().with_source(Source::Agent);
+        other.set_actor("another-agent");
+        other.sync(|_, _| {}).unwrap();
+
+        let q = query("old", "new");
+        let pick = |w: &Workspace, path: &str| {
+            vec![ReplaceSelection {
+                path: path.into(),
+                hash: w.vault.hash_of(path).unwrap().unwrap(),
+                matches: vec![0],
+            }]
+        };
+        let mine = person
+            .files
+            .replace_in_files(&q, &pick(&person, "A.md"), None)
+            .unwrap()
+            .operation;
+        // An agent can't put its writes into the person's operation, nor one agent into another's.
+        for w in [&agent, &other] {
+            let err = w
+                .files
+                .replace_in_files(&q, &pick(w, "B.md"), mine)
+                .unwrap_err();
+            assert_eq!(err.code(), "not_found");
+        }
+        let theirs = agent
+            .files
+            .replace_in_files(&q, &pick(&agent, "B.md"), None)
+            .unwrap()
+            .operation;
+        assert!(theirs.is_some() && theirs != mine);
+        for (w, op) in [(&person, theirs), (&other, theirs)] {
+            let err = w
+                .files
+                .replace_in_files(&q, &pick(w, "C.md"), op)
+                .unwrap_err();
+            assert_eq!(err.code(), "not_found");
+        }
+        // Nor does another query join it: the operation is named for one replace.
+        let err = person
+            .files
+            .replace_in_files(&query("old", "other"), &pick(&person, "C.md"), mine)
+            .unwrap_err();
+        assert_eq!(err.code(), "not_found");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("C.md")).unwrap(),
+            "old c\n"
+        );
+        // Each still adds to its own.
+        let done = person
+            .files
+            .replace_in_files(&q, &pick(&person, "C.md"), mine)
+            .unwrap();
+        assert_eq!((done.operation, done.changed.len()), (mine, 1));
+        let undone = person.files.undo_operation(mine.unwrap()).unwrap();
+        assert_eq!(undone.restored, ["A.md", "C.md"]);
     }
 
     #[test]

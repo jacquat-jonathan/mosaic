@@ -215,7 +215,7 @@ export const commands = {
 	restoreVersion: (path: string, id: number, expectedHash: string | null, generation: string) => __TAURI_INVOKE<Written_Serialize>("restore_version", { path, id, expectedHash, generation }),
 	aiActivity: (limit: number | null) => __TAURI_INVOKE<Version_Serialize[]>("ai_activity", { limit }),
 	undoChange: (id: number, generation: string) => __TAURI_INVOKE<string>("undo_change", { id, generation }),
-	/**  Undoes every change of one operation (a tag rename, a replace) together. */
+	/**  Undoes every change of one operation (a tag rename, a replace, a move to the Trash) together. */
 	undoOperation: (id: number, generation: string) => __TAURI_INVOKE<OperationUndone>("undo_operation", { id, generation }),
 	absolutePath: (path: string) => __TAURI_INVOKE<string>("absolute_path", { path }),
 	assetPath: (path: string, generation: string) => __TAURI_INVOKE<string>("asset_path", { path, generation }),
@@ -1713,6 +1713,11 @@ export type Trashed = {
 	 *  Trash.
 	 */
 	operation: number | null,
+	/**
+	 *  The item the move stopped at, and why, when something before it was moved or proposed:
+	 *  it and what was asked after it are where they were, and `operation` undoes what went.
+	 */
+	failed: FailedLink | null,
 };
 
 /**

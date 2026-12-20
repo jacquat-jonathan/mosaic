@@ -45,7 +45,7 @@ const press = async () => {
 test("says what moved to the Trash, and Undo brings it back and reopens its tab", async () => {
   expect(tabsUnder(["Notes"])).toEqual(["Notes/Plan.md"]);
   const undo = vi.spyOn(api, "undoOperation").mockResolvedValue(undone(["Notes/Plan.md"]));
-  announceTrash({ deleted: ["Notes/Plan.md"], proposed: [], operation: 4 }, ["Notes/Plan.md"]);
+  announceTrash({ deleted: ["Notes/Plan.md"], proposed: [], operation: 4, failed: null }, ["Notes/Plan.md"]);
   expect(message()).toMatchObject({ text: "Moved “Plan” to the Trash.", tone: "info", action: { label: "Undo" } });
   await press();
   expect(undo).toHaveBeenCalledWith(4);
@@ -66,7 +66,7 @@ test("says what moved to the Trash, and Undo brings it back and reopens its tab"
 });
 
 test("several items are one Undo", async () => {
-  announceTrash({ deleted: ["A.md", "B", "C.png"], proposed: [], operation: 5 }, []);
+  announceTrash({ deleted: ["A.md", "B", "C.png"], proposed: [], operation: 5, failed: null }, []);
   expect(message()?.text).toBe("Moved 3 items to the Trash.");
   vi.spyOn(api, "undoOperation").mockResolvedValue(undone(["A.md", "B/x.md", "C.png"]));
   await press();
@@ -74,7 +74,7 @@ test("several items are one Undo", async () => {
 });
 
 test("a deletion too large to keep offers no Undo and says it is in the Trash", () => {
-  announceTrash({ deleted: ["Videos"], proposed: [], operation: null }, []);
+  announceTrash({ deleted: ["Videos"], proposed: [], operation: null, failed: null }, []);
   expect(message()).toMatchObject({ text: expect.stringContaining("it is in the Trash"), tone: "info" });
   expect(message()?.action).toBeUndefined();
   expect(undoLastTrash()).toBe(false);
@@ -85,7 +85,7 @@ test("Undo is refused, clearly, when something has the name again", async () => 
     code: "already_exists",
     message: "already exists: Notes/Plan.md",
   });
-  announceTrash({ deleted: ["Notes/Plan.md"], proposed: [], operation: 4 }, ["Notes/Plan.md"]);
+  announceTrash({ deleted: ["Notes/Plan.md"], proposed: [], operation: 4, failed: null }, ["Notes/Plan.md"]);
   await press();
   expect(message()).toMatchObject({
     text: "Couldn't undo: “Plan.md” exists again. Rename or move it, then try again.",
@@ -96,13 +96,13 @@ test("Undo is refused, clearly, when something has the name again", async () => 
 
 test("another failure is shown as it is", async () => {
   vi.spyOn(api, "undoOperation").mockRejectedValue({ code: "invalid", message: "the history can't be opened" });
-  announceTrash({ deleted: ["A.md"], proposed: [], operation: 4 }, []);
+  announceTrash({ deleted: ["A.md"], proposed: [], operation: 4, failed: null }, []);
   await press();
   expect(message()).toMatchObject({ text: "Couldn't undo: the history can't be opened", tone: "error" });
 });
 
 test("⌘Z belongs to the vault activation the deletion was made in", () => {
-  announceTrash({ deleted: ["A.md"], proposed: [], operation: 4 }, []);
+  announceTrash({ deleted: ["A.md"], proposed: [], operation: 4, failed: null }, []);
   useVault.setState({
     vault: { root: "/vault", name: "Vault", session: { root: "/vault", vault_id: "v", generation: "2" } },
   });

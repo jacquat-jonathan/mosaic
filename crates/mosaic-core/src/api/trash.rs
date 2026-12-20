@@ -27,6 +27,9 @@ pub struct Trashed {
     /// to bring it back (too many or too large files, hidden files in a folder): it is only in the
     /// Trash.
     pub operation: Option<i64>,
+    /// The item the move stopped at, and why, when something before it was moved or proposed:
+    /// it and what was asked after it are where they were, and `operation` undoes what went.
+    pub failed: Option<FailedLink>,
 }
 
 /// A file kept to bring it back.
@@ -106,13 +109,33 @@ fn trash_summary(paths: &[String]) -> String {
     }
 }
 
+const BROUGHT_BACK: &str = "changed since it was brought back";
+
+#[cfg(test)]
+thread_local! {
+    /// A path whose move to the Trash fails (tests of a deletion that stops partway).
+    static FAILS: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
 impl FileService {
     /// Moves files and folders to the Trash as one deletion, kept so it can be undone with
     /// `undo_operation` (see `Trashed::operation`). A path inside another one goes with it. Under
-    /// review, proposes the deletion instead. Stops at the first item that can't be moved; what
-    /// was moved before it stays moved and can be undone.
+    /// review, proposes the deletion instead. Stops at the first item that can't be moved: when
+    /// nothing was moved or proposed before it, that is the error; otherwise the result says what
+    /// went, the operation that undoes it, and the item it stopped at (`Trashed::failed`).
     pub fn trash(&self, paths: &[String]) -> Result<Trashed> {
         self.trash_as(paths, None)
+    }
+
+    fn move_to_trash(&self, path: &str) -> Result<()> {
+        #[cfg(test)]
+        if FAILS.with(|f| f.borrow().as_deref() == Some(path)) {
+            return Err(Error::Io {
+                path: path.to_string(),
+                source: std::io::Error::other("the Trash refused it"),
+            });
+        }
+        self.vault.delete(path)
     }
 
     pub(super) fn trash_as(&self, paths: &[String], summary: Option<String>) -> Result<Trashed> {
@@ -135,17 +158,43 @@ impl FileService {
             return Err(Error::Invalid("nothing to move to the Trash".into()));
         }
         let mut out = Trashed::default();
+        let mut failed: Option<(String, Error)> = None;
         let (reviewed, direct): (Vec<String>, Vec<String>) =
             top.into_iter().partition(|p| self.in_review(p));
         for p in reviewed {
-            if let Some(review) = self.propose_delete(&p)? {
-                out.proposed.push(ProposedLink { path: p, review });
+            match self.propose_delete(&p) {
+                Ok(Some(review)) => out.proposed.push(ProposedLink { path: p, review }),
+                Ok(None) => {}
+                Err(e) => {
+                    failed = Some((p, e));
+                    break;
+                }
             }
         }
-        if direct.is_empty() {
-            return Ok(out);
+        if failed.is_none() && !direct.is_empty() {
+            failed = self.trash_direct(&direct, summary, &mut out);
         }
-        let capture = self.keep_for_undo(&direct);
+        if let Some((path, e)) = failed {
+            if out.deleted.is_empty() && out.proposed.is_empty() {
+                return Err(e);
+            }
+            out.failed = Some(FailedLink {
+                path,
+                error: e.to_string(),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Moves `direct` (items not under review) to the Trash, into `out`. The item it stopped at,
+    /// if it did.
+    fn trash_direct(
+        &self,
+        direct: &[String],
+        summary: Option<String>,
+        out: &mut Trashed,
+    ) -> Option<(String, Error)> {
+        let capture = self.keep_for_undo(direct);
         // Without everything kept, the notes' text still is, one by one, as before operations.
         let loose: Vec<(String, String, String)> = if capture.is_some() {
             Vec::new()
@@ -167,11 +216,11 @@ impl FileService {
                 .collect()
         };
         let mut failed = None;
-        for p in &direct {
-            match self.vault.delete(p) {
+        for p in direct {
+            match self.move_to_trash(p) {
                 Ok(()) => out.deleted.push(p.clone()),
                 Err(e) => {
-                    failed = Some(e);
+                    failed = Some((p.clone(), e));
                     break;
                 }
             }
@@ -180,14 +229,22 @@ impl FileService {
         let source = self.source();
         let actor = self.actor();
         // Recorded into the operation running already (undoing a created file within an undo),
-        // or into a new one when everything could be kept.
+        // or into a new one when everything could be kept. It is begun after the move because it
+        // is named for what went; if it can't be, the deletion stands without an undo here, as
+        // when not everything could be kept: what went is in the Trash either way.
         let operation = match &capture {
             Some(c) if !out.deleted.is_empty() && crate::history::current_operation().is_none() => {
                 let folders: Vec<&String> = c.folders.iter().filter(|f| gone(f)).collect();
+                // Every file that went: an undo that can't bring one of them back says so.
+                let files: Vec<&str> = c.files.iter().map(Kept::path).filter(|f| gone(f)).collect();
                 self.hist()
                     .begin_operation(
                         &summary.unwrap_or_else(|| trash_summary(&out.deleted)),
-                        &serde_json::json!({ "trash": out.deleted, "folders": folders }),
+                        &serde_json::json!({
+                            "trash": out.deleted,
+                            "folders": folders,
+                            "files": files,
+                        }),
                     )
                     .ok()
             }
@@ -235,11 +292,8 @@ impl FileService {
         for p in &out.deleted {
             self.reindex(p);
         }
-        if let Some(e) = failed {
-            return Err(e);
-        }
         out.operation = operation;
-        Ok(out)
+        failed
     }
 
     /// What deleting `paths` needs kept to be undone: every file's content and every folder, or
@@ -332,19 +386,30 @@ impl FileService {
                 return Err(Error::AlreadyExists(p.to_string()));
             }
         }
+        // Everything that went must still be kept: a binary file's bytes are dropped after a
+        // week, and a version can be gone altogether. Then nothing is brought back, rather than
+        // part of a folder while the whole of it is in the Trash, and the file is named.
+        let not_kept = |path: &str| {
+            Error::Invalid(format!(
+                "{path} isn't kept any more, so it can't be brought back here; it is in the Trash"
+            ))
+        };
         for v in &versions {
             let kept = self.hist().content(v.id)?.is_some() || self.hist().bytes(v.id)?.is_some();
             if !kept {
-                return Err(Error::Invalid(format!(
-                    "{} isn't kept any more, so it can't be brought back here; it is in the Trash",
-                    v.path
-                )));
+                return Err(not_kept(&v.path));
             }
         }
+        if let Some(lost) = list("files")
+            .iter()
+            .find(|f| !versions.iter().any(|v| v.path == **f))
+        {
+            return Err(not_kept(lost));
+        }
+        // The undo is an operation too, so it can be undone: without one, nothing is written.
         let undo = self
             .hist()
-            .begin_operation(&summary, &serde_json::json!({ "untrash": top }))
-            .ok();
+            .begin_operation(&summary, &serde_json::json!({ "untrash": top }))?;
         let mut out = OperationUndone {
             summary: operation.summary,
             restored: Vec::new(),
@@ -379,22 +444,18 @@ impl FileService {
                 }
             }
         };
-        match undo {
-            Some(op) => within_operation(op, || work(&mut out)),
-            None => work(&mut out),
-        }
-        if let Some(op) = undo {
-            if out.restored.is_empty() && out.proposed.is_empty() && folders.is_empty() {
-                let _ = self.hist().cancel_operation(op);
-            } else {
-                out.operation = Some(op);
-            }
+        within_operation(undo, || work(&mut out));
+        if out.restored.is_empty() && out.proposed.is_empty() && folders.is_empty() {
+            let _ = self.hist().cancel_operation(undo);
+        } else {
+            out.operation = Some(undo);
         }
         Ok(out)
     }
 
     /// Undoes the undo of a move to the Trash: what it brought back goes to the Trash again (a new
-    /// deletion, kept like the first).
+    /// deletion, kept like the first). Only what is still as the undo brought it back: an item
+    /// edited since, or a folder with a file edited or added since, stays and is reported.
     pub(super) fn redo_trash(
         &self,
         operation: crate::history::Operation,
@@ -405,25 +466,67 @@ impl FileService {
             .get("untrash")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
+        // What the undo wrote, by path: the newest version it recorded there.
+        let brought: HashMap<String, Version> = self
+            .hist()
+            .operation_versions(operation.id)?
+            .into_iter()
+            .map(|v| (v.path.clone(), v))
+            .collect();
+        // Sizes first: a file that isn't the size it came back with is never read.
+        let as_brought = |path: &str, size: u64| {
+            brought.get(path).is_some_and(|v| {
+                v.size as u64 == size
+                    && self.vault.hash_of(path).ok().flatten().as_deref() == Some(v.hash.as_str())
+            })
+        };
         let mut skipped = Vec::new();
         let mut present = Vec::new();
+        let mut changed = false;
         for p in paths {
             if self.check_read(&p).is_err() {
                 continue;
             }
-            if self.vault.stat(&p).is_ok() {
-                present.push(p);
-            } else {
+            let Ok(entry) = self.vault.stat(&p) else {
                 skipped.push(FailedLink {
                     path: p,
                     error: "it is gone".into(),
                 });
+                continue;
+            };
+            let other = if entry.is_dir {
+                self.vault
+                    .list(&p, true)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|e| !e.is_dir && !as_brought(&e.path, e.size))
+                    .map(|e| format!("{} {BROUGHT_BACK}", e.path))
+            } else {
+                (!as_brought(&p, entry.size)).then(|| format!("it {BROUGHT_BACK}"))
+            };
+            match other {
+                Some(error) => {
+                    changed = true;
+                    skipped.push(FailedLink { path: p, error });
+                }
+                None => present.push(p),
             }
         }
         if present.is_empty() {
-            return Err(Error::NotFound(format!("operation {}", operation.id)));
+            if !changed {
+                return Err(Error::NotFound(format!("operation {}", operation.id)));
+            }
+            return Ok(OperationUndone {
+                summary: operation.summary,
+                restored: Vec::new(),
+                skipped,
+                proposed: Vec::new(),
+                bookmarks: 0,
+                operation: None,
+            });
         }
         let trashed = self.trash_as(&present, Some(summary))?;
+        skipped.extend(trashed.failed);
         Ok(OperationUndone {
             summary: operation.summary,
             restored: trashed.deleted,
@@ -630,6 +733,153 @@ mod tests {
             Err(Error::AlreadyExists(_))
         ));
         assert_eq!(disk(&w, "Solo.md"), b"another");
+    }
+
+    #[test]
+    fn a_move_that_stops_partway_says_what_went_and_can_be_undone() {
+        let (d, _s, w, _) = vault(&[("A.md", b"a"), ("B.md", b"b"), ("C.md", b"c")], vec![]);
+        let all: Vec<String> = ["A.md", "B.md", "C.md"].map(String::from).to_vec();
+        // The Trash refuses the second item: the first went, the third was never tried.
+        FAILS.with(|f| *f.borrow_mut() = Some("B.md".into()));
+        let t = w.files.trash(&all).unwrap();
+        assert_eq!(t.deleted, ["A.md"]);
+        let failed = t.failed.clone().expect("the item it stopped at");
+        assert_eq!(failed.path, "B.md");
+        assert!(failed.error.contains("the Trash refused it"), "{failed:?}");
+        assert!(!d.path().join("A.md").exists());
+        assert!(d.path().join("B.md").exists() && d.path().join("C.md").exists());
+        // What went is one operation, named for it, in the result and in the activity.
+        let op = t.operation.expect("an operation for what went");
+        let known = w.hist().operation(op).unwrap().unwrap().0;
+        assert_eq!(known.summary, "Moved “A.md” to the Trash");
+        assert!(w.search("a", 5).unwrap().iter().all(|h| h.path != "A.md"));
+        let undone = w.files.undo_operation(op).unwrap();
+        assert_eq!(undone.restored, ["A.md"]);
+        assert_eq!(disk(&w, "A.md"), b"a");
+        // Nothing moved before the failure: that is the error, as for one item.
+        let err = w.files.trash(&["B.md".into(), "C.md".into()]).unwrap_err();
+        assert_eq!(err.code(), "io");
+        assert!(d.path().join("C.md").exists());
+        FAILS.with(|f| *f.borrow_mut() = None);
+        // A path that isn't there stops it the same way; without it nothing can be kept whole,
+        // so what went before has no undo here.
+        let t = w
+            .files
+            .trash(&["A.md".into(), "Nope.md".into(), "C.md".into()])
+            .unwrap();
+        assert_eq!((t.deleted.len(), t.operation), (1, None));
+        assert_eq!(t.failed.unwrap().path, "Nope.md");
+        assert!(d.path().join("C.md").exists());
+    }
+
+    #[test]
+    fn a_deletion_whose_files_are_not_all_kept_any_more_is_not_undone_and_says_which() {
+        let (d, _s, w, _) = vault(
+            &[
+                ("Pics/logo.png", PNG),
+                ("Pics/Note.md", b"n"),
+                ("Docs/A.md", b"a"),
+                ("Docs/B.md", b"b"),
+            ],
+            vec![],
+        );
+        let pics = w.files.trash(&["Pics".into()]).unwrap().operation.unwrap();
+        let docs = w.files.trash(&["Docs".into()]).unwrap().operation.unwrap();
+        // A week on, the bytes kept of a binary file are dropped (`History::prune`)…
+        w.hist()
+            .conn
+            .execute(
+                "UPDATE versions SET bytes = NULL WHERE path = 'Pics/logo.png'",
+                [],
+            )
+            .unwrap();
+        // …and a version can be gone altogether (fifty newer ones of the file, or two months).
+        w.hist()
+            .conn
+            .execute("DELETE FROM versions WHERE path = 'Docs/B.md'", [])
+            .unwrap();
+        for (op, lost) in [(pics, "Pics/logo.png"), (docs, "Docs/B.md")] {
+            let err = w.files.undo_operation(op).unwrap_err();
+            assert_eq!(err.code(), "invalid");
+            assert!(
+                err.to_string()
+                    .starts_with(&format!("{lost} isn't kept any more")),
+                "{err}"
+            );
+        }
+        // Nothing came back, not even the folders or the files that are still kept, and no
+        // undo was recorded.
+        assert!(!d.path().join("Pics").exists() && !d.path().join("Docs").exists());
+        let operations: i64 = w
+            .hist()
+            .conn
+            .query_row("SELECT COUNT(*) FROM operations", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(operations, 2);
+    }
+
+    #[test]
+    fn redoing_a_deletion_leaves_what_was_edited_or_added_since_it_came_back() {
+        let (d, _s, w, _) = vault(
+            &[
+                ("Solo.md", b"solo"),
+                ("Kept.md", b"kept"),
+                ("Folder/A.md", b"a"),
+                ("Folder/B.md", b"b"),
+                ("Grown/A.md", b"a"),
+                ("Same/logo.png", PNG),
+                ("Same/clip.mp3", b"ID3 not really audio"),
+            ],
+            vec![],
+        );
+        let all: Vec<String> = ["Solo.md", "Kept.md", "Folder", "Grown", "Same"]
+            .map(String::from)
+            .to_vec();
+        let op = w.files.trash(&all).unwrap().operation.unwrap();
+        let undo = w.files.undo_operation(op).unwrap().operation.unwrap();
+        // The person goes on working in what came back.
+        w.files.write("Solo.md", "solo, edited", None).unwrap();
+        w.files.write("Folder/B.md", "b, edited", None).unwrap();
+        w.files.create("Grown/New.md", "new").unwrap();
+        let redone = w.files.undo_operation(undo).unwrap();
+        // Only what is exactly as the undo brought it back goes to the Trash again; a media
+        // file is told by its bytes like any other.
+        assert_eq!(redone.restored, ["Kept.md", "Same"]);
+        let skipped: Vec<(&str, &str)> = redone
+            .skipped
+            .iter()
+            .map(|s| (s.path.as_str(), s.error.as_str()))
+            .collect();
+        assert_eq!(
+            skipped,
+            [
+                ("Solo.md", "it changed since it was brought back"),
+                ("Folder", "Folder/B.md changed since it was brought back"),
+                ("Grown", "Grown/New.md changed since it was brought back"),
+            ]
+        );
+        assert_eq!(disk(&w, "Solo.md"), b"solo, edited");
+        assert_eq!(disk(&w, "Folder/A.md"), b"a");
+        assert_eq!(disk(&w, "Folder/B.md"), b"b, edited");
+        assert_eq!(disk(&w, "Grown/New.md"), b"new");
+        assert!(!d.path().join("Kept.md").exists() && !d.path().join("Same").exists());
+        // The part that went again is undone like any deletion.
+        w.files.undo_operation(redone.operation.unwrap()).unwrap();
+        assert_eq!(disk(&w, "Same/clip.mp3"), b"ID3 not really audio");
+        // With everything edited there is nothing to redo, and the result says why.
+        w.files.write("Kept.md", "kept, edited", None).unwrap();
+        let solo = w
+            .files
+            .trash(&["Kept.md".into()])
+            .unwrap()
+            .operation
+            .unwrap();
+        let back = w.files.undo_operation(solo).unwrap().operation.unwrap();
+        w.files.write("Kept.md", "edited again", None).unwrap();
+        let nothing = w.files.undo_operation(back).unwrap();
+        assert!(nothing.restored.is_empty() && nothing.operation.is_none());
+        assert_eq!(nothing.skipped.len(), 1);
+        assert_eq!(disk(&w, "Kept.md"), b"edited again");
     }
 
     #[test]

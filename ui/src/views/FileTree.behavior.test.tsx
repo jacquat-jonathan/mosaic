@@ -159,7 +159,7 @@ describe("file tree rendering and navigation", () => {
     const none = new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true });
     tree.dispatchEvent(none);
     expect(none.defaultPrevented).toBe(false);
-    announceTrash({ deleted: ["Other.md"], proposed: [], operation: 7 }, []);
+    announceTrash({ deleted: ["Other.md"], proposed: [], operation: 7, failed: null }, []);
     const pressed = new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true });
     tree.dispatchEvent(pressed);
     expect(pressed.defaultPrevented).toBe(true);

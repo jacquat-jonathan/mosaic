@@ -4,7 +4,7 @@
 import type { commands, FailedLink, ReplacePreview, ReplaceQuery, ReplaceSelection } from "../../bindings";
 import { kindOf } from "../../kinds";
 import { M } from "../state";
-import { files, err, hash, write, checkGeneration } from "../files";
+import { files, err, hash, norm, write, checkGeneration } from "../files";
 import { beginOperation, keepBefore, track, withinOperation } from "../history";
 import { mockPropsAndTags } from "../query";
 import { isUnderTag } from "../tagRename";
@@ -18,6 +18,7 @@ const MAX_BYTES = 2 * 1024 * 1024;
 const BATCH_FILES = 500;
 
 const CHANGED = "it changed since the preview";
+const TOO_LARGE = "the result would be over 2 MB, too large to keep a version of";
 
 const byText = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
 
@@ -31,9 +32,9 @@ function matcherOf(query: ReplaceQuery): Matcher {
 }
 
 /** A scan that reports a pattern matching nothing as `invalid`, like the core. */
-function scanOf(found: Matcher, text: string, limit: number) {
+function scanOf(found: Matcher, text: string, limit: number, keep?: (index: number) => boolean) {
   try {
-    return found.scan(text, limit);
+    return found.scan(text, limit, keep);
   } catch (message) {
     throw err("invalid", String(message));
   }
@@ -63,7 +64,7 @@ function scopeOf(query: ReplaceQuery): (path: string) => boolean {
 
 /** Why `after` must not be written in place of `before`, if it must not. */
 function refusal(path: string, before: string, after: string): string | null {
-  if (after.length > MAX_BYTES) return "the result would be over 2 MB, too large to keep a version of";
+  if (after.length > MAX_BYTES) return TOO_LARGE;
   const valid = (text: string) => {
     try {
       JSON.parse(text);
@@ -106,17 +107,23 @@ export const replaceCommands = {
         continue;
       }
       const scan = scanOf(find, file.content, left);
+      const error = scan.tooLarge
+        ? TOO_LARGE
+        : scan.found.length
+          ? refusal(
+              path,
+              file.content,
+              scan.rewritten(() => true),
+            )
+          : null;
+      // A file left as it is takes none of the run's limit and doesn't end the run.
+      if (error) {
+        out.skipped.push({ path, error });
+        continue;
+      }
       if (scan.found.length) {
-        const error = refusal(
-          path,
-          file.content,
-          scan.rewritten(() => true),
-        );
-        if (error) out.skipped.push({ path, error });
-        else {
-          left -= scan.found.length;
-          out.files.push({ path, hash: hash(file.content), matches: scan.shown() });
-        }
+        left -= scan.found.length;
+        out.files.push({ path, hash: hash(file.content), matches: scan.shown() });
       }
       if (scan.more) {
         out.capped = true;
@@ -130,17 +137,45 @@ export const replaceCommands = {
     checkGeneration(generation);
     const find = matcherOf(query);
     const inScope = scopeOf(query);
-    if (operation !== null && !M.operations.get(operation)?.replace)
-      throw err("not_found", `replace operation ${operation}`);
-    const id = operation ?? beginOperation(replaceSummary(query), [], true);
+    // The selection is checked whole before anything is written, like the core.
+    let asked = 0;
+    for (const selection of selections as ReplaceSelection[]) {
+      if (selection.matches.some((index) => !(index >= 0 && index < MATCH_CAP)))
+        throw err("invalid", `${selection.path}: a replace numbers its changes in a file from 0 to ${MATCH_CAP - 1}`);
+      asked += new Set(selection.matches).size;
+    }
+    // Only the operation of this very query can be joined (in the core, by the caller that began it).
+    const askedQuery = JSON.stringify([
+      query.find,
+      query.replace,
+      !!query.match_case,
+      !!query.whole_word,
+      !!query.regex,
+      query.path ?? null,
+      query.tag ?? null,
+    ]);
+    const joined = operation === null ? undefined : M.operations.get(operation)?.replace;
+    if (operation !== null && joined?.query !== askedQuery) throw err("not_found", `replace operation ${operation}`);
+    const made = joined?.made ?? 0;
+    if (made + asked > MATCH_CAP)
+      throw err("invalid", `One replace makes at most ${MATCH_CAP} changes. Run it again for the rest.`);
+    const id = operation ?? beginOperation(replaceSummary(query), [], { query: askedQuery, made: 0 });
     const changed: string[] = [];
     const skipped: FailedLink[] = [];
     let replacements = 0;
     withinOperation(id, () => {
       for (const selection of selections as ReplaceSelection[]) {
-        const path = files.storedKey(selection.path) ?? selection.path;
-        const file = files.get(path);
         const skip = (error: string) => skipped.push({ path: selection.path, error });
+        // The path as the vault lists it; one that is no path of the vault is refused as that.
+        let path: string;
+        try {
+          const given = norm(selection.path);
+          path = files.storedKey(given) ?? given;
+        } catch (cause) {
+          skip(`invalid path: ${(cause as { message: string }).message}`);
+          continue;
+        }
+        const file = files.get(path);
         if (!inScope(path)) skip("it is not part of this search");
         else if (!file) skip("it is gone");
         else if (file.unreadable) skip("it can't be read as text");
@@ -148,7 +183,11 @@ export const replaceCommands = {
         else if (selection.matches.length) {
           const chosen = new Set(selection.matches);
           const limit = Math.max(...chosen) + 1;
-          const scan = scanOf(find, file.content, limit);
+          const scan = scanOf(find, file.content, limit, (index) => chosen.has(index));
+          if (scan.tooLarge) {
+            skip(TOO_LARGE);
+            continue;
+          }
           if (scan.found.length < limit) {
             skip(CHANGED);
             continue;
@@ -171,6 +210,7 @@ export const replaceCommands = {
     // An operation this call began and that changed nothing is forgotten.
     const kept = operation !== null || changed.length > 0;
     if (!kept) M.operations.delete(id);
+    else M.operations.get(id)!.replace = { query: askedQuery, made: made + asked };
     return {
       changed,
       replacements,

@@ -42,6 +42,7 @@ impl Host {
                 make_dir,
                 delete_path,
                 delete_paths,
+                search,
                 accept_proposal,
                 undo_change,
                 undo_operation,
@@ -127,6 +128,108 @@ fn dispatch_honors_camel_case_hash_and_serializes_conflict() {
             .is_err()
     );
     assert!(host.json("unknown_contract_command", json!({})).is_err());
+}
+
+#[test]
+fn search_pages_by_offset_and_a_trash_move_says_where_it_stopped() {
+    let host = Host::new();
+    for name in ["A", "B", "C"] {
+        host.json(
+            "create_file",
+            json!({"path":format!("Paging/{name}.md"), "content":"a kiwi\n", "generation":"1"}),
+        )
+        .unwrap();
+    }
+    let search = |limit: Value, offset: Value| {
+        host.json(
+            "search",
+            json!({"query":"kiwi", "limit":limit, "offset":offset}),
+        )
+    };
+    let all = search(json!(10), Value::Null).unwrap();
+    assert_eq!(all.as_array().unwrap().len(), 3);
+    // `offset` skips hits; left out, it is the first page, and `limit` left out is fifty.
+    let page = search(json!(2), json!(2)).unwrap();
+    assert_eq!(page.as_array().unwrap()[..], all.as_array().unwrap()[2..]);
+    assert_eq!(search(json!(2), json!(3)).unwrap(), json!([]));
+    assert_eq!(
+        search(Value::Null, json!(1))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(host.json("search", json!({"query":"kiwi"})).unwrap(), all);
+    assert_eq!(
+        search(json!(2), json!(10_001)).unwrap_err()["code"],
+        "invalid"
+    );
+    // A limit as large as a refresh of every loaded page asks for is served whole.
+    assert_eq!(search(json!(10_000), json!(0)).unwrap(), all);
+
+    // Several paths are one move; one that can't go is named, with what went before it.
+    let trashed = host
+        .json(
+            "delete_paths",
+            json!({"paths":["Paging/A.md", "Paging/Nope.md", "Paging/B.md"], "generation":"1"}),
+        )
+        .unwrap();
+    assert_eq!(trashed["deleted"], json!(["Paging/A.md"]));
+    assert_eq!(trashed["failed"]["path"], "Paging/Nope.md");
+    assert!(
+        trashed["failed"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("Nope.md")
+    );
+    assert!(host._vault.path().join("Paging/B.md").exists());
+    let both = host
+        .json(
+            "delete_paths",
+            json!({"paths":["Paging/B.md", "Paging/C.md"], "generation":"1"}),
+        )
+        .unwrap();
+    assert_eq!(both["deleted"], json!(["Paging/B.md", "Paging/C.md"]));
+    assert_eq!(both["failed"], Value::Null);
+    assert!(both["operation"].is_i64());
+    let undone = host
+        .json(
+            "undo_operation",
+            json!({"id":both["operation"], "generation":"1"}),
+        )
+        .unwrap();
+    assert_eq!(undone["restored"], json!(["Paging/B.md", "Paging/C.md"]));
+}
+
+#[test]
+fn a_replace_selection_with_a_number_no_file_has_is_refused_not_run() {
+    let host = Host::new();
+    let read = host.json("read_file", json!({"path":"Note.md"})).unwrap();
+    let replace = |matches: Value| {
+        host.json(
+            "replace_in_files",
+            json!({
+                "query":{"find":"before", "replace":"after"},
+                "files":[{"path":"Note.md", "hash":read["hash"], "matches":matches}],
+                "operation":null,
+                "generation":"1",
+            }),
+        )
+    };
+    // At the limit and at the largest number a selection can carry: `invalid`, from the core.
+    for index in [json!(5_000), json!(u64::MAX)] {
+        assert_eq!(replace(json!([0, index])).unwrap_err()["code"], "invalid");
+    }
+    // What isn't a count at all never reaches it.
+    for index in [json!(-1), json!(1.5), json!("0")] {
+        assert!(replace(json!([index])).is_err());
+    }
+    assert_eq!(
+        host.json("read_file", json!({"path":"Note.md"})).unwrap()["content"],
+        "before"
+    );
+    assert_eq!(replace(json!([0])).unwrap()["changed"], json!(["Note.md"]));
 }
 
 #[test]

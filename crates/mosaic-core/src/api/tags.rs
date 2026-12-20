@@ -201,10 +201,10 @@ impl FileService {
         } else {
             format!("Renamed #{} to #{}", out.from, out.to)
         };
+        // Without an operation the rename couldn't be undone as one: it fails before it writes.
         let operation = self
             .hist()
-            .begin_operation(&summary, &serde_json::json!({ "bookmarks": bookmarks }))
-            .ok();
+            .begin_operation(&summary, &serde_json::json!({ "bookmarks": bookmarks }))?;
         const CHANGED: &str = "it changed since the preview";
         for path in candidates {
             let (hash, rewritten) = match self.tag_rewrite(&path, &rename) {
@@ -229,11 +229,9 @@ impl FileService {
                     continue;
                 }
             }
-            let write = || self.write(&path, &rewritten.text, Some(&hash));
-            let written = match operation {
-                Some(id) => crate::history::within_operation(id, write),
-                None => write(),
-            };
+            let written = crate::history::within_operation(operation, || {
+                self.write(&path, &rewritten.text, Some(&hash))
+            });
             match written {
                 Ok(Written {
                     review: Some(review),
@@ -254,12 +252,10 @@ impl FileService {
             }
         }
         out.bookmarks = self.replace_bookmarks(&bookmarks);
-        if let Some(id) = operation {
-            if out.changed.is_empty() && out.bookmarks == 0 {
-                let _ = self.hist().cancel_operation(id);
-            } else {
-                out.operation = Some(id);
-            }
+        if out.changed.is_empty() && out.bookmarks == 0 {
+            let _ = self.hist().cancel_operation(operation);
+        } else {
+            out.operation = Some(operation);
         }
         out.unchanged = same
             && out.changed.is_empty()
@@ -269,9 +265,10 @@ impl FileService {
         Ok(out)
     }
 
-    /// Undoes an operation (a tag rename) as one step: every note it changed goes back to how it
-    /// was before, through the normal write path, and its bookmarks go back too. A note that
-    /// changed again since is left as it is and reported. The undo is itself an operation.
+    /// Undoes an operation (a tag rename, a replace, a move to the Trash) as one step: every file
+    /// it changed goes back to how it was before, through the normal write path, and a rename's
+    /// bookmarks go back too. A file that changed again since is left as it is and reported. The
+    /// undo is itself an operation.
     pub fn undo_operation(&self, id: i64) -> Result<OperationUndone> {
         self.require_history()?;
         let missing = || Error::NotFound(format!("operation {id}"));
@@ -301,10 +298,10 @@ impl FileService {
         if versions.is_empty() && bookmarks.is_empty() {
             return Err(missing());
         }
+        // The undo is an operation too, so it can be undone: without one, nothing is written.
         let undo = self
             .hist()
-            .begin_operation(&summary, &serde_json::json!({ "bookmarks": bookmarks }))
-            .ok();
+            .begin_operation(&summary, &serde_json::json!({ "bookmarks": bookmarks }))?;
         let mut out = OperationUndone {
             summary: operation.summary,
             restored: Vec::new(),
@@ -314,11 +311,7 @@ impl FileService {
             operation: None,
         };
         for v in versions {
-            let change = || self.undo_change(v.id);
-            let undone = match undo {
-                Some(op) => crate::history::within_operation(op, change),
-                None => change(),
-            };
+            let undone = crate::history::within_operation(undo, || self.undo_change(v.id));
             match undone {
                 Ok(Undone {
                     path,
@@ -336,12 +329,10 @@ impl FileService {
             }
         }
         out.bookmarks = self.replace_bookmarks(&bookmarks);
-        if let Some(op) = undo {
-            if out.restored.is_empty() && out.bookmarks == 0 {
-                let _ = self.hist().cancel_operation(op);
-            } else {
-                out.operation = Some(op);
-            }
+        if out.restored.is_empty() && out.bookmarks == 0 {
+            let _ = self.hist().cancel_operation(undo);
+        } else {
+            out.operation = Some(undo);
         }
         Ok(out)
     }

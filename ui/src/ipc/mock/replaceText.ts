@@ -11,6 +11,9 @@ export const MAX_FIND_CHARS = 1_000;
 export const MAX_REPLACE_CHARS = 10_000;
 /** The most replacements one run previews and makes. */
 export const MATCH_CAP = 5_000;
+/** The most text one file's replacements may add up to (the core's `MAX_RESULT_BYTES`): each `$0`
+ *  copies a whole match, so the text is counted as it is built and building stops at this. */
+export const MAX_RESULT_BYTES = 2 * 1024 * 1024;
 const CONTEXT_CHARS = 60;
 const SHOWN_CHARS = 120;
 
@@ -23,6 +26,7 @@ type Part = string | { group: number } | { name: string };
 interface Found {
   start: number;
   end: number;
+  /** Empty, whatever the change is, for one the scan was told not to keep. */
   replacement: string;
 }
 
@@ -32,6 +36,9 @@ export interface Scan {
   found: Found[];
   /** There are more than the limit asked for. */
   more: boolean;
+  /** The replacements kept add up to more than `MAX_RESULT_BYTES`: the scan stopped there, and what
+   *  it found must not be written. */
+  tooLarge: boolean;
   /** The changes as a preview lists them. */
   shown(): ReplaceMatch[];
   /** The text with the changes `keep` says yes to (by index). */
@@ -39,8 +46,10 @@ export interface Scan {
 }
 
 export interface Matcher {
-  /** What the query changes in `text`, up to `limit` changes. Throws when a match is empty. */
-  scan(text: string, limit: number): Scan;
+  /** What the query changes in `text`, up to `limit` changes. Throws when a match is empty. Builds the
+   *  replacement only of the changes `keep` says yes to (all of them without it): the others are found
+   *  and counted, and `rewritten` must be asked for the same ones. */
+  scan(text: string, limit: number, keep?: (index: number) => boolean): Scan;
 }
 
 const chars = (s: string) => Array.from(s);
@@ -138,15 +147,20 @@ export function matcher(q: ReplaceQuery): Matcher {
   const groups = new RegExp(`${pattern}|`, flags).exec("")!.length - 1;
   const names = new Set([...pattern.matchAll(/\(\?<([A-Za-z_][A-Za-z0-9_]*)>/g)].map((m) => m[1]));
   const parts: Part[] = q.regex ? template(q.replace, groups, names) : [q.replace.replace(/\r\n/g, "\n")];
-  const expand = (m: RegExpExecArray) =>
-    parts
-      .map((part) =>
-        typeof part === "string" ? part : "group" in part ? (m[part.group] ?? "") : (m.groups?.[part.name] ?? ""),
-      )
-      .join("");
+  /** The replacement for one match; null once it would be longer than `max`: nothing longer is built. */
+  const expand = (m: RegExpExecArray, max: number) => {
+    let out = "";
+    for (const part of parts) {
+      const text =
+        typeof part === "string" ? part : "group" in part ? (m[part.group] ?? "") : (m.groups?.[part.name] ?? "");
+      if (text.length > max - out.length) return null;
+      out += text;
+    }
+    return out;
+  };
 
   return {
-    scan(text, limit) {
+    scan(text, limit, keep = () => true) {
       // A byte-order mark is never matched and always kept.
       const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
       const body = text.slice(bom.length);
@@ -155,21 +169,35 @@ export function matcher(q: ReplaceQuery): Matcher {
       const crlf = firstBreak > 0 && body[firstBreak - 1] === "\r";
       const found: Found[] = [];
       let more = false;
+      let tooLarge = false;
+      // The length of the replacements kept so far.
+      let kept = 0;
       re.lastIndex = 0;
       for (let m = re.exec(body); m; m = re.exec(body)) {
         if (m[0] === "") throw EMPTY_MATCH;
-        const expanded = expand(m);
-        const replacement = crlf ? expanded.replace(/\n/g, "\r\n") : expanded;
+        const index = found.length;
+        const wanted = index < limit && keep(index);
+        // A change that isn't kept is only told from no change at all, which takes no more text than
+        // the match has (line endings only make a replacement longer).
+        const expanded = expand(m, wanted ? Math.max(MAX_RESULT_BYTES - kept, m[0].length) : m[0].length);
+        const replacement = expanded !== null && crlf ? expanded.replace(/\n/g, "\r\n") : expanded;
         if (replacement === m[0]) continue;
-        if (found.length >= limit) {
+        if (index >= limit) {
           more = true;
           break;
         }
-        found.push({ start: m.index, end: m.index + m[0].length, replacement });
+        const written = wanted ? replacement : "";
+        if (written === null || written.length > MAX_RESULT_BYTES - kept) {
+          tooLarge = true;
+          break;
+        }
+        kept += written.length;
+        found.push({ start: m.index, end: m.index + m[0].length, replacement: written });
       }
       return {
         found,
         more,
+        tooLarge,
         shown() {
           let line = 1;
           let counted = 0;

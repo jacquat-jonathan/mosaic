@@ -1023,7 +1023,7 @@ fn replace_in_files(
         .replace_in_files(&query, &files, operation)
 }
 
-/// Undoes every change of one operation (a tag rename, a replace) together.
+/// Undoes every change of one operation (a tag rename, a replace, a move to the Trash) together.
 #[tauri::command(async)]
 #[specta::specta]
 fn undo_operation(

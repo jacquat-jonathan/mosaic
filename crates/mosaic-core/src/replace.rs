@@ -20,6 +20,11 @@ pub const MAX_REPLACE_CHARS: usize = 10_000;
 /// The most replacements one run previews and makes. A run that reaches it says so; running it
 /// again takes the next ones.
 pub const MATCH_CAP: usize = 5_000;
+/// The most text one file's replacements may add up to, in bytes: what a file may be for a
+/// version of it to be kept (`history::MAX_BYTES`). A replacement names groups, and each `$0`
+/// copies a whole match, so ten thousand characters of replacement can stand for gigabytes: the
+/// text is counted as it is built, and building stops at this.
+pub const MAX_RESULT_BYTES: usize = crate::history::MAX_BYTES;
 /// How much of the line is shown on each side of a match, in characters.
 const CONTEXT_CHARS: usize = 60;
 /// How much of a match and of its replacement is shown, in characters.
@@ -108,6 +113,7 @@ pub struct Matcher {
 pub struct Found {
     pub start: usize,
     pub end: usize,
+    /// Empty, whatever the change is, for one `Matcher::scan_chosen` was told not to keep.
     pub replacement: String,
 }
 
@@ -122,6 +128,9 @@ pub struct Scan<'a> {
     pub found: Vec<Found>,
     /// There are more than the limit asked for.
     pub more: bool,
+    /// The replacements kept add up to more than `MAX_RESULT_BYTES`, so the text afterwards would
+    /// too: the scan stopped there, and what it found must not be written.
+    pub too_large: bool,
 }
 
 /// The reason a pattern was refused, from the `regex` crate's error (its last line says what is
@@ -311,20 +320,37 @@ impl Matcher {
         Ok(Self { re, parts })
     }
 
-    fn expand(&self, caps: &regex::Captures) -> String {
+    /// The replacement for one match, `group(n)` being what group `n` matched. `None` once it
+    /// would be longer than `max` bytes: nothing longer is ever built.
+    fn expand<'t>(&self, group: impl Fn(usize) -> &'t str, max: usize) -> Option<String> {
         let mut out = String::new();
         for part in &self.parts {
-            match part {
-                Part::Text(text) => out.push_str(text),
-                Part::Group(n) => out.push_str(caps.get(*n).map_or("", |m| m.as_str())),
+            let text = match part {
+                Part::Text(text) => text.as_str(),
+                Part::Group(n) => group(*n),
+            };
+            if text.len() > max - out.len() {
+                return None;
             }
+            out.push_str(text);
         }
-        out
+        Some(out)
     }
 
     /// What the query changes in `text` (a whole file), up to `limit` changes. `Err` when the
     /// pattern matched nothing at all somewhere: no run replaces that.
     pub fn scan<'a>(&self, text: &'a str, limit: usize) -> Result<Scan<'a>, String> {
+        self.scan_chosen(text, limit, |_| true)
+    }
+
+    /// `scan`, building the replacement only of the changes `keep` says yes to (by index): the
+    /// others are found and counted, and `Scan::rewritten` must be asked for the same ones.
+    pub fn scan_chosen<'a>(
+        &self,
+        text: &'a str,
+        limit: usize,
+        keep: impl Fn(usize) -> bool,
+    ) -> Result<Scan<'a>, String> {
         let (bom, body) = match text.strip_prefix('\u{feff}') {
             Some(body) => (&text[..text.len() - body.len()], body),
             None => ("", text),
@@ -337,19 +363,46 @@ impl Matcher {
             crlf,
             found: Vec::new(),
             more: false,
+            too_large: false,
         };
-        let mut add = |start: usize, end: usize, replacement: String| -> Result<bool, String> {
+        // The bytes of the replacements kept so far.
+        let mut kept = 0;
+        // Whether to go on to the next match.
+        let mut add = |start: usize, end: usize, expand: &dyn Fn(usize) -> Option<String>| {
             if start == end {
-                return Err(EMPTY_MATCH.into());
+                return Err(EMPTY_MATCH.to_string());
             }
-            let replacement = with_line_endings(replacement, crlf);
-            if replacement == body[start..end] {
+            let matched = &body[start..end];
+            let index = scan.found.len();
+            let wanted = index < limit && keep(index);
+            // A change that isn't kept is only told from no change at all, which takes no more
+            // text than the match has (line endings only make a replacement longer).
+            let room = if wanted {
+                (MAX_RESULT_BYTES - kept).max(matched.len())
+            } else {
+                matched.len()
+            };
+            let replacement = expand(room).map(|text| with_line_endings(text, crlf));
+            if replacement.as_deref() == Some(matched) {
                 return Ok(true);
             }
-            if scan.found.len() >= limit {
+            if index >= limit {
                 scan.more = true;
                 return Ok(false);
             }
+            let replacement = match replacement {
+                Some(text) if wanted => text,
+                _ if wanted => {
+                    scan.too_large = true;
+                    return Ok(false);
+                }
+                _ => String::new(),
+            };
+            if replacement.len() > MAX_RESULT_BYTES - kept {
+                scan.too_large = true;
+                return Ok(false);
+            }
+            kept += replacement.len();
             scan.found.push(Found {
                 start,
                 end,
@@ -360,12 +413,8 @@ impl Matcher {
         match self.parts.as_slice() {
             // No group to read: the match's place is enough.
             [] | [Part::Text(_)] => {
-                let text = match self.parts.first() {
-                    Some(Part::Text(text)) => text.as_str(),
-                    _ => "",
-                };
                 for m in self.re.find_iter(body) {
-                    if !add(m.start(), m.end(), text.to_string())? {
+                    if !add(m.start(), m.end(), &|max| self.expand(|_| "", max))? {
                         break;
                     }
                 }
@@ -373,7 +422,8 @@ impl Matcher {
             _ => {
                 for caps in self.re.captures_iter(body) {
                     let m = caps.get(0).expect("the whole match");
-                    if !add(m.start(), m.end(), self.expand(&caps))? {
+                    let group = |n| caps.get(n).map_or("", |m| m.as_str());
+                    if !add(m.start(), m.end(), &|max| self.expand(group, max))? {
                         break;
                     }
                 }
@@ -420,7 +470,8 @@ impl Scan<'_> {
     }
 
     /// The file's text with the changes `keep` says yes to (by index). The byte-order mark stays,
-    /// and a file that ended with a line break still ends with one.
+    /// and a file that ended with a line break still ends with one. At most the file and
+    /// `MAX_RESULT_BYTES` of replacements long; whether that may be written is the caller's to say.
     pub fn rewritten(&self, keep: impl Fn(usize) -> bool) -> String {
         let mut out = String::with_capacity(self.bom.len() + self.body.len());
         out.push_str(self.bom);
@@ -676,6 +727,67 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(slow.scan(&text, usize::MAX).unwrap().found.is_empty());
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_replacement_that_names_groups_is_never_built_past_the_limit() {
+        // Each `$0` copies the whole match: 2,500 of them on a 2 MB note would be 5 GB. The scan
+        // stops as soon as the text would pass what a file may hold, having built next to nothing.
+        let note = "x".repeat(MAX_RESULT_BYTES);
+        let started = std::time::Instant::now();
+        let whole = Matcher::new(&regex("(?s).+", &"$0".repeat(2_500))).unwrap();
+        let scan = whole.scan(&note, usize::MAX).unwrap();
+        assert!(scan.too_large && !scan.more);
+        assert!(scan.found.is_empty());
+        // Many small matches, each growing a hundredfold: stopped when their sum is too much.
+        let each = Matcher::new(&regex("(x{1000})", &"$1".repeat(100))).unwrap();
+        let scan = each.scan(&note, usize::MAX).unwrap();
+        assert!(scan.too_large);
+        let built: usize = scan.found.iter().map(|f| f.replacement.len()).sum();
+        assert!(built <= MAX_RESULT_BYTES, "{built}");
+        assert_eq!(scan.found.len(), MAX_RESULT_BYTES / 100_000);
+        // Text without groups is bounded the same way.
+        let plain = Matcher::new(&query("x", &"y".repeat(MAX_REPLACE_CHARS))).unwrap();
+        let scan = plain.scan(&note, usize::MAX).unwrap();
+        assert!(scan.too_large);
+        assert_eq!(scan.found.len(), MAX_RESULT_BYTES / MAX_REPLACE_CHARS);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+
+        // Exactly what a file may hold is not too much, and one byte more is.
+        let fits = Matcher::new(&regex("a", "$0$0")).unwrap();
+        let half = "a".repeat(MAX_RESULT_BYTES / 2);
+        let scan = fits.scan(&half, usize::MAX).unwrap();
+        assert!(!scan.too_large);
+        assert_eq!(scan.rewritten(|_| true).len(), MAX_RESULT_BYTES);
+        let over = format!("{half}a");
+        assert!(fits.scan(&over, usize::MAX).unwrap().too_large);
+        // A change left out is found and counted without its text: only the chosen ones weigh.
+        let scan = whole.scan_chosen(&note, usize::MAX, |_| false).unwrap();
+        assert!(!scan.too_large);
+        assert_eq!(scan.found.len(), 1);
+        assert_eq!(scan.found[0].replacement, "");
+        assert_eq!(scan.rewritten(|_| false), note);
+        let scan = each
+            .scan_chosen(&note, usize::MAX, |index| index == 2_000)
+            .unwrap();
+        assert!(!scan.too_large);
+        assert_eq!(scan.found.len(), MAX_RESULT_BYTES / 1_000);
+        assert_eq!(
+            scan.rewritten(|index| index == 2_000).len(),
+            MAX_RESULT_BYTES + 99_000
+        );
+        // A match that stays as it is is not a change, however little room is left.
+        let same = Matcher::new(&regex("(a+)|(b+)", "$1$1$2")).unwrap();
+        let text = format!("{}{}", "a".repeat(MAX_RESULT_BYTES / 2 - 2), "b".repeat(64));
+        let scan = same.scan(&text, usize::MAX).unwrap();
+        assert_eq!(
+            (scan.found.len(), scan.more, scan.too_large),
+            (1, false, false)
+        );
     }
 
     #[test]

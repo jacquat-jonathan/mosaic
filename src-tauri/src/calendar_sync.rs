@@ -112,6 +112,16 @@ fn announce(app: &AppHandle, workspace: &Arc<Workspace>) {
     }
 }
 
+struct TellIfPanicking<'a>(&'a AppHandle, &'a Arc<Workspace>);
+
+impl Drop for TellIfPanicking<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            announce(self.0, self.1);
+        }
+    }
+}
+
 fn shared(app: &AppHandle) -> Arc<SyncShared> {
     app.state::<AppState>().calendar_sync.shared.clone()
 }
@@ -150,6 +160,10 @@ fn start(
         let spawned = std::thread::Builder::new()
             .name("mosaic-calendar-sync".into())
             .spawn(move || {
+                // A pass that panics has freed its account (the service's guard): the views
+                // still have to hear of it, or the card says "Syncing…" until something else
+                // makes them ask.
+                let _told = TellIfPanicking(&app, &workspace);
                 let ended = |end: &PassEnd| {
                     if end.changed {
                         let _ = crate::planner::changed(&app, &workspace, Vec::new());

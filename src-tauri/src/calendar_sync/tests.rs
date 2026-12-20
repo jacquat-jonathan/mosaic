@@ -7,6 +7,7 @@ use super::service::{self, Backend, Browser, ClientIds, PassEnd, SyncShared};
 use super::views::SyncAccountView;
 use crate::CmdResult;
 use chrono::{DateTime, Duration, Utc};
+use mosaic_core::calendar_subscriptions::SecretStore;
 use mosaic_core::calendar_sync::oauth::TokenCache;
 use mosaic_core::calendar_sync::testing::{
     CLIENT_ID, CLIENT_SECRET, FakeCalDav, FakeOAuth, Fault, GOOGLE_CALDAV_HOST, GOOGLE_TOKEN_HOST,
@@ -644,6 +645,65 @@ fn sync_now_behind_a_running_pass_is_the_next_pass_and_still_one_at_a_time() {
     scheduler.finished("a", false, now);
     assert_eq!(scheduler.request_by_person("a", now), Asked::Start);
     assert!(scheduler.take_person("a"));
+}
+
+/// A Keychain that panics when it is read: what a bug anywhere inside a pass would do.
+struct Breaks<'a>(&'a MemorySecrets);
+
+impl SecretStore for Breaks<'_> {
+    fn set(&self, id: &str, value: &str) -> mosaic_core::Result<()> {
+        self.0.set(id, value)
+    }
+
+    fn get(&self, _: &str) -> mosaic_core::Result<String> {
+        panic!("a bug inside a pass (this panic is the test's)")
+    }
+
+    fn delete(&self, id: &str) {
+        self.0.delete(id);
+    }
+}
+
+#[test]
+fn a_pass_or_a_dry_run_that_panics_leaves_the_account_free() {
+    let (bench, account) = Bench::synced(2);
+    let breaks = Backend {
+        secrets: Breaks(&bench.backend.secrets),
+        network: bench.server.network(),
+        google: bench.backend.google.clone(),
+        tokens: TokenCache::new(),
+        client_ids: Box::new(Ids::default()),
+    };
+    let id = account.id.as_str();
+    let panics =
+        |work: &(dyn Fn() + Sync)| std::thread::scope(|scope| scope.spawn(work).join()).is_err();
+
+    // A pass panics, with one more asked for behind it.
+    assert_eq!(bench.shared.request(id), Asked::Start);
+    assert_eq!(bench.shared.request_by_person(id), Asked::Queued);
+    assert!(panics(&|| {
+        service::run_started(bench.planner(), &breaks, &bench.shared, id, &|_| {});
+    }));
+    // The account is free, and its card says what happened instead of "Syncing…".
+    assert!(!bench.shared.running(id));
+    let shown = bench.account(id);
+    assert!(!shown.running);
+    assert_eq!(shown.last_error.as_deref(), Some(service::STOPPED));
+
+    // A dry run panics while it holds the account.
+    assert!(panics(&|| {
+        let _ = service::preview(bench.planner(), &breaks, &bench.shared, id, &[]);
+    }));
+    assert!(!bench.shared.running(id));
+
+    // So the next pass starts instead of queueing behind nothing, and clears the sentence.
+    bench.server.take_requests();
+    let ends = bench.sync(id);
+    assert_eq!(outcome(&ends[0]), &SyncOutcome::Completed, "{ends:?}");
+    assert!(!bench.server.take_requests().is_empty());
+    assert_eq!(bench.account(id).last_error, None);
+    // And the account can be removed: it is not "syncing right now" for ever.
+    service::remove_account(bench.planner(), &bench.backend, &bench.shared, id, false).unwrap();
 }
 
 #[test]

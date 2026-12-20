@@ -97,6 +97,16 @@ impl AppState {
             .filter(|(current, _)| Arc::ptr_eq(current, ws))
             .map(|(_, session)| session.clone())
     }
+
+    /// [`AppState::session_for`] that never panics: `None` also when the lock is poisoned. For
+    /// code that runs while a panic unwinds, where a second panic aborts the app.
+    pub(crate) fn session_for_unwinding(&self, ws: &Arc<Workspace>) -> Option<VaultSession> {
+        let active = self.ws.read().ok()?;
+        active
+            .as_ref()
+            .filter(|(current, _)| Arc::ptr_eq(current, ws))
+            .map(|(_, session)| session.clone())
+    }
 }
 
 /// Persistent identity follows vault moves; generation distinguishes every activation, including A → B → A.
@@ -1526,6 +1536,23 @@ mod session_tests {
             state.session_for(&last).unwrap().generation,
             last_session.generation
         );
+        assert_eq!(
+            state.session_for_unwinding(&last).unwrap().generation,
+            last_session.generation
+        );
+        assert!(state.session_for_unwinding(&first).is_none());
+
+        // A poisoned lock: the unwinding variant answers `None` instead of panicking.
+        let poisoned = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _held = state.ws.write().unwrap();
+                    panic!("poisons the workspace lock (this panic is the test's)");
+                })
+                .join()
+        });
+        assert!(poisoned.is_err());
+        assert!(state.session_for_unwinding(&last).is_none());
     }
 }
 

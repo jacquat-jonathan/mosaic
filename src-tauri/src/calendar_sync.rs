@@ -115,9 +115,19 @@ fn announce(app: &AppHandle, workspace: &Arc<Workspace>) {
 struct TellIfPanicking<'a>(&'a AppHandle, &'a Arc<Workspace>);
 
 impl Drop for TellIfPanicking<'_> {
+    /// Runs while a panic unwinds, where a second panic aborts the app: nothing here may panic
+    /// (no `expect` on a lock, no state that might not be managed).
     fn drop(&mut self) {
-        if std::thread::panicking() {
-            announce(self.0, self.1);
+        if !std::thread::panicking() {
+            return;
+        }
+        let Some(state) = self.0.try_state::<AppState>() else {
+            return;
+        };
+        if let Some(session) = state.session_for_unwinding(self.1) {
+            self.0
+                .emit("calendar-sync-changed", CalendarSyncChanged { session })
+                .ok();
         }
     }
 }

@@ -202,7 +202,8 @@ copied rather than moved also has to be chosen first: see
 
 A Keychain that is locked, or a Keychain question you answered with **Deny** or **Cancel**, is
 not a missing entry: the sync fails with "The account's sign-in couldn't be read from or saved
-in the Keychain" and Mosaic tries again by itself after a short wait, as after any failed sync.
+in the Keychain" and Mosaic tries again at its next scheduled sync, about 15 minutes later, as
+after any failed sync.
 Unlock the Keychain (or answer **Allow**) and choose **Sync now**; you don't need to enter
 anything again.
 

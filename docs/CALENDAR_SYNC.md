@@ -1098,7 +1098,9 @@ nothing:
   twice.
 - **Couldn't be read** (`NoSecret::Unreadable`): the pass fails as `ProviderError::Keychain`,
   with a failure counted and the usual wait, and the account's state is left as it is. The
-  next pass after the wait reads the Keychain again; nobody has to enter anything.
+  app's next pass reads the Keychain again: the timer's, at least [`INTERVAL`](#when-a-pass-runs)
+  (15 minutes) after the failed pass started and once the wait is over, or at once on **Sync
+  now**. Nobody has to enter anything.
 - **Back again**: an account that waits for credentials only because of one of the three
   sentences above (`engine::waits_for_missing_secret`) stays on the timer. Its pass reads the
   Keychain and asks no server; when the secret is there again (the Keychain restored from a

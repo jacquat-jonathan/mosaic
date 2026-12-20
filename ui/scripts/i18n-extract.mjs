@@ -201,12 +201,15 @@ export function extractFile(code, file) {
 }
 
 /** Reads every source file: the sorted keys, their places, and the problems. */
+/** The i18n module's own files that show text: the language change's questions and notices. */
+export const I18N_INTERFACE = new Set(['src/i18n/apply.ts', 'src/i18n/listen.ts']);
+
 export function extract(files = sourceFiles()) {
   const keys = new Map();
   const problems = [];
   for (const path of files) {
     const file = relative(UI, path).split('\\').join('/');
-    if (file.startsWith('src/i18n/')) continue;
+    if (file.startsWith('src/i18n/') && !I18N_INTERFACE.has(file)) continue;
     const result = extractFile(readFileSync(path, 'utf8'), file);
     problems.push(...result.problems);
     for (const { key, plural, place } of result.found) {

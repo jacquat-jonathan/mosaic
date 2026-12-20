@@ -7,13 +7,14 @@
 // Cross-window delivery can only be checked in the packaged app (the native smoke on macOS); the
 // dev server's mock has one window.
 
-import { activeLanguage } from "./index";
+// From "../i18n", as everywhere else, so the extractor reads these calls.
+import { activeLanguage, msg, t } from "../i18n";
 import { resolveLanguage, type InterfaceLanguage } from "./languages";
 
 /** How long a window waits for its saves before it gives up reloading. */
 export const FLUSH_TIMEOUT_MS = 5000;
 
-export const RESTART_NOTICE = "Restart Mosaic to finish changing the language.";
+export const RESTART_NOTICE = msg("Restart Mosaic to finish changing the language.");
 
 export interface ApplyDeps {
   /** The stored choice, read from storage now. */
@@ -49,6 +50,6 @@ export async function applyLanguageChange(language: string, deps: ApplyDeps): Pr
     deps.reload();
     return "reloaded";
   }
-  deps.notify(RESTART_NOTICE);
+  deps.notify(t(RESTART_NOTICE));
   return outcome === "timeout" ? "timeout" : "kept";
 }

@@ -20,9 +20,9 @@ import { relative } from 'node:path';
 import { traverse } from '@babel/core';
 import { FUNCTIONS, UI, parse, sourceFiles } from './i18n-extract.mjs';
 
-/** Files whose text isn't interface text: the mock vault, the design-system gallery and its examples, i18n itself, generated bindings, the native smoke run. */
+/** Files whose text isn't interface text: the mock vault, the design-system gallery and its examples, i18n itself (but for the language change's questions and notices, apply.ts and listen.ts), generated bindings, the native smoke run. */
 export const NOT_INTERFACE =
-  /(^|\/)src\/(ipc\/mock(\.ts|\/)|ipc\/bindings\.ts$|i18n\/|design-system\/(gallery|IconCatalog|PlanningExamples|ProductExamples)\.tsx$|nativeSmoke(Diagnostics)?\.ts$)/;
+  /(^|\/)src\/(ipc\/mock(\.ts|\/)|ipc\/bindings\.ts$|i18n\/(?!(apply|listen)\.ts$)|design-system\/(gallery|IconCatalog|PlanningExamples|ProductExamples)\.tsx$|nativeSmoke(Diagnostics)?\.ts$)/;
 
 export const TEXT_PROPS = new Set([
   'label', 'title', 'placeholder', 'aria-label', 'aria-description', 'aria-roledescription', 'aria-valuetext',

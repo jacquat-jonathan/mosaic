@@ -6,12 +6,14 @@ import { storedInterfaceLanguage } from "../state/settings";
 import { useUi } from "../state/ui";
 import { leaveWorkspace } from "../state/unsaved";
 import { applyLanguageChange } from "./apply";
+// From "../i18n", as everywhere else, so the extractor reads these calls.
+import { t } from "../i18n";
 import { LANGUAGES, type ShownLanguage } from "./languages";
 
 /** Says that a language failed to load and the window shows English instead. */
 export function reportLanguageFailure(language: ShownLanguage) {
   const name = LANGUAGES.find((l) => l.id === language)?.name ?? language;
-  useUi.getState().showMessage({ text: `Mosaic couldn't load ${name}; showing English.`, tone: "error" });
+  useUi.getState().showMessage({ text: t("Mosaic couldn't load {name}; showing English.", { name }), tone: "error" });
 }
 
 /** Quick capture reloads the next time it is hidden, never while someone types in it. */
@@ -36,11 +38,13 @@ export function onLanguageChanged(language: string, capture: boolean, reload = (
     leave: () => leaveWorkspace("language"),
     discard: () =>
       useUi.getState().ask({
-        title: "Your changes couldn't be saved",
-        body: "Mosaic couldn't save what you changed in this window. If you change the language now, those changes will be lost.",
-        confirmLabel: "Change anyway",
+        title: t("Your changes couldn't be saved"),
+        body: t(
+          "Mosaic couldn't save what you changed in this window. If you change the language now, those changes will be lost.",
+        ),
+        confirmLabel: t("Change anyway"),
         danger: true,
-        cancelLabel: "Keep editing",
+        cancelLabel: t("Keep editing"),
         cancelByDefault: true,
       }),
     reload,

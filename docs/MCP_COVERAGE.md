@@ -392,7 +392,8 @@ names in Notes are proposals for the slice, not commitments.
 | `planner_export` | `export_planner` | returns the JSON or CSV content, in pages with a cursor when large |
 | `planner_export_file` | excluded (writes a host file chosen in a save dialog; `export_planner` returns the content) | |
 | `planner_restore_backup` | excluded (replaces the whole planner database; not undoable) | |
-| `backup_create` | excluded (hard: carries the backup passphrase, and secrets never pass through AI tools; a bundle is written outside the vault, where the person chose) | CLI `mosaic backup create`, terminal only |
+| `backup_choose_destination` | excluded (shows the save dialog on the main window and keeps the person's answer in the app; there is no dialog for an agent to answer, and the CLI takes the destination as an argument) | CLI `mosaic backup create <destination>` |
+| `backup_create` | excluded (hard: carries the backup passphrase, and secrets never pass through AI tools; a bundle is written outside the vault, only where the person chose in the app's own save dialog) | CLI `mosaic backup create`, terminal only |
 | `calendar_subscriptions` | `list_calendar_subscriptions` | no URL in any output |
 | `add_calendar_subscription` | `add_calendar_subscription` | scope `subscriptions:` |
 | `update_calendar_subscription` | `update_calendar_subscription` | partial update; scope `subscriptions:` |

@@ -46,6 +46,7 @@ pub(crate) const MAIN_ONLY: &[&str] = &[
     "report_open_notes",
     // The whole vault at once.
     "rebuild_index",
+    "backup_choose_destination",
     "backup_create",
     "delete_paths",
     "fix_links",
@@ -424,6 +425,7 @@ mod tests {
     #[test]
     fn the_commands_the_decision_named_belong_to_the_main_window() {
         for command in [
+            "backup_choose_destination",
             "backup_create",
             "report_open_notes",
             "close_note_windows",

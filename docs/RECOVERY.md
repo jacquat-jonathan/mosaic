@@ -5,7 +5,10 @@ A bundle is an **unencrypted directory** or, when asked, **one file encrypted wi
 (see [Encrypted bundles](#encrypted-bundles)). It does not merge into or overwrite an existing vault.
 This is a manual, bounded recovery flow, not a scheduled backup/retention service. No release or
 Keychain key is needed. In the app, **Settings › Vault folders › Backup** creates either kind where
-you choose in a save dialog; restoring stays with `mosaic backup restore`.
+you choose in a save dialog; restoring stays with `mosaic backup restore`. The app shows that
+dialog itself and writes only to the place you answered it with, once: the page that draws
+Settings never names a destination, so nothing running in it can have the vault copied somewhere
+you didn't pick.
 [STATE_OWNERSHIP.md](STATE_OWNERSHIP.md) maps every store Mosaic keeps, inside and outside the vault,
 and what a move, copy or synced folder does to each.
 

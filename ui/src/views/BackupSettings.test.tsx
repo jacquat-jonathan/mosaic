@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "../ipc/api";
 import type { BackupCreated } from "../ipc/types";
 import { BackupSettings, MIN_PASSPHRASE_CHARS } from "./BackupSettings";
@@ -14,6 +14,19 @@ const made = (path: string, encrypted: boolean): BackupCreated => ({
   files: 3,
   private_state: false,
   warnings: [],
+});
+
+/** The host's save dialog, answered with the suggested name in /Backups; the token is the place,
+ *  so a test can read off the create call where the bundle went. */
+function dialogAnswers() {
+  return vi.spyOn(api, "chooseBackupDestination").mockImplementation(async (name) => {
+    const path = `/Backups/${name}`;
+    return { token: path, path };
+  });
+}
+
+beforeEach(() => {
+  dialogAnswers();
 });
 
 afterEach(() => {
@@ -149,6 +162,45 @@ test("a failed backup says why, without the passphrase, and asks for it again", 
   // No error about the emptied fields until the person tries again.
   expect(screen.queryByText(/Use at least 12 characters for the passphrase/)).toBeNull();
   expect((save() as HTMLButtonElement).disabled).toBe(false);
+});
+
+test("the place comes from the host's save dialog: the page sends a name and passes on a token", async () => {
+  const choose = vi
+    .spyOn(api, "chooseBackupDestination")
+    .mockResolvedValue({ token: "token-1", path: "/Volumes/Safe/Elsewhere.mosaic-backup.age" });
+  const create = vi
+    .spyOn(api, "createBackup")
+    .mockImplementation(async () => made("/Volumes/Safe/Elsewhere.mosaic-backup.age", true));
+  const { user } = await openDialog();
+  await user.click(screen.getByRole("switch", { name: "Encrypt with a passphrase" }));
+  await user.type(field("Passphrase"), PASSPHRASE);
+  await user.type(field("Repeat passphrase"), PASSPHRASE);
+  await user.click(save());
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+  expect(choose).toHaveBeenCalledTimes(1);
+  const [name, encrypted] = choose.mock.calls[0];
+  // A bare file name: no folder is suggested, and none is sent to the backup.
+  expect(name).toMatch(/^Vault backup \d{4}-\d\d-\d\d \d{4}\.mosaic-backup\.age$/);
+  expect(encrypted).toBe(true);
+  expect(create.mock.calls[0].slice(0, 3)).toEqual(["token-1", false, PASSPHRASE]);
+  expect(JSON.stringify(choose.mock.calls)).not.toContain(PASSPHRASE);
+  expect(await screen.findByText("/Volumes/Safe/Elsewhere.mosaic-backup.age")).toBeTruthy();
+});
+
+test("cancelling the save dialog makes no backup and keeps what was typed", async () => {
+  const choose = vi.spyOn(api, "chooseBackupDestination").mockResolvedValue(null);
+  const create = vi.spyOn(api, "createBackup");
+  const { user } = await openDialog();
+  await user.click(screen.getByRole("switch", { name: "Encrypt with a passphrase" }));
+  await user.type(field("Passphrase"), PASSPHRASE);
+  await user.type(field("Repeat passphrase"), PASSPHRASE);
+  await user.click(save());
+  await waitFor(() => expect(choose).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect((save() as HTMLButtonElement).disabled).toBe(false));
+  expect(create).not.toHaveBeenCalled();
+  expect(field("Passphrase").value).toBe(PASSPHRASE);
+  expect(field("Repeat passphrase").value).toBe(PASSPHRASE);
+  expect(screen.getByRole("dialog", { name: "Back up this vault" })).toBeTruthy();
 });
 
 test("cancelling, or turning encryption off, forgets what was typed", async () => {

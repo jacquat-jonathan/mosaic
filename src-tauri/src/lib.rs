@@ -1320,6 +1320,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             planner::planner_export,
             planner::planner_export_file,
             planner::planner_restore_backup,
+            backup::backup_choose_destination,
             backup::backup_create,
             calendar_subscriptions::calendar_subscriptions,
             calendar_subscriptions::add_calendar_subscription,
@@ -1483,6 +1484,7 @@ pub fn run() {
         .manage(menu::MenuState::default())
         .manage(quit::QuitState::default())
         .manage(note_windows::NoteWindows::default())
+        .manage(backup::BackupDestinations::default())
         .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
         .on_window_event(|window, event| {
             capture::on_window_event(window, event);

@@ -378,14 +378,19 @@ export const api = {
   exportPlannerFile: (format: "json" | "csv", path: string, generation = sessionGeneration()) =>
     cmd.plannerExportFile(format, path, generation),
   restorePlannerBackup: (path: string, generation = sessionGeneration()) => cmd.plannerRestoreBackup(path, generation),
-  /** Backs up the open vault to a new folder, or with a passphrase to one new encrypted file. The
-   *  passphrase goes to the backend as this one argument and is kept nowhere on the way. */
+  /** The system's save dialog for a new backup, shown by the host on this window. Null when the
+   *  person cancelled; otherwise the place they chose, and the token `createBackup` takes for it.
+   *  This page never names the place itself. */
+  chooseBackupDestination: (name: string, encrypted: boolean) => cmd.backupChooseDestination(name, encrypted),
+  /** Backs up the open vault to the place chosen under `token`: a new folder, or with a passphrase
+   *  one new encrypted file. The token works once. The passphrase goes to the backend as this one
+   *  argument and is kept nowhere on the way. */
   createBackup: (
-    destination: string,
+    token: string,
     includePrivateState: boolean,
     passphrase: string | null,
     generation = sessionGeneration(),
-  ) => cmd.backupCreate(destination, includePrivateState, passphrase, generation),
+  ) => cmd.backupCreate(token, includePrivateState, passphrase, generation),
   calendarSubscriptions: () => cmd.calendarSubscriptions(),
   addCalendarSubscription: (name: string, url: string, color: string, refreshMinutes: number) =>
     cmd.addCalendarSubscription(name, url, color, refreshMinutes),

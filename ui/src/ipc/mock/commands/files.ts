@@ -82,13 +82,41 @@ function mockPatchedPreferences(
 
 /** The shortest passphrase a new encrypted backup takes (`MIN_PASSPHRASE_CHARS` in the core). */
 const MIN_PASSPHRASE_CHARS = 12;
+const ENCRYPTED_EXTENSION = ".mosaic-backup.age";
+let backupToken = 0;
+
+/** `suggested` in the host's backup.rs: one file name whatever was sent. */
+export function suggestedBackupName(name: string, encrypted: boolean): string {
+  const bare = name.endsWith(ENCRYPTED_EXTENSION) ? name.slice(0, -ENCRYPTED_EXTENSION.length) : name;
+  const stem =
+    [...bare]
+      .map((c) => (/[/\\:]/.test(c) ? "-" : /\p{Cc}/u.test(c) ? " " : c))
+      .slice(0, 120)
+      .join("")
+      .trim()
+      .replace(/^\.+/, "")
+      .trim() || "Mosaic backup";
+  return encrypted ? stem + ENCRYPTED_EXTENSION : stem;
+}
 
 export const filesCommands = {
-  // Like `backup::create` and `create_encrypted`, without writing or encrypting anything: the mock
-  // has no disk. It applies the core's refusals, in the core's order, and remembers the destination.
-  backupCreate: async (destination, includePrivateState, passphrase, generation) => {
+  // The host's save dialog, answered at once: the mock has no disk, so the bundle "goes" to a fixed
+  // folder under the name the host would open the dialog with. Like the host, it keeps the last
+  // answer only and hands out a token for it.
+  backupChooseDestination: async (name, encrypted) => {
+    const path = `/Backups/${suggestedBackupName(name, encrypted)}`;
+    backupToken += 1;
+    M.backupDestination = { token: `backup-destination-${backupToken}`, path };
+    return { ...M.backupDestination };
+  },
+  // Like `backup::create` and `create_encrypted`, without writing or encrypting anything. It applies
+  // the host's and the core's refusals, in their order, and remembers the destination.
+  backupCreate: async (token, includePrivateState, passphrase, generation) => {
+    const chosen = M.backupDestination?.token === token ? M.backupDestination : null;
+    if (chosen) M.backupDestination = null;
+    if (!chosen) throw err("invalid", "choose where to save the backup with the save dialog");
+    const destination = chosen.path;
     checkGeneration(generation);
-    if (!destination.startsWith("/")) throw err("invalid", "choose where to save the backup with the save dialog");
     if (passphrase !== null) {
       if ([...passphrase].length < MIN_PASSPHRASE_CHARS)
         throw err("invalid", `The passphrase is too short: use at least ${MIN_PASSPHRASE_CHARS} characters.`);

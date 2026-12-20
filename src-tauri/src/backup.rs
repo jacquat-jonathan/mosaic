@@ -2,12 +2,118 @@
 //! where the person chose in a save dialog. Optionally sealed with a passphrase, which arrives once
 //! as this command's argument, is moved straight into a type that wipes itself, and is kept, logged
 //! and returned nowhere. Restoring a bundle makes a new vault and stays with `mosaic backup restore`.
+//!
+//! The web view never names the place. The host shows the save dialog itself
+//! ([`backup_choose_destination`]) and hands back a token for what the person picked;
+//! [`backup_create`] takes that token, once. So a page that was made to run someone else's script
+//! can ask for a backup, and the person sees a save dialog, but it cannot have the vault written to
+//! a path of its own choosing.
 
 use crate::{AppState, CmdResult};
 use mosaic_core::Error;
 use mosaic_core::backup::{self, BackupOptions, Passphrase};
-use std::path::Path;
-use tauri::State;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tauri::{Manager, State};
+use tauri_plugin_dialog::DialogExt;
+
+/// The last part of an encrypted bundle's name; the core refuses one that doesn't end in `.age`.
+const ENCRYPTED_EXTENSION: &str = ".mosaic-backup.age";
+/// The longest name the dialog is opened with, in characters: under every file system's limit,
+/// with room for the person to add to it.
+const LONGEST_NAME: usize = 120;
+const REFUSED: &str = "choose where to save the backup with the save dialog";
+
+/// The place the person last chose in the save dialog, under the token the web view got for it.
+/// One at a time: choosing again forgets the choice before, and making the backup uses it up.
+#[derive(Default)]
+pub(crate) struct BackupDestinations(Mutex<Option<(String, PathBuf)>>);
+
+impl BackupDestinations {
+    fn offer(&self, path: PathBuf) -> String {
+        let token = uuid::Uuid::new_v4().to_string();
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((token.clone(), path));
+        token
+    }
+
+    /// The place chosen under `token`, which is spent by asking: a second backup needs the dialog
+    /// again. A token that isn't the current one gets nothing and leaves the current one alone.
+    fn take(&self, token: &str) -> Option<PathBuf> {
+        let mut chosen = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if chosen.as_ref().is_some_and(|(issued, _)| issued == token) {
+            return chosen.take().map(|(_, path)| path);
+        }
+        None
+    }
+}
+
+/// What the save dialog returned: the token [`backup_create`] takes, and the path to show.
+#[derive(Debug, serde::Serialize, specta::Type)]
+pub(crate) struct BackupDestination {
+    token: String,
+    path: String,
+}
+
+/// The name the save dialog opens with: one file name whatever the web view sent, so a suggestion
+/// can't place the dialog in another folder or hide the bundle behind a leading dot.
+fn suggested(name: &str, encrypted: bool) -> String {
+    let stem = name.strip_suffix(ENCRYPTED_EXTENSION).unwrap_or(name);
+    let mut stem: String = stem
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' => '-',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .take(LONGEST_NAME)
+        .collect();
+    stem = stem.trim().trim_start_matches('.').trim().to_string();
+    if stem.is_empty() {
+        stem = "Mosaic backup".into();
+    }
+    if encrypted {
+        stem.push_str(ENCRYPTED_EXTENSION);
+    }
+    stem
+}
+
+/// Shows the save dialog for a new backup on the window that asked, and remembers what the person
+/// chose. `None` when they cancelled. Nothing is written here.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn backup_choose_destination(
+    window: tauri::WebviewWindow,
+    destinations: State<BackupDestinations>,
+    name: String,
+    encrypted: bool,
+) -> CmdResult<Option<BackupDestination>> {
+    let mut dialog = window
+        .app_handle()
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title(if encrypted {
+            "Save encrypted backup"
+        } else {
+            "Save backup"
+        })
+        .set_file_name(suggested(&name, encrypted));
+    if encrypted {
+        // The last part only: macOS knows a file type by one extension, and the suggested name
+        // already ends in `.mosaic-backup.age`.
+        dialog = dialog.add_filter("Encrypted Mosaic backup", &["age"]);
+    }
+    let Some(chosen) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = chosen
+        .into_path()
+        .map_err(|_| Error::Invalid("Choose a folder on this Mac for the backup.".into()))?;
+    Ok(Some(BackupDestination {
+        path: path.display().to_string(),
+        token: destinations.offer(path),
+    }))
+}
 
 /// What the backup made, for the confirmation the person reads.
 #[derive(Debug, serde::Serialize, specta::Type)]
@@ -20,29 +126,40 @@ pub(crate) struct BackupCreated {
     warnings: Vec<String>,
 }
 
-/// Backs up the open vault to `destination`, which must not exist yet. With a `passphrase` the
-/// bundle is one encrypted file; without, an unencrypted folder.
+/// Backs up the open vault to the place chosen under `token` in [`backup_choose_destination`],
+/// which must not exist yet. With a `passphrase` the bundle is one encrypted file; without, an
+/// unencrypted folder. The token is spent whether or not the backup is made.
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn backup_create(
     state: State<AppState>,
-    destination: String,
+    destinations: State<BackupDestinations>,
+    token: String,
     include_private_state: bool,
     passphrase: Option<String>,
     generation: String,
 ) -> CmdResult<BackupCreated> {
     // First of all, so that no early return below leaves the text behind in an ordinary String.
     let passphrase = passphrase.map(Passphrase::new);
+    let destination = chosen(&destinations, &token)?;
     let workspace = state.get_for(&generation)?;
     let support = mosaic_core::settings::app_support_dir()
         .ok_or_else(|| Error::Unavailable("Mosaic's settings folder can't be found.".into()))?;
     create(
         workspace.vault.root(),
-        Path::new(&destination),
+        &destination,
         &support,
         include_private_state,
         passphrase,
     )
+}
+
+/// The place the person chose under `token`, or the refusal for a token the dialog never issued,
+/// one already used, or one a later dialog replaced.
+fn chosen(destinations: &BackupDestinations, token: &str) -> CmdResult<PathBuf> {
+    destinations
+        .take(token)
+        .ok_or_else(|| Error::Invalid(REFUSED.into()))
 }
 
 fn create(
@@ -53,9 +170,7 @@ fn create(
     passphrase: Option<Passphrase>,
 ) -> CmdResult<BackupCreated> {
     if !destination.is_absolute() {
-        return Err(Error::Invalid(
-            "choose where to save the backup with the save dialog".into(),
-        ));
+        return Err(Error::Invalid(REFUSED.into()));
     }
     let options = BackupOptions {
         include_private_state,
@@ -119,6 +234,80 @@ mod tests {
         let secret = Passphrase::new(PASSPHRASE.into());
         backup::restore_encrypted(&file, &restored, &support, false, &secret).unwrap();
         assert_eq!(fs::read(restored.join("Note.md")).unwrap(), b"persisted");
+    }
+
+    #[test]
+    fn a_backup_goes_only_where_the_save_dialog_was_answered_and_once() {
+        let destinations = BackupDestinations::default();
+        let refused = |token: &str| {
+            let error = chosen(&destinations, token).unwrap_err();
+            assert!(matches!(&error, Error::Invalid(why) if why.contains("save dialog")));
+        };
+        // Nothing was chosen: a path is no token, and neither is a guess.
+        refused("/Users/someone/Library/LaunchAgents/evil");
+        refused("");
+        refused(&uuid::Uuid::new_v4().to_string());
+
+        let first = destinations.offer(PathBuf::from("/Backups/First"));
+        // A wrong token doesn't spend the right one.
+        refused("/Backups/First");
+        assert_eq!(
+            chosen(&destinations, &first).unwrap(),
+            Path::new("/Backups/First")
+        );
+        // Used once: the same token names nothing afterwards.
+        refused(&first);
+
+        // Choosing again forgets the choice before it.
+        let old = destinations.offer(PathBuf::from("/Backups/Old"));
+        let new = destinations.offer(PathBuf::from("/Backups/New"));
+        assert_ne!(old, new);
+        refused(&old);
+        assert_eq!(
+            chosen(&destinations, &new).unwrap(),
+            Path::new("/Backups/New")
+        );
+    }
+
+    #[test]
+    fn the_save_dialog_opens_with_one_file_name_whatever_was_suggested() {
+        assert_eq!(
+            suggested("Vault backup 2026-01-02 0304", false),
+            "Vault backup 2026-01-02 0304"
+        );
+        assert_eq!(
+            suggested("Vault backup.mosaic-backup.age", true),
+            "Vault backup.mosaic-backup.age"
+        );
+        // An encrypted bundle always gets the extension the core asks for, once.
+        assert_eq!(suggested("Vault", true), "Vault.mosaic-backup.age");
+        assert_eq!(suggested("Vault.mosaic-backup.age", false), "Vault");
+        // No folder, no parent, no hidden file, no control characters.
+        assert_eq!(
+            suggested("../../Library/LaunchAgents/x", false),
+            "-..-Library-LaunchAgents-x"
+        );
+        assert_eq!(
+            suggested("/etc/passwd", true),
+            "-etc-passwd.mosaic-backup.age"
+        );
+        assert_eq!(suggested("C:\\Users\\x", false), "C--Users-x");
+        assert_eq!(suggested(".hidden", false), "hidden");
+        assert_eq!(suggested("a\nb\u{0}c", false), "a b c");
+        for empty in ["", "   ", "...", ".mosaic-backup.age"] {
+            assert_eq!(suggested(empty, false), "Mosaic backup");
+            assert_eq!(suggested(empty, true), "Mosaic backup.mosaic-backup.age");
+        }
+        let long = suggested(&"é".repeat(500), true);
+        assert_eq!(
+            long.chars().count(),
+            LONGEST_NAME + ENCRYPTED_EXTENSION.len()
+        );
+        for name in ["../x", "a/b", ".x", "x", ""] {
+            let name = suggested(name, true);
+            assert_eq!(Path::new(&name).file_name().unwrap().to_str(), Some(&*name));
+            assert!(!name.starts_with('.'));
+        }
     }
 
     #[test]

@@ -116,6 +116,8 @@ class MockState {
   /** Backup bundles made so far, by destination: a second one at the same place is refused. The
    *  passphrase of an encrypted one is checked and dropped, never kept. */
   readonly backups = new Map<string, { encrypted: boolean }>();
+  /** What the mock's save dialog last answered for a backup, until a backup uses it. */
+  backupDestination: { token: string; path: string } | null = null;
 }
 /** The mock's state, shared by every mock module. */
 export const M = new MockState();

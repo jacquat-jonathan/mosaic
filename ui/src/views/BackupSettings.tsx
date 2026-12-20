@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { Button, Dialog, Notice, SettingRow, SettingsGroup, Switch, TextField } from "../design-system/components";
-import { api, inTauri } from "../ipc/api";
+import { api } from "../ipc/api";
 import { errorMessage, type BackupCreated } from "../ipc/types";
 import "./backupSettings.css";
 
@@ -14,21 +14,6 @@ function bundleName(vaultName: string, encrypted: boolean, now = new Date()) {
   const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}${two(now.getMinutes())}`;
   const name = `${vaultName.replace(/[/:\\]/g, "-")} backup ${stamp}`;
   return encrypted ? `${name}.${ENCRYPTED_EXTENSION}` : name;
-}
-
-/** Where the person wants the bundle: the system's save dialog in the app (null when cancelled).
- *  The browser preview has no disk, so its mock backend gets a fixed folder. */
-async function chooseDestination(vaultName: string, encrypted: boolean): Promise<string | null> {
-  const name = bundleName(vaultName, encrypted);
-  if (!inTauri) return `/Backups/${name}`;
-  const { save } = await import("@tauri-apps/plugin-dialog");
-  return save({
-    title: encrypted ? "Save encrypted backup" : "Save backup",
-    defaultPath: name,
-    // The last part only: macOS knows a file type by one extension, and the suggested name
-    // already ends in `.mosaic-backup.age`.
-    filters: encrypted ? [{ name: "Encrypted Mosaic backup", extensions: ["age"] }] : undefined,
-  });
 }
 
 /** Settings › Vault folders › Backup: a recovery bundle of this vault, kept somewhere else. */
@@ -71,7 +56,7 @@ export function BackupSettings({ vaultName, disabled }: { vaultName: string; dis
 }
 
 /**
- * Asks what the backup holds and whether to encrypt it, then where to save it. A passphrase lives in
+ * Asks what the backup holds and whether to encrypt it, then has the host ask where to save it. A passphrase lives in
  * this dialog's two fields only: it is handed to the backend once and the fields are emptied before
  * that call is awaited, so nothing of it stays in the page whether the backup succeeds or fails.
  */
@@ -117,12 +102,13 @@ export function BackupDialog({
     }
     setBusy(true);
     try {
-      const destination = await chooseDestination(vaultName, encrypt);
-      // Cancelling the save dialog keeps what was typed.
+      // The host shows the save dialog and keeps the answer: this page gets a token for it, good for
+      // one backup. Cancelling the dialog keeps what was typed.
+      const destination = await api.chooseBackupDestination(bundleName(vaultName, encrypt), encrypt);
       if (!destination) return;
       const secret = encrypt ? passphrase : null;
       forget();
-      onMade(await api.createBackup(destination, includePrivate, secret));
+      onMade(await api.createBackup(destination.token, includePrivate, secret));
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {

@@ -92,10 +92,19 @@ export const commands = {
 	plannerExportFile: (format: string, path: string, generation: string) => __TAURI_INVOKE<string>("planner_export_file", { format, path, generation }),
 	plannerRestoreBackup: (path: string, generation: string) => __TAURI_INVOKE<string>("planner_restore_backup", { path, generation }),
 	/**
-	 *  Backs up the open vault to `destination`, which must not exist yet. With a `passphrase` the
-	 *  bundle is one encrypted file; without, an unencrypted folder.
+	 *  Shows the save dialog for a new backup on the window that asked, and remembers what the person
+	 *  chose. `None` when they cancelled. Nothing is written here.
 	 */
-	backupCreate: (destination: string, includePrivateState: boolean, passphrase: string | null, generation: string) => __TAURI_INVOKE<BackupCreated>("backup_create", { destination, includePrivateState, passphrase, generation }),
+	backupChooseDestination: (name: string, encrypted: boolean) => __TAURI_INVOKE<{
+	token: string,
+	path: string,
+} | null>("backup_choose_destination", { name, encrypted }),
+	/**
+	 *  Backs up the open vault to the place chosen under `token` in [`backup_choose_destination`],
+	 *  which must not exist yet. With a `passphrase` the bundle is one encrypted file; without, an
+	 *  unencrypted folder. The token is spent whether or not the backup is made.
+	 */
+	backupCreate: (token: string, includePrivateState: boolean, passphrase: string | null, generation: string) => __TAURI_INVOKE<BackupCreated>("backup_create", { token, includePrivateState, passphrase, generation }),
 	calendarSubscriptions: () => __TAURI_INVOKE<SubscriptionView[]>("calendar_subscriptions"),
 	addCalendarSubscription: (name: string, url: string, color: string, refreshMinutes: number) => __TAURI_INVOKE<SubscriptionView>("add_calendar_subscription", { name, url, color, refreshMinutes }),
 	updateCalendarSubscription: (id: string, name: string, color: string, visible: boolean, refreshMinutes: number, url: string | null) => __TAURI_INVOKE<SubscriptionView>("update_calendar_subscription", { id, name, color, visible, refreshMinutes, url }),
@@ -378,7 +387,7 @@ export const commands = {
 };
 
 /* Constants */
-export const MAIN_WINDOW_COMMANDS = ["open_vault","create_vault","forget_vault","open_note_window","close_note_windows","report_open_notes","rebuild_index","backup_create","delete_paths","fix_links","link_mention","rename_tag","replace_in_files","undo_change","undo_operation","set_agent_rules","accept_proposal","reject_proposal","chat_send","chat_stop","tessera_run","tessera_run_on","tessera_cancel_waiting","tessera_stop","tessera_set_max_run_minutes","tessera_dismiss_notice","tessera_test_event","tessera_pause_all","tessera_pause_agent","tessera_set_max_chain_depth","set_vault_preferences","set_template_config","set_capture_shortcut","set_spellcheck_language","install_cli","write_claude_desktop_config","remove_claude_desktop_entry","test_mcp_connection","install_skill","remove_skill","check_updates","start_update","cancel_update","finish_update","dismiss_install_error","planner_restore_backup","planner_ical_import","planner_ical_export_file","planner_export_file","planner_set_column_limit","add_calendar_subscription","update_calendar_subscription","remove_calendar_subscription","refresh_calendar_subscriptions"] as const;
+export const MAIN_WINDOW_COMMANDS = ["open_vault","create_vault","forget_vault","open_note_window","close_note_windows","report_open_notes","rebuild_index","backup_choose_destination","backup_create","delete_paths","fix_links","link_mention","rename_tag","replace_in_files","undo_change","undo_operation","set_agent_rules","accept_proposal","reject_proposal","chat_send","chat_stop","tessera_run","tessera_run_on","tessera_cancel_waiting","tessera_stop","tessera_set_max_run_minutes","tessera_dismiss_notice","tessera_test_event","tessera_pause_all","tessera_pause_agent","tessera_set_max_chain_depth","set_vault_preferences","set_template_config","set_capture_shortcut","set_spellcheck_language","install_cli","write_claude_desktop_config","remove_claude_desktop_entry","test_mcp_connection","install_skill","remove_skill","check_updates","start_update","cancel_update","finish_update","dismiss_install_error","planner_restore_backup","planner_ical_import","planner_ical_export_file","planner_export_file","planner_set_column_limit","add_calendar_subscription","update_calendar_subscription","remove_calendar_subscription","refresh_calendar_subscriptions"] as const;
 
 export const MENU_COMMANDS = ["settings","check-updates","new-note","new-folder","daily-note","quick-capture","switcher","open-vault","create-vault","save","export-html","export-pdf","export-confluence","open-in-new-window","close-tab","search","destination-notes","destination-find","destination-ai","open-board","open-todo","calendar","graph","chat","palette","toggle-left","toggle-right","split-right","split-down","zoom-in","zoom-out","zoom-reset","turn-off-custom-css","feedback","shortcuts"] as const;
 
@@ -559,6 +568,12 @@ export type BackupCreated = {
 	files: number,
 	private_state: boolean,
 	warnings: string[],
+};
+
+/**  What the save dialog returned: the token [`backup_create`] takes, and the path to show. */
+export type BackupDestination = {
+	token: string,
+	path: string,
 };
 
 /**  One Board column: how many cards it holds and its work-in-progress limit. */

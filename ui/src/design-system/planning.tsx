@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
+import { useId, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import { ChevronDown, ChevronRight, ArrowUp, ArrowDown, Plus, LockKeyhole } from "lucide-react";
 import { Badge, Button, IconButton, MenuButton } from "./components";
 import { dismissOnEscape, useDismissLayer } from "./dismiss";
@@ -23,6 +23,7 @@ export function BoardColumn({
   label,
   headingLevel = 4,
   actions,
+  countBadge,
   ...dropEvents
 }: {
   title: string;
@@ -33,6 +34,8 @@ export function BoardColumn({
   headingLevel?: 3 | 4;
   /** Controls shown in the column header after the count. */
   actions?: ReactNode;
+  /** Shown in place of the count badge, such as a count against a limit. */
+  countBadge?: ReactNode;
 } & Pick<HTMLAttributes<HTMLElement>, "onDragOver" | "onDragLeave" | "onDrop">) {
   const id = useId();
   const Heading = headingLevel === 3 ? "h3" : "h4";
@@ -46,7 +49,7 @@ export function BoardColumn({
     >
       <header>
         <Heading id={id}>{title}</Heading>
-        <Badge aria-label={`${count} tasks`}>{count}</Badge>
+        {countBadge ?? <Badge aria-label={`${count} tasks`}>{count}</Badge>}
         {actions}
       </header>
       <div className="mds-board-column-body">{children}</div>
@@ -184,6 +187,8 @@ export function BoardCard({
   draggable = false,
   dragging,
   id,
+  ref,
+  titleTabIndex,
   onDragStart,
   onDragEnd,
   onKeyDown,
@@ -201,12 +206,16 @@ export function BoardCard({
   draggable?: boolean;
   dragging?: boolean;
   id?: string;
+  ref?: Ref<HTMLElement>;
+  /** -1 when the card itself is the stop for Tab (a column with one stop and arrow keys between cards). */
+  titleTabIndex?: number;
 } & Omit<HTMLAttributes<HTMLElement>, "title">) {
   const fromControl = useRef(false);
   return (
     <article
       {...cardProps}
       id={id}
+      ref={ref}
       className={["mds-board-card", className].filter(Boolean).join(" ")}
       aria-label={title}
       data-selected={selected || undefined}
@@ -231,7 +240,13 @@ export function BoardCard({
         onDragEnd?.(event);
       }}
     >
-      <Button className="mds-board-card-title" aria-pressed={!!selected} disabled={disabled} onClick={onOpen}>
+      <Button
+        className="mds-board-card-title"
+        aria-pressed={!!selected}
+        disabled={disabled}
+        tabIndex={titleTabIndex}
+        onClick={onOpen}
+      >
         {title}
       </Button>
       {description && <p>{description}</p>}

@@ -1,10 +1,12 @@
 //! Whole-vault operations on large vaults (the `large` profile in scripts/performance/fixture.json):
-//! what a tree refresh, a save followed by a link lookup, the graph and a query cost at 20,000 and
-//! 50,000 notes. Generating and indexing the vault is setup and isn't timed.
+//! what a tree refresh, a save followed by a link lookup, the graph, a query, a tag rename and a
+//! find and replace cost at 20,000 and 50,000 notes. Generating and indexing the vault is setup and isn't timed.
 //! Run with `scripts/bench.sh`; `scripts/performance/report.mjs core` collects the MOSAIC_PERF lines.
 
 // PERFORMANCE WORKLOAD BEGIN large
+use mosaic_core::api::ReplaceSelection;
 use mosaic_core::index::Index;
+use mosaic_core::replace::ReplaceQuery;
 use mosaic_core::{Vault, Workspace};
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -114,6 +116,57 @@ fn bench_large_vault_whole_vault_operations() {
             ws.query("tag:tag3 sort:path limit:50").unwrap()
         });
         assert_eq!(rows.rows.len(), 50);
+
+        // Renaming a tag: one pass over the index for the notes that carry it (a twentieth of
+        // the vault, with seven nested tags), then only those are read, and then written.
+        let preview = timed(&format!("core.tag_rename_preview_{notes}"), || {
+            ws.files.preview_tag_rename("tag3", "renamed").unwrap()
+        });
+        assert_eq!(preview.files.len(), notes / 20);
+        assert_eq!(preview.nested.len(), 7);
+        let renamed = timed(&format!("core.tag_rename_{notes}"), || {
+            ws.files
+                .rename_tag("tag3", "renamed", Some(&preview.files))
+                .unwrap()
+        });
+        assert_eq!(renamed.changed.len(), notes / 20);
+        assert_eq!(renamed.occurrences, notes / 10);
+        assert!(renamed.skipped.is_empty());
+
+        // Find and replace: the preview reads every note for the text (a twentieth carry it),
+        // a page at a time as the app asks for it; the replace then writes those notes in the
+        // app's batches, as one operation.
+        let query = ReplaceQuery {
+            find: "#tag5 ".into(),
+            replace: "#five ".into(),
+            ..Default::default()
+        };
+        let preview = timed(&format!("core.replace_preview_{notes}"), || {
+            ws.files.preview_replace_everywhere(&query).unwrap()
+        });
+        assert_eq!(preview.files.len(), notes / 20);
+        assert_eq!((preview.searched, preview.capped), (notes, false));
+        let selections: Vec<ReplaceSelection> = preview
+            .files
+            .iter()
+            .map(|f| ReplaceSelection {
+                path: f.path.clone(),
+                hash: f.hash.clone(),
+                matches: f.matches.iter().map(|m| m.index).collect(),
+            })
+            .collect();
+        let replaced = timed(&format!("core.replace_{notes}"), || {
+            let mut operation = None;
+            let mut changed = 0;
+            for batch in selections.chunks(25) {
+                let done = ws.files.replace_in_files(&query, batch, operation).unwrap();
+                assert!(done.skipped.is_empty());
+                operation = done.operation.or(operation);
+                changed += done.changed.len();
+            }
+            changed
+        });
+        assert_eq!(replaced, notes / 20);
     }
 }
 // PERFORMANCE WORKLOAD END large

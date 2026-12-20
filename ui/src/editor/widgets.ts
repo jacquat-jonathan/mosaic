@@ -352,6 +352,86 @@ export class ImageWidget extends WidgetType {
   }
 }
 
+/** The players of embedded media, by placeholder: stops each when its embed goes away. */
+const mediaCleanups = new WeakMap<HTMLElement, () => void>();
+
+/**
+ * `![[clip.mp4]]`, `![[voice.m4a|300]]` or `![](clip.mov)` in a note: a placeholder that becomes a
+ * player (in a lazily loaded chunk) once it comes near the screen, so a note with many clips doesn't
+ * open a media pipeline for each.
+ */
+export class MediaWidget extends WidgetType {
+  constructor(
+    readonly path: string | null,
+    readonly name: string,
+    readonly kind: "audio" | "video",
+    readonly width: number | null,
+    readonly ctx: EditorContext,
+    readonly remote: string | null = null,
+  ) {
+    super();
+  }
+  eq(o: MediaWidget) {
+    return (
+      o.path === this.path &&
+      o.name === this.name &&
+      o.kind === this.kind &&
+      o.width === this.width &&
+      o.remote === this.remote
+    );
+  }
+  toDOM() {
+    const el = document.createElement("div");
+    el.className = `cm-embed-media cm-embed-media--${this.kind}`;
+    if (this.remote || !this.path) {
+      // Like images: nothing from the internet is loaded into a note.
+      el.classList.add("cm-embed-missing");
+      const shown = this.remote && this.remote.length > 80 ? `${this.remote.slice(0, 80)}…` : this.remote;
+      el.textContent = this.remote
+        ? `Remote ${this.kind} not loaded (offline mode): ${shown}`
+        : `Missing file: ${this.name}`;
+      return el;
+    }
+    el.textContent = this.name;
+    el.style.minHeight = this.kind === "video" ? "120px" : "40px";
+    const { path, name, kind, width, ctx } = this;
+    let cleanup: (() => void) | null = null;
+    let gone = false;
+    const mount = () =>
+      void import("./mediaEmbed").then(({ mountMediaEmbed }) => {
+        if (!gone) cleanup = mountMediaEmbed(el, { path, name, kind, width, ctx });
+      });
+    const observer =
+      typeof IntersectionObserver === "undefined"
+        ? null
+        : new IntersectionObserver(
+            (entries) => {
+              if (!entries.some((e) => e.isIntersecting)) return;
+              observer?.disconnect();
+              mount();
+            },
+            { rootMargin: "300px 0px" },
+          );
+    if (observer) observer.observe(el);
+    else mount();
+    mediaCleanups.set(el, () => {
+      gone = true;
+      observer?.disconnect();
+      cleanup?.();
+    });
+    return el;
+  }
+  destroy(dom: HTMLElement) {
+    mediaCleanups.get(dom)?.();
+  }
+  get estimatedHeight() {
+    return this.kind === "video" ? 240 : 48;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
 export class NoteEmbedWidget extends WidgetType {
   constructor(
     readonly path: string | null,

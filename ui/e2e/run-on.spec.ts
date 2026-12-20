@@ -209,7 +209,8 @@ test("run a workflow on a Board task from its card and its editor, and open the 
   const workflow = page.getByRole("menuitem", { name: "Plan work…", exact: true });
 
   await card.click({ button: "right" });
-  await expect(page.getByRole("menuitem")).toHaveText(["Open", "Run workflow"]);
+  // Schedule… shows its key, S, next to its name.
+  await expect(page.getByRole("menuitem")).toHaveText(["Open", "Schedule…S", "Run workflow"]);
   await page.getByRole("menuitem", { name: "Run workflow", exact: true }).hover();
   await workflow.click();
   await answer("Speed");

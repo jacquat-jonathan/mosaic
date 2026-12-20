@@ -29,7 +29,10 @@ const MAX_READ_BYTES: u64 = 32 * 1024 * 1024;
 /// 7: tags folded to lower case in Rust (`tags.key`), for non-ASCII tags.
 /// 8: link keys are NFC lower case (`links::link_key`), so an NFC link finds an NFD name.
 /// 9: PDF text (pages separated by `pdf_text::PAGE_BREAK`), and `fts_vocab` for similar notes.
-const SCHEMA_VERSION: i64 = 9;
+/// 10: audio and video files have kinds of their own (`audio`, `video`). A sync only looks again
+///     at files whose size or time changed, so their rows would have stayed `other` for
+///     `kind:` queries.
+const SCHEMA_VERSION: i64 = 10;
 
 pub struct Index {
     conn: Connection,
@@ -1673,6 +1676,77 @@ impl Index {
         .map_err(sql_err)
     }
 
+    /// Every (path, tag) carrying one of the tags `keys` (lower case) or a tag nested under one,
+    /// by path: one pass for what a tag rename needs to know about its two tags.
+    pub fn tags_under(&self, keys: &[&str]) -> Result<Vec<(String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT path, tag FROM tags WHERE key = ?1 OR (key > ?2 AND key < ?3) ORDER BY path, rowid",
+            )
+            .map_err(sql_err)?;
+        let mut out: Vec<(String, String)> = Vec::new();
+        for key in keys {
+            let rows = stmt
+                .query_map(params![key, format!("{key}/"), format!("{key}0")], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .map_err(sql_err)?;
+            for row in rows {
+                out.push(row.map_err(sql_err)?);
+            }
+        }
+        out.sort();
+        out.dedup();
+        Ok(out)
+    }
+
+    /// The files of the given kinds (as `files.kind` names them) after `after` in path order,
+    /// with their sizes, handed to `each` until it says stop: one pass for what a find and
+    /// replace looks at. With `tag`, only files carrying it or a tag nested under it.
+    pub fn files_of_kinds(
+        &self,
+        kinds: &[&str],
+        tag: Option<&str>,
+        after: &str,
+        mut each: impl FnMut(String, u64) -> bool,
+    ) -> Result<()> {
+        // The kinds are the caller's constants, never typed text.
+        let kinds = kinds
+            .iter()
+            .map(|k| format!("'{k}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let tagged = if tag.is_some() {
+            " AND path IN (SELECT path FROM tags WHERE key = ?2 OR (key > ?3 AND key < ?4))"
+        } else {
+            " AND ?2 IS NULL AND ?3 IS NULL AND ?4 IS NULL"
+        };
+        let mut stmt = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT path, size FROM files WHERE path > ?1 AND kind IN ({kinds}){tagged} ORDER BY path"
+            ))
+            .map_err(sql_err)?;
+        // Case folded in Rust, and nested tags by range, as `paths_with_tag`.
+        let key = tag.map(|t| t.trim_start_matches('#').to_lowercase());
+        let mut rows = stmt
+            .query(params![
+                after,
+                key,
+                key.as_ref().map(|k| format!("{k}/")),
+                key.as_ref().map(|k| format!("{k}0")),
+            ])
+            .map_err(sql_err)?;
+        while let Some(row) = rows.next().map_err(sql_err)? {
+            let size: i64 = row.get(1).map_err(sql_err)?;
+            if !each(row.get(0).map_err(sql_err)?, size.max(0) as u64) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// Notes that link to (or embed) `path`.
     pub fn backlinks(&self, path: &str) -> Result<Vec<Backlink>> {
         let files = self.file_set()?;
@@ -2202,6 +2276,46 @@ pub(crate) mod tests {
             }
         );
         assert!(!idx.file_set().unwrap().contains(".obsidian/app.json"));
+    }
+
+    #[test]
+    fn an_index_made_before_audio_and_video_had_kinds_is_rebuilt_with_them() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Song.mp3"), b"ID3").unwrap();
+        fs::write(dir.path().join("Clip.mov"), b"moov").unwrap();
+        fs::write(dir.path().join("Note.md"), "# Note\n").unwrap();
+        let v = Vault::open(dir.path()).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let db = cache.path().join("index.db");
+        let mut idx = Index::open_at(&db).unwrap();
+        idx.sync(&v, |_, _| {}).unwrap();
+        drop(idx);
+        // The index as version 9 left it: media was `other`, and the files haven't changed since.
+        let raw = Connection::open(&db).unwrap();
+        raw.execute(
+            "UPDATE files SET kind = 'other' WHERE kind IN ('audio', 'video')",
+            [],
+        )
+        .unwrap();
+        raw.pragma_update(None, "user_version", 9).unwrap();
+        drop(raw);
+        let mut idx = Index::open_at(&db).unwrap();
+        let stats = idx.sync(&v, |_, _| {}).unwrap();
+        assert_eq!((stats.indexed, stats.unchanged), (3, 0));
+        let kinds: Vec<(String, String)> = idx
+            .notes_meta()
+            .unwrap()
+            .into_iter()
+            .map(|n| (n.path, n.kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("Clip.mov".to_string(), "video".to_string()),
+                ("Note.md".to_string(), "markdown".to_string()),
+                ("Song.mp3".to_string(), "audio".to_string()),
+            ]
+        );
     }
 
     #[test]

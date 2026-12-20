@@ -304,7 +304,7 @@ fn current_replacement(
 
 /// Replacements nothing points at any more are kept (imports and history refer to them) but
 /// put in Trash, out of every listing.
-fn retire_replacements(tx: &Transaction<'_>, series_id: &str, at: &str) -> Result<()> {
+pub(super) fn retire_replacements(tx: &Transaction<'_>, series_id: &str, at: &str) -> Result<()> {
     tx.execute(
         "UPDATE events SET archived_at = COALESCE(archived_at, ?2),
           trashed_at = COALESCE(trashed_at, ?2), updated_at = ?2
@@ -315,6 +315,85 @@ fn retire_replacements(tx: &Transaction<'_>, series_id: &str, at: &str) -> Resul
     )
     .map_err(sql_error)?;
     Ok(())
+}
+
+/// Rewrites a one-off event or a whole series with `input`, checking its revision. Returns the
+/// event before and after; the caller records the activity.
+pub(super) fn update_event_in(
+    tx: &Transaction<'_>,
+    id: &str,
+    input: UpdateEvent,
+    at: &str,
+) -> Result<(PlannerEvent, PlannerEvent)> {
+    let title = required_title(&input.title, "event")?;
+    let (start, end, timezone) = validate_event_range(
+        input.all_day,
+        &input.start_value,
+        &input.end_value,
+        &input.timezone,
+    )?;
+    let recurrence_rule = super::recurrence::normalize_rule(input.recurrence_rule)?;
+    if let Some(rule) = &recurrence_rule {
+        super::recurrence::ensure_occurs(input.all_day, &start, &timezone, rule)?;
+    }
+    let participants = input
+        .participants
+        .into_iter()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>();
+    let participants_json =
+        serde_json::to_string(&participants).map_err(|error| Error::Invalid(error.to_string()))?;
+    expect_revision(tx, "events", id, input.expected_revision)?;
+    let before = event_in(tx, id)?;
+    if before.series_id.is_some() {
+        return Err(Error::Invalid(
+            "edit a replacement through its parent series occurrence".into(),
+        ));
+    }
+    if let Some(epic_id) = input.epic_id.as_deref() {
+        let exists: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM epics WHERE id = ?1 AND trashed_at IS NULL)",
+                [epic_id],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        if !exists {
+            return Err(Error::NotFound(format!("planner epic/{epic_id}")));
+        }
+    }
+    tx.execute(
+        "UPDATE events SET title = ?2, description = ?3, location = ?4, meeting_url = ?5,
+          participants_json = ?6, epic_id = ?7, color = ?8, all_day = ?9,
+          start_value = ?10, end_value = ?11, timezone = ?12, recurrence_rule = ?13,
+          revision = revision + 1, updated_at = ?14 WHERE id = ?1",
+        params![
+            id,
+            title,
+            input.description,
+            input.location,
+            normalize_optional(input.meeting_url),
+            participants_json,
+            input.epic_id,
+            normalize_optional(input.color),
+            input.all_day,
+            start,
+            end,
+            timezone,
+            recurrence_rule,
+            at
+        ],
+    )
+    .map_err(sql_error)?;
+    // A series that stops repeating has no occurrences to cancel or replace: its old
+    // exceptions would otherwise hide or replace the single event.
+    if recurrence_rule.is_none() {
+        tx.execute("DELETE FROM event_exceptions WHERE series_id = ?1", [id])
+            .map_err(sql_error)?;
+        retire_replacements(tx, id, at)?;
+    }
+    Ok((before, event_in(tx, id)?))
 }
 
 /// The local days a planned session covers: (first, last), both inclusive. None for a malformed row.
@@ -602,77 +681,9 @@ impl PlannerStore {
     }
 
     pub fn update_event(&mut self, id: &str, input: UpdateEvent) -> Result<PlannerEvent> {
-        let title = required_title(&input.title, "event")?;
-        let (start, end, timezone) = validate_event_range(
-            input.all_day,
-            &input.start_value,
-            &input.end_value,
-            &input.timezone,
-        )?;
-        let recurrence_rule = super::recurrence::normalize_rule(input.recurrence_rule)?;
-        if let Some(rule) = &recurrence_rule {
-            super::recurrence::ensure_occurs(input.all_day, &start, &timezone, rule)?;
-        }
-        let participants = input
-            .participants
-            .into_iter()
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-            .collect::<Vec<_>>();
-        let participants_json = serde_json::to_string(&participants)
-            .map_err(|error| Error::Invalid(error.to_string()))?;
         let tx = super::write_transaction(&mut self.conn)?;
-        expect_revision(&tx, "events", id, input.expected_revision)?;
-        let before = event_in(&tx, id)?;
-        if before.series_id.is_some() {
-            return Err(Error::Invalid(
-                "edit a replacement through its parent series occurrence".into(),
-            ));
-        }
-        if let Some(epic_id) = input.epic_id.as_deref() {
-            let exists: bool = tx
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM epics WHERE id = ?1 AND trashed_at IS NULL)",
-                    [epic_id],
-                    |row| row.get(0),
-                )
-                .map_err(sql_error)?;
-            if !exists {
-                return Err(Error::NotFound(format!("planner epic/{epic_id}")));
-            }
-        }
         let at = now();
-        tx.execute(
-            "UPDATE events SET title = ?2, description = ?3, location = ?4, meeting_url = ?5,
-              participants_json = ?6, epic_id = ?7, color = ?8, all_day = ?9,
-              start_value = ?10, end_value = ?11, timezone = ?12, recurrence_rule = ?13,
-              revision = revision + 1, updated_at = ?14 WHERE id = ?1",
-            params![
-                id,
-                title,
-                input.description,
-                input.location,
-                normalize_optional(input.meeting_url),
-                participants_json,
-                input.epic_id,
-                normalize_optional(input.color),
-                input.all_day,
-                start,
-                end,
-                timezone,
-                recurrence_rule,
-                at
-            ],
-        )
-        .map_err(sql_error)?;
-        // A series that stops repeating has no occurrences to cancel or replace: its old
-        // exceptions would otherwise hide or replace the single event.
-        if recurrence_rule.is_none() {
-            tx.execute("DELETE FROM event_exceptions WHERE series_id = ?1", [id])
-                .map_err(sql_error)?;
-            retire_replacements(&tx, id, &at)?;
-        }
-        let after = event_in(&tx, id)?;
+        let (before, after) = update_event_in(&tx, id, input, &at)?;
         record_activity(
             &tx,
             ("event", id),
@@ -1108,10 +1119,13 @@ fn occurrence(
     }
 }
 
-type Exceptions = BTreeMap<String, (String, Option<String>)>;
+pub(super) type Exceptions = BTreeMap<String, (String, Option<String>)>;
 
 /// Occurrence key -> (action, replacement event id) for every exception of a series.
-fn series_exceptions(conn: &rusqlite::Connection, series_id: &str) -> Result<Exceptions> {
+pub(super) fn series_exceptions(
+    conn: &rusqlite::Connection,
+    series_id: &str,
+) -> Result<Exceptions> {
     let mut stmt = conn
         .prepare(
             "SELECT occurrence_key, action, replacement_event_id FROM event_exceptions
@@ -1131,7 +1145,11 @@ fn series_exceptions(conn: &rusqlite::Connection, series_id: &str) -> Result<Exc
 
 /// The key of the exception that applies to the occurrence with this key and start: one keyed
 /// by its exact start wins over one keyed by its date.
-fn applied_exception<'a>(exceptions: &'a Exceptions, start: &str, key: &str) -> Option<&'a str> {
+pub(super) fn applied_exception<'a>(
+    exceptions: &'a Exceptions,
+    start: &str,
+    key: &str,
+) -> Option<&'a str> {
     exceptions
         .get_key_value(start)
         .or_else(|| exceptions.get_key_value(key))
@@ -1143,7 +1161,10 @@ fn contains_occurrence(event: &PlannerEvent, key: &str) -> Result<bool> {
 }
 
 /// The occurrence of `event` that `key` names, by its occurrence key or its start.
-fn find_occurrence(event: &PlannerEvent, key: &str) -> Result<Option<(String, String, String)>> {
+pub(super) fn find_occurrence(
+    event: &PlannerEvent,
+    key: &str,
+) -> Result<Option<(String, String, String)>> {
     let date = if let Ok(date) = NaiveDate::parse_from_str(key, "%Y-%m-%d") {
         date
     } else {

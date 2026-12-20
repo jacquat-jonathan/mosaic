@@ -523,10 +523,42 @@ impl Vault {
 
     pub fn read(&self, rel: &str) -> Result<FileContent> {
         let norm = normalize(rel)?;
+        if FileKind::of(Path::new(&norm)).is_media() {
+            let abs = self.resolve(&norm)?;
+            return Self::media_content(norm, &abs);
+        }
         let bytes = self.read_bytes(&norm)?;
         let abs = self.resolve(&norm)?;
         let kind = FileKind::of(&abs);
         Self::content_of(norm, &abs, kind, bytes)
+    }
+
+    /// An audio or video file, which can be gigabytes: never read. The app streams it through the
+    /// asset protocol in ranges; its hash is a fingerprint of its size and modification time, which
+    /// is what telling a changed file from an unchanged one needs. That fingerprint is only ever
+    /// handed out by a read and compared with another read's: nothing takes it back (media is not
+    /// written with an expected hash), and what does compare a media file with an earlier state of
+    /// it (a proposal's base in review, a deletion brought back and deleted again) hashes its
+    /// bytes on both sides (`hash_of`).
+    fn media_content(norm: String, abs: &Path) -> Result<FileContent> {
+        let meta = fs::metadata(abs).map_err(|e| Error::io(&norm, e))?;
+        if meta.is_dir() {
+            return Err(Error::Invalid(format!("{norm} is a folder")));
+        }
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        Ok(FileContent {
+            hash: hash_bytes(format!("media:{}:{modified}", meta.len()).as_bytes()),
+            size: meta.len(),
+            mtime: mtime_ms(&meta),
+            kind: FileKind::of(abs),
+            path: norm,
+            content: None,
+            review: None,
+        })
     }
 
     /// Reads a file the app shows with "Show hidden files and folders" (`normalize_shown`'s rule),
@@ -538,6 +570,9 @@ impl Vault {
         let abs = self.resolve_norm(&norm)?;
         if abs.is_dir() {
             return Err(Error::Invalid(format!("{norm} is a folder")));
+        }
+        if FileKind::of(&abs).is_media() {
+            return Self::media_content(norm, &abs);
         }
         let bytes = fs::read(&abs).map_err(|e| Error::io(&norm, e))?;
         let kind = match FileKind::of(&abs) {
@@ -959,8 +994,8 @@ impl Vault {
     }
 
     /// Absolute path of a vault file that may be handed to its default macOS app. Only document,
-    /// image and media types in `OPENABLE_EXTENSIONS` are allowed; folders (which includes `.app`
-    /// bundles), programs, installers, disk images, scripts, location files and anything without
+    /// image and media types in `OPENABLE_EXTENSIONS` (and the media Mosaic plays, `kind::MEDIA`)
+    /// are allowed; folders (which includes `.app` bundles), programs, installers, disk images, scripts, location files and anything without
     /// a known document extension are refused: opening a document must never run code.
     pub fn openable(&self, rel: &str) -> Result<PathBuf> {
         let norm = normalize(rel)?;
@@ -978,7 +1013,9 @@ impl Vault {
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        if !OPENABLE_EXTENSIONS.contains(&ext.as_str()) {
+        if !OPENABLE_EXTENSIONS.contains(&ext.as_str())
+            && crate::kind::media_type(&format!("x.{ext}")).is_none()
+        {
             return refuse("only documents, images, audio and video open in another app");
         }
         Ok(abs)
@@ -1164,8 +1201,8 @@ const OPENABLE_EXTENSIONS: &[&str] = &[
     "tsv", "xls", "xlsx", "ods", "numbers", "ppt", "pptx", "odp", "key", "json", "xml", "yaml",
     "yml", "log", "html", "htm", "ics", "vcf", "eml", // Images
     "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "svg", "ico", "psd",
-    "ai", "eps", "avif", // Audio and video
-    "mp3", "m4a", "aac", "wav", "aif", "aiff", "flac", "ogg", "opus", "mp4", "m4v", "mov", "webm",
+    "ai", "eps", "avif",
+    // Audio and video Mosaic doesn't play (those it plays are in `kind::MEDIA`)
     "mkv", "avi",
 ];
 
@@ -1678,6 +1715,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn audio_and_video_are_never_read_whole_and_their_hash_still_follows_changes() {
+        let (d, v) = vault();
+        // A 3 GB video (sparse: no disk used) opens at once, its bytes never read.
+        let big = fs::File::create(d.path().join("film.mp4")).unwrap();
+        big.set_len(3 << 30).unwrap();
+        let started = std::time::Instant::now();
+        let film = v.read("film.mp4").unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(
+            (film.kind, film.size, film.content),
+            (FileKind::Video, 3 << 30, None)
+        );
+        fs::write(d.path().join("voice.m4a"), b"one").unwrap();
+        let before = v.read("voice.m4a").unwrap();
+        assert_eq!(before.kind, FileKind::Audio);
+        assert_eq!(v.read("voice.m4a").unwrap().hash, before.hash);
+        fs::write(d.path().join("voice.m4a"), b"three").unwrap();
+        assert_ne!(v.read("voice.m4a").unwrap().hash, before.hash);
+        assert!(matches!(v.read("gone.wav"), Err(Error::NotFound(_))));
+        fs::create_dir(d.path().join("folder.mov")).unwrap();
+        assert!(matches!(v.read("folder.mov"), Err(Error::Invalid(_))));
+    }
+
+    #[test]
     fn only_plain_documents_can_be_opened_in_their_default_app() {
         use std::os::unix::fs::PermissionsExt;
         let (d, v) = vault();
@@ -1697,6 +1758,11 @@ pub(crate) mod tests {
 
         assert!(v.openable("Report.PDF").unwrap().ends_with("Report.PDF"));
         assert!(v.openable("synced.docx").is_ok());
+        // Every audio and video file Mosaic plays (`kind::MEDIA`), and those it doesn't.
+        for name in ["Voice.oga", "Clip.MOV", "film.mkv"] {
+            fs::write(d.path().join(name), "x").unwrap();
+            assert!(v.openable(name).is_ok(), "{name}");
+        }
         for name in [
             "Mosaic.dmg",
             "run.py",

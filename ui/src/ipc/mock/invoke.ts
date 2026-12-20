@@ -1,6 +1,6 @@
 // Calls a mock command by its Tauri name: the dev handle, raw-bytes import and agent fixtures.
 
-import { kindOf } from "../kinds";
+import { isTextKind, kindOf, mediaType } from "../kinds";
 import { cmds, mockCommandTable } from "./registry";
 import { files, err, norm, exists, write, checkGeneration } from "./files";
 
@@ -18,8 +18,9 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown>): Promi
       const p = norm(a.path);
       const bytes = new Uint8Array(a.bytes as ArrayLike<number>);
       const kind = kindOf(p);
-      const content = ["image", "pdf", "other"].includes(kind)
-        ? `data:${kind === "pdf" ? "application/pdf" : `image/${p.split(".").pop()}`};base64,${btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""))}`
+      const type = kind === "pdf" ? "application/pdf" : (mediaType(p) ?? `image/${p.split(".").pop()}`);
+      const content = !isTextKind(kind)
+        ? `data:${type};base64,${btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""))}`
         : new TextDecoder().decode(bytes);
       const dot = p.lastIndexOf(".") > p.lastIndexOf("/") + 1 ? p.lastIndexOf(".") : p.length;
       let target = p;

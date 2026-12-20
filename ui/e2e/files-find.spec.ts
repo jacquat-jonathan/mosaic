@@ -55,7 +55,11 @@ test("tags retain keyboard search and wrap within themed narrow panels", async (
   const nav = page.getByRole("navigation", { name: "Find views", exact: true });
   await nav.getByRole("button", { name: "Tags", exact: true }).click();
   const panel = page.getByRole("group", { name: "Tags", exact: true });
-  const tag = panel.getByRole("listitem").first().getByRole("button");
+  // The row's first button searches the tag; the second renames it.
+  const tag = panel
+    .getByRole("listitem")
+    .first()
+    .getByRole("button", { name: /^Search #/ });
   await expect(tag).toBeVisible();
   const label = await tag.locator(".tag-name").textContent();
   await tag.press("Enter");

@@ -107,7 +107,15 @@ test("a Board card dropped on a day of the calendar beside it gets a work sessio
   await page.addInitScript(() => localStorage.setItem("mosaic:planner-calendar-mode", "month"));
   const view = await board(page, true);
   const calendar = page.getByRole("main", { name: "Calendar", exact: true });
-  const friday = await page.evaluate(() => new Date(2026, 10, 6).toLocaleDateString());
+  // A day of the month is named in full.
+  const friday = await page.evaluate(() =>
+    new Date(2026, 10, 6, 12).toLocaleDateString(undefined, {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    }),
+  );
   const day = calendar.getByRole("gridcell", { name: friday, exact: true });
   await expect(day).toBeVisible();
   await view.getByRole("article", { name: "Buy paint", exact: true }).dragTo(day);

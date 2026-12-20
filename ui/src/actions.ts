@@ -4,14 +4,14 @@ import { treeDragActive } from "./dragOut";
 import { useUi } from "./state/ui";
 import { useVault } from "./state/vault";
 import { useWorkspace } from "./state/workspace";
-import { kindOf } from "./ipc/kinds";
+import { displayName, kindOf } from "./ipc/kinds";
 import { api, pickFolder } from "./ipc/api";
 import { errorMessage } from "./ipc/types";
 import { sessionGeneration, vaultOperation } from "./state/vaultSession";
-import { displayName } from "./views/FileTree";
 import { prefs } from "./state/settings";
 import { vaultPrefs } from "./state/vaultPreferences";
 import { ensureDailyNote } from "./daily";
+import { announceTrash, closeDeleted, tabsUnder } from "./trashUndo";
 import { CALENDAR_TAB, isSpecialTab } from "./views/specialTabs";
 import { isHiddenPath } from "./hidden";
 import { leaveDraft } from "./state/drafts";
@@ -115,19 +115,16 @@ export async function deletePaths(paths: string[]) {
           confirmLabel: "Move to Trash",
           danger: true,
         });
-  if (!ok) return;
-  // The tree is listed once, after the last deletion.
-  await useVault.getState().batch(async () => {
-    for (const p of targets) {
-      if (!current() || !(await useVault.getState().remove(p))) break;
-      for (const b of Object.values(useWorkspace.getState().buffers)) {
-        if (isSameOrInside(b.path, p))
-          useWorkspace.setState((s) => ({ buffers: { ...s.buffers, [b.path]: { ...b, dirty: false } } }));
-      }
-      useWorkspace.getState().deleted(p);
-    }
-  });
+  if (!ok || !current()) return;
+  // One deletion, so one Undo puts all of it back. A move that stopped partway comes back as what
+  // went (`deleted`) and where it stopped: only the tabs of what went close, and Undo is for those.
+  const open = tabsUnder(targets);
+  const trashed = await useVault.getState().removeAll(targets);
+  if (!trashed || !current()) return;
+  const tabs = open.filter((tab) => trashed.deleted.some((p) => isSameOrInside(tab, p)));
+  for (const p of trashed.deleted) closeDeleted(p);
   useVault.getState().clearSelection();
+  announceTrash(trashed, tabs);
 }
 
 /** Copies a file next to itself as "Name 1.ext" and starts renaming the copy. */
@@ -250,13 +247,11 @@ export async function deletePath(path: string, isDir: boolean) {
           danger: true,
         });
   if (!ok || !current()) return;
-  if (await useVault.getState().remove(path)) {
-    for (const b of Object.values(useWorkspace.getState().buffers)) {
-      if (isSameOrInside(b.path, path))
-        useWorkspace.setState((s) => ({ buffers: { ...s.buffers, [b.path]: { ...b, dirty: false } } }));
-    }
-    ws.deleted(path);
-  }
+  const tabs = tabsUnder([path]);
+  const trashed = await useVault.getState().remove(path);
+  if (!trashed || !current()) return;
+  closeDeleted(path);
+  announceTrash(trashed, tabs);
 }
 
 const CHART_TEMPLATE = JSON.stringify(
@@ -422,9 +417,11 @@ export async function importDropped(items: (FileSystemEntry | File)[], dir: stri
   return out;
 }
 
-/** Text that embeds (images, PDFs) or links (anything else) each imported file in a note. */
+/** Text that embeds (images, PDFs, audio, video) or links (anything else) each imported file in a note. */
 export function embedsFor(paths: string[], from?: string): string {
-  return paths.map((p) => (["image", "pdf"].includes(kindOf(p)) ? "!" : "") + wikilinkFor(p, from)).join("\n");
+  return paths
+    .map((p) => (["image", "pdf", "audio", "video"].includes(kindOf(p)) ? "!" : "") + wikilinkFor(p, from))
+    .join("\n");
 }
 
 /** Whether `path` can have a window of its own: a file of the vault, not a view (the Board, the

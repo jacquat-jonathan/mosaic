@@ -123,7 +123,8 @@ Keep operations narrow and explicit. Exact Rust names may change, but the behavi
 - List/create/move/resize/cancel work sessions.
 - Calendar range query returning expanded local occurrences, work sessions, due markers and locally
   cached overlay occurrences.
-- List/create/update/archive/trash local events and edit/delete one recurring occurrence or its series.
+- List/create/update/archive/trash local events and edit/delete one recurring occurrence, that
+  occurrence and every later one, or its series.
 - Activity timeline per object.
 - Markdown migration scan, preview and atomic import.
 - iCalendar preview/import/export.
@@ -228,8 +229,43 @@ Keep date expansion and domain validation in Rust. TypeScript helpers should be 
 
 - Initial rules: daily, weekdays, weekly and monthly, with interval and optional end date.
 - Use the RFC 5545 recurrence representation internally, constrained to the supported UI subset.
-- Editing or deleting a generated occurrence asks: This occurrence or Entire series.
-- “This and following” and arbitrary advanced recurrence rules are deferred.
+- Editing or deleting a generated occurrence asks: This occurrence, This and following events or
+  Entire series. Drags and the Delete key in the grid apply to the one occurrence without asking.
+- Arbitrary advanced recurrence rules are deferred.
+
+#### This and following events
+
+Only the planner's own recurring events have this choice; subscribed calendars are read-only. It is
+a series split in the RFC 5545 shape, done in one transaction (`planner/split.rs`):
+
+- **The original series keeps its id** and its earlier occurrences. Its rule loses any `COUNT` or
+  `UNTIL` and gets an `UNTIL` at its last occurrence before the chosen one: stored the planner's way,
+  as that occurrence's local date (inclusive), and exported as a DATE for an all-day series or a UTC
+  date-time for a timed one. A rule that repeats within the day gets the occurrence's UTC instant.
+  A series left with a single occurrence is still a series with a rule.
+- **Editing creates a new event with a new id**, starting at the chosen occurrence and carrying the
+  edit. It is a new identity: it exports as its own `VEVENT` with its own UID (`mosaic-<id>@local`),
+  and an imported series' original UID stays with the original. A rule with `COUNT` continues with
+  the occurrences that were left; a rule the edit changed is used as written; no rule makes the
+  chosen occurrence a single event. `INTERVAL` stays in phase because the new series starts on the
+  chosen occurrence.
+- **Cancelled and edited occurrences** before the chosen one stay. Later ones move to the new
+  series, each to the occurrence as far from the new start as it was from the chosen one, and an
+  edited occurrence keeps the times and details it was given. One whose place the new rule does not
+  have is dropped (an edited one goes to the trash), and so is an earlier edit of the chosen
+  occurrence itself, which the new series replaces.
+- **Deleting** only ends the original: later cancelled and edited occurrences are removed and no new
+  event is made.
+- **From the first occurrence** (or when every earlier one is already cancelled) there is nothing
+  to keep, so the edit changes the entire series in place and the delete archives it. The edited
+  series starts at the chosen occurrence and its cancelled and edited occurrences follow the rule
+  above: later ones move with their occurrences, an earlier edit of the chosen occurrence and
+  anything before it is dropped. An archived series keeps its edited occurrences, which return if
+  it is restored.
+- Colour, epic, description, location, meeting link, participants and time zone travel with the
+  edit; note links are copied. The original's history gets one entry naming the new event.
+  Planner changes have no undo; the entry keeps the series as it was before and after.
+- Dates added with `RDATE` are imported as events of their own, so a split does not touch them.
 
 ### Task recurrence
 
@@ -426,7 +462,7 @@ Acceptance:
 - Two-way calendar synchronization, OAuth providers and EventKit integration.
 - Invitations, responses, accounts, assignees and collaboration.
 - Custom workflow columns.
-- “This and following” recurrence editing and arbitrary advanced recurrence UI.
+- Arbitrary advanced recurrence UI.
 - Automatic conversion or continuous synchronization of Markdown tasks.
 - Planner mutation by CLI/MCP agents. Existing Markdown task tools remain supported; planner-agent
   permissions need a separate product decision before write tools are exposed.

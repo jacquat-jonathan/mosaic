@@ -7,7 +7,8 @@ generation; every protocol read checks the current capability. Switching vaults,
 including reopening the same vault, replaces the capability and deletes that
 activation's temporary HTML preview directory. Old URLs then return 403.
 
-Allowed consumers are Markdown/canvas images, image and PDF viewers, and HTML previews.
+Allowed consumers are Markdown/canvas images, image and PDF viewers, the media viewer and
+audio/video embedded in notes, and HTML previews.
 The capability belongs to the activation, not to a window: a note in a window of its own
 (`src-tauri/src/note_windows.rs`) asks for its URLs through the same commands and gets the
 same grant as the main window, no wider. Its Tauri capability (`capabilities/note.toml`)
@@ -42,7 +43,23 @@ Every successful and failed response is `no-store`, suppresses referrers, and
 uses `nosniff`. GET and HEAD are supported; single byte ranges support PDF.js and
 media. Invalid, unsatisfiable and multipart ranges return 416. A range response carries
 at most 1 MiB (clients request the rest); a request without a range for a file over
-256 MiB returns 413. Capability checking and opening the file hold a shared guard:
+256 MiB returns 413.
+
+Audio and video (`mp3, m4a, aac, wav, aif/aiff, flac, ogg/oga, opus` and `mp4, m4v, mov,
+webm`, the table `mosaic_core::kind::MEDIA`) are streamed the same way, never read into
+memory or turned into blob/data URLs: WebKit's player asks for byte ranges (first
+`bytes=0-1`, then open-ended and suffix ranges), each answered with 206, `Content-Range`,
+`Accept-Ranges: bytes` and at most 1 MiB. Their `Content-Type` comes from that table
+(`audio/mp4` for `.m4a`, `video/quicktime` for `.mov`…), not from sniffing, because WebKit
+refuses media whose type it doesn't recognise. Opening a media file reads only its
+metadata in core (`Vault::read` gives a size-and-time fingerprint as its hash), so a
+multi-gigabyte video opens at once. The main window's CSP has
+`media-src mosaic-asset: http://mosaic-asset.localhost` and nothing else: no remote origin,
+no `blob:` or `data:`. A remote clip in a note (`![](https://…/clip.mp4)`) is not loaded,
+like a remote image. The scope rules below are the same for media as for images: hidden
+paths, symbolic links and files outside the vault are refused, and an HTML preview's page
+token reads only its own folder and the files it references. Agents get no media bytes:
+`read_file` returns no content for audio and video, as for any binary file. Capability checking and opening the file hold a shared guard:
 activation waits for those to finish, then revokes the old grant. The body is read
 from the already-open file after the guard is released, so a stalled read never
 blocks opening a vault; such a request finishes even if the grant is revoked meanwhile.
@@ -74,6 +91,7 @@ ends without dropping managed state) remove the owned directory; a crash may lea
 one behind, and the next launch removes `mosaic-preview-*` folders untouched for a day.
 
 Tests cover A-to-B and same-root revocation, stale URL issuance, preview revocation and page-token scope,
-PDF ranges/headers, encoded filenames, traversal and symlink replacement, and HTML
+PDF ranges/headers, media types and the ranges a media player asks for, media outside the scope, encoded filenames, traversal and symlink replacement, and HTML
 CSP/network permission behavior. Packaged WKWebView image/PDF/HTML resource reads
-remain part of native smoke verification (architecture improvement 09).
+remain part of native smoke verification (architecture improvement 09); the smoke journey also
+loads a generated WAV in the media viewer until WebKit's player reports its duration.

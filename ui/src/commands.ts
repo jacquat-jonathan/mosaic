@@ -37,6 +37,8 @@ import { showReleaseHistory } from "./state/releaseHistory";
 import { showTour } from "./state/tour";
 import { copyNoteForConfluence, exportNoteForConfluence } from "./export/confluenceNote";
 import { requestSimilarNotes } from "./views/SimilarNotes";
+import { requestTagRename } from "./state/tagRename";
+import { showReplace } from "./state/replace";
 import { isNoteWindow } from "./noteWindow";
 import { forNoteWindow } from "./noteWindowCommands";
 
@@ -184,6 +186,12 @@ const buildCommands = (): Command[] => [
     label: "Search in all files",
     keys: { code: "KeyF", meta: true, shift: true },
     run: () => useUi.getState().showSearch(),
+  },
+  {
+    id: "replace-in-vault",
+    label: "Replace in vault…",
+    keys: { code: "KeyH", meta: true, shift: true },
+    run: () => showReplace(),
   },
   { id: "new-note", label: "New note", keys: { code: "KeyN", meta: true }, run: () => void newNote(newNoteDir()) },
   ...NEW_KINDS.filter((k) => k.ext !== "md").map<Command>((k) => ({
@@ -413,6 +421,7 @@ const buildCommands = (): Command[] => [
   { id: "show-files", label: "Show files", run: () => useUi.getState().setSidebarTab("files") },
   { id: "show-bookmarks", label: "Show bookmarks", run: () => useUi.getState().setSidebarTab("bookmarks") },
   { id: "show-tags", label: "Show tags", run: () => useUi.getState().setSidebarTab("tags") },
+  { id: "rename-tag", label: "Rename tag…", run: () => requestTagRename() },
   {
     id: "bookmark",
     label: "Bookmark current file / remove bookmark",

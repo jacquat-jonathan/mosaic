@@ -2022,6 +2022,55 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn a_media_file_under_review_is_compared_by_its_bytes_on_both_sides() {
+        // Reading a media file gives a fingerprint of its size and time, never its bytes'
+        // hash; a proposal's base and the file now are both hashed from the bytes, so the two
+        // kinds of hash never meet: an untouched file isn't stale, a replaced one is.
+        let (dir, app, agent) = setup();
+        let clip = dir.path().join("Reviewed/clip.mp3");
+        std::fs::write(&clip, b"ID3 first take").unwrap();
+        std::fs::write(dir.path().join("Reviewed/song.m4a"), b"ftyp").unwrap();
+        let read = agent.files.read("Reviewed/clip.mp3").unwrap();
+        assert_ne!(read.hash, crate::vault::hash_bytes(b"ID3 first take"));
+        agent.files.delete("Reviewed/clip.mp3").unwrap();
+        let moved = agent
+            .files
+            .rename("Reviewed/song.m4a", "Reviewed/tune.m4a", true)
+            .unwrap();
+        let pending = app.review().list(false, 10).unwrap();
+        assert_eq!(pending.len(), 2);
+        assert!(pending.iter().all(|p| p.binary && !p.stale), "{pending:?}");
+        // The modification time alone changing (a copy, a sync) is not a change.
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(90);
+        std::fs::File::options()
+            .write(true)
+            .open(&clip)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert_ne!(app.files.read("Reviewed/clip.mp3").unwrap().hash, read.hash);
+        assert!(
+            app.review()
+                .list(false, 10)
+                .unwrap()
+                .iter()
+                .all(|p| !p.stale)
+        );
+        app.review().accept(moved.review.unwrap(), false).unwrap();
+        assert!(dir.path().join("Reviewed/tune.m4a").exists());
+        // Other bytes are: the deletion was proposed for another recording.
+        std::fs::write(&clip, b"ID3 second take").unwrap();
+        let pending = app.review().list(false, 10).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert!(pending[0].stale);
+        assert!(matches!(
+            app.review().accept(pending[0].id, false),
+            Err(Error::Conflict { .. })
+        ));
+        assert!(clip.exists());
+    }
+
     fn propose_in(h: &History, path: &str, text: &str) -> i64 {
         h.propose(
             path,

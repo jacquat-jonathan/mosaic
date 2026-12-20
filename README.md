@@ -4,7 +4,7 @@ A local-first knowledge base for macOS: very readable for humans, very accessibl
 
 Mosaic opens any folder of plain files (including an existing **Obsidian vault**) and lets you
 write, link and visualise your notes: Markdown with live preview, canvases, drawings, charts,
-diagrams, HTML pages, PDFs and data files. AI agents (Claude Code, Claude Desktop, any shell agent)
+diagrams, HTML pages, PDFs, audio, video and data files. AI agents (Claude Code, Claude Desktop, any shell agent)
 get the same abilities through an **MCP server** and a **`mosaic` command-line tool**, and whatever
 they change appears in the app within a second.
 
@@ -46,11 +46,13 @@ Links you click open in your browser.
 - **Visuals:** JSON Canvas boards (`.canvas`, Obsidian's format), Excalidraw drawings
   (`.excalidraw`), charts (`.vl.json`) and graphs (`.dot`).
 - **Other files:** sandboxed HTML preview and source editing, with separate per-vault script/internet
-  defaults and per-page session overrides; a PDF viewer, an editable CSV/TSV table, and a
-  syntax-highlighted editor for JSON, YAML, code and text.
+  defaults and per-page session overrides; a PDF viewer, an audio and video player (MP3, M4A,
+  AAC, WAV, AIFF, FLAC, Ogg, Opus, MP4, M4V, MOV, WebM; streamed, so large videos open at once,
+  and embeddable in notes like images), an editable CSV/TSV table, and a syntax-highlighted
+  editor for JSON, YAML, code and text.
 - **Navigation:** a left bar you can reorder and trim, with Files, Find and AI sidebars and Board,
   To-do list, Calendar, Graph view and Notifications buttons; full-text search (`tag:`, `path:`,
-  `"phrases"`) that also finds the text of PDFs and opens them at the matching page, bookmarks, tags, the ⌘O quick switcher and the ⌘P command palette. Notes and feature
+  `"phrases"`) that also finds the text of PDFs and opens them at the matching page (results load 100 at a time as you scroll, up to 10,000), bookmarks, tags, the ⌘O quick switcher and the ⌘P command palette. Notes and feature
   views share tabs and split panes; resizable context panels follow the active item.
 - **A note in its own window:** **File › Open in New Window** (⇧⌘O, or right-click a tab or a file)
   moves a note, or any file Mosaic can show, out of the tabs into a window of its own: put it on
@@ -61,8 +63,12 @@ Links you click open in your browser.
 - **Plan:** an independent epic-swimlane Board and month/week/day Calendar. Drag planner cards between
   New, Blocked, In progress, In QA and Done, or see them as bars on a timeline with their dependencies;
   open an epic as a canvas of live task cards; schedule multiple work sessions, create recurring local
-  events, import/export `.ics`, and add read-only iCalendar overlays. Existing Markdown checkboxes stay
-  separate from planner tasks.
+  events (change or delete one occurrence, that one and the following ones, or the entire series),
+  import/export `.ics`, and add read-only iCalendar overlays. Existing Markdown checkboxes stay
+  separate from planner tasks. Each Board column can have a work-in-progress limit, shared by
+  everyone who opens the vault: its header shows `3 / 5`, and says **Full** or **Over limit**
+  (moving a card in is never blocked). Both work without a mouse: see
+  [Calendar and Board from the keyboard](#calendar-and-board-from-the-keyboard).
 - **AI workspace:** automatically saved chats per vault, model choices and attachments; manual,
   scheduled or note-created-event workflows with a guided setup, per-workflow models, allowed
   folders, pause controls, safe event chains and run details. Run a workflow on a note, selected text
@@ -76,14 +82,97 @@ Links you click open in your browser.
   note or onto a canvas to copy them next to it and embed them. Nothing is ever overwritten.
 - **Everyday notes:** daily notes from a template (⌘⇧D), paste images straight into a note, unlinked
   mentions with a one-click link, similar notes (by links, tags, folder and shared words) in a note's details, saved searches and structured queries in Bookmarks, a canvas from selected notes.
+- **Rename or merge tags:** in Tags, rename a tag in every note at once (its `tags` property and its
+  text, nested tags included), or merge it into another by giving it that tag's name. A preview says
+  what will change first, notes that changed meanwhile are skipped and named, and one Undo puts
+  everything back.
+- **Find and replace across the vault:** **Replace** under the search field (⌘⇧H, or **Replace in
+  vault…** in the ⌘P command palette) replaces text in every note at once. It lists each change
+  first, on its line, with what goes struck out and what comes in its place, and a checkbox for each
+  change and each file; nothing is written until you press **Replace … in … notes…** and confirm.
+  - *What it searches:* Markdown notes and the other plain-text files Mosaic edits (`.txt`, `.log`,
+    CSV/TSV, JSON and the charts stored as JSON, YAML, HTML, Graphviz and code files). Never
+    canvases, drawings, PDFs, images or other binary files, never Mosaic's own data, and never
+    hidden files or folders. Files over 2 MB are left out and counted. `tag:x` and `path:folder` in the search field narrow it, as
+    they do a search.
+  - *What it matches:* the exact text of the search field, in any case; **Match case** and **Whole
+    word** narrow it. Frontmatter, code blocks and links are text like the rest and are replaced
+    too, which is why every change is shown: clear the box of one you want to keep. Replacing text
+    inside a `[[link]]` changes that link like any other text; links are not otherwise rewritten
+    (renaming the note is what makes links follow), and backlinks and search catch up as after any
+    edit.
+  - *Regular expressions:* with **Regular expression** on, the search field is a pattern in the
+    [Rust `regex` syntax](https://docs.rs/regex/latest/regex/#syntax), which always runs in time
+    proportional to the text, so no pattern can hang Mosaic; in exchange it has no look-around and
+    no back-references. `^` and `$` are the ends of a line. In the replacement, `$1` or `${1}` is
+    what the first group matched, `${name}` a named group (`(?P<name>…)`), `\n` a new line, `\t` a
+    tab and `$$` a dollar sign. Without the option the replacement is taken as typed: `$1`, `\n` and
+    `&` mean nothing special. A pattern that can't run, or that could match nothing at all (`a*`),
+    says so under the fields.
+  - *Safety:* a note that changed after the list was made is skipped and named, never overwritten.
+    Line endings, a final newline and a byte-order mark stay as they were; a JSON file the replace
+    would break is skipped. An empty replacement removes each match, and the confirmation says so.
+    One replace makes at most 5,000 changes: with more, the first 5,000 are listed, and the rest
+    after you replace those or narrow the search. A long search or replace shows how far it is and
+    can be stopped; what was already replaced then stays, as one step. **Undo** in the message that
+    follows puts every note back at once.
 - **Note templates:** Settings › Templates manages a per-vault Templates folder and inherited folder
   defaults. Every New note action offers Name, Folder and Template with a preview; choose a different
   template or Blank for that note. Markdown starters for meetings, retros, projects, analysis and
   brainstorming are opt-in. `{{title}}`, `{{date}}`, `{{time}}` and `{{weekday}}` are filled at creation.
 - **History and undo:** every change keeps a version (right-click › File history…), and the AI activity
   tab lists what agents changed, with Undo.
-- **Safe editing:** deletes go to the macOS Trash; renames update links everywhere. When a file
+- **Safe editing:** deletes go to the macOS Trash, and the message that says so has **Undo** (⌘Z in
+  the file tree too), which puts the files back where they were, with their history. A deletion too
+  large to keep (over 500 files or 50 MB, a file over 2 MB, or a folder with hidden files) is only in
+  the Trash, and the message says so. Renames update links everywhere. When a file
   changes on disk while you're editing it, Mosaic asks you what to do instead of overwriting.
+
+### Calendar and Board from the keyboard
+
+Tab stops once on the Calendar's grid and once per Board column; the arrow keys move inside. Every
+keyboard move is announced to screen readers. The same tables are in **Settings › Shortcuts**
+(**Help › Keyboard Shortcuts**), where the ⌘ shortcuts of commands can also be changed.
+
+In the Calendar, with the focus in the grid:
+
+| Key | What it does |
+| --- | --- |
+| ← → ↑ ↓ | Move between days and hours; ↑ from the first hour reaches the all-day row |
+| Home / End | First or last hour of the day; Monday or Friday in Month view |
+| Page Up / Page Down | Four hours earlier or later; the previous or next month in Month view |
+| T | Go to today |
+| ↵ or N | New event at the focused hour. In Month view ↵ opens the day and N starts an event on it |
+| ⇧↑ / ⇧↓ | Stretch the selection before ↵, to set how long the event lasts |
+| Tab | Go from the focused day to its events and work sessions |
+
+On a focused event or work session:
+
+| Key | What it does |
+| --- | --- |
+| ⌥← / ⌥→ | Move it a day earlier or later |
+| ⌥↑ / ⌥↓ | Move it 15 minutes earlier or later; a week in Month view |
+| ⇧⌥↑ / ⇧⌥↓ | End it 15 minutes earlier or later (Week and Day view) |
+| ↵ | Open it |
+| ⌫ or Delete | Delete it, after asking |
+| Esc | Go back to its day or hour |
+
+One day of a repeating event moves alone, as when it is dragged. Subscribed calendars are read-only:
+their events can be focused and opened, and Mosaic says why they don't move.
+
+On the Board, with the focus on a card:
+
+| Key | What it does |
+| --- | --- |
+| ↑ ↓ | Previous or next card of the column, then of the epic above or below |
+| ← → | Nearest card of the column to the left or right |
+| Home / End | First or last card of the column |
+| ↵ or Space | Open the card |
+| ⌥↑ / ⌥↓ | Move the card up or down in its column |
+| ⌥← / ⌥→ | Move the card to the previous or next status |
+| ⇧⌥↑ / ⇧⌥↓ | Move the card to the epic above or below |
+| S | **Schedule…**: pick a day and time for a work session, as dragging the card into the Calendar does. Also in the card's menu, and on a task in the Calendar's **Open tasks** |
+| ⇧F10 | Open the card's menu |
 
 ## Install on a Mac
 
@@ -244,7 +333,10 @@ The server's tools (a test checks this list against the server):
   at once), `outline`, `search`, `query` (notes by tag, frontmatter field, date or links), `get_backlinks`, `list_tags`, `render` (a PNG of a canvas, so the agent can check
   what it drew).
 - Write: `create_file`, `edit_file`, `patch_file`, `append_to_file`, `rename`, `move_files`,
-  `copy_file`, `delete_file`, `create_folder`, `import_file`.
+  `copy_file`, `delete_file`, `create_folder`, `import_file`, `rename_tag` (a tag renamed in every
+  note, or merged into another; a dry run first says what would change), `replace_in_files` (find
+  and replace across the vault's text files, as plain text or a pattern; a dry run first lists
+  every change).
 - Templates: `list_templates`, `render_template`, `create_note`, `get_template_config`,
   `set_template_config`, `list_template_starters`.
 - Links: `list_aliases`, `list_unlinked_mentions`, `link_mention`, `list_unfinished_renames`,
@@ -252,7 +344,8 @@ The server's tools (a test checks this list against the server):
   links, tags, folder and shared words).
 - Search index: `get_index_health`, `rebuild_index`.
 - History and review: `file_history`, `read_version`, `restore_version`, `list_ai_activity` (optionally since
-  a date or time), `undo_change` (reviewed like any change), `list_proposals`, `withdraw_proposal`.
+  a date or time), `undo_change` (reviewed like any change), `undo_operation` (a whole tag rename, replace or move to the Trash at once),
+  `list_proposals`, `withdraw_proposal`.
 - Bookmarks: `list_bookmarks`, `add_bookmark`, `remove_bookmark`.
 - The app's windows: `get_open_notes` (the notes open in Mosaic's tabs and in windows of their own,
   and the one in front, so "this note" means something), `open_in_app` (show a note in a tab, or
@@ -266,7 +359,8 @@ The server's tools (a test checks this list against the server):
   `move_planner_task`, `complete_planner_task`, `reopen_planner_task`, `archive_planner_task`,
   `restore_planner_task`, `trash_planner_task`, `set_planner_task_reminder`,
   `clear_planner_task_reminder`, `add_planner_task_dependency`, `remove_planner_task_dependency`
-  (one task waits on another), `export_planner` (the backup as JSON or CSV, returned in pages).
+  (one task waits on another), `set_planner_column_limit` (a Board column's work-in-progress limit;
+  `get_planner_summary` lists each column's cards and limit), `export_planner` (the backup as JSON or CSV, returned in pages).
 - To-do list (the person's list of what to do next, revision-safe): `list_planner_todos`,
   `add_planner_todo` (text or a Board task, optionally with a reminder), `update_planner_todo`,
   `complete_planner_todo`, `reopen_planner_todo`, `remove_planner_todo`, `move_planner_todo`,
@@ -274,7 +368,8 @@ The server's tools (a test checks this list against the server):
 - Calendar (revision-safe planner events and work sessions): `get_planner_calendar` (a range of days
   with recurrences expanded, work sessions and due Board tasks), `list_planner_events`,
   `create_planner_event`, `update_planner_event`, `archive_planner_event`, `restore_planner_event`,
-  `trash_planner_event`, `cancel_planner_event_occurrence`, `replace_planner_event_occurrence`,
+  `trash_planner_event`, `cancel_planner_event_occurrence`, `replace_planner_event_occurrence`
+  (one occurrence of a recurring event, or that one and every later one),
   `list_planner_work_sessions`, `create_planner_work_session`, `update_planner_work_session`,
   `cancel_planner_work_session`, `preview_ical_import`, `import_ical`, `export_ical` (returns the
   iCalendar text).
@@ -300,9 +395,9 @@ A test keeps them in step with the app's own list of tools that only read.
   `read_files` reads several files in one call, and `search` pages with `offset`.
 - *A connection can offer fewer tools.* A client loads the description of every tool it is offered
   into each session. `mosaic mcp --tools notes,planner` offers only those groups: `notes` (files,
-  links, history: 53 tools, about 35 KB of descriptions), `planner` (Board and to-dos: 34 tools,
-  31 KB), `calendar` (events, iCal, subscriptions: 23 tools, 24 KB) and `workflows` (8 tools, 5 KB),
-  against 115 tools and 93 KB for everything. The switches under **AI › Connections** add the flag
+  links, history: 56 tools, about 38 KB of descriptions), `planner` (Board and to-dos: 35 tools,
+  31 KB), `calendar` (events, iCal, subscriptions: 23 tools, 25 KB) and `workflows` (8 tools, 5 KB),
+  against 119 tools and 98 KB for everything. The switches under **AI › Connections** add the flag
   to the Claude Code command and to Claude Desktop's entry for you. `vault_guide` is always offered.
 
 Each agent in `Agents/` is also an MCP prompt (`/mosaic:<name>` in Claude Code), and notes are MCP
@@ -327,6 +422,9 @@ mosaic similar Projects/Plan.md           # related notes, with why
 mosaic render Architecture.canvas -o map.png   # a canvas as a picture (or .svg)
 mosaic history Projects/Plan.md           # versions Mosaic kept; `mosaic restore <path> <id>` puts one back
 mosaic activity                           # what agents changed; `mosaic undo <id>` reverts one
+mosaic tags rename draft idea --dry-run   # what renaming #draft would change; without --dry-run it does (a merge if #idea exists)
+mosaic replace "Q3" "Q4" --path Projects --dry-run   # each change, line by line; without --dry-run it replaces (also --regex, --case, --word, --tag)
+mosaic undo --operation 12                # take a whole replace or tag rename back
 mosaic guide                              # conventions for AI agents (docs/AGENTS.md); `mosaic guide canvas` for one topic
 mosaic read Projects/Plan.md --heading Risks   # one section; or --lines 40-80
 mosaic search "release plan" --offset 20  # the next page of results
@@ -336,6 +434,7 @@ mosaic template render Meetings/Retro.md  # preview without creating a file
 mosaic note create Meetings/Retro.md      # create using its default; --template <path> or --blank to override
 mosaic board                              # the Board's open tasks by column; `board add "Write report" --due 2026-12-24`
 mosaic board done 1a2b3c4d                # ids can be shortened to their start; also: show, move, reopen, epics
+mosaic board limit in-progress 5          # a column's work-in-progress limit (`none` removes it); `mosaic board` shows `2/5`
 mosaic todo add Call the bank             # the to-do list; also: done, reopen, remove
 mosaic calendar                           # this week's events, scheduled work and due dates
 mosaic calendar add Dentist --start "2026-12-21 09:00"   # a date alone is an all-day event; `calendar export -o events.ics`

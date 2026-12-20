@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { usePlanning } from "./planning";
 import { useChat, listenToChat } from "./chat";
 import { api } from "../ipc/api";
-import { errorMessage, type Entry, type UnfinishedRename, type VaultInfo } from "../ipc/types";
+import { errorMessage, type Entry, type Trashed, type UnfinishedRename, type VaultInfo } from "../ipc/types";
 import { useWorkspace } from "./workspace";
 import { holdRenameSource, savesSettled } from "./buffers";
 import { loadVaultPreferences, vaultPrefs } from "./vaultPreferences";
@@ -135,7 +135,10 @@ interface VaultState {
   rename(from: string, to: string): Promise<string | null>;
   /** Rewrites the links an unfinished move left behind; false if some still failed. */
   fixLinks(id: number): Promise<boolean>;
-  remove(path: string): Promise<boolean>;
+  /** Moves `path` to the Trash: what it did (with the operation that undoes it), or null if it failed. */
+  remove(path: string): Promise<Trashed | null>;
+  /** Moves several items to the Trash as one deletion, undone at once. */
+  removeAll(paths: string[]): Promise<Trashed | null>;
   setError(msg: string | null): void;
   touched(): void;
   /** The app saved `path` (`size` bytes): its entry's size and time change, and derived views refetch.
@@ -207,6 +210,23 @@ export const useVault = create<VaultState>((set, get) => {
     return null;
   };
   const existing = () => new Set(get().entries.map((e) => e.path.toLowerCase()));
+  /** Runs a move to the Trash for this vault, then lists the tree again. */
+  const trash = async (run: () => Promise<Trashed>): Promise<Trashed | null> => {
+    const current = vaultOperation();
+    try {
+      const trashed = await run();
+      if (!current()) return null;
+      await get().refresh();
+      return current() ? trashed : null;
+    } catch (e) {
+      if (!current()) return null;
+      // Whatever the failed move left behind, the tree shows it.
+      await get()
+        .refresh()
+        .catch(() => {});
+      return current() ? fail(e) : null;
+    }
+  };
 
   /** Lists the tree once (see `refresh`). */
   const listTree = async () => {
@@ -626,21 +646,8 @@ export const useVault = create<VaultState>((set, get) => {
       }
     },
 
-    async remove(path) {
-      const current = vaultOperation();
-      const generation = sessionGeneration();
-      try {
-        await api.remove(path, generation);
-        if (!current()) return false;
-        await get().refresh();
-        if (!current()) return false;
-        return true;
-      } catch (e) {
-        if (!current()) return false;
-        fail(e);
-        return false;
-      }
-    },
+    remove: (path) => trash(() => api.remove(path, sessionGeneration())),
+    removeAll: (paths) => trash(() => api.removeAll(paths, sessionGeneration())),
 
     setError: (error) => set({ error }),
     touched: () => set((s) => ({ revision: s.revision + 1 })),

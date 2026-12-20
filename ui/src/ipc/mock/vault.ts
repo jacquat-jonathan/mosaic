@@ -16,6 +16,8 @@ function vaultState() {
     hiddenFiles: [...M.hiddenFiles],
     versions: [...M.versions],
     nextVersion: M.nextVersion,
+    operations: [...M.operations],
+    nextOperation: M.nextOperation,
     proposals: [...M.proposals],
     bookmarks: [...M.bookmarks],
     agentRules: [...M.agentRules],
@@ -27,6 +29,7 @@ function vaultState() {
     plannerTasks: [...M.plannerTasks],
     plannerTodos: [...M.plannerTodos],
     plannerTodoSections: [...M.plannerTodoSections],
+    plannerColumnLimits: [...M.plannerColumnLimits],
     plannerActivities: [...M.plannerActivities],
     importedIcal: [...M.importedIcal],
     tesseraRuns: [...M.tesseraRuns],
@@ -61,6 +64,8 @@ export function switchVault(root: string) {
   M.echoing = true;
   refill(M.versions, next?.versions ?? []);
   M.nextVersion = next?.nextVersion ?? 1;
+  refillMap(M.operations, next?.operations ?? []);
+  M.nextOperation = next?.nextOperation ?? 1;
   refill(M.proposals, next?.proposals ?? []);
   M.bookmarks = next?.bookmarks ?? [];
   M.agentRules = next?.agentRules ?? [];
@@ -72,6 +77,7 @@ export function switchVault(root: string) {
   refill(M.plannerTasks, next?.plannerTasks ?? []);
   refill(M.plannerTodos, next?.plannerTodos ?? []);
   refill(M.plannerTodoSections, next?.plannerTodoSections ?? []);
+  refillMap(M.plannerColumnLimits, next?.plannerColumnLimits ?? []);
   refill(M.plannerActivities, next?.plannerActivities ?? []);
   M.importedIcal.clear();
   for (const i of next?.importedIcal ?? []) M.importedIcal.add(i);
@@ -97,6 +103,7 @@ export function resetMock() {
   M.plannerTasks.length = 0;
   M.plannerTodos.length = 0;
   M.plannerTodoSections.length = 0;
+  M.plannerColumnLimits.clear();
   M.plannerEpics.length = 0;
   M.plannerEvents.length = 0;
   M.plannerWorkSessions.length = 0;
@@ -108,6 +115,9 @@ export function resetMock() {
   M.agentRules = [];
   M.bookmarks = [];
   M.nextVersion = 1;
+  M.operations.clear();
+  M.nextOperation = 1;
+  M.operation = null;
   M.chatRuns = 0;
   M.mockCalendarSubscriptions.length = 0;
   M.tesseraRuns.length = 0;

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { Pencil } from "lucide-react";
 import { api } from "../ipc/api";
 import { errorMessage, type TagCount } from "../ipc/types";
 import { useVault } from "../state/vault";
 import { useSettledRevision } from "../state/settledRevision";
 import { useUi } from "../state/ui";
-import { Badge, Button, Notice } from "../design-system/components";
+import { Badge, Button, IconButton, Notice } from "../design-system/components";
+import { requestTagRename, useTagRename } from "../state/tagRename";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./tagsPanel.css";
 
@@ -21,6 +23,28 @@ export function TagsPanel() {
   const retry = useRef<HTMLButtonElement>(null);
   const summary = useRef<HTMLParagraphElement>(null);
   const loadedRoot = useRef(root);
+  const list = useRef<HTMLDivElement>(null);
+  // After a rename the row that had focus is gone: focus goes to the tag's row under its new name,
+  // once the list has been fetched again and the rename's dialog has closed, whichever comes last.
+  const renamed = useTagRename((s) => s.done);
+  const renaming = useTagRename((s) => s.request !== null);
+  const arrived = useRef(0);
+  const refocus = useRef<{ to: string; after: number } | null>(null);
+  useEffect(() => {
+    refocus.current = renamed && { to: renamed.to.toLowerCase(), after: arrived.current };
+  }, [renamed]);
+  useEffect(() => {
+    const pending = refocus.current;
+    if (!pending || renaming || arrived.current === pending.after) return;
+    refocus.current = null;
+    // Only when focus is nowhere, or still in the list: the person may have moved on.
+    const active = document.activeElement;
+    if (active && active !== document.body && !list.current?.contains(active)) return;
+    const row = [...(list.current?.querySelectorAll<HTMLElement>("[data-tag]") ?? [])].find(
+      (node) => node.dataset.tag?.toLowerCase() === pending.to,
+    );
+    (row ?? summary.current)?.focus({ preventScroll: true });
+  }, [tags, renaming]);
   useEffect(() => {
     if (!loading && retryFocus) {
       (problem ? retry.current : (first.current ?? summary.current))?.focus({ preventScroll: true });
@@ -39,6 +63,7 @@ export function TagsPanel() {
     api.tags().then(
       (value) => {
         if (live) {
+          arrived.current++;
           setTags(value);
           setLoading(false);
         }
@@ -88,18 +113,44 @@ export function TagsPanel() {
               ? `${shown.length} ${shown.length === 1 ? "tag" : "tags"}`
               : "No tags yet. Add #tags to your notes."}
           </p>
-          <div className="tags-list" role="list" aria-label="Note tags">
+          <div ref={list} className="tags-list" role="list" aria-label="Note tags">
             {shown.map((tag, index) => (
-              <div key={tag.tag} role="listitem">
+              <div key={tag.tag} role="listitem" className="tag-item">
                 <Button
                   ref={index === 0 ? first : undefined}
                   className="tag-row"
+                  data-tag={tag.tag}
                   aria-label={`Search #${tag.tag} · ${tag.count} ${tag.count === 1 ? "note" : "notes"}`}
+                  aria-keyshortcuts="F2"
                   onClick={() => useUi.getState().showSearch(`tag:${tag.tag}`)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "F2") return;
+                    event.preventDefault();
+                    requestTagRename(tag.tag, event.currentTarget);
+                  }}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    const row = event.currentTarget;
+                    // From the keyboard the event has no place: the menu opens under the row.
+                    const bounds = row.getBoundingClientRect();
+                    const [x, y] =
+                      event.clientX || event.clientY ? [event.clientX, event.clientY] : [bounds.left, bounds.bottom];
+                    useUi.getState().showMenu(x, y, [
+                      { label: `Search #${tag.tag}`, action: () => useUi.getState().showSearch(`tag:${tag.tag}`) },
+                      { label: "Rename…", shortcut: "F2", action: () => requestTagRename(tag.tag, row) },
+                    ]);
+                  }}
                 >
                   <span className="tag-name">#{tag.tag}</span>
                   <Badge aria-hidden="true">{tag.count}</Badge>
                 </Button>
+                <IconButton
+                  className="tag-rename"
+                  label={`Rename tag ${tag.tag}…`}
+                  onClick={(event) => requestTagRename(tag.tag, event.currentTarget)}
+                >
+                  <Pencil aria-hidden="true" />
+                </IconButton>
               </div>
             ))}
           </div>

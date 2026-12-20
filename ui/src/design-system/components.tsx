@@ -9,7 +9,6 @@ import {
   type ReactNode,
   type ReactElement,
   type RefObject,
-  type SelectHTMLAttributes,
 } from "react";
 import { ChevronDown, X } from "lucide-react";
 import { DismissScope, dismissOnEscape, isTopDismissLayer, useDismissLayer } from "./dismiss";
@@ -101,7 +100,7 @@ export function Select({
   className,
   children,
   ...props
-}: SelectHTMLAttributes<HTMLSelectElement> & {
+}: ComponentPropsWithRef<"select"> & {
   label: string;
 }) {
   const generated = useId();
@@ -454,7 +453,17 @@ export type MenuAction = {
 };
 
 /** Single-level action menu; nested/context menus are intentionally outside this first candidate. */
-export function MenuButton({ label, items }: { label: string; items: readonly MenuAction[] }) {
+export function MenuButton({
+  label,
+  items,
+  ariaLabel,
+}: {
+  label: string;
+  items: readonly MenuAction[];
+  /** A fuller name for the button and its menu when the visible label is short, such as "More";
+   *  it should start with the visible label. */
+  ariaLabel?: string;
+}) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -483,6 +492,7 @@ export function MenuButton({ label, items }: { label: string; items: readonly Me
         ref={trigger}
         variant="secondary"
         aria-haspopup="menu"
+        aria-label={ariaLabel}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onClick={(event) => {
@@ -506,7 +516,7 @@ export function MenuButton({ label, items }: { label: string; items: readonly Me
           id={id}
           className="mds-menu"
           role="menu"
-          aria-label={label}
+          aria-label={ariaLabel ?? label}
           tabIndex={-1}
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);

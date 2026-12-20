@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { api } from "../ipc/api";
+import { useTagRename } from "../state/tagRename";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { TagsPanel } from "./TagsPanel";
@@ -9,6 +10,8 @@ import { TagsPanel } from "./TagsPanel";
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  useTagRename.setState({ request: null, done: null });
+  useUi.setState({ menu: null });
 });
 
 test("tag errors remain distinct from empty loads and can be retried", async () => {
@@ -119,4 +122,94 @@ test("another vault's tags leave at once instead of staying clickable while the 
   } finally {
     act(() => useVault.setState({ vault: before }));
   }
+});
+
+test("a tag is renamed from its row: the button, F2 or the context menu", async () => {
+  useVault.setState({ vault: { root: "/vault", name: "Vault", history_warning: null } });
+  vi.spyOn(api, "tags").mockResolvedValue([
+    { tag: "draft", count: 2 },
+    { tag: "idea", count: 1 },
+  ]);
+  render(<TagsPanel />);
+  const row = await screen.findByRole("button", { name: "Search #draft · 2 notes" });
+  const action = screen.getByRole("button", { name: "Rename tag draft…" });
+  fireEvent.click(action);
+  expect(useTagRename.getState().request).toEqual({ root: "/vault", tag: "draft", opener: action });
+
+  useTagRename.setState({ request: null });
+  fireEvent.keyDown(row, { key: "F2" });
+  expect(useTagRename.getState().request).toEqual({ root: "/vault", tag: "draft", opener: row });
+
+  useTagRename.setState({ request: null });
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Search #idea · 1 note" }), { clientX: 10, clientY: 20 });
+  const menu = useUi.getState().menu!;
+  expect([menu.x, menu.y, menu.items.map((item) => item.label)]).toEqual([10, 20, ["Search #idea", "Rename…"]]);
+  act(() => menu.items[1].action!());
+  expect(useTagRename.getState().request?.tag).toBe("idea");
+  act(() => menu.items[0].action!());
+  expect(useUi.getState().searchQuery).toBe("tag:idea");
+  // Another key on the row is not a rename.
+  useTagRename.setState({ request: null });
+  fireEvent.keyDown(row, { key: "Enter" });
+  expect(useTagRename.getState().request).toBeNull();
+});
+
+test("after a rename the list is asked for once and focus lands on the tag's new row", async () => {
+  const tags = vi.spyOn(api, "tags").mockResolvedValueOnce([{ tag: "draft", count: 2 }]);
+  render(<TagsPanel />);
+  await screen.findByRole("button", { name: /#draft/ });
+  tags.mockResolvedValue([
+    { tag: "other", count: 4 },
+    { tag: "Idea", count: 2 },
+  ]);
+  // The rename is done (its dialog closed, focus left nowhere) and the vault refreshed.
+  act(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    useTagRename.setState({ done: { to: "idea" } });
+    useVault.getState().touched();
+    useVault.getState().touched();
+  });
+  // The old list stays until the new one is there.
+  expect(screen.getByRole("button", { name: /#draft/ })).toBeTruthy();
+  const row = await screen.findByRole("button", { name: "Search #Idea · 2 notes" });
+  await waitFor(() => expect(document.activeElement).toBe(row));
+  expect(tags).toHaveBeenCalledTimes(2);
+  // A later refresh leaves focus where the person put it.
+  act(() => {
+    (document.activeElement as HTMLElement).blur();
+    useVault.getState().touched();
+  });
+  await waitFor(() => expect(tags).toHaveBeenCalledTimes(3));
+  expect(document.activeElement).toBe(document.body);
+});
+
+test("a list that arrives while the rename's dialog is still open waits for it to close", async () => {
+  useVault.setState({ vault: { root: "/vault", name: "Vault", history_warning: null } });
+  const tags = vi.spyOn(api, "tags").mockResolvedValueOnce([{ tag: "draft", count: 2 }]);
+  render(
+    <>
+      <TagsPanel />
+      <input aria-label="Elsewhere" />
+    </>,
+  );
+  const old = await screen.findByRole("button", { name: /^Search #draft/ });
+  tags.mockResolvedValue([{ tag: "idea", count: 2 }]);
+  act(() => {
+    useTagRename.setState({ request: { root: "/vault", tag: "draft", opener: old }, done: { to: "idea" } });
+    useVault.getState().touched();
+  });
+  const row = await screen.findByRole("button", { name: "Search #idea · 2 notes" });
+  expect(document.activeElement).not.toBe(row);
+  act(() => useTagRename.setState({ request: null }));
+  expect(document.activeElement).toBe(row);
+
+  // Focus the person moved somewhere else stays there.
+  tags.mockResolvedValue([{ tag: "plan", count: 2 }]);
+  screen.getByLabelText("Elsewhere").focus();
+  act(() => {
+    useTagRename.setState({ done: { to: "plan" } });
+    useVault.getState().touched();
+  });
+  await screen.findByRole("button", { name: "Search #plan · 2 notes" });
+  expect(document.activeElement).toBe(screen.getByLabelText("Elsewhere"));
 });

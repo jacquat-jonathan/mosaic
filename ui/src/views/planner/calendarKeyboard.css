@@ -1,0 +1,45 @@
+/* The calendar from the keyboard: where the focus is, and text only a screen reader gets. */
+
+.planner-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Month view's rows exist for screen readers: the days stay direct items of the month's grid. */
+.planner-month-row {
+  display: contents;
+}
+
+/* A cell reached with the keyboard stops below the pinned weekday and all-day rows. */
+.planner-week-wrap {
+  scroll-padding-top: var(--planner-pinned-height, 84px);
+}
+
+/* The focused hour is ringed inside its own box, above the events drawn over it, and the ring
+   never takes a press meant for one of them. */
+.planner-hour-cell {
+  position: relative;
+}
+.planner-week-wrap .planner-hour-cell:focus-visible {
+  outline: 0;
+}
+.planner-hour-cell:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  box-shadow: inset 0 0 0 var(--mds-focus-width, 2px) var(--mds-accent, var(--accent));
+  pointer-events: none;
+}
+.planner-all-day-cell:focus-visible,
+.planner-month-cell:focus-visible {
+  outline: var(--mds-focus-width, 2px) solid var(--mds-accent, var(--accent));
+  outline-offset: calc(var(--mds-focus-width, 2px) * -1);
+}

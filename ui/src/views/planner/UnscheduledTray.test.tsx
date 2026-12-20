@@ -165,4 +165,35 @@ describe("open task hierarchy", () => {
     expect(screen.getByText("Backend")).toBeTruthy();
     expect(screen.queryByText("Mobile")).toBeNull();
   });
+  it("asks for the day and time with S on a task, where the calendar can ask", () => {
+    const onSchedule = vi.fn(),
+      onChooseTime = vi.fn();
+    const view = render(
+      <UnscheduledTray designSystem tasks={tasks} epics={epics} onSchedule={onSchedule} onChooseTime={onChooseTime} />,
+    );
+    const checkout = screen.getByRole("button", { name: /checkout/ });
+    expect(checkout.getAttribute("aria-keyshortcuts")).toBe("S");
+    expect(checkout.title).toContain("Press S to choose the day and time");
+    // False: the key was used.
+    expect(fireEvent.keyDown(checkout, { key: "s" })).toBe(false);
+    expect(fireEvent.keyDown(checkout, { key: "S", shiftKey: true })).toBe(false);
+    expect(onChooseTime).toHaveBeenCalledTimes(2);
+    expect(onChooseTime).toHaveBeenLastCalledWith(tasks[7], checkout);
+    // Not with a modifier that belongs to a command, and not another key.
+    for (const key of [
+      { key: "s", metaKey: true },
+      { key: "s", ctrlKey: true },
+      { key: "s", altKey: true },
+      { key: "x" },
+    ])
+      expect(fireEvent.keyDown(checkout, key)).toBe(true);
+    expect(onChooseTime).toHaveBeenCalledTimes(2);
+    expect(onSchedule).not.toHaveBeenCalled();
+
+    view.unmount();
+    render(<UnscheduledTray designSystem tasks={tasks} epics={epics} onSchedule={onSchedule} />);
+    const plain = screen.getByRole("button", { name: /checkout/ });
+    expect(plain.getAttribute("aria-keyshortcuts")).toBeNull();
+    expect(fireEvent.keyDown(plain, { key: "s" })).toBe(true);
+  });
 });

@@ -64,7 +64,12 @@ export const requestedCommands = (): ReadonlySet<string> => requested;
 export function refuse(command: string, args: Record<string, unknown>): CoreError | null {
   requested.add(command);
   const why = refusal(command, args);
-  if (why) refused.push({ command, arguments: args });
+  if (why) {
+    refused.push({ command, arguments: args });
+    // Also announced as it happens, for a test that must hear of it after this page closed or
+    // reloaded, or after `forgetRequests`.
+    window.dispatchEvent(new CustomEvent("mock-refused", { detail: { command, arguments: args } }));
+  }
   return why;
 }
 

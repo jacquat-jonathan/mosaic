@@ -113,6 +113,9 @@ describe("a note window", () => {
 
   test("keeps what it was refused, and which commands it asked for, for the tests of its features", async () => {
     forgetRequests();
+    const announced: unknown[] = [];
+    const heard = (e: Event) => announced.push((e as CustomEvent).detail);
+    window.addEventListener("mock-refused", heard);
     await api.read("Other.md");
     const read = await api.read("Notes/Plan.md");
     await api.write("Notes/Plan.md", "mine", read.hash);
@@ -129,6 +132,13 @@ describe("a note window", () => {
     forgetRequests();
     expect(refusedRequests()).toEqual([]);
     expect(requestedCommands().size).toBe(0);
+    // Each refusal was also announced as it happened, for whoever must hear of it after
+    // `forgetRequests` or after the page is gone (the note window's E2E tests).
+    window.removeEventListener("mock-refused", heard);
+    expect(announced).toEqual([
+      { command: "write_file", arguments: expect.objectContaining({ path: "Other.md" }) },
+      { command: "undo_operation", arguments: { id: 7 } },
+    ]);
   });
 
   test("a note window that shows no note changes none", async () => {

@@ -77,6 +77,21 @@ test("the note window's page shows one file, saves it, and sends everything else
 // Nothing the window offers may need one of those: every test here ends with none refused.
 const refused = (page: Page) => page.evaluate(() => window.__mosaic.refusedRequests().map((r) => r.command));
 const requested = (page: Page) => page.evaluate(() => window.__mosaic.requestedCommands());
+// Every refusal of every page of the test, heard as the mock announces it (`mock-refused`): kept
+// here, so a window that closed or reloaded since, or forgot its requests, still counts.
+let refusals: { page: string; command: string }[] = [];
+test.beforeEach(async ({ context }) => {
+  refusals = [];
+  await context.exposeBinding("__refusedInTest", ({ page }, command: string) => {
+    refusals.push({ page: page.url(), command });
+  });
+  await context.addInitScript(() => {
+    window.addEventListener("mock-refused", (event) => {
+      const { command } = (event as CustomEvent<{ command: string }>).detail;
+      void (window as unknown as { __refusedInTest(command: string): Promise<void> }).__refusedInTest(command);
+    });
+  });
+});
 test.afterEach(async ({ context }) => {
   for (const page of context.pages()) {
     if (page.isClosed() || !page.url().includes("window=note")) continue;
@@ -85,6 +100,7 @@ test.afterEach(async ({ context }) => {
     expect(await refused(page), page.url()).toEqual([]);
     await expect(page.getByText(/not allowed:/)).toHaveCount(0);
   }
+  expect(refusals).toEqual([]);
 });
 
 /** A 1×1 PNG. */
@@ -108,6 +124,8 @@ test("what a note window offers is never refused: paste, drop, embeds, tasks, ne
       expectedHash: null,
     });
     m.external(["Welcome.md"]);
+    // From here on, what is requested is the window's own doing (refusals are still heard).
+    m.forgetRequests();
   });
   await expect(editor).toContainText("First paragraph.");
   const unsaved = page.getByRole("img", { name: "Unsaved changes" });
@@ -204,6 +222,8 @@ test("what a note window offers is never refused: paste, drop, embeds, tasks, ne
   // The selection's tools: a new note from the selection is made beside this one.
   await editor.locator(".cm-line", { hasText: "First paragraph." }).click({ clickCount: 3 });
   const tools = page.getByRole("toolbar", { name: "Format selected text" });
+  // The toolbar is up, with its other tools, before the absence of one means anything.
+  await expect(tools.getByRole("button", { name: "Move to new note" })).toBeVisible();
   await expect(tools.getByRole("button", { name: /Run workflow/ })).toHaveCount(0);
   await tools.getByRole("button", { name: "Move to new note" }).click();
   await page.getByRole("dialog").getByRole("textbox").fill("Moved out");
@@ -255,7 +275,8 @@ test("what a note window offers is never refused: paste, drop, embeds, tasks, ne
   await expect.poll(() => saved(page, "Projects/Welcome.md")).toContain(" moved");
   await settled();
 
-  // All of it went through commands a note window may call; these are the ones that change something.
+  // All of it went through commands a note window may call; these are the ones that change something
+  // (the setup's own write was forgotten, so `write_file` is the window's autosave).
   expect(await requested(page)).toEqual(
     expect.arrayContaining([
       "write_file",

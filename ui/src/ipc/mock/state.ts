@@ -16,7 +16,18 @@ import type {
   Version,
   TemplateConfig,
 } from "../types";
-import type { commands, DesktopState, SkillStatus, Toolset } from "../bindings";
+import type {
+  commands,
+  DesktopState,
+  ReadOnlyReason,
+  SkillStatus,
+  SyncAccountView,
+  SyncCalendarView,
+  SyncConflictView,
+  SyncLinkState,
+  SyncLogEntry,
+  Toolset,
+} from "../bindings";
 
 /** `bytes`: like core's `versions.bytes`, a binary file's content kept when it was moved to the
  *  Trash (history keeps no text of a binary file: its `content` is null). */
@@ -35,6 +46,64 @@ export interface MockOperation {
 
 /** The vault the mock starts with, holding the sample notes; any other root starts empty. */
 export const DEFAULT_ROOT = "/mock/vault";
+
+/** An event as the mock's calendar server has it. */
+export type MockRemoteEvent = {
+  uid: string;
+  title: string;
+  start: string;
+  end: string;
+  all_day: boolean;
+  read_only: ReadOnlyReason | null;
+};
+/** A synced calendar, with what the server holds for it. */
+export type MockSyncCalendar = SyncCalendarView & {
+  remote: MockRemoteEvent[];
+  /** The events the held-back report would delete, by id (the core's `StoredTrip::events`). */
+  held: string[];
+  /** The events whose deletion the person confirmed for the next pass: it deletes them only if
+   *  every event it would delete is one of them, as the core's approval does. */
+  approved: string[];
+};
+export type MockSyncAccount = Omit<SyncAccountView, "calendars" | "running" | "needs_client"> & {
+  calendars: MockSyncCalendar[];
+  /** Whether "the Keychain" has the account's password or sign-in. The mock keeps no secret, only this. */
+  secret: boolean;
+  /** A pass of the account is held open (test hook `hold_pass`); `again`: one more was asked for meanwhile. */
+  running: boolean;
+  again: boolean;
+  /** "Sync now" was chosen: the next pass that starts is the person's, and skips Mosaic's own wait. */
+  person: boolean;
+};
+/** Where an event is synced, and what the server had when it was last looked at. */
+export type MockSyncLink = {
+  event_id: string;
+  calendar_id: string;
+  account_id: string;
+  uid: string;
+  state: SyncLinkState;
+  read_only: ReadOnlyReason | null;
+  pending: boolean;
+  create_refused: boolean;
+  seen: string | null;
+};
+/** One vault's calendar accounts, as the planner database keeps them. */
+export type MockSync = {
+  accounts: MockSyncAccount[];
+  links: MockSyncLink[];
+  conflicts: SyncConflictView[];
+  log: SyncLogEntry[];
+  vaultCopy: boolean;
+  nextId: number;
+};
+export const newMockSync = (): MockSync => ({
+  accounts: [],
+  links: [],
+  conflicts: [],
+  log: [],
+  vaultCopy: false,
+  nextId: 1,
+});
 
 /** Everything the mock keeps between calls, as fields so any mock module can reassign them. */
 class MockState {
@@ -92,6 +161,18 @@ class MockState {
     },
   ];
   readonly plannerActivities: PlannerActivityEntry[] = [];
+  /** Calendar accounts of the open vault (two-way sync). */
+  sync: MockSync = newMockSync();
+  /** The id of the owner's Google OAuth client, which the app keeps for every vault; never its secret. */
+  syncGoogleClient: string | null = null;
+  /** Whether "the Keychain" has that client's secret: the mock keeps no secret, only this. */
+  syncGoogleClientSecret = false;
+  /** A Google sign-in that waits for the browser: how to end it. */
+  syncSignIn: { finish(): void; cancel(): void } | null = null;
+  /** Test hook: the next Google sign-in waits (as for a browser) instead of completing at once. */
+  syncHoldSignIn = false;
+  /** Test hook: a pass that is asked for stays running until `finish_pass`, as a real one takes time. */
+  syncHoldPass = false;
   readonly versions: MockVersion[] = [];
   nextVersion = 1;
   /** Changes made together (a tag rename, a replace, an undo of either), by id: what they did, the

@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { collectInputs } from './build-inputs.mjs';
-import { ENTRY_BUDGET, checkEntryBudget, decodeMappings, entryAssets, findDevOnlyCode, findLookbehind, moveMaps, packageOf } from './check-ui-bundle.mjs';
+import { ENTRY_BUDGET, checkEntryBudget, decodeMappings, entryAssets, findDevOnlyCode, findEagerCode, findLookbehind, moveMaps, packageOf } from './check-ui-bundle.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 function fixture(t) { const dir = mkdtempSync(join(tmpdir(), 'mosaic-inputs-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; }
 
@@ -116,6 +116,28 @@ test('UI bundle check rejects the in-memory mock in a production bundle', t => {
   const cli = spawnSync(process.execPath, [join(root, 'scripts/check-ui-bundle.mjs'), dist], { encoding: 'utf8' });
   assert.equal(cli.status, 1);
   assert.match(cli.stderr, /index-b\.js: built from \.\.\/\.\.\/src\/ipc\/mock\.ts/);
+});
+
+test('UI bundle check keeps Settings › Calendar accounts out of what every launch loads', t => {
+  const dist = fixture(t);
+  const page = (...scripts) => writeFileSync(join(dist, 'index.html'), scripts.map(name => `<script type="module" src="/assets/${name}"></script>`).join(''));
+  // Its wording and its commands may be anywhere: the Calendar view imports them.
+  chunk(dist, 'index-a.js', [[0, 'var ok=1;']], ['../../src/views/calendarAccounts/words.ts', '../../src/ipc/calendarSync.ts']);
+  // The section itself is a chunk the page does not load.
+  chunk(dist, 'CalendarAccounts-b.js', [[0, 'var s=1;']], ['../../src/views/calendarAccounts/CalendarAccounts.tsx', '../../src/views/calendarAccounts/AddAccountDialog.tsx']);
+  page('index-a.js');
+  assert.deepEqual(findEagerCode(dist), []);
+  const cli = () => spawnSync(process.execPath, [join(root, 'scripts/check-ui-bundle.mjs'), dist], { encoding: 'utf8' });
+  assert.equal(cli().status, 0, cli().stderr);
+  // A static import of the section from always-loaded code puts it in the entry: the build fails.
+  page('index-a.js', 'CalendarAccounts-b.js');
+  assert.deepEqual(findEagerCode(dist), [
+    { file: 'assets/CalendarAccounts-b.js', why: 'built from ../../src/views/calendarAccounts/CalendarAccounts.tsx' },
+    { file: 'assets/CalendarAccounts-b.js', why: 'built from ../../src/views/calendarAccounts/AddAccountDialog.tsx' },
+  ]);
+  const eager = cli();
+  assert.equal(eager.status, 1);
+  assert.match(eager.stderr, /must be fetched on first use[\s\S]*CalendarAccounts-b\.js: built from .*CalendarAccounts\.tsx/);
 });
 
 test('UI bundle check limits what the window loads before it can show anything', t => {

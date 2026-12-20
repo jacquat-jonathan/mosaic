@@ -28,5 +28,6 @@ export const emit = (name: string, detail: unknown) => {
   if (name === "vault-changed") detail = { hidden_paths: [], ...(detail as object), session: mockSession() };
   else if (name === "open-note") detail = { ...(detail as object), session: mockSession() };
   else if (name === "planner-changed") detail = { ...(detail as object), session: mockSession() };
+  else if (name === "calendar-sync-changed") detail = { session: mockSession() };
   window.dispatchEvent(new CustomEvent(`mock-${name}`, { detail }));
 };

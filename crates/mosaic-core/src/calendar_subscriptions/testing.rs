@@ -7,15 +7,23 @@ use super::{DownloadedFeed, FeedFetcher, SecretStore, Url, Validators};
 use crate::{Error, Result};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Secrets kept in memory, by id.
+/// Secrets kept in memory, by id. Reads can be made to fail with the secrets still there, as
+/// a locked Keychain's do ([`MemorySecrets::fail_reads`]).
 #[derive(Debug, Default)]
-pub struct MemorySecrets(pub Mutex<HashMap<String, String>>);
+pub struct MemorySecrets(pub Mutex<HashMap<String, String>>, AtomicBool);
 
 impl MemorySecrets {
     /// Every stored secret, by id.
     pub fn all(&self) -> HashMap<String, String> {
         self.0.lock().unwrap().clone()
+    }
+
+    /// From now on (`true`) every read fails without saying whether the secret is there, as a
+    /// locked Keychain's does; what is stored stays.
+    pub fn fail_reads(&self, fail: bool) {
+        self.1.store(fail, Ordering::SeqCst);
     }
 }
 
@@ -24,13 +32,11 @@ impl SecretStore for MemorySecrets {
         self.0.lock().unwrap().insert(id.into(), value.into());
         Ok(())
     }
-    fn get(&self, id: &str) -> Result<String> {
-        self.0
-            .lock()
-            .unwrap()
-            .get(id)
-            .cloned()
-            .ok_or_else(|| Error::Invalid("missing secret".into()))
+    fn find(&self, id: &str) -> Result<Option<String>> {
+        if self.1.load(Ordering::SeqCst) {
+            return Err(Error::Invalid("the Keychain is locked".into()));
+        }
+        Ok(self.0.lock().unwrap().get(id).cloned())
     }
     fn delete(&self, id: &str) {
         self.0.lock().unwrap().remove(id);

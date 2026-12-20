@@ -197,6 +197,26 @@ export function checkEntryBudget(dist, budget = ENTRY_BUDGET) {
 }
 
 /**
+ * Source files the entry must never contain, by what a source map calls them: views fetched on
+ * first use whose small shared modules always-loaded code may import. Settings › Calendar accounts
+ * is one: the Calendar view imports its wording and its commands (`calendarAccounts/words.ts`,
+ * `ipc/calendarSync.ts`), and one more static import from there would bring the whole section,
+ * with its stylesheet, into every launch while still fitting the byte budget above.
+ */
+export const LAZY_ONLY_SOURCE = /(^|\/)src\/views\/calendarAccounts\/[^/]+\.tsx$/;
+
+/** Returns the entry scripts (see `entryAssets`) built from a source that must load lazily. */
+export function findEagerCode(dist, pattern = LAZY_ONLY_SOURCE) {
+  const problems = [];
+  for (const file of entryAssets(dist).files.filter(f => f.kind === 'js')) {
+    let map;
+    try { map = JSON.parse(readFileSync(join(dist, `${file.path}.map`), 'utf8')); } catch { continue; }
+    for (const source of map.sources ?? []) if (pattern.test(source)) problems.push({ file: file.path, why: `built from ${source}` });
+  }
+  return problems;
+}
+
+/**
  * Moves every source map out of `dist` into `target` (emptied first), keeping relative paths. The
  * app embeds all of `dist`, and its maps were about a fifth of each download yet unusable without
  * devtools; the build emits them only for the check above and for debugging from `target`.
@@ -250,6 +270,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       console.error(`  ${p.kind.toUpperCase()}: ${p.bytes} bytes, budget ${p.budget}`);
       for (const f of p.files) console.error(`    ${f.path}: ${f.bytes}`);
     }
+    process.exit(1);
+  }
+  const eager = findEagerCode(resolve(dist));
+  if (eager.length) {
+    console.error('The UI entry contains a view that must be fetched on first use. Import it with a dynamic import:');
+    for (const p of eager) console.error(`  ${p.file}: ${p.why}`);
     process.exit(1);
   }
   console.log(`UI bundle: entry is ${entry.js} bytes of JS (budget ${ENTRY_BUDGET.js}) and ${entry.css} of CSS (budget ${ENTRY_BUDGET.css}).`);

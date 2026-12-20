@@ -76,6 +76,8 @@ fn emit_changed(
         },
     )
     .ok();
+    // What changed in a synced calendar is sent a few seconds later.
+    crate::calendar_sync::planner_changed(app);
 }
 
 #[tauri::command(async)]

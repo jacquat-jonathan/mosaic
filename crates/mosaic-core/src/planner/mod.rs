@@ -13,6 +13,8 @@ mod recurrence;
 mod schema;
 mod service;
 mod split;
+mod sync_apply;
+mod sync_store;
 mod tasks;
 mod todos;
 
@@ -27,11 +29,26 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
+pub(crate) use ical::sync_vtimezone_onsets;
 pub use ical::{
     IcalImportCandidate, IcalImportPreview, IcalImportResult, OverlayOccurrence, ParsedFeed,
     ical_calendar_color, ical_warnings, overlay_occurrences, validate_ical,
 };
+pub(crate) use ical::{
+    SyncVevent, sync_escaped, sync_exported_rule, sync_folded, sync_local_datetime,
+    sync_occurrence_key, sync_override_occurrence, sync_vevents,
+};
 pub use service::{PlannerService, PlannerUnavailable};
+#[cfg(test)]
+pub(crate) use sync_store::{CREATE_GIVEN_UP, CREATE_REFUSED};
+pub use sync_store::{
+    EventSyncInfo, GUARD_CHANGED, NewSyncAccount, SYNC_CHANGES_REFUSED_PASSES,
+    SYNC_CREATE_REFUSED_PASSES, SYNC_LOG_LIMIT, SYNC_RESOLVED_CONFLICT_LIMIT, SYNC_SCHEMA_VERSION,
+    SyncAccount, SyncAccountStatus, SyncAction, SyncCalendar, SyncChange, SyncConflict,
+    SyncConflictKind, SyncDirection, SyncGuardTrip, SyncLinkState, SyncLogEntry, VAULT_COPY,
+};
+pub(crate) use sync_store::{Link, LogEntry, PushPlan, ReconcileMode};
 
 pub const SCHEMA_VERSION: i64 = 7;
 
@@ -617,6 +634,7 @@ impl ActivityEntry {
 impl PlannerStore {
     pub fn open(vault_root: &Path) -> Result<Self> {
         let (conn, path) = schema::open(vault_root)?;
+        sync_store::restore_triggers(&conn)?;
         Ok(Self {
             conn,
             path: Some(path),

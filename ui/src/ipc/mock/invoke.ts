@@ -4,6 +4,7 @@ import { isTextKind, kindOf, mediaType } from "../kinds";
 import { cmds, mockCommandTable } from "./registry";
 import { refuse } from "./surface";
 import { files, err, norm, exists, write, checkGeneration } from "./files";
+import { mockCalendarSync } from "./calendarSync";
 
 /** Calls a mock command by its Tauri name with named arguments (dev handle, raw-bytes import). */
 export async function mockInvoke(cmd: string, a: Record<string, unknown>): Promise<unknown> {
@@ -36,6 +37,8 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown>): Promi
       if (!f) throw err("not_found", `not found: ${a.path}`);
       return f.content;
     }
+    case "mock_calendar_sync":
+      return mockCalendarSync(a);
     default:
       throw err("invalid", `mock: unknown command ${cmd}`);
   }

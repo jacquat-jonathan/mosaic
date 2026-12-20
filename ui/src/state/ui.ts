@@ -81,7 +81,16 @@ export interface StatusMessage {
 }
 
 export type SettingsSection =
-  "appearance" | "editor" | "vault" | "templates" | "calendar" | "workspace" | "ai" | "shortcuts" | "about";
+  | "appearance"
+  | "editor"
+  | "vault"
+  | "templates"
+  | "calendar"
+  | "accounts"
+  | "workspace"
+  | "ai"
+  | "shortcuts"
+  | "about";
 
 export type SidebarTab = "files" | "search" | "tags" | "bookmarks" | "activity";
 

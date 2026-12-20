@@ -35,7 +35,7 @@ const MAIN: &str = "main";
 /// Only the main window calls these: they change which vault is open, the app's or the vault's
 /// settings, what agents may do, or they act on the whole vault from a panel only the main
 /// window has (the tree, search, tags, the planner's own views, Workflows, the review of
-/// proposals, Settings).
+/// proposals, Settings, calendar accounts).
 pub(crate) const MAIN_ONLY: &[&str] = &[
     // Vaults: opening, creating, forgetting; the note windows of the vault being left.
     "open_vault",
@@ -99,6 +99,33 @@ pub(crate) const MAIN_ONLY: &[&str] = &[
     "update_calendar_subscription",
     "remove_calendar_subscription",
     "refresh_calendar_subscriptions",
+    // Calendar accounts (two-way sync): every command, the reads too. Accounts, sign-ins,
+    // passwords, passes, held deletions, conflicts and the log are Settings › Calendar
+    // accounts' and the Calendar view's, which only the main window shows; putting an event
+    // into a synced calendar uploads it to the account (`calendar_sync.rs`).
+    "calendar_sync_overview",
+    "calendar_sync_connect_caldav",
+    "calendar_sync_update_password",
+    "calendar_sync_save_google_client",
+    "calendar_sync_forget_google_client",
+    "calendar_sync_sign_in_google",
+    "calendar_sync_cancel_sign_in",
+    "calendar_sync_reauthorize",
+    "calendar_sync_preview",
+    "calendar_sync_set_calendar",
+    "calendar_sync_now",
+    "calendar_sync_confirm_deletions",
+    "calendar_sync_relist_calendar",
+    "calendar_sync_set_account_enabled",
+    "calendar_sync_remove_account",
+    "calendar_sync_adopt_vault",
+    "calendar_sync_conflicts",
+    "calendar_sync_restore_conflict",
+    "calendar_sync_dismiss_conflict",
+    "calendar_sync_log",
+    "calendar_sync_event_infos",
+    "calendar_sync_create_event",
+    "calendar_sync_move_event",
 ];
 
 /// Commands that write, move, delete or restore the file an argument names: from a note window,
@@ -448,6 +475,15 @@ mod tests {
         ] {
             assert!(MAIN_ONLY.contains(&command), "{command}");
         }
+        // Every command of calendar sync, as the host registers them: none is a note window's.
+        let sync: Vec<String> = every_command()
+            .into_iter()
+            .filter(|name| name.starts_with("calendar_sync_"))
+            .collect();
+        assert_eq!(sync.len(), 23, "{sync:?}");
+        for command in &sync {
+            assert!(MAIN_ONLY.contains(&command.as_str()), "{command}");
+        }
         // And everything that writes or deletes a file an argument names is the note's own.
         for command in [
             "write_file",
@@ -764,5 +800,84 @@ mod tests {
             denied
         );
         assert_eq!(host.json("note-1", "no_such_command", json!({})), denied);
+    }
+
+    #[test]
+    fn only_the_main_window_reaches_calendar_accounts() {
+        let host = Host::new();
+        let ran = Ok("ran".to_string());
+        let denied = Err("denied".to_string());
+        // Setting an account up, signing in, a pass, held deletions, moving an event into a
+        // synced calendar, and the reads that only the accounts' settings and the Calendar show.
+        let requests = [
+            (
+                "calendar_sync_connect_caldav",
+                json!({ "input": { "server_url": "https://example.invalid", "username": "u", "password": "p", "name": "n" }, "generation": "1" }),
+            ),
+            (
+                "calendar_sync_update_password",
+                json!({ "accountId": "a", "password": "p", "generation": "1" }),
+            ),
+            ("calendar_sync_sign_in_google", json!({ "generation": "1" })),
+            (
+                "calendar_sync_reauthorize",
+                json!({ "accountId": "a", "generation": "1" }),
+            ),
+            (
+                "calendar_sync_remove_account",
+                json!({ "accountId": "a", "deleteEvents": false, "generation": "1" }),
+            ),
+            (
+                "calendar_sync_confirm_deletions",
+                json!({ "accountId": "a", "calendarId": "c", "at": "x", "generation": "1" }),
+            ),
+            (
+                "calendar_sync_relist_calendar",
+                json!({ "accountId": "a", "calendarId": "c", "generation": "1" }),
+            ),
+            (
+                "calendar_sync_now",
+                json!({ "accountId": null, "generation": "1" }),
+            ),
+            (
+                "calendar_sync_move_event",
+                json!({ "eventId": "e", "calendarId": "c", "generation": "1" }),
+            ),
+            (
+                "calendar_sync_create_event",
+                json!({ "input": {}, "calendarId": "c", "generation": "1" }),
+            ),
+            ("calendar_sync_adopt_vault", json!({ "generation": "1" })),
+            ("calendar_sync_overview", json!({ "generation": "1" })),
+            ("calendar_sync_event_infos", json!({ "generation": "1" })),
+            (
+                "calendar_sync_log",
+                json!({ "beforeId": null, "limit": 50, "generation": "1" }),
+            ),
+            (
+                "calendar_sync_conflicts",
+                json!({ "includeResolved": false, "generation": "1" }),
+            ),
+        ];
+        for (command, arguments) in requests {
+            assert_eq!(
+                host.json(MAIN, command, arguments.clone()),
+                ran,
+                "{command}"
+            );
+            for label in ["note-1", "note-2", "capture"] {
+                assert_eq!(
+                    host.json(label, command, arguments.clone()),
+                    denied,
+                    "{label} {command}"
+                );
+            }
+        }
+        // A note window still reads the planner's events: the Calendar's sync state is all
+        // it is refused.
+        assert_eq!(
+            host.json("note-1", "planner_events", json!({ "generation": "1" })),
+            ran
+        );
     }
 }

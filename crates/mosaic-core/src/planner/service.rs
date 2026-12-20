@@ -54,6 +54,11 @@ impl PlannerService {
         }
     }
 
+    /// The vault folder this planner is in; `None`: in memory.
+    pub(super) fn root(&self) -> Option<&std::path::Path> {
+        self.root.as_deref()
+    }
+
     /// Opens the store now rather than on first use: the app does, so a damaged database is
     /// reported when the vault opens, where it can offer to restore the last backup.
     pub fn open(&self) -> Result<()> {

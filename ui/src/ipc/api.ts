@@ -76,8 +76,9 @@ function mockBackend(): typeof commands {
   ) as unknown as typeof commands;
 }
 
-/** The backend's commands, typed from Rust (./bindings.ts); the in-memory mock outside the app. */
-const cmd: typeof commands = inTauri ? commands : mockBackend();
+/** The backend's commands, typed from Rust (./bindings.ts); the in-memory mock outside the app.
+ *  Exported for modules that are loaded on demand and wrap their own commands (./calendarSync.ts). */
+export const cmd: typeof commands = inTauri ? commands : mockBackend();
 
 /** Adds a file from outside the vault (bytes sent raw, not as JSON). A taken name gets " 1", " 2"… */
 async function importFile(path: string, bytes: Uint8Array, generation = sessionGeneration()): Promise<Written> {
@@ -666,7 +667,7 @@ export async function revealInFinder(path: string): Promise<void> {
 }
 
 /** Subscribes to backend events (or the mock's window events in the browser). */
-async function listenTo<T>(name: string, cb: (payload: T) => void): Promise<() => void> {
+export async function listenTo<T>(name: string, cb: (payload: T) => void): Promise<() => void> {
   if (!inTauri) {
     const handler = (e: Event) => cb((e as CustomEvent<T>).detail);
     window.addEventListener(`mock-${name}`, handler);

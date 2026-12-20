@@ -31,6 +31,11 @@ scraper = { version = "0.29", default-features = false }
 encoding_rs = "0.8"
 # PDF text for search (pure Rust, MIT; re-exports lopdf).
 pdf-extract = "0.12.1"
+# WebDAV multistatus answers for calendar sync (read-only XML tree, MIT OR Apache-2.0; no DTDs).
+roxmltree = "0.21.1"
+# The operating system's random numbers for OAuth state and PKCE verifiers (MIT OR Apache-2.0;
+# already in the tree through uuid and tempfile).
+getrandom = "0.4"
 # Optional passphrase encryption of backup bundles: the age file format (scrypt recipient), so a
 # bundle can also be opened with the stock `age` tool. No ssh, plugin, armor or CLI features.
 age = { version = "0.13.0", default-features = false }
@@ -40,7 +45,8 @@ tar = { version = "0.4.47", default-features = false }
 [features]
 # TypeScript types for the app's IPC bindings (src-tauri exports ui/src/ipc/bindings.ts).
 specta = ["dep:specta", "dep:specta-typescript"]
-# Test doubles for calendar subscriptions (`calendar_subscriptions::testing`), for other crates' tests.
+# Test doubles for calendar subscriptions (`calendar_subscriptions::testing`) and calendar sync
+# (`calendar_sync::testing`), for other crates' tests.
 test-support = []
 
 [dev-dependencies]

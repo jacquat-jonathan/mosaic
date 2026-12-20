@@ -19,6 +19,7 @@ import { flushPendingEdits } from "./state/pendingEdits";
 import { isNoteWindow, useNoteWindows } from "./noteWindow";
 import { markdownLinkFor, wikiSafe } from "./links";
 import { isSameOrInside, restBelow, baseName, joinPath, parentOf, topLevel, uniquePath } from "./paths";
+import { msg, t, tc, tn } from "./i18n";
 
 /** Folder for a new note, per Settings › "New notes go in". */
 export function newNoteDir(): string {
@@ -76,18 +77,17 @@ export function pickFolderAndMove(paths: string[]) {
     .entries.filter((e) => e.is_dir)
     .map((e) => e.path);
   const allowed = ["", ...folders].filter((d) => targets.some((p) => canMoveInto(p, d)));
-  const what =
-    targets.length === 1
-      ? `“${displayName({ name: baseName(targets[0]), kind: kindOf(targets[0]) })}”`
-      : `${targets.length} items`;
   useUi.getState().openPicker({
-    placeholder: `Move ${what} to…`,
+    placeholder:
+      targets.length === 1
+        ? t("Move “{name}” to…", { name: displayName({ name: baseName(targets[0]), kind: kindOf(targets[0]) }) })
+        : tn(targets.length, "Move {count} item to…", "Move {count} items to…"),
     items: allowed.map((d) => ({
       id: d,
-      label: d ? baseName(d) : "Vault root",
+      label: d ? baseName(d) : t("Vault root"),
       detail: d && parentOf(d) ? parentOf(d) : undefined,
     })),
-    hint: "↵ move · esc cancel",
+    hint: tc("keyboard hint", "↵ move · esc cancel"),
     onPick: (item) => void moveAllInto(targets, item.id),
   });
 }
@@ -108,11 +108,9 @@ export async function deletePaths(paths: string[]) {
     !prefs().confirmTrash && !dirty
       ? true
       : await useUi.getState().ask({
-          title: `Move ${targets.length} items to the Trash?`,
-          body:
-            "They will be moved to the macOS Trash." +
-            (dirty ? " Some have unsaved changes, which will be lost." : " You can restore them from there."),
-          confirmLabel: "Move to Trash",
+          title: tn(targets.length, "Move {count} item to the Trash?", "Move {count} items to the Trash?"),
+          body: `${t("They will be moved to the macOS Trash.")} ${dirty ? t("Some have unsaved changes, which will be lost.") : t("You can restore them from there.")}`,
+          confirmLabel: t("Move to Trash"),
           danger: true,
         });
   if (!ok || !current()) return;
@@ -171,7 +169,7 @@ export async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text);
   } catch (e) {
-    useVault.getState().setError(`Couldn't copy to the clipboard: ${errorMessage(e)}`);
+    useVault.getState().setError(t("Couldn't copy to the clipboard: {error}", { error: errorMessage(e) }));
   }
 }
 
@@ -218,9 +216,11 @@ export async function openVaultFolder(isCurrent: () => boolean = () => true) {
 export async function createVault(isCurrent: () => boolean = () => true) {
   if (!isCurrent()) return;
   try {
-    const parent = await pickFolder("Choose where to create the new vault");
+    const parent = await pickFolder(t("Choose where to create the new vault"));
     if (!parent || !isCurrent()) return;
-    const name = await useUi.getState().askText({ title: "Name of the new vault", value: "", placeholder: "My vault" });
+    const name = await useUi
+      .getState()
+      .askText({ title: t("Name of the new vault"), value: "", placeholder: t("My vault") });
     if (!name?.trim() || !isCurrent()) return;
     const vault = await api.createVault(parent, name.trim());
     if (isCurrent()) await useVault.getState().openVault(vault.root);
@@ -237,13 +237,11 @@ export async function deletePath(path: string, isDir: boolean) {
     !prefs().confirmTrash && !dirty
       ? true
       : await useUi.getState().ask({
-          title: `Move “${isDir ? baseName(path) : displayName({ name: baseName(path), kind: kindOf(path) })}” to the Trash?`,
-          body:
-            (isDir
-              ? "The folder and everything in it will be moved to the macOS Trash."
-              : "The file will be moved to the macOS Trash.") +
-            (dirty ? " It has unsaved changes, which will be lost." : " You can restore it from there."),
-          confirmLabel: "Move to Trash",
+          title: t("Move “{name}” to the Trash?", {
+            name: isDir ? baseName(path) : displayName({ name: baseName(path), kind: kindOf(path) }),
+          }),
+          body: `${isDir ? t("The folder and everything in it will be moved to the macOS Trash.") : t("The file will be moved to the macOS Trash.")} ${dirty ? t("It has unsaved changes, which will be lost.") : t("You can restore it from there.")}`,
+          confirmLabel: t("Move to Trash"),
           danger: true,
         });
   if (!ok || !current()) return;
@@ -259,6 +257,7 @@ export async function deletePath(path: string, isDir: boolean) {
 const CHART_TEMPLATE = JSON.stringify(
   {
     $schema: "https://vega.github.io/schema/vega-lite/v5.json",
+    // i18n-ignore: written into the new chart file (content stays English)
     description: "Edit the data or point data.url at a CSV/JSON file in the vault.",
     data: {
       values: [
@@ -284,12 +283,12 @@ const GRAPH_TEMPLATE = `digraph G {
 
 /** "New …" commands for every kind of file Mosaic can create. */
 export const NEW_KINDS = [
-  { label: "New note", stem: "Untitled", ext: "md", content: "" },
+  { label: msg("New note"), stem: "Untitled", ext: "md", content: "" },
   // Canvases are created from a diagram template (Blank first).
-  { label: "New diagram…", stem: "Diagram", ext: "canvas", content: "" },
-  { label: "New drawing", stem: "Drawing", ext: "excalidraw", content: "" },
-  { label: "New chart", stem: "Chart", ext: "vl.json", content: CHART_TEMPLATE },
-  { label: "New graph (Graphviz)", stem: "Graph", ext: "dot", content: GRAPH_TEMPLATE },
+  { label: msg("New diagram…"), stem: "Diagram", ext: "canvas", content: "" },
+  { label: msg("New drawing"), stem: "Drawing", ext: "excalidraw", content: "" },
+  { label: msg("New chart"), stem: "Chart", ext: "vl.json", content: CHART_TEMPLATE },
+  { label: msg("New graph (Graphviz)"), stem: "Graph", ext: "dot", content: GRAPH_TEMPLATE },
 ] as const;
 
 export async function newOfKind(dir: string, kind: (typeof NEW_KINDS)[number]) {
@@ -314,7 +313,8 @@ export async function openDailyNote(d = new Date(), opts: { newTab?: boolean } =
     await useWorkspace.getState().open(path, { newTab: opts.newTab ?? false });
   } catch (e) {
     // An offline vault, a daily folder or template that can't be used: say so instead of doing nothing.
-    if (current()) useVault.getState().setError(`Today's note couldn't be opened: ${errorMessage(e)}`);
+    if (current())
+      useVault.getState().setError(t("Today's note couldn't be opened: {error}", { error: errorMessage(e) }));
   }
 }
 
@@ -349,9 +349,9 @@ export async function canvasFromFiles(files: string[]) {
 export async function newDiagram(dir: string) {
   const { DIAGRAM_TEMPLATES } = await import("./diagrams/templates");
   useUi.getState().openPicker({
-    placeholder: "New diagram from…",
+    placeholder: t("New diagram from…"),
     items: DIAGRAM_TEMPLATES.map((t) => ({ id: t.id, label: t.label, detail: t.detail })),
-    hint: "↵ create · esc cancel",
+    hint: tc("keyboard hint", "↵ create · esc cancel"),
     onPick: (item) => {
       const t = DIAGRAM_TEMPLATES.find((x) => x.id === item.id)!;
       void newFileOfKind(dir, t.stem, "canvas", t.content).then(
@@ -453,7 +453,7 @@ export async function moveToNewWindow(path: string) {
   if (workspace().buffers[path]?.dirty) {
     useUi.getState().showMessage({
       tone: "error",
-      text: `“${baseName(path)}” has changes that aren't saved yet, so it stays in its tab.`,
+      text: t("“{name}” has changes that aren't saved yet, so it stays in its tab.", { name: baseName(path) }),
     });
     return;
   }

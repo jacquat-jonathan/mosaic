@@ -21,7 +21,8 @@ export type MessageKey = string & { readonly __msg: true };
 /** A literal, or a branded `MessageKey`. A plain `string` is a type error: it could not be extracted. */
 export type Key<K extends string> = string extends K ? MessageKey : K;
 
-export type Values = Readonly<Record<string, string | number>>;
+/** Placeholder values; each is written as a template literal would write it (`String(value)`). */
+export type Values = Readonly<Record<string, string | number | null | undefined>>;
 
 /** A plural entry; a category the language has but the entry lacks falls back to `other`. */
 export interface PluralEntry {

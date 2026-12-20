@@ -22,7 +22,7 @@ export const FUNCTIONS = ['t', 'tn', 'tc', 'tx', 'msg', 'msgc'];
 export const LOWERCASE_ALLOWED = new Set(['min', 'h', 'px', 'pt', 'ms', 's', 'x', 'or', 'and', 'vs.']);
 /** Words a key may not end with (a sentence cut in two), except the phrases listed after. */
 const TRAILING = new Set(['in', 'of', 'to', 'the', 'a', 'an', 'for', 'with', 'from', 'at', 'by', 'into', 'onto']);
-export const TRAILING_ALLOWED = new Set(['Log in', 'Sign in', 'Zoom in', 'Zoom to', 'Check in', 'Opt in', 'Plug in', 'Zoom in or out of']);
+export const TRAILING_ALLOWED = new Set(['Log in', 'Sign in', 'Zoom in', 'Zoom to', 'Check in', 'Opt in', 'Plug in', 'Zoom in or out of', 'Capture to']);
 
 /** Source files whose text is interface text: tests, the mock vault, the design-system gallery and the i18n module itself are not. */
 export function sourceFiles(dir = SRC) {
@@ -66,7 +66,9 @@ export function fragmentProblem(text, hasContext) {
   if (!hasContext && /^\p{Ll}/u.test(first) && !LOWERCASE_ALLOWED.has(text))
     return 'starts lower-case without a context (a piece of a sentence? use tc() if it is whole)';
   const last = text.replace(/[\s.…:!?,;)]+$/u, '').split(/\s+/).at(-1)?.toLowerCase();
-  if (last && TRAILING.has(last) && text.includes(' ') && !TRAILING_ALLOWED.has(text.replace(/[.…:]+$/u, '')))
+  // "Move {name} to…" asks for the rest in the control that follows: whole, as a menu item or a title.
+  const continues = /\p{L}…$/u.test(text);
+  if (last && TRAILING.has(last) && !continues && text.includes(' ') && !TRAILING_ALLOWED.has(text.replace(/[.…:]+$/u, '')))
     return `ends with “${last}” (a sentence cut in two)`;
   return null;
 }

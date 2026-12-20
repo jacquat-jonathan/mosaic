@@ -11,6 +11,7 @@ import { useSettings } from "./state/settings";
 import { loadLanguage } from "./i18n/loader";
 import { listenTo, noBackend } from "./ipc/api";
 import "./styles.css";
+import { t } from "./i18n";
 
 // A file dropped from Finder where nothing handles it would make the webview navigate to it.
 for (const type of ["dragover", "drop"]) {
@@ -34,15 +35,15 @@ const isCapture = kind === "capture";
 function AppCrashed({ error, reset }: { error: Error; reset(): void }) {
   return (
     <div className="app-crashed" role="alert">
-      <h1>Something went wrong</h1>
-      <p>Mosaic couldn't show this window. Your notes are safe on disk.</p>
+      <h1>{t("Something went wrong")}</h1>
+      <p>{t("Mosaic couldn't show this window. Your notes are safe on disk.")}</p>
       <pre>{error.message}</pre>
       <div>
         <button type="button" onClick={reset}>
-          Try again
+          {t("Try again")}
         </button>
         <button type="button" onClick={() => location.reload()}>
-          Reload
+          {t("Reload")}
         </button>
       </div>
     </div>
@@ -54,9 +55,11 @@ function AppCrashed({ error, reset }: { error: Error; reset(): void }) {
 function NoBackend() {
   return (
     <div className="app-crashed" role="alert">
-      <h1>Mosaic can't run here</h1>
+      <h1>{t("Mosaic can't run here")}</h1>
       <p>
-        This is Mosaic's interface without the app around it, so it can't open your notes. Open the Mosaic app instead.
+        {t(
+          "This is Mosaic's interface without the app around it, so it can't open your notes. Open the Mosaic app instead.",
+        )}
       </p>
     </div>
   );
@@ -69,7 +72,7 @@ markOnce("mosaic:ui-start");
 void loadLanguage(useSettings.getState().interfaceLanguage).then((language) => {
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
-      <ErrorBoundary label="window" fallback={(error, reset) => <AppCrashed error={error} reset={reset} />}>
+      <ErrorBoundary logName="window" fallback={(error, reset) => <AppCrashed error={error} reset={reset} />}>
         {noBackend ? <NoBackend /> : isCapture ? <CaptureWindow /> : kind === "note" ? <NoteWindow /> : <App />}
       </ErrorBoundary>
     </StrictMode>,

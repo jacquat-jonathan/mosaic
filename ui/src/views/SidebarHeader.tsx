@@ -9,6 +9,7 @@ import { useUi, type MenuItem } from "../state/ui";
 import { useVault } from "../state/vault";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./sidebarNavigation.css";
+import { t } from "../i18n";
 
 export function SidebarHeader({ vault }: { vault: { root: string; name: string } }) {
   const [busy, setBusy] = useState(false);
@@ -62,7 +63,7 @@ export function SidebarHeader({ vault }: { vault: { root: string; name: string }
       const items: MenuItem[] = [
         ...recent.map<MenuItem>((entry) => ({
           label: entry.name,
-          detail: entry.exists ? entry.root.replace(/^\/Users\/[^/]+/, "~") : "Folder not found",
+          detail: entry.exists ? entry.root.replace(/^\/Users\/[^/]+/, "~") : t("Folder not found"),
           checked: entry.root === vault.root,
           disabled: !entry.exists,
           action: () => {
@@ -70,17 +71,17 @@ export function SidebarHeader({ vault }: { vault: { root: string; name: string }
           },
         })),
         { label: "", separator: true },
-        { label: "Open folder as vault…", action: () => void act(() => openVaultFolder(current), true) },
-        { label: "Create new vault…", action: () => void act(() => createVault(current), true) },
+        { label: t("Open folder as vault…"), action: () => void act(() => openVaultFolder(current), true) },
+        { label: t("Create new vault…"), action: () => void act(() => createVault(current), true) },
         { label: "", separator: true },
-        { label: "Reveal vault in Finder", action: () => void act(() => revealInFinder("")) },
+        { label: t("Reveal vault in Finder"), action: () => void act(() => revealInFinder("")) },
         ...(others.length
           ? [
               {
-                label: "Remove from list",
+                label: t("Remove from list"),
                 children: others.map<MenuItem>((entry) => ({
                   label: entry.name,
-                  detail: entry.exists ? undefined : "Folder not found",
+                  detail: entry.exists ? undefined : t("Folder not found"),
                   action: () => void act(() => api.forgetVault(entry.root)),
                 })),
               },
@@ -97,9 +98,9 @@ export function SidebarHeader({ vault }: { vault: { root: string; name: string }
           bounds.left,
           bounds.bottom + 4,
           [
-            { label: "Open folder as vault…", action: () => void act(() => openVaultFolder(current), true) },
-            { label: "Create new vault…", action: () => void act(() => createVault(current), true) },
-            { label: "Reveal vault in Finder", action: () => void act(() => revealInFinder("")) },
+            { label: t("Open folder as vault…"), action: () => void act(() => openVaultFolder(current), true) },
+            { label: t("Create new vault…"), action: () => void act(() => createVault(current), true) },
+            { label: t("Reveal vault in Finder"), action: () => void act(() => revealInFinder("")) },
           ],
           button,
         );
@@ -111,10 +112,10 @@ export function SidebarHeader({ vault }: { vault: { root: string; name: string }
   };
   return (
     <>
-      <DesignSystemScope className="sidebar-head" role="group" aria-label="Vault navigation" aria-busy={busy}>
+      <DesignSystemScope className="sidebar-head" role="group" aria-label={t("Vault navigation")} aria-busy={busy}>
         <Button
           className="vault-name"
-          title={`${vault.root}\nSwitch, open or create a vault`}
+          title={t("{root}\nSwitch, open or create a vault", { root: vault.root })}
           aria-haspopup="menu"
           disabled={busy}
           onClick={(event) => void showMenu(event.currentTarget)}
@@ -123,8 +124,8 @@ export function SidebarHeader({ vault }: { vault: { root: string; name: string }
           <ChevronDown size={14} aria-hidden="true" />
         </Button>
         <IconButton
-          label="Hide sidebar"
-          title={`Hide sidebar (${shortcutOf("toggle-left")})`}
+          label={t("Hide sidebar")}
+          title={t("Hide sidebar ({shortcut})", { shortcut: shortcutOf("toggle-left") })}
           disabled={busy}
           onClick={() => useUi.getState().toggleLeftSidebar()}
         >
@@ -135,8 +136,8 @@ export function SidebarHeader({ vault }: { vault: { root: string; name: string }
         <DesignSystemScope className="sidebar-feedback">
           <Notice tone="error">
             {problem}
-            <Button aria-label="Dismiss vault navigation error" onClick={() => setProblem(null)}>
-              Dismiss
+            <Button aria-label={t("Dismiss vault navigation error")} onClick={() => setProblem(null)}>
+              {t("Dismiss")}
             </Button>
           </Notice>
         </DesignSystemScope>

@@ -10,6 +10,7 @@ import { DiffView } from "../design-system/patterns";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "../design-system/patterns.css";
 import "./conflictBar.css";
+import { t } from "../i18n";
 
 /** Shown when disk and an open buffer disagree; every resolution stays explicit. */
 export function ConflictBar({ buffer }: { buffer: Buffer }) {
@@ -60,7 +61,7 @@ export function ConflictBar({ buffer }: { buffer: Buffer }) {
         return;
       }
       if (next?.conflict) {
-        setActionError("The file changed again. Compare its latest version.");
+        setActionError(t("The file changed again. Compare its latest version."));
         return;
       }
       setComparing(false);
@@ -87,42 +88,42 @@ export function ConflictBar({ buffer }: { buffer: Buffer }) {
           <Notice tone={failed && !deleted && !conflict ? "error" : "warning"} role="alert">
             <span>
               {deleted
-                ? "This file was deleted on disk, but you have unsaved changes."
+                ? t("This file was deleted on disk, but you have unsaved changes.")
                 : conflict
-                  ? "This file changed on disk while you were editing it."
-                  : `Couldn't save: ${buffer.error}`}
+                  ? t("This file changed on disk while you were editing it.")
+                  : t("Couldn't save: {error}", { error: buffer.error })}
             </span>
             <div className="conflict-actions">
               {deleted ? (
                 <>
                   <Button disabled={busy} onClick={() => void run(() => ws().keepMine(buffer.path))}>
-                    Save my version
+                    {t("Save my version")}
                   </Button>
                   <Button disabled={busy} onClick={() => void run(() => ws().discardDeleted(buffer.path))}>
-                    Discard
+                    {t("Discard")}
                   </Button>
                 </>
               ) : conflict ? (
                 <>
                   <Button ref={opener} disabled={busy} onClick={() => setComparing(true)}>
-                    Compare
+                    {t("Compare")}
                   </Button>
                   <Button disabled={busy} onClick={() => void run(() => ws().reload(buffer.path))}>
-                    Load disk version
+                    {t("Load disk version")}
                   </Button>
                   <Button disabled={busy} onClick={() => void run(() => ws().keepMine(buffer.path))}>
-                    Keep mine
+                    {t("Keep mine")}
                   </Button>
                 </>
               ) : (
                 <Button disabled={busy} onClick={() => void run(() => ws().save(buffer.path))}>
-                  Retry
+                  {t("Retry")}
                 </Button>
               )}
             </div>
           </Notice>
         )}
-        {busy && !comparing && <Notice>Updating file…</Notice>}
+        {busy && !comparing && <Notice>{t("Updating file…")}</Notice>}
         {actionError && !comparing && <Notice tone="error">{actionError}</Notice>}
       </DesignSystemScope>
       {comparing && (
@@ -186,9 +187,9 @@ function CompareModal({
     <DesignSystemScope>
       <Dialog
         open
-        title="Disk version → your version"
+        title={t("Disk version → your version")}
         size="wide"
-        description="Lines only on disk are red; lines only in your unsaved version are green."
+        description={t("Lines only on disk are red; lines only in your unsaved version are green.")}
         initialFocusRef={close}
         returnFocusRef={returnFocusRef}
         onClose={onClose}
@@ -196,22 +197,22 @@ function CompareModal({
         actions={
           <>
             <Button ref={close} disabled={busy} onClick={onClose}>
-              Close
+              {t("Close")}
             </Button>
             <Button variant="secondary" disabled={busy || !lines || !!error} onClick={() => void onLoad()}>
-              Load disk version
+              {t("Load disk version")}
             </Button>
             <Button variant="secondary" disabled={busy || !lines || !!error} onClick={() => void onKeep()}>
-              Keep mine
+              {t("Keep mine")}
             </Button>
           </>
         }
       >
-        {busy && <Notice>Updating file…</Notice>}
+        {busy && <Notice>{t("Updating file…")}</Notice>}
         {actionError && <Notice tone="error">{actionError}</Notice>}
         {error ? (
           <>
-            <Notice tone="error">Couldn't compare this file: {error}</Notice>
+            <Notice tone="error">{t("Couldn't compare this file: {error}", { error })}</Notice>
             <div>
               <Button
                 disabled={busy}
@@ -220,15 +221,15 @@ function CompareModal({
                   requestAnimationFrame(() => close.current?.focus());
                 }}
               >
-                Retry comparison
+                {t("Retry comparison")}
               </Button>
             </div>
           </>
         ) : !lines ? (
-          <Notice>Loading comparison…</Notice>
+          <Notice>{t("Loading comparison…")}</Notice>
         ) : (
           <DiffView
-            label="Disk version compared with your unsaved version"
+            label={t("Disk version compared with your unsaved version")}
             lines={lines.map((line) => ({
               type: line.op === "same" ? "context" : line.op === "del" ? "remove" : "add",
               text: line.text,

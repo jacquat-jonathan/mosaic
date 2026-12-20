@@ -75,6 +75,8 @@ test("the extractor refuses what can't be translated whole", () => {
   ]);
   expect(fragmentProblem("min", false)).toBeNull();
   expect(fragmentProblem("Log in", false)).toBeNull();
+  expect(fragmentProblem("Move {what} to…", false)).toBeNull();
+  expect(fragmentProblem("Move {what} to...", false)).toBe("ends with “to” (a sentence cut in two)");
   expect(fragmentProblem("just now", true)).toBeNull();
   expect(fragmentProblem("{count} notes", false)).toBeNull();
 });

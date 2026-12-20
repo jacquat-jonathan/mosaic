@@ -29,6 +29,10 @@ export const TEXT_CALLEES = new Set([
 ]);
 export const TEXT_OPTION_CALLEES = new Set(['showMessage', 'ask', 'askText', 'confirm', 'notify', 'notifyNative', 'openPicker']);
 export const TEXT_OPTIONS = new Set(['text', 'title', 'body', 'message', 'confirmLabel', 'cancelLabel', 'placeholder', 'label', 'hint', 'description']);
+export const OBJECT_TEXT_KEYS = new Set([
+  'label', 'title', 'description', 'hint', 'confirmLabel', 'cancelLabel', 'placeholder', 'text', 'message', 'body',
+  'heading', 'detail', 'empty', 'emptyText', 'actionLabel', 'tooltip',
+]);
 const INLINE = new Set(['b', 'strong', 'i', 'em', 'code', 'kbd', 'a', 'span', 'mark', 'small', 'sup', 'sub', 'u', 's', 'abbr', 'time', 'q', 'br', 'cite', 'var', 'samp']);
 const VERBATIM = new Set(['code', 'kbd', 'pre', 'style', 'script', 'samp', 'var']);
 
@@ -54,10 +58,23 @@ export function cleanJSXText(value) {
 }
 
 /** A placeholder name for an expression: its identifier, its last property, its callee, or "value". */
+/** Callees whose result reads better under another name. */
+const CALL_NAMES = {
+  errorMessage: 'error', String: null, baseName: 'name', displayName: 'name', shortcutOf: 'shortcut', toLocaleString: null,
+  toFixed: null, trim: null, toLowerCase: null, toUpperCase: null, join: 'list', formatKeys: 'keys', round: 'count',
+};
 function nameFor(node) {
   if (node.type === 'Identifier') return node.name;
-  if (node.type === 'MemberExpression' && !node.computed && node.property.type === 'Identifier') return node.property.name;
-  if (node.type === 'CallExpression') return nameFor(node.callee);
+  if (node.type === 'MemberExpression' && !node.computed && node.property.type === 'Identifier')
+    return node.property.name === 'length' ? 'count' : node.property.name;
+  if (node.type === 'CallExpression') {
+    const callee = node.callee.type === 'MemberExpression' ? node.callee.property : node.callee;
+    const named = callee.type === 'Identifier' ? CALL_NAMES[callee.name] : undefined;
+    if (named) return named;
+    // String(x), n.toLocaleString(), s.trim(): the name of what they're called on.
+    if (named === null) return nameFor(node.callee.type === 'MemberExpression' ? node.callee.object : (node.arguments[0] ?? node.callee));
+    return nameFor(node.callee);
+  }
   if (node.type === 'TSNonNullExpression' || node.type === 'TSAsExpression') return nameFor(node.expression);
   return 'value';
 }
@@ -157,6 +174,13 @@ function passLiterals(code, file, used) {
       if (e.type === 'StringLiteral' || e.type === 'TemplateLiteral') return;
       if (['ConditionalExpression', 'LogicalExpression'].includes(e.type)) wrapLiterals(code, e, edits, used);
     },
+    ObjectProperty(path) {
+      // Inside a function: text properties of menus, pickers and messages (module level is msg(), by hand).
+      const key = path.node.computed ? null : (path.node.key.name ?? path.node.key.value);
+      if (!OBJECT_TEXT_KEYS.has(key) || !path.getFunctionParent() || isInsideI18n(path)) return;
+      if (path.parentPath.parentPath.isCallExpression() && (TEXT_OPTION_CALLEES.has(path.parentPath.parent.callee.name) || TEXT_OPTION_CALLEES.has(path.parentPath.parent.callee.property?.name))) return;
+      wrapLiterals(code, path.node.value, edits, used);
+    },
     CallExpression(path) {
       const callee = path.node.callee;
       const name = callee.type === 'Identifier' ? callee.name : callee.type === 'MemberExpression' && !callee.computed ? callee.property.name : null;
@@ -176,6 +200,7 @@ function passLiterals(code, file, used) {
 function passText(code, file, used, report) {
   const ast = parse(code, file);
   const edits = [];
+  const consumed = new Set();
   const tagName = (el) => {
     const n = el.openingElement.name;
     return n.type === 'JSXIdentifier' ? n.name : null;
@@ -194,19 +219,22 @@ function passText(code, file, used, report) {
   traverse(ast, {
     JSXElement(path) {
       const el = path.node;
-      if (isInsideI18n(path)) return;
+      if (isInsideI18n(path) || consumed.has(el)) return;
       const parentName = tagName(el);
       const children = el.children;
       if (VERBATIM.has(parentName)) return;
       // Inline elements are handled as part of their parent's run unless the parent has no text.
       let run = [];
       const flush = () => {
-        // Trim elements at either end: icons and the like are not part of the sentence.
-        while (run.length && run[0].type === 'JSXElement') run.shift();
-        while (run.length && run.at(-1).type === 'JSXElement') run.pop();
+        // Trim elements without text at either end: icons and the like are not part of the sentence.
+        const bare = (c) => c?.type === 'JSXElement' && !c.children.some((g) => g.type !== 'JSXText' || hasLetter(g.value));
+        while (run.length && bare(run[0])) run.shift();
+        while (run.length && bare(run.at(-1))) run.pop();
         const pieces = run;
         run = [];
         if (!pieces.length) return;
+        // Only elements and spaces: each element's own text is its own sentence.
+        if (!pieces.some((c) => c.type === 'JSXExpressionContainer' || (c.type === 'JSXText' && cleanJSXText(c.value).trim()))) return;
         const values = new Values(code);
         const renderers = [];
         let text = '';
@@ -257,6 +285,7 @@ function passText(code, file, used, report) {
         }
         const out = `${lead ? `{${q(lead)}}` : ''}{${call}}${tail ? `{${q(tail)}}` : ''}`;
         edits.push([pieces[0].start, pieces.at(-1).end, out]);
+        for (const c of pieces) if (c.type === 'JSXElement') consumed.add(c);
         if (pieces.length > 1 && pieces.some((p) => p.type === 'JSXExpressionContainer')) report.push(`${file}:${pieces[0].loc.start.line}: ${key}`);
       };
       for (const c of children) {
@@ -287,31 +316,72 @@ function addImport(code, file, used) {
   }
   const imports = ast.program.body.filter((n) => n.type === 'ImportDeclaration');
   const at = imports.length ? imports.at(-1).end : 0;
-  return `${code.slice(0, at)}\nimport { ${[...used].sort().join(', ')} } from ${q(spec)};${code.slice(at)}`;
+  const line = `import { ${[...used].sort().join(', ')} } from ${q(spec)};`;
+  return at ? `${code.slice(0, at)}\n${line}${code.slice(at)}` : `${line}\n${code}`;
 }
 
-/** Local bindings named like an i18n function that would shadow the import. */
-function shadows(code, file, used) {
-  const ast = parse(code, file);
-  const found = [];
-  traverse(ast, {
-    Scope(path) {
-      for (const name of used) {
-        const b = path.scope.bindings[name];
-        if (b && b.kind !== 'module') found.push(`${file}:${b.path.node.loc.start.line}: local “${name}” shadows the i18n import`);
-      }
+/** A name for a local variable that shadows an i18n function: the singular of the list it walks, or "value". */
+function renameFor(binding) {
+  const call = binding.path.parentPath?.isCallExpression() ? binding.path.parentPath : binding.path.parentPath?.parentPath;
+  const list = call?.node?.callee?.object;
+  const listName = list?.type === 'Identifier' ? list.name : list?.type === 'MemberExpression' ? list.property.name : null;
+  const base = listName && /[a-z]s$/i.test(listName) ? listName.replace(/ies$/, 'y').replace(/s$/, '') : 'value';
+  let name = base;
+  for (let k = 2; binding.scope.hasBinding(name) || binding.path.scope.hasBinding(name); k++) name = `${base}${k}`;
+  return name;
+}
+
+/** True when the binding is declared by a shorthand destructuring property ({ t } = …). */
+function findShorthand(b) {
+  let found = false;
+  b.scope.path.traverse({
+    ObjectProperty(p) {
+      if (p.node.shorthand && p.node.value === b.identifier) found = true;
     },
   });
-  return [...new Set(found)];
+  return found;
 }
 
+/** Renames local bindings that would shadow an i18n function where one is now called; reports any it can't. */
+function unshadow(code, file, used, problems) {
+  const ast = parse(code, file);
+  const bindings = new Set();
+  traverse(ast, {
+    CallExpression(path) {
+      const c = path.node.callee;
+      if (c.type !== 'Identifier' || !used.has(c.name)) return;
+      const b = path.scope.getBinding(c.name);
+      if (b && b.kind !== 'module') bindings.add(b);
+    },
+  });
+  const edits = [];
+  for (const b of bindings) {
+    const name = renameFor(b);
+    const declShorthand = findShorthand(b);
+    edits.push([b.identifier.start, b.identifier.end, declShorthand ? `${b.identifier.name}: ${name}` : name]);
+    for (const ref of [...b.referencePaths, ...b.constantViolations]) {
+      // A call of the shadowed name is one this script inserted: it must reach the i18n import.
+      if (ref.parentPath?.isCallExpression() && ref.parent.callee === ref.node) continue;
+      const id = ref.isAssignmentExpression() ? ref.node.left : ref.node;
+      if (id.type !== 'Identifier') {
+        problems.push(`${file}:${ref.node.loc?.start.line}: rename “${b.identifier.name}” by hand`);
+        continue;
+      }
+      const shorthand = ref.parentPath?.isObjectProperty() && ref.parent.shorthand;
+      edits.push([id.start, id.end, shorthand ? `${id.name}: ${name}` : name]);
+    }
+  }
+  return edits.length ? apply(code, edits) : code;
+}
 export function wrapSource(code, file) {
   const used = new Set();
   const report = [];
   let out = passLiterals(code, file, used);
   out = passText(out, file, used, report);
   out = addImport(out, file, used);
-  return { code: out, report, shadows: shadows(out, file, used) };
+  const problems = [];
+  out = unshadow(out, file, used, problems);
+  return { code: out, report, shadows: problems };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

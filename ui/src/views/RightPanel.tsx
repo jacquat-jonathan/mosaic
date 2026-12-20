@@ -12,6 +12,14 @@ import { NoteDetails } from "./NoteDetails";
 import { IconButton } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./noteDetails.css";
+import { msg, t, type MessageKey } from "../i18n";
+
+const DETAILS_TITLES: Record<NonNullable<ReturnType<typeof contextKind>>, MessageKey> = {
+  note: msg("Note details"),
+  calendar: msg("Calendar details"),
+  chat: msg("Chat details"),
+  workflow: msg("Workflow details"),
+};
 
 /** Context follows the focused workspace, independently of the selected destination. */
 export function RightPanel() {
@@ -23,11 +31,11 @@ export function RightPanel() {
   if (!active || !kind) return null;
   const id = parseView(active).id;
   return (
-    <aside className="right-panel" aria-label="Workspace context" data-focus-region tabIndex={-1}>
+    <aside className="right-panel" aria-label={t("Workspace context")} data-focus-region tabIndex={-1}>
       <DesignSystemScope as="header" className="context-head note-details-header">
-        <strong>{kind === "note" ? "Note details" : `${kind[0].toUpperCase()}${kind.slice(1)} details`}</strong>
+        <strong>{t(DETAILS_TITLES[kind])}</strong>
         <IconButton
-          label="Close context panel"
+          label={t("Close context panel")}
           onClick={() => {
             useUi.getState().toggleRightPanel();
             requestAnimationFrame(() => {

@@ -47,6 +47,7 @@ import {
   type SplitDirection,
   withPins,
 } from "./layout";
+import { t } from "../i18n";
 
 /** Reads a file for a tab: hidden files through the view-only command (see hidden.ts). */
 const readFor = (path: string) => (isHiddenPath(path) ? api.readHidden(path) : api.read(path));
@@ -337,13 +338,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           void useUi
             .getState()
             .ask({
-              title: `Discard unsaved changes to “${path.split("/").pop()}”?`,
+              title: t("Discard unsaved changes to “{name}”?", { name: path.split("/").pop() }),
               body: b.conflict
-                ? "It changed on disk too, and the conflict isn't resolved. Your changes will be lost."
+                ? t("It changed on disk too, and the conflict isn't resolved. Your changes will be lost.")
                 : b.deleted
-                  ? "It was deleted on disk. Your changes will be lost."
-                  : `It couldn't be saved (${b.error}). Your changes will be lost.`,
-              confirmLabel: "Discard changes",
+                  ? t("It was deleted on disk. Your changes will be lost.")
+                  : t("It couldn't be saved ({error}). Your changes will be lost.", { error: b.error }),
+              confirmLabel: t("Discard changes"),
               danger: true,
             })
             .then((ok) => {

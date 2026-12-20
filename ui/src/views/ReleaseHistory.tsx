@@ -7,6 +7,7 @@ import { useUpdateFlow } from "../state/updates";
 import { ReleaseNotes } from "./AboutSettings";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./releaseHistory.css";
+import { t } from "../i18n";
 
 const RELEASES_URL = "https://github.com/jacquat-jonathan/mosaic/releases";
 
@@ -62,16 +63,16 @@ function ReleaseHistoryDialog() {
       <Dialog
         open
         size="wide"
-        title="Release notes"
-        description="What changed in each version of Mosaic, newest first."
+        title={t("Release notes")}
+        description={t("What changed in each version of Mosaic, newest first.")}
         onClose={hideReleaseHistory}
         actions={
           <>
             <Button variant="quiet" onClick={() => void openExternal(RELEASES_URL)}>
-              Releases on GitHub
+              {t("Releases on GitHub")}
             </Button>
             <Button variant="primary" onClick={hideReleaseHistory}>
-              Done
+              {t("Done")}
             </Button>
           </>
         }
@@ -79,41 +80,46 @@ function ReleaseHistoryDialog() {
         <div className="release-history">
           <div className="release-history-filters">
             <TextField
-              label="Search release notes"
+              label={t("Search release notes")}
               type="search"
-              placeholder="A feature, a fix or a version"
+              placeholder={t("A feature, a fix or a version")}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
-            <Select label="Version" value={version} onChange={(event) => setVersion(event.target.value)}>
-              <option value="">All versions</option>
+            <Select label={t("Version")} value={version} onChange={(event) => setVersion(event.target.value)}>
+              <option value="">{t("All versions")}</option>
               {releases?.map((release) => (
                 <option key={release.version} value={release.version}>
-                  {release.version}
-                  {release.version === installed ? " (installed)" : newer.has(release.version) ? " (available)" : ""}
+                  {release.version === installed
+                    ? t("{version} (installed)", { version: release.version })
+                    : newer.has(release.version)
+                      ? t("{version} (available)", { version: release.version })
+                      : release.version}
                 </option>
               ))}
             </Select>
           </div>
-          {error && <Notice tone="error">Release notes couldn't be loaded: {error}</Notice>}
-          {!error && !shown && <Notice>Loading release notes…</Notice>}
+          {error && <Notice tone="error">{t("Release notes couldn't be loaded: {error}", { error })}</Notice>}
+          {!error && !shown && <Notice>{t("Loading release notes…")}</Notice>}
           {shown && (
             // biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline
-            <section className="release-history-list" aria-label="Release notes by version" tabIndex={0}>
+            <section className="release-history-list" aria-label={t("Release notes by version")} tabIndex={0}>
               {shown.length ? (
                 <ReleaseNotes
                   releases={shown}
                   tag={(release) =>
                     release.version === installed ? (
-                      <Badge className="release-installed">Installed</Badge>
+                      <Badge className="release-installed">{t("Installed")}</Badge>
                     ) : newer.has(release.version) ? (
-                      <Badge className="release-available">Available</Badge>
+                      <Badge className="release-available">{t("Available")}</Badge>
                     ) : null
                   }
                 />
               ) : (
                 <p className="mds-hint">
-                  No release notes match “{query.trim()}”{version ? ` in ${version}` : ""}.
+                  {version
+                    ? t("No release notes match “{query}” in {version}.", { query: query.trim(), version })
+                    : t("No release notes match “{query}”.", { query: query.trim() })}
                 </p>
               )}
             </section>

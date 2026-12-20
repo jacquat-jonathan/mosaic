@@ -4,6 +4,10 @@ import { commands, formatKeys, keysFor, rebind, reservedBy, type Keys } from "..
 import { useSettings } from "../state/settings";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./shortcutsSettings.css";
+import { t, type MessageKey } from "../i18n";
+
+/** A command's label as shown (nothing for no command). */
+const shownLabel = (label: MessageKey | undefined) => (label ? t(label) : undefined);
 
 const TREE_KEYS = [
   ["⌘-click", "Add or remove a file from the selection"],
@@ -115,7 +119,8 @@ export function ShortcutsSettings() {
       </p>
       {recording && (
         <Notice>
-          Recording a shortcut for {commands().find((command) => command.id === recording)?.label}. Press the new keys.
+          Recording a shortcut for {shownLabel(commands().find((command) => command.id === recording)?.label)}. Press
+          the new keys.
         </Notice>
       )}
       {note && <Notice tone="warning">{note}</Notice>}
@@ -132,13 +137,13 @@ export function ShortcutsSettings() {
               changed = custom[command.id] !== undefined;
             return (
               <tr key={command.id}>
-                <th scope="row">{command.label}</th>
+                <th scope="row">{t(command.label)}</th>
                 <td>
                   <Button
                     ref={index === 0 ? firstButton : undefined}
                     variant="secondary"
                     className="shortcut-binding"
-                    aria-label={`Change shortcut for ${command.label}`}
+                    aria-label={`Change shortcut for ${t(command.label)}`}
                     aria-pressed={recording === command.id}
                     aria-describedby={hintId}
                     data-recording={recording === command.id || undefined}

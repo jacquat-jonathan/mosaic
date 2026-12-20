@@ -4,73 +4,74 @@ import { Button, Dialog } from "../design-system/components";
 import { closeTour, useTour } from "../state/tour";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./featureTour.css";
+import { msg, t, type MessageKey } from "../i18n";
 
 interface Slide {
   icon: LucideIcon;
-  title: string;
-  body: string;
-  points: string[];
+  title: MessageKey;
+  body: MessageKey;
+  points: MessageKey[];
 }
 
 export const SLIDES: Slide[] = [
   {
     icon: FolderOpen,
-    title: "Welcome to Mosaic",
-    body: "A local-first knowledge base for your Markdown notes. Your notes stay ordinary files on your Mac.",
+    title: msg("Welcome to Mosaic"),
+    body: msg("A local-first knowledge base for your Markdown notes. Your notes stay ordinary files on your Mac."),
     points: [
-      "Open any folder as a vault. Existing Obsidian vaults work as they are.",
-      "Nothing is uploaded and there is no telemetry.",
-      "Deleted files go to the macOS Trash, and each file keeps a history you can restore.",
+      msg("Open any folder as a vault. Existing Obsidian vaults work as they are."),
+      msg("Nothing is uploaded and there is no telemetry."),
+      msg("Deleted files go to the macOS Trash, and each file keeps a history you can restore."),
     ],
   },
   {
     icon: PenLine,
-    title: "Write and link",
-    body: "Notes render as you type, so you write Markdown and read formatted text in the same place.",
+    title: msg("Write and link"),
+    body: msg("Notes render as you type, so you write Markdown and read formatted text in the same place."),
     points: [
-      "Type [[ to link another note. Renaming a note updates its links everywhere.",
-      "Math, Mermaid diagrams, tables and task lists render in place.",
-      "Start notes from your own templates, and turn on daily notes to open today's with ⌘⇧D.",
+      msg("Type [[ to link another note. Renaming a note updates its links everywhere."),
+      msg("Math, Mermaid diagrams, tables and task lists render in place."),
+      msg("Start notes from your own templates, and turn on daily notes to open today's with ⌘⇧D."),
     ],
   },
   {
     icon: Search,
-    title: "Find anything",
-    body: "Everything in the vault is indexed for search, and you can work on several notes at once.",
+    title: msg("Find anything"),
+    body: msg("Everything in the vault is indexed for search, and you can work on several notes at once."),
     points: [
-      "⌘O opens any file by name, and ⌘P runs any command.",
-      "⌘⇧F searches the text of every note.",
-      "Open notes in tabs and split panes with ⌘\\ to compare them side by side.",
+      msg("⌘O opens any file by name, and ⌘P runs any command."),
+      msg("⌘⇧F searches the text of every note."),
+      msg("Open notes in tabs and split panes with ⌘\\ to compare them side by side."),
     ],
   },
   {
     icon: Shapes,
-    title: "Think visually",
-    body: "Some ideas fit better on a canvas than in a list.",
+    title: msg("Think visually"),
+    body: msg("Some ideas fit better on a canvas than in a list."),
     points: [
-      "Canvas boards (Obsidian's format) arrange notes, cards and links freely.",
-      "Excalidraw drawings, Vega-Lite charts and Graphviz graphs live next to your notes.",
-      "HTML, PDF and CSV files open in their own viewers.",
+      msg("Canvas boards (Obsidian's format) arrange notes, cards and links freely."),
+      msg("Excalidraw drawings, Vega-Lite charts and Graphviz graphs live next to your notes."),
+      msg("HTML, PDF and CSV files open in their own viewers."),
     ],
   },
   {
     icon: CalendarDays,
-    title: "Plan your work",
-    body: "The Plan tab turns your projects into epics and tasks, scheduled on a calendar.",
+    title: msg("Plan your work"),
+    body: msg("The Plan tab turns your projects into epics and tasks, scheduled on a calendar."),
     points: [
-      "Track epics and tasks on the Board.",
-      "Schedule work sessions and events on the Calendar.",
-      "Import and export .ics files, or subscribe to other calendars.",
+      msg("Track epics and tasks on the Board."),
+      msg("Schedule work sessions and events on the Calendar."),
+      msg("Import and export .ics files, or subscribe to other calendars."),
     ],
   },
   {
     icon: Bot,
-    title: "Work with AI",
-    body: "The AI tab connects Claude to your vault, and you review what it changes.",
+    title: msg("Work with AI"),
+    body: msg("The AI tab connects Claude to your vault, and you review what it changes."),
     points: [
-      "Chat about your notes, and run workflows on a schedule or when something happens.",
-      "Connect Claude Code or Claude Desktop through Mosaic's MCP server and mosaic CLI.",
-      "Find these in Settings › AI, or run “Connect AI” from the command palette.",
+      msg("Chat about your notes, and run workflows on a schedule or when something happens."),
+      msg("Connect Claude Code or Claude Desktop through Mosaic's MCP server and mosaic CLI."),
+      msg("Find these in Settings › AI, or run “Connect AI” from the command palette."),
     ],
   },
 ];
@@ -97,27 +98,27 @@ function TourDialog() {
       <Dialog
         open
         size="wide"
-        title={slide.title}
-        description={slide.body}
+        title={t(slide.title)}
+        description={t(slide.body)}
         onClose={closeTour}
         initialFocusRef={next}
         actions={
           <>
             <span className="feature-tour-count" aria-live="polite">
-              {step + 1} of {SLIDES.length}
+              {t("{step} of {count}", { step: step + 1, count: SLIDES.length })}
             </span>
             {!last && (
               <Button variant="quiet" onClick={closeTour}>
-                Skip tour
+                {t("Skip tour")}
               </Button>
             )}
             {step > 0 && (
               <Button variant="secondary" onClick={() => go(step - 1)}>
-                Back
+                {t("Back")}
               </Button>
             )}
             <Button ref={next} variant="primary" onClick={() => (last ? closeTour() : go(step + 1))}>
-              {last ? "Get started" : "Next"}
+              {last ? t("Get started") : t("Next")}
             </Button>
           </>
         }
@@ -128,7 +129,7 @@ function TourDialog() {
           </div>
           <ul>
             {slide.points.map((point, index) => (
-              <li key={index}>{point}</li>
+              <li key={index}>{t(point)}</li>
             ))}
           </ul>
           <div className="feature-tour-dots" aria-hidden="true">

@@ -9,6 +9,7 @@ import { useVault } from "../state/vault";
 import { RULES_CHANGED, rulesConfirmed } from "./ConnectAi";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./workspaceNotices.css";
+import { t, tn } from "../i18n";
 export function WorkspaceNotices() {
   const vault = useVault((s) => s.vault),
     offline = useVault((s) => s.offline),
@@ -69,7 +70,7 @@ export function WorkspaceNotices() {
     try {
       const result = await action();
       if (!current()) return;
-      if (result === false) setError(useVault.getState().error ?? "Some links could not be fixed. Try again.");
+      if (result === false) setError(useVault.getState().error ?? t("Some links could not be fixed. Try again."));
       requestAnimationFrame(() => {
         if (!current()) return;
         if (previous instanceof HTMLElement && previous !== document.body && previous.isConnected) previous.focus();
@@ -100,14 +101,14 @@ export function WorkspaceNotices() {
       id={id}
       className="workspace-notices"
       role="region"
-      aria-label="Workspace notices"
+      aria-label={t("Workspace notices")}
       aria-busy={!!pending}
     >
       {vault.planner_unavailable && <PlannerUnavailable key={vault.root} />}
       {offline && (
         <Notice tone="warning" role="alert">
           <span>
-            The vault folder is unavailable (disk ejected or folder moved). Unsaved changes are kept in memory.
+            {t("The vault folder is unavailable (disk ejected or folder moved). Unsaved changes are kept in memory.")}
           </span>
           <Button
             disabled={!!pending}
@@ -115,7 +116,7 @@ export function WorkspaceNotices() {
               void run("reconnect", () => useVault.getState().openVault(vault.root, { preserveWorkspace: true }))
             }
           >
-            {pending === "reconnect" ? "Reconnecting…" : "Retry"}
+            {pending === "reconnect" ? t("Reconnecting…") : t("Retry")}
           </Button>
         </Notice>
       )}
@@ -127,25 +128,27 @@ export function WorkspaceNotices() {
       {missingRules.length > 0 && (
         <Notice tone="warning" role="alert">
           <span>
-            {missingRules.length === 1 ? "A folder" : "Folders"} with a rule for AI{" "}
-            {missingRules.length === 1 ? "is" : "are"} missing: {missingRules.join(", ")}. If{" "}
-            {missingRules.length === 1 ? "it was" : "they were"} renamed, moved or deleted outside Mosaic, AI apps are
-            paused until you choose where {missingRules.length === 1 ? "it" : "they"} went or remove the{" "}
-            {missingRules.length === 1 ? "rule" : "rules"}.
+            {tn(
+              missingRules.length,
+              "A folder with a rule for AI is missing: {list}. If it was renamed, moved or deleted outside Mosaic, AI apps are paused until you choose where it went or remove the rule.",
+              "Folders with a rule for AI are missing: {list}. If they were renamed, moved or deleted outside Mosaic, AI apps are paused until you choose where they went or remove the rules.",
+              { list: missingRules.join(", ") },
+            )}
           </span>
           <Button disabled={!!pending} onClick={() => useUi.getState().openSettings("ai")}>
-            Fix folder rules…
+            {t("Fix folder rules…")}
           </Button>
         </Notice>
       )}
       {vault.rules_unconfirmed && (
         <Notice tone="warning" role="alert">
           <span>
-            This vault has no folder rules for AI on this Mac yet. If you hid folders from AI on another Mac, in the
-            vault this one was copied from or before a restore, AI apps can see them here until you set the rules again.
+            {t(
+              "This vault has no folder rules for AI on this Mac yet. If you hid folders from AI on another Mac, in the vault this one was copied from or before a restore, AI apps can see them here until you set the rules again.",
+            )}
           </span>
           <Button disabled={!!pending} onClick={() => useUi.getState().openSettings("ai")}>
-            Review folder rules…
+            {t("Review folder rules…")}
           </Button>
           <Button
             disabled={!!pending}
@@ -156,20 +159,23 @@ export function WorkspaceNotices() {
               })
             }
           >
-            {pending === "rules" ? "Saving…" : "Keep current rules"}
+            {pending === "rules" ? t("Saving…") : t("Keep current rules")}
           </Button>
         </Notice>
       )}
       {renames.map((op) => (
         <Notice key={op.id} tone="warning" role="alert">
           <span>
-            Moving {op.from} to {op.to} didn't finish: some links may still point to the old name.
+            {t("Moving {from} to {to} didn't finish: some links may still point to the old name.", {
+              from: op.from,
+              to: op.to,
+            })}
           </span>
           <Button
             disabled={!!pending}
             onClick={() => void run(String(op.id), () => useVault.getState().fixLinks(op.id))}
           >
-            {pending === String(op.id) ? "Fixing links…" : "Fix links"}
+            {pending === String(op.id) ? t("Fixing links…") : t("Fix links")}
           </Button>
         </Notice>
       ))}

@@ -6,6 +6,7 @@ import { useVault } from "../state/vault";
 import { Button, Dialog, IconButton, Notice, TextField } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./errorToast.css";
+import { t } from "../i18n";
 
 export { ContextMenu } from "./ContextMenu";
 
@@ -27,7 +28,7 @@ export function ConfirmDialog() {
         actions={
           <>
             <Button ref={cancelRef} onClick={() => answer(false)}>
-              {c.cancelLabel ?? "Cancel"}
+              {c.cancelLabel ?? t("Cancel")}
             </Button>
             <Button ref={okRef} variant={c.danger ? "danger" : "secondary"} onClick={() => answer(true)}>
               {c.confirmLabel}
@@ -76,7 +77,7 @@ export function ErrorToast() {
       <Notice tone="error" role="alert">
         <span>{error}</span>
         <IconButton
-          label="Dismiss error"
+          label={t("Dismiss error")}
           onClick={(event) => {
             event.stopPropagation();
             dismiss();
@@ -107,9 +108,9 @@ export function PromptDialog() {
         onClose={() => answer(null)}
         actions={
           <>
-            <Button onClick={() => answer(null)}>Cancel</Button>
+            <Button onClick={() => answer(null)}>{t("Cancel")}</Button>
             <Button variant="secondary" type="submit" form="mosaic-prompt-form">
-              OK
+              {t("OK")}
             </Button>
           </>
         }

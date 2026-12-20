@@ -12,6 +12,7 @@ import { useUi } from "../state/ui";
 import { useWorkspace } from "../state/workspace";
 import { SearchPanel } from "./SearchPanel";
 import { ViewLoading } from "./ViewLoading";
+import { t } from "../i18n";
 
 // Views most launches never open are fetched on first use. Search, chat history and workflows stay
 // in the main bundle: the sidebars, which are always there, use them too.
@@ -88,7 +89,7 @@ function View({ path }: { path: string }) {
     default:
       return (
         <DesignSystemScope className="empty workspace-empty">
-          <Notice>This workspace view is no longer available.</Notice>
+          <Notice>{t("This workspace view is no longer available.")}</Notice>
         </DesignSystemScope>
       );
   }
@@ -123,7 +124,9 @@ function UserTemplateForm({ path }: { path: string }) {
   return (
     <DesignSystemScope className="empty workspace-empty">
       <Notice tone={problem ? "error" : undefined}>
-        {problem ? `The ready-made workflow ${path} couldn't be read: ${problem}` : "Loading the ready-made workflow…"}
+        {problem
+          ? t("The ready-made workflow {path} couldn't be read: {problem}", { path, problem })
+          : t("Loading the ready-made workflow…")}
       </Notice>
     </DesignSystemScope>
   );

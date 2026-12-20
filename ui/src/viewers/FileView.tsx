@@ -91,7 +91,7 @@ function ViewerBoundary({ buffer, paneId }: { buffer: Buffer; paneId?: string })
     return <CodeEditor buffer={buffer} wrap={buffer.kind === "text" || buffer.kind === "markdown"} />;
   return (
     <ErrorBoundary
-      label={`viewer for ${buffer.path}`}
+      logName={`viewer for ${buffer.path}`}
       resetKey={`${buffer.path}\n${buffer.version}`}
       fallback={(error) => (
         <DesignSystemScope className="document-state">

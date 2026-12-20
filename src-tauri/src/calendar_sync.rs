@@ -23,7 +23,7 @@ use mosaic_core::calendar_subscriptions::Keychain;
 use mosaic_core::calendar_sync::net::Network;
 use mosaic_core::calendar_sync::oauth::TokenCache;
 use mosaic_core::calendar_sync::{SyncReport, caldav, google};
-use mosaic_core::planner::{CreateEvent, PlannerEvent, SyncLogEntry};
+use mosaic_core::planner::{CreateEvent, PlannerEvent, SyncLogEntry, UpdateEvent};
 use mosaic_core::settings::Settings;
 use mosaic_core::{Error, Workspace};
 use scheduler::Asked;
@@ -667,7 +667,9 @@ pub(crate) fn calendar_sync_create_event(
     Ok(event)
 }
 
-/// Puts a local event into a synced calendar: it is sent with the next pass.
+/// Puts a local event into a synced calendar: it is sent with the next pass. `input`, when
+/// given, rewrites the event first, in the same transaction: both happen or neither, so a
+/// refused move leaves the event at the revision the editor holds.
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn calendar_sync_move_event(
@@ -675,10 +677,11 @@ pub(crate) fn calendar_sync_move_event(
     state: State<AppState>,
     event_id: String,
     calendar_id: String,
+    input: Option<UpdateEvent>,
     generation: String,
 ) -> CmdResult<SyncEventView> {
     let workspace = state.get_for(&generation)?;
-    let moved = service::move_event(&workspace.planner, &event_id, &calendar_id)?;
+    let moved = service::move_event(&workspace.planner, &event_id, &calendar_id, input)?;
     crate::planner::changed(&app, &workspace, vec![event_id])?;
     Ok(moved)
 }

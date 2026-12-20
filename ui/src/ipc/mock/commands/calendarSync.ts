@@ -6,6 +6,7 @@ import type { commands, SyncAccountView, SyncGoogleClient } from "../../bindings
 import { M } from "../state";
 import { err, checkGeneration } from "../files";
 import { eventFields, nextPlannerId, plannerChanged, plannerNow, plannerRecord } from "../planner";
+import { mockUpdateEvent } from "./events";
 import {
   ACCESS_NOT_CONFIRMED,
   GUARD_CHANGED,
@@ -292,17 +293,30 @@ export const calendarSyncCommands = {
     plannerChanged([event.id]);
     return structuredClone(event);
   },
-  calendarSyncMoveEvent: async (eventId, calendarId, generation) => {
+  calendarSyncMoveEvent: async (eventId, calendarId, input, generation) => {
     checkGeneration(generation);
     const event = M.plannerEvents.find((candidate) => candidate.id === eventId && !candidate.series_id);
     if (!event) throw err("not_found", `not found: planner event/${eventId}`);
-    if (event.trashed_at) throw err("invalid", "restore the event from Trash before moving it to a calendar");
-    if (M.sync.links.some((link) => link.event_id === event.id))
-      throw err("invalid", "this event already belongs to a synced calendar");
-    const calendar = syncCalendar(calendarId);
-    mockSyncWritable(calendar);
-    const link = mockSyncLink(event, calendar);
-    plannerChanged([event.id]);
-    return eventView(link);
+    // The edit and the move are one change, as in the core's one transaction: when either is
+    // refused, the event and its history are as they were.
+    const before = structuredClone(event),
+      recorded = M.plannerActivities.length;
+    try {
+      if (input) mockUpdateEvent(event, input);
+      if (event.trashed_at) throw err("invalid", "restore the event from Trash before moving it to a calendar");
+      if (M.sync.links.some((link) => link.event_id === event.id))
+        throw err("invalid", "this event already belongs to a synced calendar");
+      const calendar = syncCalendar(calendarId);
+      mockSyncWritable(calendar);
+      const link = mockSyncLink(event, calendar);
+      plannerRecord("event", event.id, "moved", "Moved event to a synced calendar");
+      plannerChanged([event.id]);
+      return eventView(link);
+    } catch (refused) {
+      for (const key of Object.keys(event)) if (!(key in before)) delete (event as Record<string, unknown>)[key];
+      Object.assign(event, before);
+      M.plannerActivities.length = recorded;
+      throw refused;
+    }
   },
 } satisfies Partial<typeof commands>;

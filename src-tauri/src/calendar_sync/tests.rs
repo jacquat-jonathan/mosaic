@@ -924,7 +924,12 @@ fn calendars_conflicts_and_events_that_are_not_there_are_refused() {
             new_event("X"),
             "no-such-calendar",
         )),
-        message(service::move_event(planner, "no-such-event", &calendar.id)),
+        message(service::move_event(
+            planner,
+            "no-such-event",
+            &calendar.id,
+            None,
+        )),
         message(service::set_account_enabled(
             planner,
             &bench.shared,
@@ -949,11 +954,48 @@ fn calendars_conflicts_and_events_that_are_not_there_are_refused() {
     assert!(read_only.user_read_only && read_only.enabled);
     let local = planner.create_event(new_event("Local")).unwrap();
     assert!(service::create_event(planner, new_event("X"), &calendar.id).is_err());
-    assert!(service::move_event(planner, &local.id, &calendar.id).is_err());
+    assert!(service::move_event(planner, &local.id, &calendar.id, None).is_err());
+    // A move that comes with an edit and is refused saves nothing of the edit: the event
+    // keeps its title and the revision the editor holds, so the next Save is not a conflict.
+    let edit = |revision: i64| -> UpdateEvent {
+        let mut input = serde_json::to_value(new_event("Local, edited")).unwrap();
+        input["expected_revision"] = revision.into();
+        serde_json::from_value(input).unwrap()
+    };
+    let stored = || {
+        let event = planner
+            .events(false, false)
+            .unwrap()
+            .into_iter()
+            .find(|event| event.id == local.id)
+            .unwrap();
+        (event.title, event.revision)
+    };
+    let refused = service::move_event(planner, &local.id, &calendar.id, Some(edit(local.revision)));
+    assert!(message(refused).starts_with("events can't be added to this calendar"));
+    assert_eq!(stored(), ("Local".to_string(), local.revision));
+    assert!(
+        service::event_infos(planner)
+            .unwrap()
+            .iter()
+            .all(|info| info.event_id != local.id)
+    );
     service::set_calendar(planner, &calendar.id, None, Some(false)).unwrap();
-    let moved = service::move_event(planner, &local.id, &calendar.id).unwrap();
+    // An edit from a stale copy is refused whole as well.
+    let stale = service::move_event(
+        planner,
+        &local.id,
+        &calendar.id,
+        Some(edit(local.revision + 7)),
+    )
+    .unwrap_err();
+    assert_eq!(stale.code(), "conflict");
+    assert_eq!(stored(), ("Local".to_string(), local.revision));
+    let moved =
+        service::move_event(planner, &local.id, &calendar.id, Some(edit(local.revision))).unwrap();
     assert!(moved.pending && moved.read_only.is_none() && !moved.create_refused);
     assert_eq!(moved.calendar_id, calendar.id);
+    assert_eq!(stored(), ("Local, edited".to_string(), local.revision + 1));
     // The log is given in pages of at most 200, whatever is asked for.
     assert_eq!(service::log(planner, None, 0).unwrap().len(), 1);
     let log = service::log(planner, None, u32::MAX).unwrap();

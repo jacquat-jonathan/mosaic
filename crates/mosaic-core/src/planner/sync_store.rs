@@ -9,8 +9,8 @@
 use super::service::PlannerService;
 use super::sync_apply::{self, Target};
 use super::{
-    CreateEvent, PlannerEvent, PlannerStore, bump_store_revision, record_activity, sql_error,
-    write_transaction,
+    CreateEvent, PlannerEvent, PlannerStore, UpdateEvent, bump_store_revision, record_activity,
+    sql_error, write_transaction,
 };
 use crate::calendar_sync::{ReadOnlyReason, RemoteCalendar, RemoteItem, RemoteSeries, SeriesState};
 use crate::error::{Error, ErrorCode, Result};
@@ -2574,10 +2574,25 @@ impl PlannerStore {
         &mut self,
         event_id: &str,
         calendar_id: &str,
+        edit: Option<UpdateEvent>,
         at: &str,
     ) -> Result<EventSyncInfo> {
         require(&self.conn)?;
         let tx = write_transaction(&mut self.conn)?;
+        // The edit and the move are one change: a move that is refused leaves the event as
+        // it was, at the revision the person's editor holds.
+        if let Some(edit) = edit {
+            let (before, after) = super::calendar::update_event_in(&tx, event_id, edit, at)?;
+            record_activity(
+                &tx,
+                ("event", event_id),
+                at,
+                "updated",
+                "Updated event series",
+                Some(&before),
+                Some(&after),
+            )?;
+        }
         let event = super::calendar::event_in(&tx, event_id)?;
         link_new_event(&tx, &event, calendar_id, at)?;
         record_activity(
@@ -3034,13 +3049,17 @@ impl PlannerService {
         self.store()?.sync_event_infos()
     }
 
+    /// Puts a local event into a synced calendar. With `edit`, the event is rewritten first
+    /// (checking its revision, as [`PlannerService::update_event`] does) in the same
+    /// transaction: both happen or neither.
     pub fn sync_move_event_to_calendar(
         &self,
         event_id: &str,
         calendar_id: &str,
+        edit: Option<UpdateEvent>,
     ) -> Result<EventSyncInfo> {
         self.write_store()?
-            .sync_move_event_to_calendar(event_id, calendar_id, &super::now())
+            .sync_move_event_to_calendar(event_id, calendar_id, edit, &super::now())
     }
 
     pub fn sync_create_event_in_calendar(

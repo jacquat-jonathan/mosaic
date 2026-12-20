@@ -133,8 +133,26 @@ export const commands = {
 	calendarSyncEventInfos: (generation: string) => __TAURI_INVOKE<SyncEventView[]>("calendar_sync_event_infos", { generation }),
 	/**  A new event in a synced calendar: it is sent with the next pass. */
 	calendarSyncCreateEvent: (input: CreateEvent, calendarId: string, generation: string) => __TAURI_INVOKE<PlannerEvent>("calendar_sync_create_event", { input, calendarId, generation }),
-	/**  Puts a local event into a synced calendar: it is sent with the next pass. */
-	calendarSyncMoveEvent: (eventId: string, calendarId: string, generation: string) => __TAURI_INVOKE<SyncEventView>("calendar_sync_move_event", { eventId, calendarId, generation }),
+	/**
+	 *  Puts a local event into a synced calendar: it is sent with the next pass. `input`, when
+	 *  given, rewrites the event first, in the same transaction: both happen or neither, so a
+	 *  refused move leaves the event at the revision the editor holds.
+	 */
+	calendarSyncMoveEvent: (eventId: string, calendarId: string, input: {
+	expected_revision: number,
+	title: string,
+	description: string,
+	location: string,
+	meeting_url?: string | null,
+	participants: string[],
+	epic_id?: string | null,
+	color?: string | null,
+	all_day: boolean,
+	start_value: string,
+	end_value: string,
+	timezone: string,
+	recurrence_rule?: string | null,
+} | null, generation: string) => __TAURI_INVOKE<SyncEventView>("calendar_sync_move_event", { eventId, calendarId, input, generation }),
 	agents: () => __TAURI_INVOKE<Agent[]>("agents"),
 	mirrorAgents: (generation: string) => __TAURI_INVOKE<MirrorReport>("mirror_agents", { generation }),
 	chatCheck: () => __TAURI_INVOKE<ClaudeInfo>("chat_check"),

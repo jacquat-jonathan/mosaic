@@ -3,7 +3,7 @@
 // goes through here once, as an argument; no answer and no event carries one.
 
 import { cmd, listenTo } from "./api";
-import type { CreateEvent } from "./bindings";
+import type { CreateEvent, UpdateEvent } from "./bindings";
 import { isCurrentSession, sessionGeneration, type VaultSession } from "../state/vaultSession";
 
 export type {
@@ -80,8 +80,12 @@ export const calendarSync = {
   eventInfos: (generation = sessionGeneration()) => cmd.calendarSyncEventInfos(generation),
   createEvent: (input: CreateEvent, calendarId: string, generation = sessionGeneration()) =>
     cmd.calendarSyncCreateEvent(input, calendarId, generation),
-  moveEvent: (eventId: string, calendarId: string, generation = sessionGeneration()) =>
-    cmd.calendarSyncMoveEvent(eventId, calendarId, generation),
+  /**
+   * Puts a local event into a synced calendar. With `edit`, the event is rewritten in the same
+   * step: both happen or neither, so a refused move saves nothing of the edit.
+   */
+  moveEvent: (eventId: string, calendarId: string, edit: UpdateEvent | null = null, generation = sessionGeneration()) =>
+    cmd.calendarSyncMoveEvent(eventId, calendarId, edit, generation),
 };
 
 /** A pass started or ended, or an account or calendar changed: ask for the overview again. */

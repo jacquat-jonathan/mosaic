@@ -386,11 +386,15 @@ export function EventEditor({
         return calendar
           ? calendarSync.createEvent(input, calendar, generation)
           : api.createPlannerEvent(input, generation);
-      if (moving) {
-        if (fieldsDirty())
-          await api.updatePlannerEvent(series.id, { ...input, expected_revision: series.revision }, generation);
-        return calendarSync.moveEvent(series.id, calendar, generation);
-      }
+      // What was edited is saved with the move, in one step: a calendar that refuses the event
+      // leaves it unedited too, at the revision this editor holds.
+      if (moving)
+        return calendarSync.moveEvent(
+          series.id,
+          calendar,
+          fieldsDirty() ? { ...input, expected_revision: series.revision } : null,
+          generation,
+        );
       return recurring && scope === "occurrence"
         ? api.replacePlannerEventOccurrence(series.id, series.revision, occurrence!.occurrence_key, input, generation)
         : recurring && scope === "following"

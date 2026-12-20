@@ -380,10 +380,11 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             serde_json::from_value(a["input"].clone()).unwrap(),
             &s("calendarId").unwrap()
         )?),
-        "calendar_sync_move_event" => json!(
-            ws.planner
-                .sync_move_event_to_calendar(&s("eventId").unwrap(), &s("calendarId").unwrap())?
-        ),
+        "calendar_sync_move_event" => json!(ws.planner.sync_move_event_to_calendar(
+            &s("eventId").unwrap(),
+            &s("calendarId").unwrap(),
+            (!a["input"].is_null()).then(|| serde_json::from_value(a["input"].clone()).unwrap())
+        )?),
         other => panic!(
             "contract.rs doesn't know the command {other}; add it here and in contract.test.ts"
         ),

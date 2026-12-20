@@ -411,6 +411,32 @@ describe("events in synced calendars", () => {
     await refuses(calendarSync.moveEvent(other.id, personal.id), "invalid", /restore the event from Trash/);
   });
 
+  test("an edit sent with a move is saved with the move or not at all", async () => {
+    await connect();
+    const personal = await calendarNamed("Personal"),
+      work = await calendarNamed("Work");
+    await calendarSync.setCalendar(personal.id, { enabled: true });
+    const local = (await api.createPlannerEvent(event("Local"))) as PlannerEvent;
+    const edit = { ...event("Local, edited"), expected_revision: local.revision };
+    const activities = M.plannerActivities.length;
+    // A calendar that is not synced: the move is refused, and the edit with it.
+    await refuses(calendarSync.moveEvent(local.id, work.id, edit), "invalid", /calendar that is being synced/);
+    expect(await titled("Local")).toMatchObject({ revision: local.revision });
+    expect(M.plannerActivities.length).toBe(activities);
+    // An edit the planner refuses stops the move too.
+    await refuses(calendarSync.moveEvent(local.id, personal.id, { ...edit, title: " " }), "invalid");
+    await refuses(
+      calendarSync.moveEvent(local.id, personal.id, { ...edit, expected_revision: local.revision + 7 }),
+      "conflict",
+    );
+    expect((await calendarSync.eventInfos()).some((info) => info.event_id === local.id)).toBe(false);
+    expect(M.plannerActivities.length).toBe(activities);
+    // Accepted: one step, the event edited and in the calendar.
+    expect(await calendarSync.moveEvent(local.id, personal.id, edit)).toMatchObject({ state: "pending_create" });
+    expect(await titled("Local, edited")).toMatchObject({ id: local.id, revision: local.revision + 1 });
+    expect(M.plannerActivities.slice(activities).map((activity) => activity.action)).toEqual(["updated", "moved"]);
+  });
+
   test("a create the server refused for good is said so, and an edit tries again", async () => {
     await connect();
     const personal = await calendarNamed("Personal");

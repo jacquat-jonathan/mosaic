@@ -1,7 +1,7 @@
 //! What a pass does in the ordinary cases: pulling, pushing, repeating events, zones.
 
 use super::fixtures::{self, on_day, values};
-use super::{Bench, actions, assert_writes_conditional, timed};
+use super::{Bench, actions, assert_writes_conditional, timed, update_of};
 use crate::calendar_sync::ReadOnlyReason;
 use crate::planner::{CreateEvent, SyncAction, SyncLinkState};
 
@@ -226,7 +226,7 @@ pub(super) fn events_that_were_in_mosaic_before_connecting_are_never_uploaded_un
     // Moving it into the calendar is the explicit act that uploads it.
     let info = bench
         .planner
-        .sync_move_event_to_calendar(&before.id, &bench.calendar("work").id)
+        .sync_move_event_to_calendar(&before.id, &bench.calendar("work").id, None)
         .unwrap();
     assert_eq!(info.state, SyncLinkState::PendingCreate);
     assert_eq!(
@@ -238,9 +238,95 @@ pub(super) fn events_that_were_in_mosaic_before_connecting_are_never_uploaded_un
     assert!(
         bench
             .planner
-            .sync_move_event_to_calendar(&before.id, &bench.calendar("work").id)
+            .sync_move_event_to_calendar(&before.id, &bench.calendar("work").id, None)
             .is_err()
     );
+}
+
+#[test]
+pub(super) fn an_edit_made_with_a_move_into_a_calendar_is_saved_with_the_move_or_not_at_all() {
+    let bench = Bench::new();
+    bench.sync();
+    let work = bench.calendar("work").id;
+    let local = bench
+        .planner
+        .create_event(timed(
+            "Draft",
+            "2026-05-04T08:00:00Z",
+            "2026-05-04T09:00:00Z",
+            "Europe/Zurich",
+        ))
+        .unwrap();
+    let renamed = |event: &crate::planner::PlannerEvent| {
+        let mut edit = update_of(event);
+        edit.title = "Final".into();
+        edit
+    };
+    let stored = || {
+        let event = bench.by_id(&local.id);
+        let activity = bench.planner.activity("event", &local.id).unwrap().len();
+        (event.title, event.revision, activity)
+    };
+    let untouched = stored();
+
+    // The calendar takes no events: the move is refused, and the edit that came with it is
+    // not saved either. The event is at the revision the person's editor holds.
+    bench
+        .planner
+        .sync_set_calendar(&work, None, Some(true))
+        .unwrap();
+    let refused = bench
+        .planner
+        .sync_move_event_to_calendar(&local.id, &work, Some(renamed(&local)))
+        .unwrap_err();
+    assert!(refused.to_string().contains("events can't be added"));
+    assert_eq!(stored(), untouched);
+    assert_eq!(bench.planner.sync_event_info(&local.id).unwrap(), None);
+    assert!(!bench.planner.sync_has_outbound_work().unwrap());
+    // A calendar that doesn't exist: the same.
+    assert!(
+        bench
+            .planner
+            .sync_move_event_to_calendar(&local.id, "no-such-calendar", Some(renamed(&local)))
+            .is_err()
+    );
+    assert_eq!(stored(), untouched);
+    bench
+        .planner
+        .sync_set_calendar(&work, None, Some(false))
+        .unwrap();
+
+    // An edit made from a stale copy of the event is refused, and nothing is moved.
+    let mut stale = renamed(&local);
+    stale.expected_revision -= 1;
+    let conflict = bench
+        .planner
+        .sync_move_event_to_calendar(&local.id, &work, Some(stale))
+        .unwrap_err();
+    assert_eq!(conflict.code(), "conflict");
+    assert_eq!(stored(), untouched);
+    assert_eq!(bench.planner.sync_event_info(&local.id).unwrap(), None);
+
+    // Accepted: the event is edited and in the calendar, and the next pass sends the edit.
+    let info = bench
+        .planner
+        .sync_move_event_to_calendar(&local.id, &work, Some(renamed(&local)))
+        .unwrap();
+    assert_eq!(info.state, SyncLinkState::PendingCreate);
+    assert_eq!(
+        (stored().0.as_str(), stored().1),
+        ("Final", untouched.1 + 1)
+    );
+    assert_eq!(
+        stored().2,
+        untouched.2 + 2,
+        "one edit and one move are recorded"
+    );
+    assert_eq!(
+        actions(&bench.sync()),
+        [(SyncAction::PushCreate, "Final".to_string())]
+    );
+    assert_eq!(bench.remote_titles("work"), ["Final"]);
 }
 
 #[test]

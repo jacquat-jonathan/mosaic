@@ -46,6 +46,7 @@ again_with_a_google_account!(scenarios:
     an_event_made_in_a_synced_calendar_is_created_on_the_server_then_updated_then_deleted,
     archiving_an_event_hides_it_in_mosaic_only,
     events_that_were_in_mosaic_before_connecting_are_never_uploaded_unless_moved,
+    an_edit_made_with_a_move_into_a_calendar_is_saved_with_the_move_or_not_at_all,
     a_repeating_event_with_skipped_and_edited_occurrences_goes_both_ways,
     this_and_following_becomes_an_update_of_the_series_and_a_new_item,
     all_day_zoned_and_clock_change_events_survive_the_trip_to_another_mosaic,
@@ -1976,7 +1977,7 @@ fn a_refused_create_that_names_the_identity_conflict_is_settled_by_the_event_goo
     assert_eq!(bench.titles(), ["Dentist", "Dentist", "Event 00"]);
     bench
         .planner
-        .sync_move_event_to_calendar(&local.id, &bench.calendar("work").id)
+        .sync_move_event_to_calendar(&local.id, &bench.calendar("work").id, None)
         .unwrap();
     bench.server.fail_next(
         Some("PUT"),

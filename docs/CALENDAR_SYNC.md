@@ -1044,7 +1044,7 @@ Besides `SyncEngine`, the CalDAV functions and `Google`, on `PlannerService`:
 | `sync_set_calendar(id, enabled, read_only)` | Switch a calendar on or off, or read-only. |
 | `sync_update_account`, `sync_set_account_status` | Rename, switch off or on. |
 | `sync_event_infos`, `sync_event_info(event)` | Which events are synced, where, pending or not, and why read-only. |
-| `sync_create_event_in_calendar(input, calendar)`, `sync_move_event_to_calendar(event, calendar)` | The only ways a local event gets uploaded. |
+| `sync_create_event_in_calendar(input, calendar)`, `sync_move_event_to_calendar(event, calendar, edit)` | The only ways a local event gets uploaded. With `edit` (an `UpdateEvent`), the event is rewritten and moved in one transaction: a refused move saves nothing of the edit, and a refused edit (a stale `expected_revision` included) moves nothing. |
 | `sync_confirm_deletions(calendar, seen_at, seen_deletions)` | Approve the held-back deletions of the report that was shown; refused when another report waits now. |
 | `sync_relist_calendar(calendar)` | List a calendar from the start at its next pass (offered when `cannot_read_changes`). |
 | `sync_conflicts(include_resolved)`, `sync_restore_conflict`, `sync_dismiss_conflict` | Conflict records. |
@@ -1242,7 +1242,7 @@ Twenty-three Tauri commands, all named `calendar_sync_*`, registered in one bloc
 | `calendar_sync_confirm_deletions`, `calendar_sync_relist_calendar` | The person's two decisions about a calendar; each asks for a pass. A confirmation carries the `at` and `deletions` of the report on the screen and is refused (`conflict`) when a pass has replaced it; the dialog closes by itself when that happens while it is open. |
 | `calendar_sync_set_account_enabled`, `calendar_sync_remove_account`, `calendar_sync_adopt_vault` | Pause or resume; remove (keep or trash its events; a notice when Google didn't confirm the end of access); sync from a copy of a vault. |
 | `calendar_sync_conflicts`, `calendar_sync_restore_conflict`, `calendar_sync_dismiss_conflict`, `calendar_sync_log`, `calendar_sync_event_infos` | Reads and the two answers to a conflict record. |
-| `calendar_sync_create_event`, `calendar_sync_move_event` | `sync_create_event_in_calendar`, `sync_move_event_to_calendar`. |
+| `calendar_sync_create_event`, `calendar_sync_move_event` | `sync_create_event_in_calendar`, `sync_move_event_to_calendar`. The event editor sends its other edits with the move (`input`), so Save is one step: all of it, or nothing and the editor still holds the current revision. |
 
 What crosses to the webview: `views.rs` types only. No password, token, code, verifier, state
 or client secret is in any of them, in the `calendar-sync-changed` event (a vault session and

@@ -32,6 +32,20 @@ import {
   mockCarryExceptions,
 } from "../planner";
 
+/** Rewrites an event with `input` as `planner_update_event` does, without announcing it. */
+export function mockUpdateEvent(event: PlannerEvent, input: UpdatePlannerEvent) {
+  plannerConflict(event, input.expected_revision);
+  mockSyncEdited(event.id);
+  if (!input.title.trim()) throw err("invalid", "Event title cannot be empty");
+  const range = mockRange(input.all_day, input.start_value, input.end_value, input.timezone, true);
+  Object.assign(event, structuredClone(input), range, {
+    title: input.title.trim(),
+    revision: event.revision + 1,
+    updated_at: plannerNow(),
+  });
+  plannerRecord("event", event.id, "updated", "Updated event");
+}
+
 export const eventsCommands = {
   plannerCalendarRange: async (from, to, generation) => {
     checkGeneration(generation);
@@ -145,17 +159,7 @@ export const eventsCommands = {
     {
       const event = M.plannerEvents.find((item) => item.id === a.id);
       if (!event) throw err("not_found", "Planner event not found");
-      const input = a.input as UpdatePlannerEvent;
-      plannerConflict(event, input.expected_revision);
-      mockSyncEdited(event.id);
-      if (!input.title.trim()) throw err("invalid", "Event title cannot be empty");
-      const range = mockRange(input.all_day, input.start_value, input.end_value, input.timezone, true);
-      Object.assign(event, structuredClone(input), range, {
-        title: input.title.trim(),
-        revision: event.revision + 1,
-        updated_at: plannerNow(),
-      });
-      plannerRecord("event", event.id, "updated", "Updated event");
+      mockUpdateEvent(event, a.input as UpdatePlannerEvent);
       plannerChanged([event.id]);
       return structuredClone(event);
     }

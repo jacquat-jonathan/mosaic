@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { api } from "../../ipc/api";
 import { calendarSync, type SyncEventView } from "../../ipc/calendarSync";
+import { resetMock } from "../../ipc/mock";
 import { useVault } from "../../state/vault";
 import { EventEditor, type EventDraft, recurrence, repeatFrom } from "./EventEditor";
 import type { EventOccurrence, PlannerEvent } from "../../ipc/types";
@@ -589,7 +590,7 @@ describe("synced calendars", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  test("a local event moves into a synced calendar, after its other edits are saved", async () => {
+  test("a local event moves into a synced calendar, with its other edits, in one request", async () => {
     const update = vi.spyOn(api, "updatePlannerEvent").mockResolvedValue({ ...local, revision: 5 }),
       move = vi.spyOn(calendarSync, "moveEvent").mockResolvedValue(synced({ state: "pending_create", pending: true }));
     const done = vi.fn();
@@ -610,8 +611,7 @@ describe("synced calendars", () => {
     expect(draft!.dirty()).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(done).toHaveBeenCalled());
-    expect(update).not.toHaveBeenCalled();
-    expect(move).toHaveBeenCalledWith("local", "cal-personal", "");
+    expect(move).toHaveBeenCalledWith("local", "cal-personal", null, "");
 
     cleanup();
     move.mockClear();
@@ -620,12 +620,14 @@ describe("synced calendars", () => {
     await userEvent.selectOptions(screen.getByLabelText("Calendar"), "cal-personal");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(move).toHaveBeenCalledTimes(1));
-    expect(update).toHaveBeenCalledWith(
+    expect(move).toHaveBeenCalledWith(
       "local",
+      "cal-personal",
       expect.objectContaining({ title: "Lunch out", expected_revision: 4 }),
       "",
     );
-    expect(update.mock.invocationCallOrder[0]).toBeLessThan(move.mock.invocationCallOrder[0]);
+    // Never saved on their own first: a refused move would leave them saved and the editor a revision behind.
+    expect(update).not.toHaveBeenCalled();
   });
 
   test("a move the planner refuses is said in its words, and the editor stays open", async () => {
@@ -641,6 +643,64 @@ describe("synced calendars", () => {
       "events can only be added to a calendar that is being synced",
     );
     expect(done).not.toHaveBeenCalled();
+  });
+
+  test("a refused move saves none of the other edits, and the next Save is no conflict", async () => {
+    resetMock();
+    const account = await calendarSync.connectCaldav({
+      name: "",
+      server: "https://caldav.icloud.com",
+      username: "ada@example.com",
+      password: "app-password-for-the-test",
+      timezone: "UTC",
+    });
+    const [personal, work] = account.calendars;
+    // Only "Personal" is synced: a move into "Work" is refused by the planner.
+    await calendarSync.setCalendar(personal.id, { enabled: true });
+    const { revision: _revision, created_at: _made, updated_at: _changed, id: _id, ...fields } = local;
+    const lunch = (await api.createPlannerEvent({
+      title: fields.title,
+      description: "",
+      location: "",
+      meeting_url: null,
+      participants: [],
+      epic_id: null,
+      color: null,
+      all_day: false,
+      start_value: fields.start_value,
+      end_value: fields.end_value,
+      timezone: "UTC",
+      recurrence_rule: null,
+    })) as PlannerEvent;
+    const stored = async () =>
+      ((await api.plannerEvents(false, true)) as PlannerEvent[]).find((event) => event.id === lunch.id)!;
+    const offered = [
+      { id: personal.id, label: "Personal", writable: true },
+      { id: work.id, label: "Work", writable: true },
+    ];
+    const update = vi.spyOn(api, "updatePlannerEvent"),
+      done = vi.fn();
+    render(<EventEditor {...props} series={lunch} calendars={offered} onDone={done} />);
+    await userEvent.type(screen.getByLabelText("Title"), " out");
+    await userEvent.selectOptions(screen.getByLabelText("Calendar"), work.id);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "events can only be added to a calendar that is being synced",
+    );
+    expect(done).not.toHaveBeenCalled();
+    // Nothing was saved: the event is as it was, at the revision the editor holds.
+    expect(await stored()).toMatchObject({ title: "Lunch", revision: lunch.revision });
+    expect(update).not.toHaveBeenCalled();
+
+    // The same editor, a calendar that takes it: saved and moved, with no "changed elsewhere".
+    await userEvent.selectOptions(screen.getByLabelText("Calendar"), personal.id);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(await stored()).toMatchObject({ title: "Lunch out", revision: lunch.revision + 1 });
+    expect((await calendarSync.eventInfos()).find((info) => info.event_id === lunch.id)).toMatchObject({
+      calendar_id: personal.id,
+      state: "pending_create",
+    });
   });
 
   test("only a whole repeating event can be put into a synced calendar", async () => {

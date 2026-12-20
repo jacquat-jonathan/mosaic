@@ -23,7 +23,7 @@ use mosaic_core::calendar_sync::{
 };
 use mosaic_core::planner::{
     CreateEvent, PlannerEvent, PlannerService, SyncAccount, SyncAccountStatus, SyncLogEntry,
-    VAULT_COPY,
+    UpdateEvent, VAULT_COPY,
 };
 use std::collections::HashMap;
 use std::future::Future;
@@ -750,12 +750,15 @@ pub(crate) fn create_event(
     planner.sync_create_event_in_calendar(input, calendar_id)
 }
 
+/// Puts a local event into a synced calendar, after rewriting it with `edit` when the person
+/// changed it in the same dialog. One change: a refused move leaves the event unedited too.
 pub(crate) fn move_event(
     planner: &PlannerService,
     event_id: &str,
     calendar_id: &str,
+    edit: Option<UpdateEvent>,
 ) -> CmdResult<SyncEventView> {
     Ok(planner
-        .sync_move_event_to_calendar(event_id, calendar_id)?
+        .sync_move_event_to_calendar(event_id, calendar_id, edit)?
         .into())
 }

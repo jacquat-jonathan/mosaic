@@ -1492,7 +1492,7 @@ fn an_event_the_calendar_already_holds_as_another_entry_is_not_created_at_every_
         assert_eq!(bench.titles(), ["Dentist", "Dentist"], "{label}");
         bench
             .planner
-            .sync_move_event_to_calendar(&local.id, &bench.calendar("work").id)
+            .sync_move_event_to_calendar(&local.id, &bench.calendar("work").id, None)
             .unwrap();
         bench.server.take_requests();
         bench.sync();

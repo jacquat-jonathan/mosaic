@@ -1039,6 +1039,22 @@ describe("calendar accounts in the calendar", () => {
     expect(screen.queryByText(/wasn't deleted/)).toBeNull();
   });
 
+  it("deletes no event while neither the accounts nor what syncs can be read", async () => {
+    vi.spyOn(calendarSync, "overview").mockRejectedValue(new Error("planner busy"));
+    vi.spyOn(calendarSync, "eventInfos").mockRejectedValue(new Error("planner busy"));
+    render(<CalendarView initialMode="week" />);
+    await screen.findByTestId("week-view");
+    const timed = calendarRange.events[0];
+    await act(async () => invoke(childProps.week, "onEventDelete", timed));
+    expect(
+      await screen.findByText(
+        "“Planning” wasn't deleted: Mosaic couldn't read whether it can be changed here. Try again.",
+      ),
+    ).toBeTruthy();
+    expect(api.archivePlannerEvent).not.toHaveBeenCalled();
+    expect(api.trashPlannerEvent).not.toHaveBeenCalled();
+  });
+
   it("gives the editor the synced calendars and the event's state, and leaves a read-only event where it is", async () => {
     vi.spyOn(calendarSync, "overview").mockResolvedValue(
       overview([syncedCalendar(), syncedCalendar({ id: "cal-2", name: "Holidays", server_read_only: true })]),

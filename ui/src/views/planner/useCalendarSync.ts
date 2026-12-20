@@ -143,14 +143,15 @@ export function useCalendarSync(root: string, current: () => boolean): CalendarS
       [infos],
     ),
     read = readFor === root,
+    // Whether the vault has an account: as last read, or asked now. When neither tells (no read
+    // has worked this session and this one fails too), the answer is not made up: the error goes
+    // to the caller, which refuses the change rather than take the event as one that doesn't sync.
     hasAccount = useCallback(async () => {
       const known = accounts.current;
       if (known?.root === root) return known.any;
-      try {
-        return (await calendarSync.overview()).accounts.length > 0;
-      } catch {
-        return false;
-      }
+      const any = (await calendarSync.overview()).accounts.length > 0;
+      accounts.current = { root, any };
+      return any;
     }, [root]),
     infoNow = useCallback(
       async (eventId: string | null | undefined) => {
@@ -159,8 +160,8 @@ export function useCalendarSync(root: string, current: () => boolean): CalendarS
           return (await calendarSync.eventInfos()).find((item) => item.event_id === eventId) ?? null;
         } catch (error) {
           // Not read is not known, but only an account's calendar can make an event read-only:
-          // a vault with no account, or none Mosaic can tell of, keeps its events changeable.
-          if (await hasAccount()) throw error;
+          // a vault known to have no account keeps its events changeable.
+          if (await hasAccount().catch(() => true)) throw error;
           return null;
         }
       },

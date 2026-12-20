@@ -234,8 +234,24 @@ test("a vault with no calendar account never has its events held up by a failed 
   // Asked again, the mock says there is no account: the event is changeable.
   await expect(result.current.infoNow("any-event")).resolves.toBeNull();
   expect(infos).toHaveBeenCalledTimes(1);
-  // Nothing can be read at all: no account is known, so none holds the event up either.
+  // Once read, "no account" is known for the session: a later failure to read the accounts
+  // changes nothing.
   overview.mockRejectedValue(new Error("planner busy"));
+  await expect(result.current.infoNow("any-event")).resolves.toBeNull();
+});
+
+test("when neither the accounts nor the events can be read, no event is taken as one that doesn't sync", async () => {
+  // Nothing has been read this session, and every read fails: whether the vault has an account
+  // is not known, so the event's state isn't made up.
+  const overview = vi.spyOn(calendarSync, "overview").mockRejectedValue(new Error("planner busy"));
+  const infos = vi.spyOn(calendarSync, "eventInfos").mockRejectedValue(new Error("planner busy"));
+  const { result } = renderHook(() => useCalendarSync("/mock/vault", () => true));
+  await waitFor(() => expect(overview).toHaveBeenCalledTimes(1));
+  await settled();
+  await expect(result.current.infoNow("any-event")).rejects.toThrow("planner busy");
+  expect(infos).toHaveBeenCalledTimes(1);
+  // The accounts can be read again, and there are none: the event is changeable from then on.
+  overview.mockRestore();
   await expect(result.current.infoNow("any-event")).resolves.toBeNull();
 });
 

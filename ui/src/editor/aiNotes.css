@@ -1,0 +1,42 @@
+/* Notes for the AI (`<!-- ai: … -->`): a slim bar in the editor, an aside where the note is rendered. */
+:is(.cm-ai-note, .md-render .md-ai-note) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0;
+  padding: 3px 8px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--muted);
+  font: 12px / 1.4 var(--font-ui);
+}
+/* Selected by Backspace or Delete next to it: the next press removes it. */
+.cm-ai-note.cm-ai-note-selected {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.md-render .md-ai-note {
+  display: block;
+  margin: 0.5em 0;
+}
+:is(.cm-ai-note-label, .md-ai-note-label) {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cm-ai-note-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.cm-ai-note svg {
+  flex: none;
+  color: var(--accent);
+}
+.cm-ai-note .mds-button {
+  min-height: 20px;
+  padding: 0 6px;
+  font-size: 11px;
+}

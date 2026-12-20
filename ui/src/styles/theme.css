@@ -1,0 +1,64 @@
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --bg-side: #f6f6f8;
+  --bg-hover: rgba(0, 0, 0, 0.05);
+  --bg-active: rgba(64, 120, 242, 0.12);
+  --fg: #1d1f26;
+  --muted: #6b7080;
+  --faint: #a0a4b0;
+  --border: #e4e5ea;
+  --accent: #4078f2;
+  --danger: #d6453d;
+  --warn-bg: #fff4d6;
+  --err-bg: #fde4e2;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.06);
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  --font-text: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
+  --titlebar: 38px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  background: var(--bg);
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+}
+/* Dark colours: from the system unless Settings forces a theme (data-theme on <html>). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1e1f24;
+    --bg-side: #18191d;
+    --bg-hover: rgba(255, 255, 255, 0.06);
+    --bg-active: rgba(94, 140, 255, 0.2);
+    --fg: #e4e5ea;
+    --muted: #9a9fad;
+    --faint: #6b7080;
+    --border: #2d2f36;
+    --accent: #6d9bff;
+    --danger: #ff6b61;
+    --warn-bg: #3d3420;
+    --err-bg: #43231f;
+    --shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #1e1f24;
+  --bg-side: #18191d;
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-active: rgba(94, 140, 255, 0.2);
+  --fg: #e4e5ea;
+  --muted: #9a9fad;
+  --faint: #6b7080;
+  --border: #2d2f36;
+  --accent: #6d9bff;
+  --danger: #ff6b61;
+  --warn-bg: #3d3420;
+  --err-bg: #43231f;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}

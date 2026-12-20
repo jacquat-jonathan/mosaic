@@ -1,0 +1,19 @@
+.setting-control {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.setting-reset {
+  color: var(--muted);
+}
+@media (max-width: 650px) {
+  .settings {
+    flex-direction: column;
+  }
+  .setting-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .setting-control {
+    max-width: 100%;
+  }
+}

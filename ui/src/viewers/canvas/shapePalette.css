@@ -1,0 +1,50 @@
+/* Shape palette (ShapePalette.tsx). */
+.shape-palette {
+  position: fixed;
+  z-index: 70;
+  width: 460px;
+  max-height: 70vh;
+  overflow: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  padding: 8px 10px 10px;
+}
+.shape-palette h4 {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin: 8px 2px 4px;
+}
+.palette-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+.palette-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 2px;
+  border-radius: 6px;
+  color: var(--fg);
+  font-size: 11px;
+  cursor: grab;
+}
+.palette-tile:hover {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.1));
+}
+.palette-tile span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  color: var(--muted);
+}
+.shape-preview {
+  width: 36px;
+  height: 26px;
+}

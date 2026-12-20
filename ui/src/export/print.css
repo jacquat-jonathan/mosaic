@@ -1,0 +1,52 @@
+/* Print preview of a note (export/note.ts › printNote). On screen it sits over the app; printed, only
+   the page shows. */
+.print-root {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: auto;
+}
+.print-toolbar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: min(860px, 94vw);
+  padding: 10px 0;
+  color: #fff;
+  font-weight: 600;
+}
+.print-page {
+  background: #fff;
+  color: #1f2328;
+  width: min(860px, 94vw);
+  margin-bottom: 40px;
+  border-radius: 4px;
+  box-shadow: var(--shadow);
+  padding: 40px 56px;
+}
+@media print {
+  body > *:not(.print-root) {
+    display: none !important;
+  }
+  .print-root {
+    position: static;
+    background: none;
+    overflow: visible;
+    display: block;
+  }
+  .print-toolbar {
+    display: none;
+  }
+  .print-page {
+    box-shadow: none;
+    width: auto;
+    padding: 0;
+    margin: 0;
+  }
+}

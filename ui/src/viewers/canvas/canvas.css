@@ -34,7 +34,7 @@
 }
 .canvas-card.selected {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(64, 120, 242, 0.25);
+  box-shadow: 0 0 0 3px var(--selection-ring);
 }
 .canvas-group {
   width: 100%;

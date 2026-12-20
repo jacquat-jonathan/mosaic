@@ -39,10 +39,10 @@
 }
 .cm-selectionBackground,
 .cm-focused .cm-selectionBackground {
-  background: var(--selection, rgba(64, 120, 242, 0.22)) !important;
+  background: var(--selection) !important;
 }
 .cm-selectionMatch {
-  background: rgba(255, 196, 0, 0.18);
+  background: var(--match-bg);
 }
 .cm-panels {
   background: var(--bg-side);

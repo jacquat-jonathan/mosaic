@@ -35,7 +35,7 @@
   cursor: grab;
 }
 .palette-tile:hover {
-  background: var(--bg-hover, rgba(127, 127, 127, 0.1));
+  background: var(--bg-hover);
 }
 .palette-tile span {
   white-space: nowrap;

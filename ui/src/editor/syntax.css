@@ -1,69 +1,29 @@
 /* Syntax tokens */
 .tok-keyword {
-  color: #a626a4;
+  color: var(--syntax-keyword);
 }
 .tok-string {
-  color: #50a14f;
+  color: var(--syntax-string);
 }
 .tok-number {
-  color: #986801;
+  color: var(--syntax-number);
 }
 .tok-comment {
   color: var(--faint);
   font-style: italic;
 }
 .tok-function {
-  color: #4078f2;
+  color: var(--syntax-function);
 }
 .tok-type {
-  color: #c18401;
+  color: var(--syntax-type);
 }
 .tok-property {
-  color: #e45649;
+  color: var(--syntax-property);
 }
 .tok-tag {
-  color: #e45649;
+  color: var(--syntax-tag);
 }
 .tok-punct {
   color: var(--muted);
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .tok-keyword {
-    color: #c678dd;
-  }
-  :root:not([data-theme="light"]) .tok-string {
-    color: #98c379;
-  }
-  :root:not([data-theme="light"]) .tok-number {
-    color: #d19a66;
-  }
-  :root:not([data-theme="light"]) .tok-function {
-    color: #61afef;
-  }
-  :root:not([data-theme="light"]) .tok-type {
-    color: #e5c07b;
-  }
-  :root:not([data-theme="light"]) .tok-property,
-  :root:not([data-theme="light"]) .tok-tag {
-    color: #e06c75;
-  }
-}
-:root[data-theme="dark"] .tok-keyword {
-  color: #c678dd;
-}
-:root[data-theme="dark"] .tok-string {
-  color: #98c379;
-}
-:root[data-theme="dark"] .tok-number {
-  color: #d19a66;
-}
-:root[data-theme="dark"] .tok-function {
-  color: #61afef;
-}
-:root[data-theme="dark"] .tok-type {
-  color: #e5c07b;
-}
-:root[data-theme="dark"] .tok-property,
-:root[data-theme="dark"] .tok-tag {
-  color: #e06c75;
 }

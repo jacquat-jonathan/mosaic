@@ -2,14 +2,16 @@
    Kept last so it wins over the fixed light/dark rules above at equal specificity. */
 :root[data-color-theme="high-contrast"] {
   --shape-stroke: var(--fg);
+  --hc-highlight-bg: #ffe066;
+  --hc-highlight-fg: #000000;
 }
 :root[data-color-theme="high-contrast"] .cm-selectionMatch {
   background: transparent;
   outline: 1px solid var(--fg);
 }
 :root[data-color-theme="high-contrast"] .cm-highlight {
-  background: #ffe066;
-  color: #000000;
+  background: var(--hc-highlight-bg);
+  color: var(--hc-highlight-fg);
 }
 :root[data-color-theme="high-contrast"] .cm-tag {
   background: transparent;

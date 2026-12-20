@@ -4,22 +4,22 @@
   --callout-bg: var(--bg-side);
 }
 :is(.cm-callout-info, .callout-info) {
-  --callout: #2f6fde;
+  --callout: var(--callout-info);
 }
 :is(.cm-callout-note, .callout-note) {
-  --callout: #7a5af5;
+  --callout: var(--callout-note);
 }
 :is(.cm-callout-success, .callout-success) {
-  --callout: #1f8a4c;
+  --callout: var(--callout-success);
 }
 :is(.cm-callout-warning, .callout-warning) {
-  --callout: #c77d00;
+  --callout: var(--callout-warning);
 }
 :is(.cm-callout-error, .callout-error) {
-  --callout: #d64545;
+  --callout: var(--callout-error);
 }
 :is(.cm-callout-decision, .callout-decision) {
-  --callout: #0e8f8f;
+  --callout: var(--callout-decision);
 }
 :is(.cm-callout, .callout):not(.cm-callout-custom, .callout-custom) {
   --callout-bg: color-mix(in srgb, var(--callout) 10%, var(--bg));

@@ -61,4 +61,11 @@ test('--values allows value changes, custom properties and listed deletions only
   assert.equal(compareValues(before, after).problems.length, 1);
   const added = [sheet('entry:index', ':root{--a:1}.a{color:#fff;margin:0}.dark .a{color:#000}')];
   assert.match(compareValues(before, added).problems[0], /properties changed/);
+  const reordered = [sheet('entry:index', ':root{--a:1}.a{margin:0;color:#fff}.dark .a{color:#000}')];
+  const moved = [sheet('entry:index', ':root{--a:1}.a{color:var(--paper);margin:0}.dark .a{color:#000}')];
+  assert.deepEqual(compareValues(reordered, moved).problems, []);
+  const twice = [sheet('entry:index', '.a{margin:0;margin-top:1px;margin:2px}')];
+  assert.match(compareValues(twice, [sheet('entry:index', '.a{margin-top:1px;margin:0;margin:2px}')]).problems[0], /properties changed/);
+  const split = [sheet('entry:index', '.a{color:var(--a)}.b{color:var(--b)}')];
+  assert.deepEqual(compareValues([sheet('entry:index', '.a,.b{color:red}')], split, ['.a,.b'], ['.a', '.b']).problems, []);
 });

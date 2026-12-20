@@ -4,7 +4,7 @@
 //
 // Usage (from the repository root, after `pnpm --dir ui build` of each commit):
 //   node scripts/dev/css-rules.mjs --same   <before-dist> <after-dist>
-//   node scripts/dev/css-rules.mjs --values <before-dist> <after-dist> [--delete <selector>]...
+//   node scripts/dev/css-rules.mjs --values <before-dist> <after-dist> [--delete <selector>]... [--add <selector>]...
 //   node scripts/dev/css-rules.mjs --list   <dist>
 //
 // It reads each build's entry stylesheets in `index.html` order, then every other CSS chunk (the
@@ -12,9 +12,9 @@
 // rules: [enclosing at-rules, selector, declarations].
 // --same   passes only when both builds hold the same rules, in the same order, in the same chunks,
 //          with the same byte size per chunk (a pure move of source text).
-// --values passes when the only differences are declaration values, custom properties (`--x`)
-//          added or removed, and whole rules removed whose selector is given with --delete. Every
-//          difference is printed.
+// --values passes when the only differences are declaration values (in any order, unless a
+//          property repeats), custom properties (`--x`) added or removed, and whole rules removed or
+//          added whose selector is given with --delete or --add. Every difference is printed.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -170,7 +170,7 @@ function align(xs, ys) {
 }
 
 /** `{ problems, changes }` for a change that may only touch values, custom properties and listed rules. */
-export function compareValues(before, after, deletable = []) {
+export function compareValues(before, after, deletable = [], addable = []) {
   const problems = [];
   const changes = [];
   const names = (b) => b.map((s) => s.name).join(', ');
@@ -184,7 +184,11 @@ export function compareValues(before, after, deletable = []) {
         if (x.body === y.body) continue;
         const dx = declarations(x.body);
         const dy = declarations(y.body);
-        const props = (d) => d.filter(([p]) => !p.startsWith('--')).map(([p]) => p).join(',');
+        // The minifier may reorder declarations whose values change (it keeps `var()` ones in source
+        // order), which is harmless unless a property is declared twice in the rule.
+        const names = (d) => d.filter(([p]) => !p.startsWith('--')).map(([p]) => p);
+        const repeated = (list) => new Set(list).size !== list.length;
+        const props = (d) => (repeated(names(dx)) || repeated(names(dy)) ? names(d) : names(d).sort()).join(',');
         if (props(dx) !== props(dy)) problems.push(`${a.name}: properties changed in ${key(y)}\n  before: ${x.body}\n  after:  ${y.body}`);
         const mx = new Map(dx);
         const my = new Map(dy);
@@ -197,7 +201,8 @@ export function compareValues(before, after, deletable = []) {
         if (deletable.includes(x.selector)) changes.push(`${a.name}: deleted ${show(x)}`);
         else problems.push(`${a.name}: rule removed: ${show(x)}`);
       } else if (y) {
-        problems.push(`${a.name}: rule added: ${show(y)}`);
+        if (addable.includes(y.selector)) changes.push(`${a.name}: added ${show(y)}`);
+        else problems.push(`${a.name}: rule added: ${show(y)}`);
       }
     }
   }
@@ -214,13 +219,17 @@ function main(argv) {
     return 0;
   }
   if (mode !== '--same' && mode !== '--values') {
-    console.error('Usage: css-rules.mjs --same|--values <before-dist> <after-dist> [--delete <selector>]... | --list <dist>');
+    console.error('Usage: css-rules.mjs --same|--values <before-dist> <after-dist> [--delete|--add <selector>]... | --list <dist>');
     return 2;
   }
   const before = readBuild(argv[1]);
   const after = readBuild(argv[2]);
   const deletable = [];
-  for (let k = 3; k < argv.length; k++) if (argv[k] === '--delete') deletable.push(argv[++k]);
+  const addable = [];
+  for (let k = 3; k < argv.length; k++) {
+    if (argv[k] === '--delete') deletable.push(argv[++k]);
+    else if (argv[k] === '--add') addable.push(argv[++k]);
+  }
   const count = (b) => b.reduce((sum, s) => sum + s.rules.length, 0);
   console.log(`before: ${before.length} stylesheets, ${count(before)} rules; after: ${after.length} stylesheets, ${count(after)} rules`);
   for (const s of after) console.log(`  ${s.name}: ${s.bytes} bytes, ${s.rules.length} rules`);
@@ -230,7 +239,7 @@ function main(argv) {
     console.log(problems.length ? 'css-rules --same: DIFFERENT' : 'css-rules --same: identical rules, order, chunks and bytes');
     return problems.length ? 1 : 0;
   }
-  const { problems, changes } = compareValues(before, after, deletable);
+  const { problems, changes } = compareValues(before, after, deletable, addable);
   for (const c of changes) console.log(c);
   for (const p of problems) console.log(`PROBLEM ${p}`);
   console.log(problems.length ? `css-rules --values: ${problems.length} problem(s)` : 'css-rules --values: only values, custom properties and listed deletions changed');

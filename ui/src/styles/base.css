@@ -29,7 +29,7 @@ button:hover {
 }
 button.primary {
   background: var(--accent);
-  color: var(--on-accent, #fff);
+  color: var(--on-accent);
   padding: 7px 14px;
 }
 button.primary:hover {
@@ -40,7 +40,7 @@ button.danger {
 }
 button.primary.danger {
   background: var(--danger);
-  color: #fff;
+  color: var(--on-danger);
 }
 input {
   font: inherit;

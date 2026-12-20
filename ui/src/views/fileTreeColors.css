@@ -10,17 +10,17 @@
   border-left: 3px solid;
 }
 .tree-row[data-folder-color="red"] {
-  border-color: #d65a5a;
+  border-color: var(--folder-red);
 }
 .tree-row[data-folder-color="orange"] {
-  border-color: #dc923b;
+  border-color: var(--folder-orange);
 }
 .tree-row[data-folder-color="green"] {
-  border-color: #52a77a;
+  border-color: var(--folder-green);
 }
 .tree-row[data-folder-color="blue"] {
-  border-color: #5d91dd;
+  border-color: var(--folder-blue);
 }
 .tree-row[data-folder-color="purple"] {
-  border-color: #ab78d2;
+  border-color: var(--folder-purple);
 }

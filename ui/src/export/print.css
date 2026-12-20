@@ -22,7 +22,7 @@
   font-weight: 600;
 }
 .print-page {
-  background: #fff;
+  background: var(--paper);
   color: #1f2328;
   width: min(860px, 94vw);
   margin-bottom: 40px;

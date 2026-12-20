@@ -65,7 +65,7 @@
 .table-insert:hover {
   opacity: 1;
   background: var(--accent);
-  color: var(--on-accent, #fff);
+  color: var(--on-accent);
 }
 @media (hover: none) {
   .table-axis,

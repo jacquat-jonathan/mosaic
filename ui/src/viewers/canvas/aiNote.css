@@ -7,7 +7,7 @@
   display: inline-flex;
   padding: 2px;
   border-radius: 4px;
-  color: #fff;
+  color: var(--badge-fg);
   background: var(--accent);
 }
 .canvas-lock ~ .canvas-ai-note {

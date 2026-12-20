@@ -1405,8 +1405,9 @@ planner with its reason, and an agent can't link an event to a calendar. The
 deletions queued for one calendar in one pass when they are more than 10 **and** more than 20 %
 of the calendar's events (or all of at least 3), and nothing below that, and never an edit. Up
 to 10 deletions per calendar and pass, or up to a fifth of a larger calendar (100 of a calendar
-of 500 events), therefore go out without a question, and as many again of what is left at the
-next pass.
+of 500 events), therefore go out without a question, then up to a fifth of what is left (or 10)
+at the next pass; a calendar of 3 to 11 events can lose all but one, and one of 1 or 2 events
+everything.
 There is no rate limit and no per-agent switch; the owner's levers are "Read-only in
 Mosaic" per calendar and pausing the account. The owner's guide says so
 ([CONNECT_A_CALENDAR.md](CONNECT_A_CALENDAR.md#what-ai-apps-and-the-command-line-can-change)),

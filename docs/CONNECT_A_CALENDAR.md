@@ -27,7 +27,7 @@ throwaway calendar, and keep a calendar that matters **read-only in Mosaic** for
   fifth of it, or all of a calendar with at least 3), it stops and asks. Nothing is deleted
   until you confirm; the default is to keep the events. Fewer deletions go without a question:
   up to 10, or up to a fifth of a large calendar (100 of a calendar of 500 events), at each
-  sync. See [What AI apps and the command line can change](#what-ai-apps-and-the-command-line-can-change).
+  sync, and all but one event of a calendar of 3 to 11 (all of a calendar of 1 or 2). See [What AI apps and the command line can change](#what-ai-apps-and-the-command-line-can-change).
 - Mosaic syncs shortly after it starts, every 15 minutes while it is open, and a few seconds
   after you change a synced event. After a sync that failed, Mosaic waits before it tries
   again by itself: a minute at first, longer each time, up to six hours. **Sync now** (**Try

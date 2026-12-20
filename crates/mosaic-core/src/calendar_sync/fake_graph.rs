@@ -334,6 +334,17 @@ impl FakeEntra {
     /// The consent page, agreed to: checks the authorization request as the service would and
     /// returns the address the browser is sent back to, with a code.
     pub fn consent(&self, authorization_url: &str) -> String {
+        let client = Self::parameters(authorization_url)
+            .get("client_id")
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(client, MS_CLIENT_ID);
+        self.consent_as(authorization_url)
+    }
+
+    /// [`FakeEntra::consent`] for any app registration: the page doesn't know them, only the
+    /// token endpoint does.
+    pub fn consent_as(&self, authorization_url: &str) -> String {
         let url = reqwest::Url::parse(authorization_url).expect("an authorization address");
         let query: HashMap<String, String> = url.query_pairs().into_owned().collect();
         let field = |name: &str| query.get(name).cloned().unwrap_or_default();
@@ -344,7 +355,7 @@ impl FakeEntra {
             .expect("an authorize path with a tenant")
             .to_string();
         assert_eq!(field("response_type"), "code");
-        assert_eq!(field("client_id"), MS_CLIENT_ID);
+        assert!(!field("client_id").is_empty());
         assert_eq!(field("code_challenge_method"), "S256");
         assert_eq!(field("code_challenge").len(), 43);
         assert_eq!(field("prompt"), "select_account");

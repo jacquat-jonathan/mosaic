@@ -3,16 +3,19 @@
 //! having been sent or kept as a conflict. One of the events repeats, and its occurrences are
 //! skipped and edited elsewhere too.
 //!
-//! The server side is reached through [`RemoteSide`], so a service with a fake of its own can
-//! run the same model; [`CalDavSide`] is the CalDAV server's.
+//! The server side is reached through [`RemoteSide`] and the Mosaic around it through
+//! [`Harness`], so a service with a fake of its own can run the same model ([`check_with`]);
+//! [`CalDavSide`] and the [`Bench`] are the CalDAV server's.
 
 use super::fixtures::{crlf, lines, on_day, values};
-use super::{Bench, actions, assert_writes_conditional, timed};
-use crate::calendar_sync::SyncMode;
+use super::{Bench, actions, assert_writes_conditional, timed, update_of};
+use crate::calendar_sync::engine::{SyncMode, SyncReport};
 use crate::calendar_sync::testing::FakeCalDav;
+use crate::planner::{CreateEvent, PlannerEvent, PlannerService, UpdateEvent};
 use chrono::{Duration, NaiveDate};
 use proptest::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 /// What someone does to the synced calendar elsewhere (a phone, the web), and what the server
 /// holds, by event identity. Days are days of April 2026; the repeating event repeats daily.
@@ -272,6 +275,113 @@ fn daily(uid: &str, title: &str, day: u32) -> String {
     ))
 }
 
+/// One Mosaic synced with one calendar of a service, for the model: the service's side, the
+/// planner, and the passes.
+pub(super) trait Harness {
+    fn planner(&self) -> &PlannerService;
+    /// The planner database of the vault.
+    fn database(&self) -> PathBuf;
+    fn side(&self) -> Box<dyn RemoteSide + '_>;
+    /// Puts the model's starting events on the server: one-offs `p0`..`p2` and the daily
+    /// `p3`, titled `P0`..`P3`, from day 1, 2, 3 and 4.
+    fn seed(&self);
+    /// One pass that must end normally.
+    fn sync(&self) -> SyncReport;
+    /// One pass, however it ends.
+    fn run(&self) -> SyncReport;
+    /// Creates an event in the synced calendar.
+    fn create(&self, input: CreateEvent) -> PlannerEvent;
+    /// Forgets the requests the server saw so far.
+    fn forget_requests(&self);
+    /// Whether the server saw a write since [`Harness::forget_requests`].
+    fn wrote(&self) -> bool;
+    /// Fails the test if a write the server saw was not conditional.
+    fn assert_conditional(&self);
+    /// The identity Mosaic gives the event the model calls `uid` (the same, unless the server
+    /// names the events it makes itself).
+    fn identity(&self, uid: &str) -> String {
+        uid.to_string()
+    }
+}
+
+impl Harness for Bench {
+    fn planner(&self) -> &PlannerService {
+        &self.planner
+    }
+
+    fn database(&self) -> PathBuf {
+        self.vault
+            .as_ref()
+            .unwrap()
+            .path()
+            .join(".mosaic/planner.sqlite3")
+    }
+
+    fn side(&self) -> Box<dyn RemoteSide + '_> {
+        Box::new(CalDavSide(&self.server))
+    }
+
+    fn seed(&self) {
+        for index in 0..4 {
+            let uid = format!("p{index}");
+            // The last one repeats.
+            let body = if index == 3 { daily } else { on_day };
+            self.server.put(
+                "work",
+                &format!("{uid}.ics"),
+                &body(&uid, &format!("P{index}"), 1 + index),
+            );
+        }
+    }
+
+    fn sync(&self) -> SyncReport {
+        Bench::sync(self)
+    }
+
+    fn run(&self) -> SyncReport {
+        Bench::run(self, SyncMode::Apply)
+    }
+
+    fn create(&self, input: CreateEvent) -> PlannerEvent {
+        self.create_in("work", input)
+    }
+
+    fn forget_requests(&self) {
+        self.server.take_requests();
+    }
+
+    fn wrote(&self) -> bool {
+        !self.writes().is_empty()
+    }
+
+    fn assert_conditional(&self) {
+        assert_writes_conditional(&self.server.requests());
+    }
+}
+
+fn by_id(planner: &PlannerService, id: &str) -> PlannerEvent {
+    planner
+        .events(true, true)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.id == id)
+        .unwrap_or_else(|| panic!("no event {id}"))
+}
+
+fn edit(planner: &PlannerService, id: &str, change: impl FnOnce(&mut UpdateEvent)) {
+    let mut update = update_of(&by_id(planner, id));
+    change(&mut update);
+    planner.update_event(id, update).unwrap();
+}
+
+fn trash(planner: &PlannerService, id: &str) {
+    let mut event = by_id(planner, id);
+    if event.archived_at.is_none() {
+        event = planner.archive_event(id, event.revision).unwrap();
+    }
+    planner.trash_event(id, event.revision).unwrap();
+}
+
 #[derive(Debug, Clone)]
 pub(super) enum Op {
     /// The person edits the `n`-th event in Mosaic and moves it to a day.
@@ -325,8 +435,8 @@ impl Edit {
     }
 }
 
-struct World {
-    bench: Bench,
+struct World<H: Harness> {
+    bench: H,
     uids: Vec<String>,
     counter: u32,
     local_edits: Vec<Edit>,
@@ -335,21 +445,10 @@ struct World {
     shown: BTreeSet<String>,
 }
 
-impl World {
-    fn new() -> Self {
-        let bench = Bench::on_disk();
-        let mut uids = Vec::new();
-        for index in 0..4 {
-            let uid = format!("p{index}");
-            // The last one repeats.
-            let body = if index == 3 { daily } else { on_day };
-            bench.server.put(
-                "work",
-                &format!("{uid}.ics"),
-                &body(&uid, &format!("P{index}"), 1 + index),
-            );
-            uids.push(uid);
-        }
+impl<H: Harness> World<H> {
+    fn new(bench: H) -> Self {
+        bench.seed();
+        let uids = (0..4).map(|index| format!("p{index}")).collect();
         let mut world = Self {
             bench,
             uids,
@@ -368,27 +467,20 @@ impl World {
     }
 
     /// The Mosaic event of an identity, if Mosaic has it (in Trash or not).
-    fn local(&self, uid: &str) -> Option<crate::planner::PlannerEvent> {
-        let db = self
-            .bench
-            .vault
-            .as_ref()
-            .unwrap()
-            .path()
-            .join(".mosaic/planner.sqlite3");
-        let conn = rusqlite::Connection::open(db).unwrap();
+    fn local(&self, uid: &str) -> Option<PlannerEvent> {
+        let conn = rusqlite::Connection::open(self.bench.database()).unwrap();
         let id: Option<String> = conn
             .query_row(
                 "SELECT event_id FROM sync_links WHERE uid = ?1 AND event_id IS NOT NULL",
-                [uid],
+                [self.bench.identity(uid)],
                 |row| row.get(0),
             )
             .ok();
-        id.map(|id| self.bench.by_id(&id))
+        id.map(|id| by_id(self.bench.planner(), &id))
     }
 
-    fn side(&self) -> CalDavSide<'_> {
-        CalDavSide(&self.bench.server)
+    fn side(&self) -> Box<dyn RemoteSide + '_> {
+        self.bench.side()
     }
 
     /// Marks the edits of `uid` that no pass has seen as replaced by their author; an edit of
@@ -414,7 +506,7 @@ impl World {
                 let title = format!("L{}", self.next());
                 // A repeating event gets a new title only: its occurrences stay where they are.
                 let repeats = local.recurrence_rule.is_some();
-                self.bench.edit(&local.id, |update| {
+                edit(self.bench.planner(), &local.id, |update| {
                     update.title.clone_from(&title);
                     if !repeats {
                         update.start_value = format!("2026-04-{day:02}T10:00:00Z");
@@ -427,29 +519,26 @@ impl World {
             Op::LocalTrash(event) => {
                 let uid = &self.uids[event % self.uids.len()];
                 if let Some(local) = self.local(uid).filter(|local| local.trashed_at.is_none()) {
-                    self.bench.trash(&local.id);
+                    trash(self.bench.planner(), &local.id);
                 }
             }
             Op::LocalRestore(event) => {
                 let uid = &self.uids[event % self.uids.len()];
                 if let Some(local) = self.local(uid).filter(|local| local.trashed_at.is_some()) {
                     self.bench
-                        .planner
+                        .planner()
                         .restore_event(&local.id, local.revision)
                         .unwrap();
                 }
             }
             Op::LocalCreate(day) => {
                 let title = format!("L{}", self.next());
-                let created = self.bench.create_in(
-                    "work",
-                    timed(
-                        &title,
-                        &format!("2026-04-{day:02}T10:00:00Z"),
-                        &format!("2026-04-{day:02}T11:00:00Z"),
-                        "Europe/Zurich",
-                    ),
-                );
+                let created = self.bench.create(timed(
+                    &title,
+                    &format!("2026-04-{day:02}T10:00:00Z"),
+                    &format!("2026-04-{day:02}T11:00:00Z"),
+                    "Europe/Zurich",
+                ));
                 let uid = format!("mosaic-{}@local", created.id);
                 self.uids.push(uid.clone());
                 self.local_edits.push(Edit::new(uid, title));
@@ -511,7 +600,7 @@ impl World {
                 break;
             }
             for calendar in asked {
-                crate::calendar_sync::testing::confirm_deletions(&self.bench.planner, &calendar)
+                crate::calendar_sync::testing::confirm_deletions(self.bench.planner(), &calendar)
                     .unwrap();
             }
             report = self.bench.sync();
@@ -546,7 +635,7 @@ impl World {
         }
         self.shown.extend(
             self.bench
-                .planner
+                .planner()
                 .events(true, true)
                 .unwrap()
                 .into_iter()
@@ -560,9 +649,17 @@ impl World {
     /// event not in Trash.
     fn local_state(&self) -> BTreeSet<(String, u32)> {
         self.bench
-            .occurrences("2026-03-25", "2026-05-10")
+            .planner()
+            .calendar_range("2026-03-25", "2026-05-10")
+            .unwrap()
+            .events
             .into_iter()
-            .map(|(title, start, _, _)| (title, start[8..10].parse().unwrap()))
+            .map(|occurrence| {
+                (
+                    occurrence.title,
+                    occurrence.start_value[8..10].parse().unwrap(),
+                )
+            })
             .collect()
     }
 
@@ -572,7 +669,12 @@ impl World {
 }
 
 pub(super) fn check(ops: &[Op]) -> Result<(), TestCaseError> {
-    let mut world = World::new();
+    check_with(Bench::on_disk(), ops)
+}
+
+/// [`check`] with another service's Mosaic.
+pub(super) fn check_with(bench: impl Harness, ops: &[Op]) -> Result<(), TestCaseError> {
+    let mut world = World::new(bench);
     for op in ops {
         world.apply(op);
     }
@@ -585,23 +687,23 @@ pub(super) fn check(ops: &[Op]) -> Result<(), TestCaseError> {
         world.remote_state(),
         "the two sides differ"
     );
-    prop_assert!(!world.bench.planner.sync_has_outbound_work().unwrap());
+    prop_assert!(!world.bench.planner().sync_has_outbound_work().unwrap());
     // And stay so: another pass has nothing to do and sends nothing.
-    world.bench.server.take_requests();
-    let report = world.bench.run(SyncMode::Apply);
+    world.bench.forget_requests();
+    let report = world.bench.run();
     prop_assert!(
         actions(&report).is_empty(),
         "a pass after settling did something: {:?}",
         report
     );
-    prop_assert!(world.bench.writes().is_empty());
-    assert_writes_conditional(&world.bench.server.requests());
+    prop_assert!(!world.bench.wrote());
+    world.bench.assert_conditional();
 
     // No edit made in Mosaic is lost: it is what Mosaic shows, or it was sent, or it is kept
     // as a conflict, or its author replaced it before any pass.
     let current: BTreeSet<String> = world
         .bench
-        .planner
+        .planner()
         .events(true, true)
         .unwrap()
         .into_iter()
@@ -609,7 +711,7 @@ pub(super) fn check(ops: &[Op]) -> Result<(), TestCaseError> {
         .collect();
     let kept: BTreeSet<String> = world
         .bench
-        .planner
+        .planner()
         .sync_conflicts(true)
         .unwrap()
         .into_iter()
@@ -617,7 +719,7 @@ pub(super) fn check(ops: &[Op]) -> Result<(), TestCaseError> {
         .collect();
     let sent: BTreeSet<String> = world
         .bench
-        .planner
+        .planner()
         .sync_log(None, 500)
         .unwrap()
         .into_iter()

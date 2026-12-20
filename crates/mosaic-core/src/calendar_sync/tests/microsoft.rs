@@ -41,6 +41,8 @@ pub(super) struct Outlook {
     pub token: String,
     /// The Graph id of "Work".
     pub work: String,
+    /// Keeps a file-backed vault alive.
+    pub vault: Option<tempfile::TempDir>,
 }
 
 pub(super) fn single(subject: &str, start: &str, end: &str) -> Value {
@@ -73,12 +75,21 @@ impl Outlook {
 
     /// With `prepare` run on the fake (whose "Work" calendar exists) before the first pass.
     pub(super) fn with(prepare: impl FnOnce(&FakeGraph, &str)) -> Self {
+        Self::build(prepare, None)
+    }
+
+    /// With the planner in a real vault folder.
+    pub(super) fn on_disk(prepare: impl FnOnce(&FakeGraph, &str)) -> Self {
+        Self::build(prepare, Some(tempfile::tempdir().unwrap()))
+    }
+
+    fn build(prepare: impl FnOnce(&FakeGraph, &str), vault: Option<tempfile::TempDir>) -> Self {
         let graph = FakeGraph::start();
         let clock = TestClock::new();
         graph.set_now(Utc::now().min(clock_now(&clock)));
         let work = graph.add_calendar("Work", true);
         prepare(&graph, &work);
-        let planner = PlannerService::new(None);
+        let planner = PlannerService::new(vault.as_ref().map(|dir| dir.path().to_path_buf()));
         let account = planner
             .sync_add_account(NewSyncAccount {
                 provider: "microsoft".into(),
@@ -101,6 +112,7 @@ impl Outlook {
             clock,
             token,
             work,
+            vault,
         };
         let provider = bench.provider();
         block_on(SyncEngine::new(&bench.planner, &provider).refresh_calendars(&bench.account.id))
@@ -1664,4 +1676,1240 @@ fn a_rule_outlook_cant_hold_is_marked_unsendable_once_and_nothing_is_sent() {
         .filter(|line| line.title == "Twice a month")
         .count();
     assert_eq!(lines, 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Signing in
+
+use crate::calendar_subscriptions::SecretStore;
+use crate::calendar_sync::engine::secret_id;
+use crate::calendar_sync::fake_graph::{ELSEWHERE_HOST, LOGIN_HOST};
+use crate::calendar_sync::microsoft::{
+    self as ms, ConnectRequest, Microsoft, MicrosoftConfig, Service,
+};
+use crate::calendar_sync::oauth::{PendingSignIn, TokenCache};
+use crate::calendar_sync::testing::{MemorySecrets, Recorded, browse};
+use crate::planner::SyncAccountStatus;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// A Keychain whose writes can be made to fail.
+#[derive(Default)]
+pub(super) struct Flaky {
+    pub inner: MemorySecrets,
+    pub refuse_writes: AtomicBool,
+}
+
+impl SecretStore for Flaky {
+    fn set(&self, id: &str, value: &str) -> crate::Result<()> {
+        if self.refuse_writes.load(Ordering::SeqCst) {
+            return Err(crate::Error::Invalid("the Keychain is locked".into()));
+        }
+        self.inner.set(id, value)
+    }
+    fn find(&self, id: &str) -> crate::Result<Option<String>> {
+        self.inner.find(id)
+    }
+    fn delete(&self, id: &str) {
+        self.inner.delete(id);
+    }
+}
+
+fn microsoft_of<'a, S: SecretStore>(
+    graph: &FakeGraph,
+    secrets: &'a S,
+    cache: &Arc<TokenCache>,
+) -> Microsoft<'a, S> {
+    Microsoft::with(
+        Service::at(&graph.url(GRAPH_HOST), &graph.entra().url()),
+        graph.network(),
+        secrets,
+        cache.clone(),
+    )
+}
+
+/// A sign-in the person agreed to in the "browser", ready to be finished.
+fn agreed<S: SecretStore>(graph: &FakeGraph, microsoft: &Microsoft<'_, S>) -> PendingSignIn {
+    let sign_in = microsoft
+        .begin_sign_in(MS_CLIENT_ID, "Organizations")
+        .unwrap();
+    let back = graph.entra().consent(sign_in.url());
+    assert_eq!(browse(&back, None).map(|(status, _)| status), Some(200));
+    sign_in
+}
+
+/// One Mosaic with an Outlook account connected as a person connects it, through the fake
+/// sign-in service; its calendar "Work" holds one event and is switched on.
+struct SignedIn {
+    graph: FakeGraph,
+    planner: PlannerService,
+    secrets: Flaky,
+    cache: Arc<TokenCache>,
+    account: SyncAccount,
+    clock: TestClock,
+    work: String,
+    _vault: tempfile::TempDir,
+}
+
+impl SignedIn {
+    fn start() -> Self {
+        let graph = FakeGraph::start();
+        let clock = TestClock::new();
+        graph.set_now(clock_now(&clock));
+        let work = graph.add_calendar("Work", true);
+        graph.put_event(
+            &work,
+            single("Dentist", "2026-03-10T09:00:00", "2026-03-10T10:00:00"),
+        );
+        let vault = tempfile::tempdir().unwrap();
+        let planner = PlannerService::new(Some(vault.path().to_path_buf()));
+        let secrets = Flaky::default();
+        let cache = TokenCache::new();
+        let (account, calendars) = {
+            let microsoft = microsoft_of(&graph, &secrets, &cache);
+            let sign_in = agreed(&graph, &microsoft);
+            block_on(microsoft.connect(
+                &planner,
+                sign_in,
+                ConnectRequest {
+                    name: "Outlook".into(),
+                    default_timezone: "Europe/Zurich".into(),
+                },
+            ))
+            .unwrap()
+        };
+        // Listed, and switched off until the person switches them on.
+        assert_eq!(calendars.len(), 1);
+        assert!(!calendars[0].enabled);
+        planner
+            .sync_set_calendar(&calendars[0].id, Some(true), None)
+            .unwrap();
+        Self {
+            graph,
+            planner,
+            secrets,
+            cache,
+            account,
+            clock,
+            work,
+            _vault: vault,
+        }
+    }
+
+    fn microsoft(&self) -> Microsoft<'_, Flaky> {
+        microsoft_of(&self.graph, &self.secrets, &self.cache)
+    }
+
+    fn stored(&self) -> SyncAccount {
+        self.planner
+            .store()
+            .unwrap()
+            .sync_account(&self.account.id)
+            .unwrap()
+    }
+
+    fn refresh_token(&self) -> Option<String> {
+        self.secrets
+            .inner
+            .all()
+            .get(&secret_id(&self.account.id))
+            .cloned()
+    }
+
+    /// A pass started the way the app starts one: with the account's provider, or what stands
+    /// in for it when the Keychain doesn't have the sign-in.
+    fn run(&self) -> SyncReport {
+        self.graph.set_now(clock_now(&self.clock));
+        let account = self.stored();
+        let microsoft = self.microsoft();
+        match microsoft.open(&account).unwrap() {
+            Ok(_) => {
+                let provider = microsoft
+                    .provider_on(&account, clock_now(&self.clock).date_naive())
+                    .unwrap();
+                let engine = SyncEngine::new(&self.planner, &provider)
+                    .with_clock(&self.clock)
+                    .with_secret_read();
+                block_on(engine.sync_account(&self.account.id, SyncMode::Apply)).unwrap()
+            }
+            Err(without) => {
+                let engine = SyncEngine::new(&self.planner, &without).with_clock(&self.clock);
+                block_on(engine.sync_account(&self.account.id, SyncMode::Apply)).unwrap()
+            }
+        }
+    }
+
+    fn sync(&self) -> SyncReport {
+        let report = self.run();
+        assert_eq!(report.outcome, SyncOutcome::Completed, "{report:?}");
+        report
+    }
+}
+
+/// Everything a request said other than its `Authorization` header.
+fn said(request: &Recorded) -> String {
+    let headers: Vec<String> = request
+        .headers
+        .iter()
+        .filter(|(name, _)| !name.eq_ignore_ascii_case("authorization"))
+        .map(|(name, value)| format!("{name}: {value}"))
+        .collect();
+    format!(
+        "{} {}?{} {} {:?} {}",
+        request.method, request.path, request.query, request.host, headers, request.body
+    )
+}
+
+/// A secret as written, URL-encoded and form-encoded.
+fn spellings(secret: &str) -> Vec<String> {
+    let encoded: String = secret
+        .bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+                (byte as char).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect();
+    let form = encoded.replace("%20", "+");
+    vec![secret.to_string(), encoded, form]
+}
+
+#[test]
+fn connecting_an_outlook_account_keeps_who_it_is_and_only_the_refresh_token_in_the_keychain() {
+    // rule: S7
+    let bench = SignedIn::start();
+    let entra = bench.graph.entra();
+    assert_eq!(bench.account.provider, "microsoft");
+    let config = MicrosoftConfig::of(&bench.account).unwrap();
+    assert_eq!(config.user_id, ME_ID);
+    assert_eq!(config.address, ME_MAIL);
+    assert_eq!(config.tenant, "organizations");
+    assert_eq!(config.client_id, MS_CLIENT_ID);
+    assert_eq!(config.default_timezone, "Europe/Zurich");
+    assert_eq!(config.own_addresses, [ME_UPN, ME_MAIL]);
+
+    // The Keychain holds the refresh token under the account and nothing else: there is no
+    // client secret. The planner holds no secret.
+    let live = entra.live_refresh_tokens();
+    assert_eq!(live.len(), 1);
+    assert_eq!(
+        bench.secrets.inner.all(),
+        [(secret_id(&bench.account.id), live[0].clone())].into()
+    );
+    assert!(!format!("{:?}", bench.account).contains(&live[0]));
+
+    bench.sync();
+    assert_eq!(
+        bench
+            .planner
+            .events(true, false)
+            .unwrap()
+            .iter()
+            .map(|event| event.title.clone())
+            .collect::<Vec<_>>(),
+        ["Dentist"]
+    );
+    // The access token of the sign-in served the first pass.
+    assert_eq!(entra.token_calls("authorization_code"), 1);
+    assert_eq!(entra.token_calls("refresh_token"), 0);
+
+    // Codes, refresh tokens and verifiers went to the token endpoint of the tenant only; the
+    // access token to Graph only.
+    let secrets = entra.secrets();
+    let graph_requests = bench.graph.requests();
+    assert!(graph_requests.len() > 3);
+    for request in &graph_requests {
+        assert_eq!(request.host, format!("{GRAPH_HOST}:{}", bench.graph.port()));
+        let bearer = request.header("authorization").unwrap_or_default();
+        assert!(
+            bearer
+                .strip_prefix("Bearer ")
+                .is_some_and(|token| entra.accepts(token)),
+            "{} {} without a token",
+            request.method,
+            request.path
+        );
+        let text = said(request);
+        for secret in &secrets {
+            assert!(!text.contains(secret.as_str()), "{text}");
+        }
+    }
+    for request in entra.requests() {
+        assert_eq!(
+            request.host,
+            format!("{LOGIN_HOST}:{}", entra.address().port())
+        );
+        assert_eq!(request.path, "/organizations/oauth2/v2.0/token");
+        assert!(request.header("authorization").is_none());
+        assert!(!request.body.contains("client_secret"));
+    }
+
+    // Another Mosaic "process" (its own token cache) starts from the Keychain.
+    let other = TokenCache::new();
+    let microsoft = microsoft_of(&bench.graph, &bench.secrets, &other);
+    let provider = microsoft
+        .provider_on(&bench.stored(), clock_now(&bench.clock).date_naive())
+        .unwrap();
+    let engine = SyncEngine::new(&bench.planner, &provider).with_clock(&bench.clock);
+    let report = block_on(engine.sync_account(&bench.account.id, SyncMode::Apply)).unwrap();
+    assert_eq!(report.outcome, SyncOutcome::Completed);
+    assert_eq!(entra.token_calls("refresh_token"), 1);
+}
+
+#[test]
+fn a_sign_in_needs_a_client_id_and_a_tenant_mosaic_knows_and_sends_nothing_otherwise() {
+    let graph = FakeGraph::start();
+    let secrets = MemorySecrets::default();
+    let cache = TokenCache::new();
+    let microsoft = microsoft_of(&graph, &secrets, &cache);
+    let error = |client: &str, tenant: &str| {
+        microsoft
+            .begin_sign_in(client, tenant)
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(error(" ", "common"), ms::CLIENT_MISSING);
+    assert_eq!(error("my-app", "common"), ms::CLIENT_ID_INVALID);
+    for tenant in ["", "contoso", "evil.test/x", "common?x=1", "user@evil.test"] {
+        assert_eq!(error(MS_CLIENT_ID, tenant), ms::TENANT_INVALID, "{tenant}");
+    }
+    // A tenant ID and a domain are accepted as they are, in lower case, in the address.
+    let sign_in = microsoft
+        .begin_sign_in(MS_CLIENT_ID, "72F988BF-86F1-41AF-91AB-2D7CD011DB47")
+        .unwrap();
+    assert!(
+        sign_in
+            .url()
+            .contains("/72f988bf-86f1-41af-91ab-2d7cd011db47/oauth2/v2.0/authorize?"),
+        "{}",
+        sign_in.url()
+    );
+    let parameters = crate::calendar_sync::fake_graph::FakeEntra::parameters(sign_in.url());
+    assert_eq!(parameters["prompt"], "select_account");
+    assert!(!parameters.contains_key("client_secret"));
+    assert!(graph.entra().requests().is_empty());
+    assert!(graph.requests().is_empty());
+    assert!(secrets.all().is_empty());
+}
+
+#[test]
+fn a_sign_in_microsoft_refuses_says_why_with_its_number_and_leaves_nothing_behind() {
+    let graph = FakeGraph::start();
+    let secrets = MemorySecrets::default();
+    let cache = TokenCache::new();
+    let microsoft = microsoft_of(&graph, &secrets, &cache);
+    let planner = PlannerService::new(None);
+    let connect = |sign_in: PendingSignIn| {
+        block_on(microsoft.connect(
+            &planner,
+            sign_in,
+            ConnectRequest {
+                name: "Outlook".into(),
+                default_timezone: "UTC".into(),
+            },
+        ))
+        .unwrap_err()
+        .to_string()
+    };
+    // Refused on Microsoft's page: the browser comes back with the code in the description.
+    for (code, error, sentence) in [
+        (
+            65001,
+            "consent_required",
+            "Your organisation's administrator has to approve this app before you can sign in (AADSTS65001). Ask them to grant admin consent for your app registration.",
+        ),
+        (65004, "access_denied", "access was refused in the browser"),
+        (
+            50194,
+            "invalid_request",
+            "This app registration is for one organisation only: choose \"One organisation\" and enter its tenant ID (AADSTS50194)",
+        ),
+        (
+            53003,
+            "access_denied",
+            "Your organisation's access policies block this sign-in (AADSTS53003)",
+        ),
+        // A code Mosaic has no sentence for ends as any refusal does.
+        (90072, "access_denied", "access was refused in the browser"),
+    ] {
+        let sign_in = microsoft.begin_sign_in(MS_CLIENT_ID, "common").unwrap();
+        let back = graph.entra().refuse(sign_in.url(), error, code);
+        browse(&back, None);
+        let said = connect(sign_in);
+        assert_eq!(said, sentence, "{code}");
+        assert!(!said.contains("hostile"));
+    }
+    // Refused by the token endpoint.
+    graph.entra().quirks(|quirks| {
+        quirks.refuse_with = Some((400, "invalid_client".into(), 7000218));
+    });
+    let said = connect(agreed(&graph, &microsoft));
+    assert_eq!(
+        said,
+        "Add the platform \"Mobile and desktop applications\" to the app registration and allow public client flows (AADSTS7000218)"
+    );
+    graph.entra().quirks(|quirks| quirks.refuse_with = None);
+    // An app registration the tenant doesn't know.
+    let other = "11111111-2222-4333-8444-555555555555";
+    let sign_in = microsoft.begin_sign_in(other, "Organizations").unwrap();
+    browse(&graph.entra().consent_as(sign_in.url()), None);
+    assert_eq!(
+        connect(sign_in),
+        "Microsoft doesn't know this client id in that tenant; check the client id and tenant in Settings (AADSTS700016)"
+    );
+    // A sign-in without calendar access.
+    graph
+        .entra()
+        .quirks(|quirks| quirks.granted_scopes = Some("User.Read".into()));
+    assert_eq!(
+        connect(agreed(&graph, &microsoft)),
+        "Calendar access was not granted"
+    );
+    assert!(planner.sync_accounts().unwrap().is_empty());
+    assert!(secrets.all().is_empty());
+    // Nothing reached Graph: who signed in is only asked once the sign-in is complete.
+    assert!(graph.requests().is_empty());
+}
+
+#[test]
+fn a_renewal_microsoft_refuses_with_a_known_number_says_what_to_do() {
+    let bench = SignedIn::start();
+    bench.sync();
+    let entra = bench.graph.entra();
+    // An administrator withdrew the consent.
+    entra.expire_access_tokens();
+    entra.quirks(|quirks| {
+        quirks.refuse_with = Some((400, "invalid_grant".into(), 65001));
+    });
+    let report = bench.run();
+    assert_ne!(report.outcome, SyncOutcome::Completed);
+    let account = bench.stored();
+    assert_eq!(account.status, SyncAccountStatus::NeedsSetup);
+    assert_eq!(
+        account.status_detail.as_deref(),
+        Some(
+            "Your organisation's administrator has to approve this app before Mosaic can read your calendars (AADSTS65001)"
+        )
+    );
+    // A sign-in that needs to be done again (multi-factor, a password change).
+    entra.quirks(|quirks| {
+        quirks.refuse_with = Some((400, "invalid_grant".into(), 50076));
+    });
+    bench
+        .planner
+        .sync_set_account_status(&bench.account.id, SyncAccountStatus::Active, None)
+        .unwrap();
+    bench.clock.advance(Duration::hours(1));
+    bench.run();
+    assert_eq!(bench.stored().status, SyncAccountStatus::NeedsCredentials);
+}
+
+#[test]
+fn every_renewal_replaces_the_refresh_token_and_one_the_keychain_refused_is_kept_and_stored_later()
+{
+    // rule: B5
+    let bench = SignedIn::start();
+    bench.sync();
+    let entra = bench.graph.entra();
+    let first = bench.refresh_token().unwrap();
+    // The access token runs out: one renewal, and the new refresh token replaces the old one,
+    // which stops working (the fake is strict: using it again would end the sign-in).
+    entra.expire_access_tokens();
+    bench.sync();
+    let second = bench.refresh_token().unwrap();
+    assert_ne!(first, second);
+    assert_eq!(entra.live_refresh_tokens(), std::slice::from_ref(&second));
+    assert_eq!(entra.token_calls("refresh_token"), 1);
+
+    // The Keychain refuses the next one: the pass stops, the slot keeps it.
+    entra.expire_access_tokens();
+    bench.secrets.refuse_writes.store(true, Ordering::SeqCst);
+    let report = bench.run();
+    assert_ne!(report.outcome, SyncOutcome::Completed);
+    assert_eq!(bench.refresh_token().unwrap(), second);
+    assert!(bench.cache.holds_unsaved(&secret_id(&bench.account.id)));
+    let [third] = entra.live_refresh_tokens().try_into().unwrap();
+    assert_ne!(third, second);
+    // Once the Keychain takes it, the next pass stores it first and goes on; the replaced token
+    // is never sent again.
+    bench.secrets.refuse_writes.store(false, Ordering::SeqCst);
+    bench.clock.advance(Duration::hours(1));
+    bench
+        .planner
+        .sync_set_account_status(&bench.account.id, SyncAccountStatus::Active, None)
+        .unwrap();
+    bench.sync();
+    assert!(!bench.cache.holds_unsaved(&secret_id(&bench.account.id)));
+    let stored = bench.refresh_token().unwrap();
+    assert_eq!(entra.live_refresh_tokens(), [stored]);
+    let sent: Vec<String> = entra
+        .requests()
+        .iter()
+        .map(|request| {
+            crate::calendar_sync::fake_graph::FakeEntra::parameters(&format!(
+                "http://form.test/?{}",
+                request.body
+            ))
+        })
+        .filter(|form| form.get("grant_type").map(String::as_str) == Some("refresh_token"))
+        .map(|form| form["refresh_token"].clone())
+        .collect();
+    let mut unique = sent.clone();
+    unique.dedup();
+    assert_eq!(sent, unique, "a replaced refresh token was sent again");
+
+    // A restart that never stored a kept token: the Keychain's token is dead, and the account
+    // asks to be signed in again.
+    entra.expire_access_tokens();
+    bench.secrets.refuse_writes.store(true, Ordering::SeqCst);
+    bench.run();
+    bench.secrets.refuse_writes.store(false, Ordering::SeqCst);
+    let restarted = TokenCache::new();
+    let microsoft = microsoft_of(&bench.graph, &bench.secrets, &restarted);
+    bench
+        .planner
+        .sync_set_account_status(&bench.account.id, SyncAccountStatus::Active, None)
+        .unwrap();
+    let provider = microsoft
+        .provider_on(&bench.stored(), clock_now(&bench.clock).date_naive())
+        .unwrap();
+    bench.clock.advance(Duration::hours(1));
+    let engine = SyncEngine::new(&bench.planner, &provider).with_clock(&bench.clock);
+    block_on(engine.sync_account(&bench.account.id, SyncMode::Apply)).unwrap();
+    assert_eq!(bench.stored().status, SyncAccountStatus::NeedsCredentials);
+}
+
+#[test]
+fn many_requests_at_once_with_a_spent_access_token_renew_it_once() {
+    // rule: B5
+    let bench = SignedIn::start();
+    bench.sync();
+    bench.graph.entra().expire_access_tokens();
+    let microsoft = bench.microsoft();
+    let provider = microsoft
+        .provider_on(&bench.stored(), clock_now(&bench.clock).date_naive())
+        .unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+    let results = runtime.block_on(async {
+        tokio::join!(
+            provider.calendars(),
+            provider.calendars(),
+            provider.calendars(),
+            provider.calendars(),
+            provider.calendars(),
+            provider.calendars(),
+        )
+    });
+    for result in [
+        results.0, results.1, results.2, results.3, results.4, results.5,
+    ] {
+        assert!(result.is_ok());
+    }
+    assert_eq!(bench.graph.entra().token_calls("refresh_token"), 1);
+}
+
+#[test]
+fn signing_in_again_keeps_the_account_and_refuses_another_microsoft_account() {
+    let bench = SignedIn::start();
+    bench.sync();
+    let entra = bench.graph.entra();
+    let before = bench.refresh_token().unwrap();
+
+    // Another person signs in: refused, and nothing changes.
+    bench
+        .graph
+        .set_me("fake-user-0000-0002", "someone@fabrikam.test");
+    let microsoft = bench.microsoft();
+    let error = block_on(microsoft.reauthorize(
+        &bench.planner,
+        agreed(&bench.graph, &microsoft),
+        &bench.account.id,
+    ))
+    .unwrap_err();
+    assert_eq!(error.to_string(), ms::DIFFERENT_ACCOUNT);
+    assert_eq!(bench.refresh_token().unwrap(), before);
+    assert_eq!(bench.stored().config, bench.account.config);
+
+    // `/me` fails: nothing changes either.
+    bench.graph.set_me(ME_ID, ME_MAIL);
+    bench.graph.fail_next(
+        Some("GET"),
+        Some("/v1.0/me?"),
+        GraphFault::Status(500, None),
+    );
+    assert!(
+        block_on(microsoft.reauthorize(
+            &bench.planner,
+            agreed(&bench.graph, &microsoft),
+            &bench.account.id,
+        ))
+        .is_err()
+    );
+    assert_eq!(bench.refresh_token().unwrap(), before);
+
+    // The same person: the Keychain holds the new sign-in, the account syncs again, its
+    // events stay.
+    bench
+        .planner
+        .sync_set_account_status(
+            &bench.account.id,
+            SyncAccountStatus::NeedsCredentials,
+            Some("sign in again"),
+        )
+        .unwrap();
+    let account = block_on(microsoft.reauthorize(
+        &bench.planner,
+        agreed(&bench.graph, &microsoft),
+        &bench.account.id,
+    ))
+    .unwrap();
+    assert_eq!(account.status, SyncAccountStatus::Active);
+    let after = bench.refresh_token().unwrap();
+    assert_ne!(after, before);
+    assert!(entra.live_refresh_tokens().contains(&after));
+    bench.sync();
+    assert_eq!(bench.planner.events(true, false).unwrap().len(), 1);
+}
+
+#[test]
+fn a_sign_in_missing_from_the_keychain_is_asked_for_again_without_a_request() {
+    let bench = SignedIn::start();
+    bench.sync();
+    bench.secrets.delete(&secret_id(&bench.account.id));
+    bench.cache.forget(&secret_id(&bench.account.id));
+    bench.graph.take_requests();
+    let microsoft = bench.microsoft();
+    assert_eq!(
+        microsoft.missing(&bench.stored()).unwrap(),
+        Some(ms::SIGN_IN_MISSING)
+    );
+    bench.run();
+    let account = bench.stored();
+    assert_eq!(account.status, SyncAccountStatus::NeedsCredentials);
+    assert_eq!(account.status_detail.as_deref(), Some(ms::SIGN_IN_MISSING));
+    assert!(bench.graph.requests().is_empty());
+    assert!(engine::waits_for_missing_secret(&account));
+    // Signing in again brings it back with its events.
+    block_on(microsoft.reauthorize(
+        &bench.planner,
+        agreed(&bench.graph, &microsoft),
+        &bench.account.id,
+    ))
+    .unwrap();
+    bench.sync();
+    assert_eq!(bench.planner.events(true, false).unwrap().len(), 1);
+}
+
+#[test]
+fn removing_an_outlook_account_forgets_its_sign_in_and_says_microsoft_keeps_the_access() {
+    let bench = SignedIn::start();
+    bench.sync();
+    let id = secret_id(&bench.account.id);
+    assert!(bench.cache.holds(&id));
+    let (graph_before, entra_before) = (
+        bench.graph.requests().len(),
+        bench.graph.entra().requests().len(),
+    );
+    let notice = bench
+        .microsoft()
+        .remove_account(&bench.planner, &bench.account.id, false)
+        .unwrap();
+    assert_eq!(notice, ms::REMOVED);
+    assert!(bench.secrets.inner.all().is_empty());
+    assert!(!bench.cache.holds(&id));
+    assert!(bench.planner.sync_accounts().unwrap().is_empty());
+    // There is no revoke: nothing was sent to either service.
+    assert_eq!(bench.graph.requests().len(), graph_before);
+    assert_eq!(bench.graph.entra().requests().len(), entra_before);
+    // Another account's removal is refused here.
+    let caldav = bench
+        .planner
+        .sync_add_account(NewSyncAccount {
+            provider: "caldav".into(),
+            name: "Other".into(),
+            config: json!({}),
+        })
+        .unwrap();
+    assert!(
+        bench
+            .microsoft()
+            .remove_account(&bench.planner, &caldav.id, false)
+            .is_err()
+    );
+    // A new account starts from an empty slot.
+    let microsoft = bench.microsoft();
+    let (again, _) = block_on(microsoft.connect(
+        &bench.planner,
+        agreed(&bench.graph, &microsoft),
+        ConnectRequest {
+            name: "Outlook".into(),
+            default_timezone: "UTC".into(),
+        },
+    ))
+    .unwrap();
+    assert_ne!(again.id, bench.account.id);
+}
+
+#[test]
+fn a_tampered_cursor_or_a_paging_link_to_another_host_sends_nothing_there() {
+    // rule: S8
+    let bench = SignedIn::start();
+    bench.sync();
+    let calendar = bench
+        .planner
+        .sync_calendars(Some(&bench.account.id))
+        .unwrap()
+        .remove(0);
+    let database = bench._vault.path().join(".mosaic/planner.sqlite3");
+    let conn = rusqlite::Connection::open(&database).unwrap();
+    let cursor: String = conn
+        .query_row(
+            "SELECT cursor FROM sync_calendars WHERE id = ?1",
+            [&calendar.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(cursor.contains(GRAPH_HOST), "{cursor}");
+    conn.execute(
+        "UPDATE sync_calendars SET cursor = ?1 WHERE id = ?2",
+        [&cursor.replace(GRAPH_HOST, ELSEWHERE_HOST), &calendar.id],
+    )
+    .unwrap();
+    drop(conn);
+    bench.graph.edit_event(
+        bench.graph.events(&bench.work)[0]["id"].as_str().unwrap(),
+        json!({"subject": "Moved"}),
+    );
+    let report = bench.run();
+    assert!(
+        report.outcome != SyncOutcome::Completed || error_of(&report, "Work").is_some(),
+        "{report:?}"
+    );
+    // And a paging link that points elsewhere, on a pass that lists the calendar again.
+    let conn = rusqlite::Connection::open(&database).unwrap();
+    conn.execute(
+        "UPDATE sync_calendars SET cursor = NULL WHERE id = ?1",
+        [&calendar.id],
+    )
+    .unwrap();
+    drop(conn);
+    bench.graph.quirks(|quirks| {
+        quirks.link_base = Some(format!("{}/v1.0", bench.graph.url(ELSEWHERE_HOST)));
+        quirks.page_size = Some(1);
+    });
+    bench.graph.put_event(
+        &bench.work,
+        single("Second", "2026-03-11T09:00:00", "2026-03-11T10:00:00"),
+    );
+    bench.clock.advance(Duration::hours(1));
+    bench.run();
+    assert!(
+        bench
+            .graph
+            .requests()
+            .iter()
+            .all(|request| !request.host.starts_with(ELSEWHERE_HOST)),
+        "a request went to the other host"
+    );
+    assert_eq!(bench.planner.events(true, false).unwrap().len(), 1);
+}
+
+#[test]
+fn outlook_is_only_reached_over_https_at_a_public_address() {
+    // rule: S9
+    let graph = FakeGraph::start();
+    let network = crate::calendar_sync::net::Network::public().unwrap();
+    for root in [
+        graph.url(GRAPH_HOST),
+        format!("http://127.0.0.1:{}", graph.port()),
+        format!("https://127.0.0.1:{}", graph.port()),
+        "https://192.168.1.20".to_string(),
+        "https://10.0.0.8".to_string(),
+        "https://[::1]".to_string(),
+        "https://localhost".to_string(),
+    ] {
+        let transport = GraphTransport::new(network.clone(), Token(token(&graph)), &root).unwrap();
+        let url = transport.url("me").unwrap();
+        let error =
+            block_on(transport.send(crate::calendar_sync::microsoft::http::Request::get(&url)))
+                .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ProviderError::Rejected(_) | ProviderError::Unavailable(_)
+            ),
+            "{root}: {error:?}"
+        );
+    }
+    assert!(graph.requests().is_empty());
+    // The sign-in, too, is refused before anything is built over plain HTTP.
+    let secrets = MemorySecrets::default();
+    let microsoft = Microsoft::with(
+        Service::at(&graph.url(GRAPH_HOST), &graph.entra().url()),
+        network,
+        &secrets,
+        TokenCache::new(),
+    );
+    assert!(microsoft.begin_sign_in(MS_CLIENT_ID, "common").is_err());
+    assert!(graph.entra().requests().is_empty());
+}
+
+#[test]
+fn no_secret_of_an_outlook_sign_in_is_anywhere_but_the_keychain() {
+    // rule: S7
+    let bench = SignedIn::start();
+    bench.sync();
+    let entra = bench.graph.entra();
+    let mut said_elsewhere: Vec<String> = Vec::new();
+    // Passes of every kind: a renewal, a refused renewal, a failure, a write.
+    entra.expire_access_tokens();
+    said_elsewhere.push(format!("{:?}", bench.sync()));
+    bench.retitle_first("Changed in Mosaic");
+    said_elsewhere.push(format!("{:?}", bench.sync()));
+    bench.graph.fail_next(
+        None,
+        Some("calendarView/delta"),
+        GraphFault::Status(500, None),
+    );
+    bench.clock.advance(Duration::hours(1));
+    said_elsewhere.push(format!("{:?}", bench.run()));
+    entra.expire_access_tokens();
+    entra.quirks(|quirks| quirks.refuse_with = Some((400, "invalid_grant".into(), 70000)));
+    bench.clock.advance(Duration::hours(1));
+    said_elsewhere.push(format!("{:?}", bench.run()));
+    entra.quirks(|quirks| quirks.refuse_with = None);
+    // A failed exchange and a refused sign-in again.
+    let microsoft = bench.microsoft();
+    entra.quirks(|quirks| quirks.refuse_with = Some((400, "invalid_grant".into(), 70000)));
+    let error = block_on(microsoft.reauthorize(
+        &bench.planner,
+        agreed(&bench.graph, &microsoft),
+        &bench.account.id,
+    ))
+    .unwrap_err();
+    said_elsewhere.push(format!("{error} {error:?}"));
+    entra.quirks(|quirks| quirks.refuse_with = None);
+    let sign_in = agreed(&bench.graph, &microsoft);
+    said_elsewhere.push(format!("{sign_in:?} {:?}", bench.cache));
+    let account =
+        block_on(microsoft.reauthorize(&bench.planner, sign_in, &bench.account.id)).unwrap();
+    said_elsewhere.push(format!("{account:?} {microsoft:?}"));
+    said_elsewhere.push(format!(
+        "{:?} {:?} {:?}",
+        bench.planner.sync_accounts().unwrap(),
+        bench.planner.sync_log(None, 500).unwrap(),
+        bench.planner.sync_conflicts(true).unwrap()
+    ));
+    for request in bench.graph.requests() {
+        said_elsewhere.push(said(&request));
+    }
+    // The database, every file of the vault.
+    for entry in walk(bench._vault.path()) {
+        said_elsewhere.push(String::from_utf8_lossy(&std::fs::read(entry).unwrap()).into_owned());
+    }
+    let secrets = entra.secrets();
+    assert!(secrets.len() > 6);
+    for text in &said_elsewhere {
+        for secret in &secrets {
+            for spelling in spellings(secret) {
+                assert!(!text.contains(&spelling), "a secret in: {text}");
+            }
+        }
+    }
+}
+
+fn walk(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(walk(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
+}
+
+impl SignedIn {
+    fn retitle_first(&self, title: &str) {
+        let event = self.planner.events(true, false).unwrap().remove(0);
+        let mut update = super::update_of(&event);
+        update.title = title.to_string();
+        self.planner.update_event(&event.id, update).unwrap();
+    }
+}
+
+#[test]
+fn reauthorize_needs_a_stored_outlook_account() {
+    let bench = SignedIn::start();
+    let microsoft = bench.microsoft();
+    let caldav = bench
+        .planner
+        .sync_add_account(NewSyncAccount {
+            provider: "caldav".into(),
+            name: "Other".into(),
+            config: json!({}),
+        })
+        .unwrap();
+    assert!(
+        block_on(microsoft.reauthorize(
+            &bench.planner,
+            agreed(&bench.graph, &microsoft),
+            &caldav.id,
+        ))
+        .is_err()
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// The model of the property test, with Outlook's side
+
+/// The fake Graph's calendar "Work" as the model's [`RemoteSide`]. Events made on this side
+/// are named by the model (`p0`, `r5`) and by Graph (`iCalUId`); `idents` maps one to the
+/// other.
+struct GraphSide<'a> {
+    graph: &'a FakeGraph,
+    work: &'a str,
+    idents: &'a Mutex<HashMap<String, String>>,
+}
+
+/// The identity Mosaic reads from a Graph event: its `MosaicUid` property, else `iCalUId`.
+fn identity_of(event: &Value) -> String {
+    event
+        .get("singleValueExtendedProperties")
+        .and_then(Value::as_array)
+        .and_then(|properties| {
+            properties.iter().find(|property| {
+                property
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id.ends_with("Name MosaicUid"))
+            })
+        })
+        .and_then(|property| property.get("value"))
+        .and_then(Value::as_str)
+        .or_else(|| event.get("iCalUId").and_then(Value::as_str))
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn day_of(value: &Value) -> u32 {
+    value["start"]["dateTime"].as_str().unwrap()[8..10]
+        .parse()
+        .unwrap()
+}
+
+impl GraphSide<'_> {
+    fn ident(&self, uid: &str) -> String {
+        self.idents
+            .lock()
+            .unwrap()
+            .get(uid)
+            .cloned()
+            .unwrap_or_else(|| uid.to_string())
+    }
+
+    fn find(&self, uid: &str) -> Option<Value> {
+        let ident = self.ident(uid);
+        self.graph
+            .events(self.work)
+            .into_iter()
+            .find(|event| identity_of(event) == ident)
+    }
+
+    fn id(event: &Value) -> String {
+        event["id"].as_str().unwrap().to_string()
+    }
+
+    /// The `n`-th occurrence of a repeating event, if it is there.
+    fn occurrence(&self, uid: &str, n: u32) -> Option<String> {
+        let event = self.find(uid)?;
+        if event["recurrence"].is_null() || n >= 3 {
+            return None;
+        }
+        let id = Self::id(&event);
+        let start = self
+            .graph
+            .occurrence_start(&id, n as usize)
+            .format("%Y-%m-%dT%H:%M:%SZ")
+            .to_string();
+        self.graph
+            .occurrences(&id)
+            .iter()
+            .any(|occurrence| occurrence["originalStart"].as_str() == Some(start.as_str()))
+            .then_some(id)
+    }
+}
+
+fn graph_single(title: &str, day: u32) -> Value {
+    json!({
+        "subject": title,
+        "isAllDay": false,
+        "start": {"dateTime": format!("2026-04-{day:02}T10:00:00"), "timeZone": "UTC"},
+        "end": {"dateTime": format!("2026-04-{day:02}T11:00:00"), "timeZone": "UTC"},
+    })
+}
+
+impl super::property::RemoteSide for GraphSide<'_> {
+    fn put(&self, uid: &str, title: &str, day: u32) {
+        match self.find(uid) {
+            Some(event) => {
+                let mut patch = graph_single(title, day);
+                patch["recurrence"] = Value::Null;
+                self.graph.edit_event(&Self::id(&event), patch);
+            }
+            None => {
+                let id = self.graph.put_event(self.work, graph_single(title, day));
+                let ident = identity_of(&self.graph.event(&id).unwrap());
+                self.idents.lock().unwrap().insert(uid.to_string(), ident);
+            }
+        }
+    }
+
+    fn remove(&self, uid: &str) -> bool {
+        self.find(uid)
+            .map(|event| self.graph.delete_event(&Self::id(&event)))
+            .is_some()
+    }
+
+    fn edit_occurrence(&self, uid: &str, n: u32, title: &str) -> bool {
+        self.occurrence(uid, n)
+            .map(|id| {
+                self.graph
+                    .edit_occurrence(&id, n as usize, json!({"subject": title}))
+            })
+            .is_some()
+    }
+
+    fn delete_occurrence(&self, uid: &str, n: u32) -> bool {
+        self.occurrence(uid, n)
+            .map(|id| self.graph.delete_occurrence(&id, n as usize))
+            .is_some()
+    }
+
+    fn has(&self, uid: &str) -> bool {
+        self.find(uid).is_some()
+    }
+
+    fn state(&self) -> std::collections::BTreeSet<(String, u32)> {
+        let mut state = std::collections::BTreeSet::new();
+        for event in self.graph.events(self.work) {
+            if event["recurrence"].is_null() {
+                state.insert((
+                    event["subject"].as_str().unwrap().to_string(),
+                    day_of(&event),
+                ));
+            } else {
+                for occurrence in self.graph.occurrences(&Self::id(&event)) {
+                    state.insert((
+                        occurrence["subject"].as_str().unwrap().to_string(),
+                        day_of(&occurrence),
+                    ));
+                }
+            }
+        }
+        state
+    }
+}
+
+/// An Outlook bench as the model's [`Harness`](super::property::Harness).
+struct GraphHarness {
+    outlook: Outlook,
+    idents: Mutex<HashMap<String, String>>,
+}
+
+impl GraphHarness {
+    fn new() -> Self {
+        Self {
+            outlook: Outlook::on_disk(|_, _| {}),
+            idents: Mutex::default(),
+        }
+    }
+}
+
+impl super::property::Harness for GraphHarness {
+    fn planner(&self) -> &PlannerService {
+        &self.outlook.planner
+    }
+
+    fn database(&self) -> std::path::PathBuf {
+        self.outlook
+            .vault
+            .as_ref()
+            .unwrap()
+            .path()
+            .join(".mosaic/planner.sqlite3")
+    }
+
+    fn side(&self) -> Box<dyn super::property::RemoteSide + '_> {
+        Box::new(GraphSide {
+            graph: &self.outlook.graph,
+            work: &self.outlook.work,
+            idents: &self.idents,
+        })
+    }
+
+    fn seed(&self) {
+        let side = self.side();
+        for index in 0..3 {
+            side.put(&format!("p{index}"), &format!("P{index}"), 1 + index);
+        }
+        let id = self.outlook.graph.put_event(
+            &self.outlook.work,
+            json!({
+                "subject": "P3",
+                "isAllDay": false,
+                "start": {"dateTime": "2026-04-04T10:00:00", "timeZone": "UTC"},
+                "end": {"dateTime": "2026-04-04T11:00:00", "timeZone": "UTC"},
+                "recurrence": {
+                    "pattern": {"type": "daily", "interval": 1},
+                    "range": {"type": "numbered", "numberOfOccurrences": 3,
+                              "startDate": "2026-04-04", "recurrenceTimeZone": "UTC"}
+                }
+            }),
+        );
+        let ident = identity_of(&self.outlook.graph.event(&id).unwrap());
+        self.idents.lock().unwrap().insert("p3".into(), ident);
+    }
+
+    fn sync(&self) -> SyncReport {
+        self.outlook.sync()
+    }
+
+    fn run(&self) -> SyncReport {
+        self.outlook.run(SyncMode::Apply)
+    }
+
+    fn create(&self, input: crate::planner::CreateEvent) -> PlannerEvent {
+        self.outlook.create_in(&self.outlook.work, input)
+    }
+
+    fn forget_requests(&self) {
+        self.outlook.graph.take_requests();
+    }
+
+    fn wrote(&self) -> bool {
+        !self.outlook.graph.writes().is_empty()
+    }
+
+    fn assert_conditional(&self) {
+        for request in self.outlook.graph.requests() {
+            if matches!(request.method.as_str(), "PATCH" | "DELETE") {
+                assert!(
+                    request.header("if-match").is_some(),
+                    "unconditional {} of {}",
+                    request.method,
+                    request.path
+                );
+            }
+        }
+    }
+
+    fn identity(&self, uid: &str) -> String {
+        self.idents
+            .lock()
+            .unwrap()
+            .get(uid)
+            .cloned()
+            .unwrap_or_else(|| uid.to_string())
+    }
+}
+
+mod outlook_interleavings {
+    use super::super::property::{check_with, op};
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 64,
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn any_interleaving_converges_with_an_outlook_account_too(
+            ops in proptest::collection::vec(op(), 1..24)
+        ) {
+            check_with(super::GraphHarness::new(), &ops)?;
+        }
+    }
+}
+
+#[test]
+fn the_interleavings_that_matter_most_converge_with_an_outlook_account_too() {
+    use super::property::Op::*;
+    for ops in [
+        vec![LocalEdit(0, 5), RemoteEdit(0, 6)],
+        vec![LocalEdit(0, 5), RemoteDelete(0)],
+        vec![LocalTrash(0), RemoteEdit(0, 6)],
+        vec![LocalTrash(0), RemoteDelete(0)],
+        vec![LocalTrash(0), Sync, LocalRestore(0)],
+        vec![
+            LocalCreate(3),
+            LocalEdit(4, 9),
+            Sync,
+            RemoteEdit(4, 2),
+            LocalTrash(4),
+        ],
+        vec![RemoteCreate(3), RemoteDelete(4), RemoteCreate(7)],
+        vec![
+            RemoteEditOccurrence(3, 1),
+            RemoteDeleteOccurrence(3, 2),
+            Sync,
+        ],
+        vec![
+            LocalEdit(3, 5),
+            RemoteEditOccurrence(3, 0),
+            Sync,
+            RemoteDeleteOccurrence(3, 0),
+        ],
+        vec![
+            RemoteDeleteOccurrence(3, 1),
+            LocalTrash(3),
+            Sync,
+            LocalRestore(3),
+        ],
+        vec![
+            RemoteEditOccurrence(3, 0),
+            Sync,
+            RemoteDelete(3),
+            LocalEdit(3, 4),
+        ],
+        vec![
+            LocalEdit(0, 5),
+            LocalTrash(0),
+            RemoteDelete(0),
+            Sync,
+            LocalRestore(0),
+            LocalEdit(0, 6),
+        ],
+    ] {
+        super::property::check_with(GraphHarness::new(), &ops)
+            .unwrap_or_else(|error| panic!("{ops:?}: {error}"));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The rules
+
+#[test]
+fn every_safety_rule_and_outlook_blocking_has_a_test_here() {
+    let source = include_str!("microsoft.rs");
+    let rules = [
+        "S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "B1", "B2", "B3", "B4", "B5",
+    ];
+    for rule in rules {
+        assert!(
+            source.contains(&format!("    // rule: {rule}\n")),
+            "no test is tagged {rule}"
+        );
+    }
 }

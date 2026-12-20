@@ -105,11 +105,43 @@ pub(super) async fn create<A: Authorizer>(
         return Err(http::failure(Place::Write, &answer));
     }
     let created = answer.json()?;
-    created
+    let id = created
         .get("id")
         .and_then(Value::as_str)
         .map(str::to_string)
-        .ok_or_else(|| ProviderError::Incomplete("Outlook's answer can't be read".into()))
+        .ok_or_else(|| ProviderError::Incomplete("Outlook's answer can't be read".into()))?;
+    let intended = &envelope.intended;
+    if !intended.cancelled.is_empty() || !intended.overrides.is_empty() {
+        // A series created again from what Mosaic last read: its skipped and edited occurrences
+        // follow at once, named by the ids Outlook gives them now. If this stops half way, the
+        // next pass finds the series by its uid and sends the rest as a change.
+        let horizon = envelope
+            .horizon
+            .as_deref()
+            .and_then(|text| chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").ok())
+            .unwrap_or_else(|| provider.horizon(calendar));
+        let Some((_, fresh)) = provider
+            .fetch_item_at(calendar, &id, Some(Kind::Series), horizon)
+            .await?
+        else {
+            return Err(ProviderError::Incomplete(
+                "the event left the calendar while it was being created".into(),
+            ));
+        };
+        for operation in codec::operations_after_create(intended, &fresh)? {
+            let (method, id, etag, body) = match &operation {
+                OccurrenceOp::Delete { id, etag, .. } => ("DELETE", id, etag, None),
+                OccurrenceOp::Patch { id, etag, body, .. } => {
+                    ("PATCH", id, etag, Some(body.to_string()))
+                }
+            };
+            let etag = etag.as_deref().ok_or_else(|| {
+                ProviderError::Incomplete("Outlook's answer can't be read".into())
+            })?;
+            send_one(provider, method, calendar, id, etag, body.as_deref()).await?;
+        }
+    }
+    Ok(id)
 }
 
 /// The check before writing: the item is in the calendar and still has `version`. Returns its

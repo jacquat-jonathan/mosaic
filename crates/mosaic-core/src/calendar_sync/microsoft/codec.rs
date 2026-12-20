@@ -1287,17 +1287,14 @@ pub fn encode(
         problem: None,
     };
     // Sent as a new event only when the server lost the old one (the engine creates it again
-    // from what it last read): the series alone, which is all `intended` holds then.
-    let create = (intended.cancelled.is_empty()
-        && intended.overrides.is_empty()
-        && intended.scheduling.is_none()
-        && !intended.online_meeting)
-        .then(|| {
-            create_body(
-                request.uid,
-                intended.master.as_ref().unwrap_or(&current.master),
-            )
-        });
+    // from what it last read): the series first, then its skipped and edited occurrences
+    // ([`operations_after_create`]). An invitation or an online meeting isn't made again.
+    let create = (intended.scheduling.is_none() && !intended.online_meeting).then(|| {
+        create_body(
+            request.uid,
+            intended.master.as_ref().unwrap_or(&current.master),
+        )
+    });
     envelope(Envelope {
         v: 1,
         intended,
@@ -1307,6 +1304,56 @@ pub fn encode(
         occurrences,
         horizon: Some(stored.horizon.clone()),
     })
+}
+
+/// What gives a series that was created again its skipped and edited occurrences, as
+/// operations on the occurrences Outlook lists for it now (`created`, read right after the
+/// `POST`).
+pub fn operations_after_create(
+    intended: &Model,
+    created: &Payload,
+) -> Result<Vec<OccurrenceOp>, ProviderError> {
+    let Some(master) = &intended.master else {
+        return Ok(Vec::new());
+    };
+    let by_start: HashMap<String, &Occurrence> = created
+        .occurrences
+        .iter()
+        .filter_map(|occurrence| {
+            occurrence_key(&occurrence.start, master.all_day, &master.timezone)
+                .map(|key| (key, occurrence))
+        })
+        .collect();
+    let find = |start: &str| {
+        by_start.get(start).copied().ok_or_else(|| {
+            ProviderError::Incomplete("the occurrence is not among those Outlook listed".into())
+        })
+    };
+    let mut operations = Vec::new();
+    for start in &intended.cancelled {
+        let occurrence = find(start)?;
+        operations.push(OccurrenceOp::Delete {
+            id: occurrence.id.clone(),
+            etag: occurrence.etag.clone(),
+            start: start.clone(),
+        });
+    }
+    for (start, state) in &intended.overrides {
+        if intended.cancelled.contains(start) {
+            continue;
+        }
+        let occurrence = find(start)?;
+        let body = body_of(default_occurrence(master, start).as_ref(), state, true);
+        if !body.is_empty() {
+            operations.push(OccurrenceOp::Patch {
+                id: occurrence.id.clone(),
+                etag: occurrence.etag.clone(),
+                start: start.clone(),
+                body: Value::Object(body),
+            });
+        }
+    }
+    Ok(operations)
 }
 
 /// The body of a new event: every field, Mosaic's properties and a stable `transactionId`.

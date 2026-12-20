@@ -77,7 +77,7 @@ test("invalid folder paths leave the stored value intact and show an associated 
   const user = userEvent.setup();
   vi.mocked(api.setVaultPreferences).mockRejectedValueOnce(new Error("Invalid folder path"));
   render(<VaultFoldersSettings />);
-  await user.click(screen.getByRole("button", { name: "Set daily notes folder path" }));
+  await user.click(screen.getByRole("button", { name: "Set path for daily notes folder" }));
   await act(async () => useUi.getState().answerText("../outside"));
   expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Invalid folder path");
   const field = screen.getByRole("button", { name: "Daily notes folder" });

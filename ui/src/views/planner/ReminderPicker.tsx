@@ -113,7 +113,7 @@ export function ReminderPicker({
           ref={trigger}
           variant="secondary"
           className="reminder-field"
-          aria-label={remindAt ? `Reminder: ${formatReminder(remindAt)}. Change it` : label}
+          aria-label={remindAt ? `Reminder: ${formatReminder(remindAt)}. Change it` : `Add reminder for ${title}`}
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? id : undefined}

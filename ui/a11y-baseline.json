@@ -279,10 +279,6 @@
         }
       },
       "settings-vault": {
-        "label-content-name-mismatch": {
-          "match": "[aria-label=\"Set agents folder path\"]",
-          "count": 1
-        },
         "nested-interactive": {
           "match": "[role=tab]",
           "count": 1
@@ -301,10 +297,6 @@
         }
       },
       "task-editor": {
-        "label-content-name-mismatch": {
-          "match": ".reminder-field, [aria-label^=\"Move task \"]",
-          "count": 3
-        },
         "nested-interactive": {
           "match": "[role=tab]",
           "count": 1

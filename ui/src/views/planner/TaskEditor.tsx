@@ -991,10 +991,10 @@ export function TaskEditor({
               Promote
             </Button>
           )}
-          <Button disabled={disabled} aria-label="Move task earlier" onClick={() => void reorder(-1)}>
+          <Button disabled={disabled} onClick={() => void reorder(-1)}>
             Move earlier
           </Button>
-          <Button disabled={disabled} aria-label="Move task later" onClick={() => void reorder(1)}>
+          <Button disabled={disabled} onClick={() => void reorder(1)}>
             Move later
           </Button>
         </div>

@@ -88,7 +88,7 @@ test("missing folders require explicit creation and section reset preserves unre
   const original = await mock<{ content: string }>(page, "read_file", { path: "Welcome.md" });
   const templates = await mock(page, "template_config");
   const vault = page.getByRole("group", { name: "Vault folder preferences", exact: true });
-  const setPath = vault.getByRole("button", { name: "Set daily notes folder path", exact: true });
+  const setPath = vault.getByRole("button", { name: "Set path for daily notes folder", exact: true });
   await setPath.click();
   await page.getByPlaceholder("Vault-relative folder").fill("Journal");
   await page.getByRole("button", { name: "OK", exact: true }).click();

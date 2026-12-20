@@ -192,7 +192,7 @@ function FolderField({
               <Button
                 variant="secondary"
                 disabled={actions.disabled}
-                aria-label={`Set ${label.toLowerCase()} path`}
+                aria-label={`Set path for ${label.toLowerCase()}`}
                 onClick={async (event) => {
                   const opener = event.currentTarget;
                   const next = await useUi.getState().askText({

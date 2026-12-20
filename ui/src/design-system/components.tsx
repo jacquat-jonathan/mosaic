@@ -12,7 +12,7 @@ import {
 } from "react";
 import { ChevronDown, X } from "lucide-react";
 import { DismissScope, dismissOnEscape, isTopDismissLayer, useDismissLayer } from "./dismiss";
-import { type MessageKey, msg, t } from "../i18n";
+import { type MessageKey, msg, t, msgc } from "../i18n";
 
 const classes = (...values: (string | undefined | false)[]) => values.filter(Boolean).join(" ");
 
@@ -602,7 +602,7 @@ export function SettingsGroup({
 // (design-system.html) draws this picker without the app's theme.css, where var(--folder-red) would be
 // unset. scripts/tests/ui-styles.test.mjs checks that the two lists stay equal.
 export const FOLDER_COLOR_OPTIONS = [
-  { value: "", label: msg("Default"), color: "transparent" },
+  { value: "", label: msgc("colour", "Default"), color: "transparent" },
   { value: "red", label: msg("Red"), color: "#d65a5a" },
   { value: "orange", label: msg("Orange"), color: "#dc923b" },
   { value: "green", label: msg("Green"), color: "#52a77a" },

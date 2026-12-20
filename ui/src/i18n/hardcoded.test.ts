@@ -56,11 +56,11 @@ test("the gate finds each kind of text the plan names", () => {
   // 7. DOM built by hand.
   expect(whats(`function f(el) { el.textContent = "Done"; el.setAttribute("aria-label", "Close"); }`)).toHaveLength(2);
   // 8. Quotation marks put around a value, outside the sentence.
-  expect(whats("const names = paths.map((p) => `“${p}”`); const s = `«${n}»`;")).toEqual([
+  expect(whats(`const names = paths.map((p) => \`“\${p}”\`); const s = \`«\${n}»\`;`)).toEqual([
     "quoted value",
     "quoted value",
   ]);
-  expect(whats('const crumb = `${a} › ${b}`; const sel = `[data-path="${p}"]`;')).toEqual([]);
+  expect(whats(`const crumb = \`\${a} › \${b}\`; const sel = \`[data-path="\${p}"]\`;`)).toEqual([]);
 });
 
 test("wrapped text, ids, CSS and numbers pass", () => {

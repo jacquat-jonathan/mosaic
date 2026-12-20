@@ -18,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { Badge, Button, IconButton, type ButtonProps } from "./components";
-import { msg, t } from "../i18n";
+import { msg, t, msgc, tc } from "../i18n";
 
 export type RunState =
   | "ready"
@@ -35,11 +35,11 @@ export type RunState =
 const states = {
   ready: { label: msg("Ready"), icon: Circle },
   queued: { label: msg("Waiting"), icon: Clock3 },
-  running: { label: msg("Running"), icon: LoaderCircle },
-  paused: { label: msg("Paused"), icon: Pause },
-  completed: { label: msg("Completed"), icon: CheckCircle2 },
+  running: { label: msgc("workflow run status", "Running"), icon: LoaderCircle },
+  paused: { label: msgc("workflow run status", "Paused"), icon: Pause },
+  completed: { label: msgc("workflow run status", "Completed"), icon: CheckCircle2 },
   "needs-review": { label: msg("Needs review"), icon: Eye },
-  failed: { label: msg("Failed"), icon: CircleAlert },
+  failed: { label: msgc("workflow run status", "Failed"), icon: CircleAlert },
   skipped: { label: msg("Skipped"), icon: SkipForward },
   cancelled: { label: msg("Cancelled"), icon: Ban },
   stopped: { label: msg("Stopped"), icon: Square },
@@ -210,7 +210,9 @@ export function RunsTable({
               </td>
               <td>
                 <StatusLabel state={run.state} />
-                {run.newFailure && <span className="mds-new-failure">{t("New")}</span>}
+                {run.newFailure && (
+                  <span className="mds-new-failure">{tc("a run failure not seen before", "New")}</span>
+                )}
                 {run.note && <small>{run.note}</small>}
                 <small className="mds-run-mobile">{run.duration}</small>
                 {run.action && <div className="mds-run-action">{run.action}</div>}
@@ -315,7 +317,7 @@ export function ChatComposer({
   textareaProps,
   attachmentContent,
   footerStart,
-  annotation = <Badge>{t("Preview")}</Badge>,
+  annotation = <Badge>{tc("badge on a feature still being tried", "Preview")}</Badge>,
   sendVariant = "primary",
   stopVariant = "danger",
 }: {

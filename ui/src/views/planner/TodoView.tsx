@@ -752,7 +752,7 @@ export function TodoView() {
             {renderSectionGroup(null)}
             {sections.map((section) => renderSectionGroup(section))}
             {done.length > 0 && (
-              <section className="todo-section todo-done" aria-label={t("Done")}>
+              <section className="todo-section todo-done" aria-label={tc("section of finished to-dos", "Done")}>
                 <header>
                   <h2 className="todo-section-title">
                     <button

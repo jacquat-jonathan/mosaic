@@ -16,7 +16,7 @@ import { blockRenderers, showRenderError as showError } from "./blocks";
 import { errorMessage } from "../ipc/types";
 import { diagramKind } from "../diagrams/mermaidToCanvas";
 import { CHECKBOX_RE } from "../taskMarks";
-import { t } from "../i18n";
+import { t, tc } from "../i18n";
 export { splitRow } from "./tableEdit";
 
 /** Moves the cursor to `pos` so the source is revealed for editing. */
@@ -578,7 +578,7 @@ export class CheckboxWidget extends WidgetType {
     return o.checked === this.checked && o.text === this.text;
   }
   get label() {
-    return this.text ? t("Done: {task}", { task: this.text }) : t("Done");
+    return this.text ? t("Done: {task}", { task: this.text }) : tc("task checkbox, a task without text", "Done");
   }
   /** Typing in the task keeps its box and renames it; a box whose state changed is drawn again. */
   updateDOM(dom: HTMLElement) {

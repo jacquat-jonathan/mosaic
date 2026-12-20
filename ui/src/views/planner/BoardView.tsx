@@ -795,7 +795,7 @@ function AvailableBoardView() {
               }}
             >
               <option value="active">{t("Active")}</option>
-              <option value="archived">{t("Archive")}</option>
+              <option value="archived">{tc("board filter: archived tasks", "Archive")}</option>
               <option value="trash">{t("Deleted")}</option>
             </Select>
             {currentView ? (

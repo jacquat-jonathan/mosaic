@@ -1,4 +1,4 @@
-import { msg, t, type MessageKey } from "../i18n";
+import { msg, t, type MessageKey, msgc } from "../i18n";
 
 // Reserved workspace routes; file paths never contain this prefix.
 export const CALENDAR_TAB = "mosaic:calendar";
@@ -23,7 +23,7 @@ const names: Record<string, MessageKey> = {
   week: msg("My week"),
   overdue: msg("Overdue"),
   projects: msg("Project tasks"),
-  search: msg("Search"),
+  search: msgc("the Search area, as a tab or heading", "Search"),
   query: msg("Query"),
   chat: msg("Chat"),
   chats: msg("Chats"),
@@ -31,7 +31,7 @@ const names: Record<string, MessageKey> = {
   workflows: msg("Workflows"),
   workflow: msg("Workflow"),
   "new-workflow": msg("Create workflow"),
-  run: msg("Run"),
+  run: msgc("a workflow run, as a tab name", "Run"),
   runs: msg("Runs"),
   activity: msg("Activity & review"),
   notifications: msg("Notifications"),

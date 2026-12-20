@@ -9,7 +9,7 @@ import { DesignSystemScope } from "./DesignSystemScope";
 import "../design-system/patterns.css";
 import "./chatPanel.css";
 import "./workflowStatus.css";
-import { t } from "../i18n";
+import { t, tc } from "../i18n";
 
 export function ChatContext({ id }: { id: string }) {
   const root = useChat((state) => state.root);
@@ -62,7 +62,7 @@ function Context({ id, root }: { id: string; root: string | null }) {
           <dl className="mds-metadata">
             {[
               [t("Provider"), "Claude Code"],
-              [t("Model"), chat.model || t("Default")],
+              [t("Model"), chat.model || tc("AI model", "Default")],
               [t("Session"), chat.session || t("Not started")],
               [t("Cost"), `$${chat.cost.toFixed(2)}`],
             ].map(([label, value], index) => (

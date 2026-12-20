@@ -33,6 +33,55 @@ test('styles.css holds only @import lines and comments', () => {
   assert.deepEqual(other, [], 'ui/src/styles.css may hold only @import "./….css"; lines and comments: put rules in the imported files');
 });
 
+/** The barrel's imports in cascade order. Reordering two of them changes which rule wins a tie. */
+const BARREL_ORDER = [
+  'styles/theme.css',
+  'styles/base.css',
+  'views/shell.css',
+  'views/fileTreeRows.css',
+  'views/panes.css',
+  'viewers/fileView.css',
+  'editor/codemirror.css',
+  'editor/livePreview.css',
+  'editor/callouts.css',
+  'editor/aiNotes.css',
+  'editor/blocks.css',
+  'editor/tableWidget.css',
+  'editor/syntax.css',
+  'views/panels.css',
+  'viewers/viewers.css',
+  'viewers/rendered.css',
+  'viewers/canvas/canvas.css',
+  'markdownRender.css',
+  'views/settingsBase.css',
+  'diagrams/shapes.css',
+  'diagrams/diagramViews.css',
+  'export/print.css',
+  'viewers/canvas/shapePalette.css',
+  'editor/queryBlock.css',
+  'views/planner/calendarBase.css',
+  'views/workspaceLayout.css',
+  'views/planner/board.css',
+  'views/planner/plannerCards.css',
+  'views/planner/calendarGrid.css',
+  'views/planner/unscheduledTray.css',
+  'views/planner/plannerDialogs.css',
+  'views/fileTreeColors.css',
+  'views/settingsReset.css',
+  'editor/tableHandles.css',
+  'styles/highContrast.css',
+  'styles/crash.css',
+  'viewers/canvas/aiNote.css',
+];
+
+test('styles.css imports its files in the recorded cascade order', () => {
+  assert.deepEqual(
+    barrelImports().map((file) => relative(src, file).split('\\').join('/')),
+    BARREL_ORDER,
+    'the barrel order is the cascade order: a reorder changes which rule wins; update BARREL_ORDER only with a proof that nothing visible changed (scripts/dev/css-rules.mjs, style-snapshot.mjs)',
+  );
+});
+
 test('styles.css imports each file once, and each exists', () => {
   const imports = barrelImports();
   const seen = new Set();

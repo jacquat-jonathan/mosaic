@@ -176,7 +176,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         else if (move?.moving) schedule(p, RETRY_MS);
         else if (move) {
           get().renamed(path, move.to);
-          p.again = true;
+          // Followed: written again there. Not followed (another file is open at that path): writing
+          // here again would find it missing again, at once and for ever, so it is a deleted file's.
+          if (p.path !== path) p.again = true;
+          else updateBuffer(path, { deleted: true });
         } else updateBuffer(path, { deleted: true });
       } else {
         updateBuffer(p.path, { error: errorMessage(e) });
@@ -553,7 +556,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         if (move?.moving) return;
         if (move) {
           get().renamed(path, move.to);
-          return get().externalChange(move.to);
+          // Not followed (another file is open at that path): this one is gone, as below.
+          if (!get().buffers[path]) return get().externalChange(move.to);
         }
       }
       // Typing an editor hasn't reported yet is an unsaved edit: the disk's version mustn't replace it.

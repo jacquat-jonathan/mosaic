@@ -299,6 +299,30 @@ describe("a note in a window of its own", () => {
     expect(ws().buffers["Notes/Other.md"]).toMatchObject({ deleted: true, dirty: true, content: "mine" });
   });
 
+  test("a note that went where another file is already open is flagged deleted, and its save doesn't spin", async () => {
+    // The host followed the window's note to a path this window already holds a buffer for: the
+    // rename is refused, and writing at the old path again would find it missing again for ever.
+    show(note("Notes/Plan.md", { content: "mine", dirty: true }));
+    besides(note("Notes/Roadmap.md", { content: "another file" }));
+    const write = vi.spyOn(api, "write").mockImplementation(missingUnlessSpinning());
+    vi.spyOn(api, "noteWindowFile").mockResolvedValue({ path: "Notes/Roadmap.md", moving: false });
+    await ws().save("Notes/Plan.md");
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(ws().buffers["Notes/Plan.md"]).toMatchObject({ deleted: true, dirty: true, content: "mine" });
+    expect(ws().buffers["Notes/Roadmap.md"]).toMatchObject({ deleted: false, content: "another file" });
+    // The watcher's report of the old path finds the same: gone, and kept until the person decides.
+    vi.mocked(api.read).mockImplementation(async (path) => {
+      if (path === "Notes/Plan.md") throw gone;
+      return onDisk(path, "another file");
+    });
+    useWorkspace.setState((s) => ({
+      buffers: { ...s.buffers, "Notes/Plan.md": { ...s.buffers["Notes/Plan.md"], deleted: false } },
+    }));
+    await ws().externalChange("Notes/Plan.md");
+    expect(ws().buffers["Notes/Plan.md"]).toMatchObject({ deleted: true, dirty: true, content: "mine" });
+    expect(closed).toEqual([]);
+  });
+
   test("never opens, switches or reconnects a vault itself", async () => {
     const open = vi.spyOn(api, "openVault");
     await useVault.getState().openVault("/b");

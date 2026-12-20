@@ -1114,6 +1114,127 @@ mod tests {
         assert!(has(&fresh, "renames", "moved") && has(&fresh, "versions", "run"));
     }
 
+    /// The history as Mosaic 1.2.0 leaves it: the first version's tables with every column added
+    /// up to that release, and one version in it.
+    fn history_written_by_1_2_0(db: &Path) {
+        Connection::open(db)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE versions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, time INTEGER NOT NULL,
+                    source TEXT NOT NULL, actor TEXT, action TEXT NOT NULL, hash TEXT NOT NULL,
+                    size INTEGER NOT NULL, content TEXT, from_path TEXT);
+                 CREATE INDEX versions_path ON versions(path, id);
+                 CREATE INDEX versions_source ON versions(source, id);
+                 CREATE TABLE proposals (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, action TEXT NOT NULL,
+                    base_hash TEXT, content TEXT, hash TEXT, source TEXT NOT NULL, actor TEXT,
+                    created INTEGER NOT NULL, updated INTEGER NOT NULL, status TEXT NOT NULL,
+                    reason TEXT, decided INTEGER);
+                 CREATE INDEX proposals_status ON proposals(status, path);
+                 CREATE TABLE renames (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, from_path TEXT NOT NULL, to_path TEXT NOT NULL,
+                    sources TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER);
+                 CREATE TABLE maintenance (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+                 ALTER TABLE proposals ADD COLUMN overwrote INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE proposals ADD COLUMN version_id INTEGER;
+                 ALTER TABLE proposals ADD COLUMN binary INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE proposals ADD COLUMN to_path TEXT;
+                 ALTER TABLE proposals ADD COLUMN update_links INTEGER NOT NULL DEFAULT 1;
+                 ALTER TABLE proposals ADD COLUMN owner TEXT;
+                 ALTER TABLE renames ADD COLUMN moved INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE versions ADD COLUMN run INTEGER;
+                 ALTER TABLE versions ADD COLUMN started INTEGER;
+                 ALTER TABLE versions ADD COLUMN lineage INTEGER;
+                 INSERT INTO versions (path, time, source, action, hash, size, content, lineage)
+                    VALUES ('a.md', 1, 'agent', 'edited', 'h1', 2, 'a1', 1);",
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_1_2_0_history_gains_operations_and_1_2_0_can_still_use_it_afterwards() {
+        let d = tempfile::tempdir().unwrap();
+        let db = d.path().join("history.db");
+        history_written_by_1_2_0(&db);
+        // This version opens it: the column and the table are added, what was there is kept.
+        let op = {
+            let h = History::open_at(&db).unwrap();
+            let old = h.list("a.md", 5).unwrap();
+            assert_eq!(old.len(), 1);
+            assert_eq!((old[0].hash.as_str(), &old[0].operation), ("h1", &None));
+            let op = h
+                .begin_operation("Renamed #old to #new", &serde_json::json!({}))
+                .unwrap();
+            within_operation(op, || {
+                h.record(
+                    "a.md",
+                    Some("a2"),
+                    "h2",
+                    &Source::Agent,
+                    None,
+                    Action::Edited,
+                    None,
+                )
+                .unwrap()
+            });
+            op
+        };
+        // Mosaic 1.2.0 (the app put back, or an older `mosaic` command) opens the same file. It
+        // creates its tables only if missing, names the columns it reads and writes, and never
+        // counts them: these are its statements, word for word.
+        {
+            let old = Connection::open(&db).unwrap();
+            old.execute_batch(
+                "CREATE TABLE IF NOT EXISTS versions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, time INTEGER NOT NULL,
+                    source TEXT NOT NULL, actor TEXT, action TEXT NOT NULL, hash TEXT NOT NULL,
+                    size INTEGER NOT NULL, content TEXT, from_path TEXT);
+                 CREATE TABLE IF NOT EXISTS maintenance (key TEXT PRIMARY KEY, value INTEGER NOT NULL);",
+            )
+            .unwrap();
+            let known: i64 = old
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('versions') WHERE name IN ('run', 'started', 'lineage')",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(known, 3, "1.2.0 finds its columns and adds none");
+            old.execute(
+                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path, run, lineage) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                    COALESCE(?11, (SELECT seq FROM sqlite_sequence WHERE name = 'versions'), 0) + (?11 IS NULL))",
+                params!["a.md", 3, "cli", None::<String>, "edited", "h3", 2, "a3", None::<String>, None::<i64>, 1],
+            )
+            .unwrap();
+            let listed: Vec<String> = old
+                .prepare(
+                    "SELECT id, path, time, source, actor, action, hash, size, from_path, run FROM versions WHERE source IN ('agent', 'cli') AND action != 'before' AND (?2 IS NULL OR time >= ?2) ORDER BY id DESC LIMIT ?1",
+                )
+                .unwrap()
+                .query_map(params![10, None::<i64>], |r| r.get(6))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            // It lists an operation's change like any other, and keeps it when it prunes.
+            assert_eq!(listed, ["h3", "h2", "h1"]);
+            old.execute(
+                "DELETE FROM versions WHERE time < ?1 AND id NOT IN (SELECT MAX(id) FROM versions GROUP BY path)",
+                [2],
+            )
+            .unwrap();
+        }
+        // Back in this version: the operation is whole, and what 1.2.0 wrote belongs to none.
+        let h = History::open_at(&db).unwrap();
+        let (operation, _) = h.operation(op).unwrap().unwrap();
+        assert_eq!(operation.changes, 1);
+        let members = h.operation_versions(op).unwrap();
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0].hash, "h2");
+        let newest = &h.list("a.md", 1).unwrap()[0];
+        assert_eq!((newest.hash.as_str(), &newest.operation), ("h3", &None));
+    }
+
     #[test]
     fn two_processes_upgrading_an_old_history_at_once_both_open_it() {
         for _ in 0..5 {

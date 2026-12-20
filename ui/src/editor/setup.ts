@@ -296,6 +296,8 @@ export function markdownExtensions(
     base(onChange),
     editorContext.of(ctx),
     EditorView.lineWrapping,
+    // The editable area is a textbox; screen readers need its name.
+    EditorView.contentAttributes.of({ "aria-label": "Note text" }),
     markdown({ base: markdownLanguage, codeLanguages: languages }),
     autocompletion({
       override: [wikiCompletion, slashCompletion],

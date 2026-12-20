@@ -1,0 +1,29 @@
+/* Syntax tokens */
+.tok-keyword {
+  color: var(--syntax-keyword);
+}
+.tok-string {
+  color: var(--syntax-string);
+}
+.tok-number {
+  color: var(--syntax-number);
+}
+.tok-comment {
+  color: var(--faint);
+  font-style: italic;
+}
+.tok-function {
+  color: var(--syntax-function);
+}
+.tok-type {
+  color: var(--syntax-type);
+}
+.tok-property {
+  color: var(--syntax-property);
+}
+.tok-tag {
+  color: var(--syntax-tag);
+}
+.tok-punct {
+  color: var(--muted);
+}

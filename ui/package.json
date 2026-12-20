@@ -49,6 +49,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@babel/core": "8.1.7",
     "@biomejs/biome": "2.6.11",
     "@playwright/test": "^1.66.0",

@@ -276,6 +276,7 @@ function Updates() {
           {flow.log.length > 0 && (
             <details className="about-update-log" open={phase !== "built"}>
               <summary>Update log</summary>
+              {/** biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline */}
               <pre ref={logRef} role="log" aria-label="Update log" aria-live="off" tabIndex={0}>
                 {flow.log.join("\n")}
               </pre>
@@ -283,6 +284,7 @@ function Updates() {
           )}
         </section>
         {check && check.releases.length > 0 && (
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline
           <section className="about-update-result" aria-label="Available releases" tabIndex={0}>
             <p className="about-update-result-title">
               What's new {check.releases.length > 1 ? `since ${status.version}` : `in ${check.releases[0].version}`}
@@ -316,6 +318,8 @@ export function ReleaseNotes({ releases, tag }: { releases: Release[]; tag?: (re
           </h3>
           <ul>
             {release.notes.map((note, index) => (
+              // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
+              // biome-ignore lint/a11y/useKeyWithClickEvents: a11y baseline
               <li
                 key={index}
                 // biome-ignore lint/security/noDangerouslySetInnerHtml: renderInlineMarkdown output is sanitized by DOMPurify

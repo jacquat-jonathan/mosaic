@@ -97,7 +97,7 @@ function useFolderActions(root: string | null) {
       await saveVaultPreferences(patch);
       if (patch.agents_folder !== undefined && current()) await api.mirrorAgents();
     });
-    if (current() && opener && !opener.closest('[role="dialog"]')) restoreFocus(opener);
+    if (current() && opener && !opener.closest('dialog, [role="dialog"]')) restoreFocus(opener);
   };
   return {
     busy,
@@ -192,7 +192,7 @@ function FolderField({
               <Button
                 variant="secondary"
                 disabled={actions.disabled}
-                aria-label={`Set ${label.toLowerCase()} path`}
+                aria-label={`Set path for ${label.toLowerCase()}`}
                 onClick={async (event) => {
                   const opener = event.currentTarget;
                   const next = await useUi.getState().askText({

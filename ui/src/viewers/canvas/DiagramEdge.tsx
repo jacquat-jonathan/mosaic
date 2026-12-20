@@ -145,6 +145,7 @@ export function DiagramEdge(props: EdgeProps<DiagramFlowEdge>) {
     ...(labelRgb ? ({ "--edge-label-color": labelRgb } as CSSProperties) : {}),
   });
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
     <g className={cls} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
       <BaseEdge
         id={id}

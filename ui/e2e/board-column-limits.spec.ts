@@ -47,6 +47,8 @@ test("a limit of 1 on a column with two cards shows it over its limit in every e
   const dialog = page.getByRole("dialog", { name: "Limit for In progress" });
   const field = dialog.getByRole("spinbutton", { name: "Limit" });
   await expect(field).toBeFocused();
+  // Enter saves through the form's submit button, which is hidden: nothing to see, and no Tab stop.
+  await expect(dialog.locator('button[type="submit"]')).toBeHidden();
   // Not a whole number: said at the field, nothing saved.
   await field.fill("0");
   await page.keyboard.press("Enter");

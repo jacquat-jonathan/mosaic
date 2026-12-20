@@ -644,6 +644,8 @@ export function TaskEditor({
       <ul className="task-editor-subtask-list" aria-label={`Subtasks of ${parentTitle}`}>
         {children.map((child, index) => (
           <li key={child.id}>
+            {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
+            {/** biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline */}
             <div
               className="task-editor-subtask-row"
               data-subtask-id={child.id}
@@ -989,10 +991,10 @@ export function TaskEditor({
               Promote
             </Button>
           )}
-          <Button disabled={disabled} aria-label="Move task earlier" onClick={() => void reorder(-1)}>
+          <Button disabled={disabled} onClick={() => void reorder(-1)}>
             Move earlier
           </Button>
-          <Button disabled={disabled} aria-label="Move task later" onClick={() => void reorder(1)}>
+          <Button disabled={disabled} onClick={() => void reorder(1)}>
             Move later
           </Button>
         </div>

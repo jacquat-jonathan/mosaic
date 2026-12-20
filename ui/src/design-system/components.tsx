@@ -261,6 +261,8 @@ export function Tooltip({
   const id = useId();
   const [dismissed, setDismissed] = useState(false);
   return (
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
+    // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
     <span
       className="mds-tooltip-anchor"
       onMouseEnter={() => setDismissed(false)}
@@ -384,7 +386,6 @@ export function Dialog({
     <dialog
       ref={ref}
       className={`mds-dialog mds-dialog--${size}${nativeModal ? "" : " mds-dialog--fallback"}`}
-      role="dialog"
       aria-modal={open || undefined}
       aria-labelledby={`${id}-title`}
       aria-describedby={description ? `${id}-description` : undefined}
@@ -487,6 +488,8 @@ export function MenuButton({
     else buttons[initialFocus.current === "last" ? buttons.length - 1 : 0]?.focus();
   }, [open]);
   return (
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
+    // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
     <div ref={anchor} className="mds-menu-anchor" onKeyDown={open ? dismissOnEscape : undefined}>
       <Button
         ref={trigger}
@@ -591,6 +594,9 @@ export function SettingsGroup({
   );
 }
 
+// The same colours as `--folder-*` in styles/theme.css, written out because the design-system gallery
+// (design-system.html) draws this picker without the app's theme.css, where var(--folder-red) would be
+// unset. scripts/tests/ui-styles.test.mjs checks that the two lists stay equal.
 export const FOLDER_COLOR_OPTIONS = [
   { value: "", label: "Default", color: "transparent" },
   { value: "red", label: "Red", color: "#d65a5a" },

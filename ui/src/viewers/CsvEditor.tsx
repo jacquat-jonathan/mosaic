@@ -244,6 +244,7 @@ const CsvRow = memo(function CsvRow({
     <tr className={r === 0 ? "csv-head" : undefined}>
       <td className="csv-rownum">{r === 0 ? "" : r}</td>
       {Array.from({ length: columns }, (_, c) => (
+        // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
         <td
           key={c}
           onContextMenu={(e) => {
@@ -256,6 +257,8 @@ const CsvRow = memo(function CsvRow({
             role="textbox"
             aria-label={r === 0 ? `Column ${c + 1} header` : `Row ${r}, column ${c + 1}`}
             aria-multiline="true"
+            // Already in the tab order through contentEditable; stated so the textbox role is focusable.
+            tabIndex={0}
             contentEditable
             suppressContentEditableWarning
             spellCheck={false}

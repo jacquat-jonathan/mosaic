@@ -1,0 +1,734 @@
+{
+  "activity": {
+    "light": {
+      "color-contrast": [],
+      "target-size": ["button[title=\"Close Activity & review\"]"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": ["button[title=\"Close Activity & review\"]"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "add-account-caldav": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "add-account-calendars": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "add-account-google": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "add-account-google-client": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "add-account-kind": {
+    "light": {
+      "color-contrast": [".mds-button--secondary.mds-button:nth-child(2) > span"],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "board": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "calendar-accounts": {
+    "light": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "calendar-accounts-empty": {
+    "light": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "calendar-accounts-password": {
+    "light": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "calendar-month": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [".tab-close", "button[data-item-id=\"event:event-1\"]", "span[role=\"button\"]"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [".tab-close", "button[data-item-id=\"event:event-1\"]", "span[role=\"button\"]"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "calendar-sources": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "calendar-synced-event": {
+    "light": {
+      "color-contrast": ["time"],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "calendar-week": {
+    "light": {
+      "color-contrast": [".session > span:nth-child(2)", "time"],
+      "target-size": [
+        ".event > .resize-end.planner-resize-handle[draggable=\"false\"]",
+        ".event > .resize-start.planner-resize-handle[draggable=\"false\"]",
+        ".session > .resize-end.planner-resize-handle[draggable=\"false\"]",
+        ".session > .resize-start.planner-resize-handle[draggable=\"false\"]",
+        ".tab-close",
+        "button[data-cell=\"2026-11-04|9\"]"
+      ],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [
+        ".event > .resize-end.planner-resize-handle[draggable=\"false\"]",
+        ".event > .resize-start.planner-resize-handle[draggable=\"false\"]",
+        ".session > .resize-end.planner-resize-handle[draggable=\"false\"]",
+        ".session > .resize-start.planner-resize-handle[draggable=\"false\"]",
+        ".tab-close",
+        "button[data-cell=\"2026-11-04|9\"]"
+      ],
+      "scrollable-region-focusable": []
+    }
+  },
+  "canvas": {
+    "light": {
+      "color-contrast": [],
+      "target-size": ["button[title=\"Close Diagram.canvas\"]"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": ["button[title=\"Close Diagram.canvas\"]"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "chat": {
+    "light": {
+      "color-contrast": [],
+      "target-size": ["button[title=\"Close New chat\"]"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": ["button[title=\"Close New chat\"]"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "column-limit": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "command-palette": {
+    "light": {
+      "color-contrast": ["#useId > kbd"],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": ["#useId > kbd"],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "deletion-guard": {
+    "light": {
+      "color-contrast": [".mds-button--danger"],
+      "target-size": [],
+      "scrollable-region-focusable": [".calendar-account-guard"]
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": [".calendar-account-guard"]
+    }
+  },
+  "deletion-guard-changed": {
+    "light": {
+      "color-contrast": [".mds-button--danger"],
+      "target-size": [],
+      "scrollable-region-focusable": [".calendar-account-guard"]
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": [".calendar-account-guard"]
+    }
+  },
+  "editor-live": {
+    "light": {
+      "color-contrast": [".cm-codeinfo"],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [".cm-codeinfo"],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "editor-selection": {
+    "light": {
+      "color-contrast": [".cm-codeinfo"],
+      "target-size": [".cm-block-add", ".cm-block-handle", ".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [".cm-codeinfo"],
+      "target-size": [".cm-block-add", ".cm-block-handle", ".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "event-editor": {
+    "light": {
+      "color-contrast": [".planner-now-label", ".session > span:nth-child(2)"],
+      "target-size": [
+        ".event > .resize-end.planner-resize-handle[draggable=\"false\"]",
+        ".event > .resize-start.planner-resize-handle[draggable=\"false\"]",
+        ".session > .resize-end.planner-resize-handle[draggable=\"false\"]",
+        ".session > .resize-start.planner-resize-handle[draggable=\"false\"]",
+        ".tab-close",
+        "button[data-cell=\"2026-11-04|9\"]"
+      ],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [
+        ".event > .resize-end.planner-resize-handle[draggable=\"false\"]",
+        ".event > .resize-start.planner-resize-handle[draggable=\"false\"]",
+        ".session > .resize-end.planner-resize-handle[draggable=\"false\"]",
+        ".session > .resize-start.planner-resize-handle[draggable=\"false\"]",
+        ".tab-close",
+        "button[data-cell=\"2026-11-04|9\"]"
+      ],
+      "scrollable-region-focusable": []
+    }
+  },
+  "feature-tour": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "feedback": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "graph": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "history": {
+    "light": {
+      "color-contrast": ["li:nth-child(1) > .mds-button--quiet.mds-button[role=\"option\"] > span", "time[datetime]"],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": ["li:nth-child(1) > .mds-button--quiet.mds-button[role=\"option\"] > span", "time[datetime]"],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "new-note": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "quick-switcher": {
+    "light": {
+      "color-contrast": ["#useId > .search-overlay-main > .search-overlay-detail"],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": ["#useId > .search-overlay-main > .search-overlay-detail"],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "release-notes": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "schedule-task": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "search": {
+    "light": {
+      "color-contrast": [
+        "button[title=\"Ideas.md\"] > .search-result-snippet > mark",
+        "button[title=\"Welcome.md\"] > .search-result-snippet > mark"
+      ],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [
+        "button[title=\"Ideas.md\"] > .search-result-snippet > mark",
+        "button[title=\"Welcome.md\"] > .search-result-snippet > mark"
+      ],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "settings-about": {
+    "light": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label[aria-hidden=\"true\"]",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label[aria-hidden=\"true\"]",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label[aria-hidden=\"true\"]"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label[aria-hidden=\"true\"]",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label[aria-hidden=\"true\"]",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label[aria-hidden=\"true\"]"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "settings-ai": {
+    "light": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label[aria-hidden=\"true\"]",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label[aria-hidden=\"true\"]",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label[aria-hidden=\"true\"]"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label[aria-hidden=\"true\"]",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label[aria-hidden=\"true\"]",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label[aria-hidden=\"true\"]"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "settings-appearance": {
+    "light": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label[aria-hidden=\"true\"]",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label[aria-hidden=\"true\"]",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label[aria-hidden=\"true\"]"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label[aria-hidden=\"true\"]",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label[aria-hidden=\"true\"]",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label[aria-hidden=\"true\"]"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "settings-calendar": {
+    "light": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "settings-editor": {
+    "light": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label[aria-hidden=\"true\"]",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label[aria-hidden=\"true\"]",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label[aria-hidden=\"true\"]"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label[aria-hidden=\"true\"]",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label[aria-hidden=\"true\"]",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label[aria-hidden=\"true\"]"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "settings-shortcuts": {
+    "light": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "settings-templates": {
+    "light": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "settings-vault": {
+    "light": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "settings-workspace": {
+    "light": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [
+        ".settings-nav-group:nth-child(3) > .settings-nav-label",
+        ".settings-nav-group:nth-child(4) > .settings-nav-label",
+        ".settings-nav-group:nth-child(5) > .settings-nav-label"
+      ],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "shape-palette": {
+    "light": {
+      "color-contrast": [],
+      "target-size": ["button[title=\"Close Diagram.canvas\"]"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": ["button[title=\"Close Diagram.canvas\"]"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "task-editor": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [".tab-close"],
+      "scrollable-region-focusable": []
+    }
+  },
+  "tree-colors": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "tree-menu": {
+    "light": {
+      "color-contrast": [".danger > .mds-context-label"],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "tree-rename": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "update-prompt": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "welcome": {
+    "light": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [],
+      "scrollable-region-focusable": []
+    }
+  },
+  "work-session-editor": {
+    "light": {
+      "color-contrast": [".mds-button--danger", ".session > span:nth-child(2)", "time"],
+      "target-size": [
+        ".event > .resize-end.planner-resize-handle[draggable=\"false\"]",
+        ".event > .resize-start.planner-resize-handle[draggable=\"false\"]",
+        ".session > .resize-end.planner-resize-handle[draggable=\"false\"]",
+        ".session > .resize-start.planner-resize-handle[draggable=\"false\"]",
+        ".tab-close",
+        "button[data-cell=\"2026-11-04|9\"]"
+      ],
+      "scrollable-region-focusable": []
+    },
+    "dark": {
+      "color-contrast": [],
+      "target-size": [
+        ".event > .resize-end.planner-resize-handle[draggable=\"false\"]",
+        ".event > .resize-start.planner-resize-handle[draggable=\"false\"]",
+        ".session > .resize-end.planner-resize-handle[draggable=\"false\"]",
+        ".session > .resize-start.planner-resize-handle[draggable=\"false\"]",
+        ".tab-close",
+        "button[data-cell=\"2026-11-04|9\"]"
+      ],
+      "scrollable-region-focusable": []
+    }
+  }
+}

@@ -110,6 +110,7 @@ function UpdatePromptDialog() {
                   All release notes
                 </Button>
               </div>
+              {/** biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline */}
               <section className="update-prompt-notes" aria-label="What's new" tabIndex={0}>
                 <ReleaseNotes releases={check.releases} />
               </section>

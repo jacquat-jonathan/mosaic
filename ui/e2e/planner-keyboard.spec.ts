@@ -261,6 +261,9 @@ test("a Board card is reordered, moved to another status and epic, and scheduled
   await expect(dialog.getByLabel("Day", { exact: true })).toBeFocused();
   await expect(dialog.getByLabel("Day", { exact: true })).toHaveValue("2026-11-04");
   await expect(dialog.getByLabel("Start time", { exact: true })).toHaveValue("09:00");
+  // Enter in a field schedules through the form's submit button, which is hidden: nothing to see, and
+  // no Tab stop.
+  await expect(dialog.locator('button[type="submit"]')).toBeHidden();
   await tabTo(page, dialog.getByLabel("All day", { exact: true }), browserName);
   await page.keyboard.press("Space");
   await expect(dialog.getByLabel("Start time", { exact: true })).toHaveCount(0);
@@ -275,8 +278,9 @@ test("a Board card is reordered, moved to another status and epic, and scheduled
   await page.getByRole("menuitem", { name: /^Schedule…/ }).focus();
   await page.keyboard.press("Enter");
   await expect(dialog.getByLabel("Day", { exact: true })).toBeFocused();
-  await tabTo(page, dialog.getByRole("button", { name: "Schedule", exact: true }), browserName);
+  // Enter in the field schedules, as the button does.
   await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
   await expect(said(page)).toHaveText(/^Scheduled “Beta” for Wednesday, November 4, 9:00\sAM to 10:00\sAM\.$/);
 
   // Both work sessions are in the calendar.

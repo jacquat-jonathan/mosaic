@@ -188,16 +188,16 @@
   background: color-mix(in srgb, var(--task-status, var(--muted)) 14%, transparent);
 }
 .task-card-status[data-status="blocked"] {
-  --task-status: #e5484d;
+  --task-status: var(--status-blocked);
 }
 .task-card-status[data-status="in-progress"] {
-  --task-status: #0090ff;
+  --task-status: var(--status-in-progress);
 }
 .task-card-status[data-status="in-qa"] {
-  --task-status: #8e4ec6;
+  --task-status: var(--status-in-qa);
 }
 .task-card-status[data-status="done"] {
-  --task-status: #30a46c;
+  --task-status: var(--status-done);
 }
 .task-card-note {
   font-weight: 600;
@@ -216,7 +216,7 @@
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--bg);
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
+  box-shadow: var(--shadow-floating-bar);
 }
 .canvas-find-bar input {
   width: 220px;
@@ -270,7 +270,7 @@
   max-width: 100%;
   border-radius: 4px;
   box-shadow: 0 0 0 1px var(--border);
-  background: #fff;
+  background: var(--paper);
 }
 .canvas-pdf-pager {
   position: sticky;
@@ -329,7 +329,7 @@
   background: var(--bg);
   color: var(--fg);
   font-size: 13px;
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
+  box-shadow: var(--shadow-floating-bar);
 }
 .canvas-find-bar ~ .canvas-stray-tasks {
   top: 60px;

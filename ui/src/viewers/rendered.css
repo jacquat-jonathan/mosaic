@@ -1,0 +1,33 @@
+/* ---------- Visuals ---------- */
+.toolbar-error {
+  color: var(--danger);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+.rendered-scroll {
+  flex: 1;
+  overflow: auto;
+  padding: 24px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+.rendered-host svg {
+  max-width: 100%;
+  height: auto;
+}
+.rendered-host.stale {
+  opacity: 0.45;
+}
+.excalidraw-host {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.excalidraw-host .excalidraw {
+  --ui-font: var(--font-ui);
+}

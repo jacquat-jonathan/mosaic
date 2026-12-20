@@ -572,7 +572,10 @@ What you can rely on are the CSS custom properties below and the attributes on t
 element: `data-theme` (`light`/`dark`, absent when following the system), `data-color-theme`,
 `data-accent` and `data-density` (`comfortable`/`compact`). Class names and the page's structure are
 not a supported surface and may change between versions. Mosaic sets the palette and typography
-properties on `<html>` itself, so overriding one needs `!important`.
+properties on `<html>` itself, so overriding one needs `!important`. The colour tokens in
+`ui/src/styles/theme.css` are plain `:root` rules and need no `!important`, except the `--syntax-*`
+colours in dark mode: their dark values sit in that file's more specific dark blocks, so add
+`!important` to change them there.
 
 | Property | What |
 |---|---|
@@ -581,6 +584,7 @@ properties on `<html>` itself, so overriding one needs `!important`.
 | `--font-text`, `--font-mono` | Note font and code font |
 | `--note-size`, `--note-leading`, `--note-width`, `--heading-scale` | Note text size, line spacing, text column width and heading scale |
 | `--mds-*` (in `ui/src/design-system/tokens.css`) | Controls in Settings, dialogs and menus: spacing, radii, text sizes, colours |
+| `--syntax-*`, `--callout-*`, `--mark-bg`, `--highlight-bg`, `--tag-bg`, `--folder-*`, `--status-*`, `--paper` and the others in `ui/src/styles/theme.css` | Code colours, callouts, highlights, tags, folder and task-status colours, the white page behind HTML, PDF and print previews |
 
 ```css
 /* A warmer page and a serif for notes, whatever the theme. */

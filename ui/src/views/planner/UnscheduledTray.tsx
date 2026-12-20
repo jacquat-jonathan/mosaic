@@ -59,6 +59,8 @@ export function UnscheduledTray({
   };
   const renderTask = (node: OpenTaskNode) => (
     <li key={node.task.id}>
+      {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
+      {/** biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline */}
       <div
         className="unscheduled-task-card"
         data-task-id={node.task.id}

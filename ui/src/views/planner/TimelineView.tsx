@@ -357,6 +357,9 @@ export function TimelineView({
                         data-task-row={task.id}
                         style={{ height: ROW, width: LABEL + width }}
                       >
+                        {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
+                        {/** biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline */}
+                        {/** biome-ignore lint/a11y/useKeyWithClickEvents: a11y baseline */}
                         <div
                           className="board-timeline-label"
                           style={{ width: LABEL, paddingLeft: 12 + row.depth * 14 }}

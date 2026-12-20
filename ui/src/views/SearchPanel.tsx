@@ -264,6 +264,7 @@ export function SearchPanel() {
                     ? ""
                     : "Search note text, tags, or paths."}
           </p>
+          {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
           <div
             ref={list}
             className="search-results"

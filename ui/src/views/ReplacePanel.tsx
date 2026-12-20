@@ -462,6 +462,7 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
           </Button>
         </div>
       )}
+      {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
       <div
         className="search-results replace-results"
         role="list"

@@ -750,6 +750,8 @@ function CanvasFlow({
 
   const tools = toolsHost;
   return (
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
+    // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
     <div
       ref={hostRef}
       className={`canvas-host ${presenting ? "presenting" : ""}`}

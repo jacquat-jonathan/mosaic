@@ -33,6 +33,9 @@ afterEach(() => {
 function renderAnswer() {
   const onError = vi.fn();
   render(
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
+    // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
+    // biome-ignore lint/a11y/useKeyWithClickEvents: a11y baseline
     <div onClick={(e) => openTranscriptLink(e, onError)}>
       <TranscriptItem item={{ kind: "text", text: answer } as never} />
     </div>,

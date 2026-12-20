@@ -553,10 +553,11 @@ function buildInline(
         }
         case "TaskMarker": {
           const checked = /x/i.test(doc.sliceString(from, to));
-          if (!markerTouched(state, from, to)) {
-            out.push(Decoration.replace({ widget: new CheckboxWidget(checked) }).range(from, to));
-          }
           const lineEnd = doc.lineAt(from).to;
+          if (!markerTouched(state, from, to)) {
+            const text = doc.sliceString(to, lineEnd).trim();
+            out.push(Decoration.replace({ widget: new CheckboxWidget(checked, text) }).range(from, to));
+          }
           if (checked && to + 1 < lineEnd) out.push(mark("cm-task-done").range(to + 1, lineEnd));
           break;
         }

@@ -239,7 +239,7 @@ function Dialog({
                 ? "Blank · chosen for this note"
                 : `${choice} · chosen for this note`}
           </p>
-          <div className="template-preview" aria-label="Template preview">
+          <div className="template-preview" role="group" aria-label="Template preview">
             <pre>
               {preview?.content ||
                 (preview

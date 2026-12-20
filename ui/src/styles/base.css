@@ -1,0 +1,68 @@
+* {
+  box-sizing: border-box;
+}
+/* The hidden attribute always hides: any display rule (such as button's below) would otherwise win over
+   the browser's own [hidden] rule. hidden="until-found" keeps its own behaviour. */
+[hidden]:where(:not([hidden="until-found"])) {
+  display: none !important;
+}
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+body {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+button:hover {
+  background: var(--bg-hover);
+}
+button.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  padding: 7px 14px;
+}
+button.primary:hover {
+  filter: brightness(1.08);
+}
+button.danger {
+  color: var(--danger);
+}
+button.primary.danger {
+  background: var(--danger);
+  color: var(--on-danger);
+}
+input {
+  font: inherit;
+  color: inherit;
+}
+
+.empty {
+  height: 100%;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  color: var(--muted);
+  padding: 24px;
+}
+
+/* Welcome */
+button.secondary {
+  border: 1px solid var(--border);
+  padding: 7px 14px;
+}

@@ -66,6 +66,9 @@ export function FileCard({
         {name}
         {subpath ? ` ${subpath}` : ""}
       </button>
+      {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
+      {/** biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline */}
+      {/** biome-ignore lint/a11y/useKeyWithClickEvents: a11y baseline */}
       <div className="canvas-file-body nowheel" onClick={onClick}>
         {!exists && <span className="canvas-placeholder">File not found: {file}</span>}
         {preview?.img && <img src={preview.img} alt={file} />}

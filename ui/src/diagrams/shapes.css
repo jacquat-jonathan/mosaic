@@ -1,0 +1,358 @@
+/* Diagram shapes on canvases (ui/src/diagrams/shapes.tsx). */
+.canvas-shape {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  display: flex;
+}
+.canvas-shape.css-shape {
+  border: 2px solid;
+}
+.canvas-shape.selected .shape-outline path,
+.canvas-shape.selected .shape-outline circle {
+  stroke: var(--accent);
+}
+.canvas-shape.selected.css-shape {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px var(--selection-ring);
+}
+.shape-outline {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.shape-text {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  /* Shrinks to the card (under an icon too), so text that doesn't fit overflows inside it and the
+     card can grow to fit (see onOverflow in CanvasEditor.tsx). */
+  min-height: 0;
+}
+.shape-text .canvas-text {
+  /* Shapes centre their label unless the card says otherwise. */
+  --default-valign-before: auto;
+  --default-valign-after: auto;
+  text-align: var(--card-text-align, center);
+  overflow: hidden;
+  padding: 10px 14px;
+}
+.shape-text .canvas-text-edit {
+  background: transparent;
+  text-align: var(--card-text-align, center);
+}
+/* A locked card: a small lock in its corner. */
+.canvas-lock {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 2;
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 4px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  pointer-events: none;
+}
+/* Keep the label inside the narrower part of the shape. */
+/* A diamond's label stays in its middle at any proportions: padding in parts of its height and width. */
+.canvas-shape.shape-diamond {
+  container-type: size;
+}
+.shape-diamond .canvas-text {
+  padding: 25cqh 25cqw;
+}
+.shape-hexagon .canvas-text,
+.shape-parallelogram .canvas-text {
+  padding: 8px 16%;
+}
+.shape-cylinder .canvas-text {
+  padding-top: 22%;
+}
+/* With an icon, the icon already sits below the cylinder's top (iconTop in the format file). */
+.canvas-shape:has(> .card-icon).shape-cylinder .canvas-text {
+  padding-top: 6px;
+}
+.shape-document .canvas-text {
+  padding-bottom: 16%;
+}
+.shape-process .canvas-text {
+  padding: 8px 12%;
+}
+.shape-cloud .canvas-text {
+  padding: 26% 14% 10%;
+}
+.shape-triangle .canvas-text {
+  padding: 42% 26% 6%;
+}
+.shape-star .canvas-text {
+  padding: 30% 30% 22%;
+}
+.shape-octagon .canvas-text {
+  padding: 8px 10%;
+}
+.shape-block-arrow .canvas-text {
+  padding: 8px 38% 8px 6%;
+}
+.shape-trapezoid .canvas-text {
+  padding: 8px 16%;
+}
+.shape-delay .canvas-text {
+  padding: 8px 20% 8px 8px;
+}
+.shape-comment .canvas-text {
+  padding: 8px 8% 24%;
+}
+/* A sticky note: dark ink on light paper in both themes. */
+.shape-sticky .canvas-text,
+.shape-sticky .canvas-text-edit {
+  color: inherit;
+  background: transparent;
+  text-align: left;
+}
+.shape-sticky .canvas-text {
+  --default-valign-before: 0;
+  --default-valign-after: 0;
+  padding: 12px 16px;
+}
+.canvas-shape.selected.shape-sticker {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+/* A sticker: its text (usually an emoji) fills the card; ShapeCard sets the size. */
+.shape-sticker .canvas-text,
+.shape-sticker .canvas-text-edit {
+  font-size: inherit;
+  line-height: 1;
+  padding: 0;
+  overflow: visible;
+  color: inherit;
+}
+.shape-sticker .canvas-text {
+  justify-content: center;
+}
+.shape-sticker .canvas-text > * {
+  margin: 0;
+  font-size: inherit;
+}
+.shape-note .canvas-text {
+  padding-right: 20%;
+}
+.shape-actor .shape-outline {
+  height: 72%;
+}
+.timing-svg {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.shape-timing .timing-edit {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: left;
+}
+.canvas-shape.shape-actor .shape-text {
+  align-items: flex-end;
+}
+.shape-actor .canvas-text {
+  justify-content: flex-end;
+  padding: 0 4px 2px;
+  flex: 1;
+}
+
+/* Connection labels and arrowheads (DiagramEdge.tsx). */
+.edge-markers {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+/* Labels sit over cards (z 0) and the lines under them (z 1, CanvasEditor.tsx's EDGE_Z). */
+.canvas-host .react-flow__edgelabel-renderer {
+  z-index: 2;
+}
+.edge-label,
+.edge-end-label {
+  position: absolute;
+  pointer-events: all;
+  font-size: 13px;
+  color: var(--fg);
+  background: var(--bg);
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.edge-end-label {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 0 3px;
+}
+/* A connection's label colour: a tinted chip with an outline, the text stays readable. */
+.edge-label-colored {
+  background: color-mix(in srgb, var(--edge-label-color) 14%, var(--bg));
+  box-shadow: inset 0 0 0 1px var(--edge-label-color);
+}
+
+/* Hovering a card: its connections flow in their direction, everything else steps back. */
+.edge-flow .react-flow__edge-path {
+  stroke-dasharray: 9 6 !important;
+  animation: edge-flow 0.7s linear infinite;
+}
+@keyframes edge-flow {
+  to {
+    stroke-dashoffset: -15;
+  }
+}
+/* What isn't lit steps back. Only the lit cards and connections are marked (usePresent), so
+   hovering redraws a few of them, not the whole canvas. Groups never dim. */
+.canvas-dimming .react-flow__edge:not(.edge-lit),
+.canvas-dimming .edge-label:not(.edge-flow),
+.canvas-dimming .edge-end-label:not(.edge-flow) {
+  opacity: 0.2;
+}
+.canvas-dimming .react-flow__node:not(.node-lit):not(.react-flow__node-group-card) {
+  opacity: 0.35;
+}
+.react-flow__edge,
+.react-flow__node {
+  transition: opacity 0.15s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .edge-flow .react-flow__edge-path {
+    animation: none;
+    stroke-dasharray: none !important;
+  }
+}
+
+/* Alignment guides while dragging a card (align.ts). */
+.align-guide {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: 1000;
+}
+.align-guide.vertical {
+  top: -100000px;
+  height: 200000px;
+  border-left: 1px dashed var(--accent);
+}
+.align-guide.horizontal {
+  left: -100000px;
+  width: 200000px;
+  border-top: 1px dashed var(--accent);
+}
+/* Extra connection points (off the middle of a side) are smaller. */
+.canvas-handle.minor {
+  width: 7px !important;
+  height: 7px !important;
+}
+
+/* UML stencils. */
+.shape-icon {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+}
+.shape-class .canvas-text {
+  justify-content: flex-start;
+  padding: 0;
+  text-align: left;
+}
+.shape-class .canvas-text > div {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.shape-class .compartment {
+  padding: 4px 10px;
+  border-top: 2px solid var(--shape-stroke);
+  font-size: 13px;
+}
+.shape-class .compartment:first-child {
+  border-top: 0;
+  text-align: center;
+  font-weight: 600;
+  padding: 6px 10px;
+}
+.shape-class .compartment:last-child {
+  flex: 1;
+}
+.shape-class .compartment ul {
+  padding-left: 0;
+  list-style: none;
+  margin: 0;
+}
+.shape-class .compartment p {
+  margin: 0;
+}
+.shape-package .canvas-text {
+  padding-top: 22px;
+}
+.shape-node .canvas-text {
+  padding: 20% 18% 8px 8px;
+}
+.shape-component .canvas-text,
+.shape-artifact .canvas-text {
+  padding-right: 30px;
+}
+.lifeline-head {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 44px;
+  border: 2px solid;
+  pointer-events: none;
+}
+.lifeline-line {
+  position: absolute;
+  left: 0;
+  top: 44px;
+  width: 100%;
+  height: calc(100% - 44px);
+  overflow: visible;
+  pointer-events: none;
+}
+.canvas-shape.shape-lifeline {
+  align-items: flex-start;
+}
+.shape-lifeline .shape-text {
+  flex: none;
+  width: 100%;
+  height: 44px;
+}
+.shape-lifeline .canvas-text {
+  padding: 4px 8px;
+}
+.canvas-shape.shape-frame {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+.shape-frame .shape-text {
+  flex: none;
+  max-width: 80%;
+  height: auto;
+}
+.shape-frame .canvas-text {
+  padding: 3px 18px 3px 8px;
+  text-align: left;
+  font-weight: 600;
+  font-size: 13px;
+  border-right: 2px solid var(--shape-stroke);
+  border-bottom: 2px solid var(--shape-stroke);
+  clip-path: polygon(0 0, 100% 0, 100% 60%, calc(100% - 10px) 100%, 0 100%);
+  background: var(--bg);
+}
+.shape-frame .canvas-text p {
+  margin: 0;
+}

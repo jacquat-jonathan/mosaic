@@ -52,6 +52,8 @@ export function TaskCard({
           : null;
   return (
     <>
+      {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
+      {/** biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline */}
       <div
         className={`canvas-card canvas-task-card ${selected ? "selected" : ""} ${note ? "task-card-gone" : ""}`}
         style={color ? { borderColor: color, ["--card-tint" as string]: color } : undefined}

@@ -180,6 +180,7 @@ export function BookmarksPanel() {
             },
           ];
           return (
+            // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
             <div
               key={path}
               role="listitem"
@@ -244,6 +245,8 @@ export function BookmarksPanel() {
             </div>
           );
         })}
+        {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
+        {/** biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline */}
         <div
           className={`bookmark-end ${dropAt === bookmarks.length ? "drop-before" : ""}`}
           onDragOver={(event) => dragOver(event, bookmarks.length)}

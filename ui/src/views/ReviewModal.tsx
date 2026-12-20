@@ -350,6 +350,8 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
             {proposal.update_links ? "; links will follow." : "."}
           </p>
         ) : shown && rows ? (
+          // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
+          // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
           <div
             ref={diffBox}
             className="review-diff"

@@ -1,0 +1,80 @@
+/* Tree */
+.tree {
+  flex: 1;
+  overflow: auto;
+  padding: 4px 6px 24px;
+}
+.tree.drop {
+  background: var(--bg-active);
+}
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding-right: 8px;
+  border-radius: 5px;
+  white-space: nowrap;
+  color: var(--fg);
+}
+.tree-row:hover {
+  background: var(--bg-hover);
+}
+.tree-row.active {
+  background: var(--bg-active);
+}
+.tree-row.drop {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* Selection is stronger than the "open file" highlight, and strongest while the tree has focus. */
+.tree-row.selected {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.tree:focus-within .tree-row.selected {
+  background: color-mix(in srgb, var(--accent) 38%, transparent);
+  color: var(--fg);
+}
+.tree-row.active:not(.selected) {
+  background: var(--bg-hover);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.tree:focus {
+  outline: none;
+}
+.tree-mark {
+  flex: none;
+  margin-left: auto;
+  color: var(--faint);
+}
+.tree-icon {
+  width: 16px;
+  display: inline-flex;
+  justify-content: center;
+  color: var(--muted);
+  flex: none;
+}
+.chev {
+  transition: transform 0.12s;
+}
+.chev.open {
+  transform: rotate(90deg);
+}
+.tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tree-rename {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  padding: 1px 4px;
+  background: var(--bg);
+  outline: none;
+}
+.tree-empty {
+  color: var(--muted);
+  padding: 12px 8px;
+  line-height: 1.5;
+}

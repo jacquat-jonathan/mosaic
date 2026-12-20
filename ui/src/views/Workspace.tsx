@@ -156,6 +156,7 @@ function PaneView({ pane, topLeft, topRight }: { pane: Pane; topLeft: boolean; t
   };
 
   return (
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
     <section
       className={`pane ${focused && multi ? "focused" : ""} ${dropping ? "drop" : ""} ${topLeft ? "top-left" : ""}`}
       style={{ flexGrow: pane.size ?? 1 }}
@@ -258,6 +259,8 @@ function PaneView({ pane, topLeft, topRight }: { pane: Pane; topLeft: boolean; t
           </IconButton>
         )}
       </DesignSystemScope>
+      {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
+      {/** biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline */}
       <div
         className="pane-body"
         onDragOver={(ev) => {

@@ -1,0 +1,80 @@
+/* Panels (callouts): `> [!info] Title`. The type sets the colour; custom panels stay neutral. */
+:is(.cm-callout, .callout) {
+  --callout: var(--muted);
+  --callout-bg: var(--bg-side);
+}
+:is(.cm-callout-info, .callout-info) {
+  --callout: var(--callout-info);
+}
+:is(.cm-callout-note, .callout-note) {
+  --callout: var(--callout-note);
+}
+:is(.cm-callout-success, .callout-success) {
+  --callout: var(--callout-success);
+}
+:is(.cm-callout-warning, .callout-warning) {
+  --callout: var(--callout-warning);
+}
+:is(.cm-callout-error, .callout-error) {
+  --callout: var(--callout-error);
+}
+:is(.cm-callout-decision, .callout-decision) {
+  --callout: var(--callout-decision);
+}
+:is(.cm-callout, .callout):not(.cm-callout-custom, .callout-custom) {
+  --callout-bg: color-mix(in srgb, var(--callout) 10%, var(--bg));
+}
+.cm-callout {
+  padding: 0 14px !important;
+  border-left: 3px solid var(--callout);
+  background: var(--callout-bg);
+}
+.cm-callout-first {
+  padding-top: 8px !important;
+  border-top-right-radius: 6px;
+  font-weight: 600;
+}
+.cm-callout-last {
+  padding-bottom: 8px !important;
+  border-bottom-right-radius: 6px;
+}
+.cm-callout-marker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 8px;
+  vertical-align: baseline;
+}
+:is(.cm-callout-icon, .callout-icon) {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--callout);
+  color: var(--bg);
+  font: 700 11px / 1 var(--font-ui);
+  font-style: normal;
+}
+.cm-callout-default-title {
+  color: var(--fg);
+}
+.md-render .callout {
+  margin: 0.8em 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--callout);
+  border-radius: 0 6px 6px 0;
+  background: var(--callout-bg);
+}
+.md-render .callout-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.md-render .callout-body > :first-child {
+  margin-top: 0.4em;
+}
+.md-render .callout-body > :last-child {
+  margin-bottom: 0;
+}

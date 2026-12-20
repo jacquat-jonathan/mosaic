@@ -120,7 +120,7 @@ Spell checker:
 What only a Mac's Keychain and browser can show. These need a calendar account that doesn't
 matter: do steps 1 to 4 of [First run against a real account](CALENDAR_SYNC.md#first-run-against-a-real-account)
 first (an iCloud or Fastmail test calendar with an app-specific password is enough; for Google
-also the extra steps there).
+also the extra steps there; step 21 is for Outlook only).
 
 17. **Keychain**: lock the login keychain (Keychain Access › File › Lock Keychain "login") and
     choose **Sync now**, then **Cancel** at the unlock prompt. The account must show **Last sync
@@ -145,6 +145,17 @@ also the extra steps there).
     every 15 minutes would need a change: it is not known whether a read of a missing entry in a
     locked keychain asks). Either way, **Recent sync activity** must show no new line for those
     passes and the account's text must not change.
+21. **Outlook in the browser** (needs an Outlook test account and an app registration made as in
+    [Connect a calendar › Outlook](CONNECT_A_CALENDAR.md#outlook-and-microsoft-365); do steps 1
+    and 2 of [Outlook: first run additions](CALENDAR_SYNC.md#outlook-first-run-additions)
+    first). Choose **Sign in with Microsoft**: the system browser opens Microsoft's page (not a
+    window of Mosaic), and after you allow access the browser shows that you can return to
+    Mosaic and the account is connected. Its calendars switched on show **Read-only in Mosaic**
+    ticked, with the note. Start a sign-in again and press **Cancel sign-in** while the browser
+    waits: Mosaic stops waiting and nothing is connected. In Keychain Access, the account's
+    `calsync-<id>` entry exists, and there is **no** entry for the app registration. Remove the
+    account: the notice about Microsoft's privacy page and My Apps is shown, and the
+    `calsync-<id>` entry is gone.
 
 ## Local reference validation
 

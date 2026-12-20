@@ -6,8 +6,10 @@ uses Mosaic. How it works inside is in [CALENDAR_SYNC.md](CALENDAR_SYNC.md).
 
 **None of this has been tried against a real account yet.** It was built and tested against
 calendar servers that run inside Mosaic's own tests, without access to iCloud, Fastmail,
-Nextcloud or Google. The steps at Google in particular were written without seeing Google's
-console and may not match it word for word. Until someone has gone through
+Nextcloud, Google or Microsoft. The steps at Google and in Microsoft Entra in particular were
+written without seeing Google's console or Microsoft's portal and may not match them word for
+word. Outlook calendars start read-only in Mosaic for that reason: see
+[Before Mosaic changes an Outlook calendar](#before-mosaic-changes-an-outlook-calendar). Until someone has gone through
 [the first-run list](CALENDAR_SYNC.md#first-run-against-a-real-account), start with a
 throwaway calendar, and keep a calendar that matters **read-only in Mosaic** for a few days.
 
@@ -115,6 +117,64 @@ To end Mosaic's access, remove the account in Mosaic. If Mosaic says that Google
 confirm it, open your Google account, **Security**, and remove Mosaic from the third-party
 apps with access.
 
+## Outlook and Microsoft 365
+
+Outlook.com and Microsoft 365 calendars are signed in through your browser too. Mosaic does not
+ship a Microsoft app: you register one, once, in Microsoft Entra, and give Mosaic its
+**Application (client) ID**. The registration has **no secret**, and Mosaic keeps nothing of it
+in your Keychain.
+
+1. At [entra.microsoft.com](https://entra.microsoft.com), open **App registrations › New
+   registration**. Give it a name such as "Mosaic". For **Supported account types**, choose
+   accounts in any organizational directory and personal Microsoft accounts; or, if only your
+   organisation's accounts should sign in, accounts in this organizational directory only.
+2. Under **Authentication**, choose **Add a platform › Mobile and desktop applications** and
+   add the custom redirect URI `http://127.0.0.1`. If the portal refuses it, add it in the
+   **Manifest**. If a sign-in later says that a client secret is needed, turn on **Allow public
+   client flows** there. **Don't make a client secret.**
+3. Under **API permissions**, add Microsoft Graph's **delegated** permissions
+   `Calendars.ReadWrite`, `User.Read` and `offline_access`.
+4. In Mosaic: **Settings › Calendar accounts › Add account… › Outlook / Microsoft 365**. Paste
+   the **Application (client) ID** from the registration's **Overview**, and choose who can
+   sign in: work, school and personal accounts; work or school accounts; personal accounts; or
+   **One organisation**, with the **Directory (tenant) ID** from the same page (or a domain of
+   your organisation).
+5. Choose **Sign in with Microsoft**. Your browser opens Microsoft's page; choose your account
+   and allow access to your calendars. Mosaic learns the account's address from Microsoft.
+6. Back in Mosaic, look at what each calendar would bring in and choose the calendars to sync.
+   They start **read-only in Mosaic**: see the next section.
+
+**At work or school**, your organisation may not let you register apps, or may require an
+administrator to approve the permissions. If Microsoft shows **Need admin approval**, Mosaic
+can't get past that page: press **Cancel sign-in** and ask your administrator to grant admin
+consent for the registration (or to register it for you). When Microsoft comes back to Mosaic
+with a refusal, Mosaic shows Microsoft's number (`AADSTS…`), which your administrator needs.
+
+Calendars shared with you by someone else are read-only in Mosaic. Microsoft's US government
+and China clouds, and Exchange servers of your own, are not supported.
+
+To sign in again (**Needs you to sign in again**), choose **Reconnect**: Mosaic refuses a
+different Microsoft account than the one connected.
+
+### Before Mosaic changes an Outlook calendar
+
+Mosaic's Outlook support has not yet been checked against a real Microsoft account. So every
+Outlook calendar you switch on starts with **Read-only in Mosaic** on: its events come in,
+and nothing you change in Mosaic is sent. Leave it on until these checks have passed, on a
+throwaway calendar that you switch writable for the purpose (they are step 8 of
+[Outlook: first run additions](CALENDAR_SYNC.md#outlook-first-run-additions)):
+
+1. After a sync, **Recent sync activity** shows no "Outlook answered in a way Mosaic doesn't
+   recognise" for any calendar.
+2. Delete an event in Outlook and sync: it is in Mosaic's Trash.
+3. Move an event to another synced calendar in Outlook and sync: it is in one calendar only in
+   Mosaic.
+4. Delete an event in Outlook, then, before syncing, edit it in Mosaic and sync: it is created
+   again in the calendar, not changed in **Deleted Items**.
+5. Look at **Deleted Items** in Outlook: Mosaic wrote nothing there.
+
+Only then switch **Read-only in Mosaic** off for a calendar that matters.
+
 ## What AI apps and the command line can change
 
 An AI app connected to Mosaic, or the `mosaic` command, works on events through the planner,
@@ -169,6 +229,14 @@ Removing an account deletes what Mosaic kept for it in your Keychain, and no mor
   until you choose **Settings › Calendar accounts › Google sign-in client › Forget this
   client**, which Mosaic allows once no Google account of the open vault uses it. The client
   in your Google Cloud project is yours to delete there.
+- **Outlook / Microsoft 365**: Mosaic deletes the sign-in from the Keychain, and says that
+  Microsoft has no way for an app to end its own access. Microsoft keeps Mosaic's permission
+  until you remove it: for a personal account on your Microsoft account's privacy page (most
+  likely [account.live.com/consent/Manage](https://account.live.com/consent/Manage)), for a work
+  or school account in My Apps ([myapps.microsoft.com](https://myapps.microsoft.com)). Neither
+  page was checked from where Mosaic was built. The app registration stays in Settings until
+  you choose **Forget this registration**, which Mosaic allows once no Outlook account of the
+  open vault uses it; the registration itself is yours to delete in Microsoft Entra.
 
 ## A copied or restored vault
 
@@ -187,7 +255,7 @@ replaced** rather than sent.
 ## On another Mac, or when the Keychain entry is gone
 
 The vault holds the accounts, their calendars and which events belong to them. It does not
-hold a password, a Google sign-in or the secret of your Google sign-in client: those are in
+hold a password, a Google or Microsoft sign-in or the secret of your Google sign-in client: those are in
 the Keychain of the Mac where you entered them. When Mosaic finds none for an account (the
 vault was opened on another Mac, the Mac was set up again, or the entry was deleted in
 Keychain Access), it asks nothing of the calendar server and shows the account as waiting for
@@ -205,6 +273,9 @@ entry comes back, from a restored Keychain say, the account syncs again by itsel
   up before, **Settings › Calendar accounts › Google sign-in client › Set up the client
   again…** also does the first half on its own; on a Mac that has never had the client, that
   group is not shown and Reconnect is the way.
+- An **Outlook** account shows **Needs you to sign in again**. **Reconnect** opens the browser;
+  it signs in with the app registration in Settings, or the one the account was connected
+  with.
 
 Reconnecting keeps the account as it is: the same calendars are switched on, the events that
 were synced stay the same events, and nothing is imported a second time. A vault that was

@@ -18,6 +18,10 @@ goes online only in these cases:
 - **Subscribed calendars:** while the Calendar is open, it checks every 5 minutes and when you return
   to the window, and downloads each calendar you subscribed to once that calendar's refresh interval
   (30 minutes unless you change it) has passed.
+- **Calendar accounts:** only if you connect one. Mosaic then talks to that account's calendar
+  server (and, for Google, to Google's sign-in service) shortly after it starts, every 15 minutes,
+  and a few seconds after you change a synced event. A server that asks Mosaic to wait is left alone
+  until then.
 - **Claude:** chats and workflows run Claude Code, which uses its own connection to Anthropic.
   Scheduled and event-triggered workflows do this in the background when they run. A workflow can use
   the web only when you tick **Can use the web**.
@@ -58,6 +62,12 @@ Links you click open in your browser.
   events (change or delete one occurrence, that one and the following ones, or the entire series),
   import/export `.ics`, and add read-only iCalendar overlays. Existing Markdown checkboxes stay
   separate from planner tasks.
+- **Calendar accounts (two-way sync):** connect iCloud, Fastmail, Nextcloud or another CalDAV
+  server with an app password, or Google Calendar with a sign-in in your browser, in
+  **Settings › Calendar accounts**. You see what a first sync would bring in before anything is
+  imported, and choose which calendars sync. Changes go both ways; events with guests or organized
+  by someone else stay read-only, and a sync that would delete a large part of a calendar stops and
+  asks first. Not yet tried against a real account: see [Connect a calendar](docs/CONNECT_A_CALENDAR.md).
 - **AI workspace:** automatically saved chats per vault, model choices and attachments; manual,
   scheduled or note-created-event workflows with a guided setup, per-workflow models, allowed
   folders, pause controls, safe event chains and run details. Run a workflow on a note, selected text
@@ -361,6 +371,9 @@ Board history records planner changes per epic and task. Archive and Trash views
 items, read-only until restored, together with the subtasks that went with them. Calendar has the same lifecycle for local events. Export the full planner, including lifecycle
 state and activity, as JSON or a flat CSV from Board; Calendar exports local events as iCalendar.
 Subscription URLs are stored in the macOS Keychain, while disposable feed caches stay outside the vault.
+Calendar accounts are listed in the planner database with what they synced; their passwords and
+sign-ins are only in the macOS Keychain, so another Mac, or a restored copy of the vault, has to be
+connected again ([Connect a calendar](docs/CONNECT_A_CALENDAR.md)).
 
 ## Update
 
@@ -406,7 +419,7 @@ For manual recovery, copy the retained `Previous.app` back to `Mosaic.app` after
 
 Settings contains Appearance (local note/code fonts, size, width, spacing, heading scale, accent,
 interface scale/density and preview), Editor (spellcheck, source line numbers, Trash confirmation),
-Vault folders, Templates, Calendar & links, Workspace, Shortcuts, and About. Search by a setting's name.
+Vault folders, Templates, Calendar & links, Calendar accounts, Workspace, Shortcuts, and About. Search by a setting's name.
 Each field can return to its default; section resets ask first and explain their scope.
 
 App-wide preferences include appearance, week start, link opening, startup and sidebar defaults.

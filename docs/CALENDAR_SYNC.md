@@ -2,8 +2,9 @@
 
 Two-way sync between Mosaic's calendar and calendar accounts. This document describes what is
 built in `crates/mosaic-core` (the engine, the provider interface, the CalDAV provider, signing
-in with OAuth, the Google account type and the storage) and the rules it follows. The app has
-no UI for it yet; see [What is not built](#what-is-not-built).
+in with OAuth, the Google account type and the storage) and the rules it follows, and what
+the app builds on it: its commands, when it runs passes, and Settings › Calendar accounts (see
+[The app](#the-app)). The owner's guide is [Connect a calendar](CONNECT_A_CALENDAR.md).
 
 **Nothing here has run against a real server.** Every test talks to a CalDAV server and a
 sign-in service that run inside the test process. Before trusting it with a calendar that
@@ -25,6 +26,13 @@ first.
 | Tables, reconciliation, the outbound queue | `planner/sync_store.rs`, `planner/sync_apply.rs` |
 | The in-process CalDAV server and sign-in service for tests | `calendar_sync/testing.rs` (tests, and the `test-support` feature) |
 | Tests | `calendar_sync/tests/` |
+| The app: commands, the Keychain, the browser, threads | `src-tauri/src/calendar_sync.rs` |
+| The app: when a pass runs | `src-tauri/src/calendar_sync/scheduler.rs` |
+| The app: every rule and refusal of a command, testable without a window | `src-tauri/src/calendar_sync/service.rs` |
+| The app: what the webview is told (no secret, no address of a server) | `src-tauri/src/calendar_sync/views.rs` |
+| Settings › Calendar accounts | `ui/src/views/calendarAccounts/` |
+| The Calendar's part: calendar picker, read-only events, what waits for the person | `ui/src/views/planner/useCalendarSync.ts`, `EventEditor.tsx`, `CalendarView.tsx` |
+| The browser mock of all of it | `ui/src/ipc/mock/calendarSync.ts`, `ui/src/ipc/mock/commands/calendarSync.ts` |
 
 ## Model
 
@@ -1044,8 +1052,8 @@ Report and record types derive `specta::Type` under the `specta` feature.
 
 ### For the app: Google accounts
 
-What the Settings UI, the Tauri commands and the `mosaic` command need from the core. None of
-them exists yet.
+What the Tauri commands take from the core (`src-tauri/src/calendar_sync/service.rs`). The
+`mosaic` command and the MCP server have no part in it: see [The app](#the-app).
 
 | Step | Call | Notes |
 | --- | --- | --- |
@@ -1089,8 +1097,7 @@ picked up by the timer, not by an edit.
 
 ## What is not built
 
-- Any UI, Tauri command, MCP tool or CLI command for sync, and any scheduling of passes.
-  Opening the browser for a sign-in is the host's part and is not built either.
+- Any MCP tool or CLI command for sync: on purpose, see [The app](#the-app).
 - Microsoft Graph.
 - Servers on the local network or over plain HTTP; client certificates; Digest authentication;
   DNS `SRV`/`TXT` discovery.
@@ -1158,8 +1165,7 @@ Things that are known, decided and not done, with the reason.
 ## First run against a real account
 
 None of this has met a real server. Do this once per service (iCloud, Fastmail, ...) before
-connecting a calendar that matters. It needs the UI or a small driver around `connect`,
-`sync_set_calendar` and `sync_account`.
+connecting a calendar that matters, in Settings › Calendar accounts.
 
 1. **Make a throwaway calendar** on the service ("Mosaic test") and put about fifteen events
    in it from the service's own app: a plain one, an all-day one, a multi-day one, a weekly
@@ -1168,7 +1174,8 @@ connecting a calendar that matters. It needs the UI or a small driver around `co
    address of your own).
 2. **Connect with an app-specific password**, never the main one. Check that Mosaic lists the
    calendars with the right names and that shared or subscribed calendars show as read-only.
-3. **Dry run first** (`plan`). It must list the test events as additions and nothing else.
+3. **Dry run first**: the step after connecting, "Choose calendars to sync", shows it. It
+   must list the test events as additions and nothing else.
 4. **Switch on only the test calendar** and sync. Compare each event with the service's app:
    times (especially across the next clock change), the moved and the deleted occurrence, the
    all-day event's days.
@@ -1196,28 +1203,144 @@ connecting a calendar that matters. It needs the UI or a small driver around `co
     a new one, without losing an edit made meanwhile.
 14. Only then switch on a real calendar, **read-only in Mosaic first** for a few days.
 
-If anything differs from this list, the sync log (`sync_log`) says what was sent. Things that
+If anything differs from this list, the sync log (**Recent sync activity** in the settings
+section; `sync_log`) says what was sent. Things that
 only a real server can show and that the tests therefore don't cover: the exact discovery
 answers of each service, their ETag behaviour on `PUT`, how each rewrites an event on its own
 after a write (which would show up as `server_changed_pushed_event` conflicts), their rate
 limits, whether each accepts its own listed ETags in `If-Match`, and what each does with the
 `VTIMEZONE` Mosaic writes for a new event.
 
-## Open questions for the next steps
+## The app
 
-- Where the app runs passes (on a timer, after an edit, on wake) and how it keeps to one pass
-  per account. Passes hold the planner lock only for single steps, never across a request.
-  After a calendar's first pass, `sync_has_outbound_work()` can still be true (the first pass
-  only pulls): run another.
-- How the first connection is presented: `preview` with the calendars the person is about to
-  switch on gives what would come in; the person then switches them on.
-- How `conditional_writes_refused` and a `push_create` that ended with the event staying local
-  are shown (both are in the log; the first also has a conflict record).
-- Whether `organized_with_attendees` should become writable later, and with what warning.
-- Whether the calendar picker lets a local event move into a synced calendar directly
-  (`sync_move_event_to_calendar` exists) and what moving back should mean.
-- The copy shown for `vault_copy`, for held-back deletions and for conflict records.
-- For Google: where the client id and the downloaded client file are entered, how the
-  "unverified app" screen and the 7-day expiry of a project in "Testing" are explained before
-  the first sign-in, and whether the address field can be dropped once it is known that
-  Google's root always names the principal.
+Everything below is in `src-tauri/src/calendar_sync*` and `ui/src`. **None of it has run in
+the packaged app or against a real account**: the host's tests use the core's in-process
+server and an in-memory Keychain, the UI's tests use the browser mock.
+
+### Commands
+
+Twenty-three Tauri commands, all named `calendar_sync_*`, registered in one block of
+`src-tauri/src/lib.rs` and meant for the main window only. Each is a few lines over
+`service.rs`, which holds the rules and is what the tests call (a command that takes an
+`AppHandle` can't be run on Tauri's test runtime).
+
+| Command | Does |
+| --- | --- |
+| `calendar_sync_overview` | The account kinds and presets, the vault's accounts with their calendars, state, last pass, next retry and whether a pass runs; the copy-of-a-vault flag with the core's sentence; the OAuth client's id; open conflicts; whether a sign-in waits. |
+| `calendar_sync_connect_caldav` | `caldav::connect`. The password comes in once and goes to the Keychain. Calendars come switched off. |
+| `calendar_sync_update_password` | `caldav::update_password` for an account that needs one, then a pass. |
+| `calendar_sync_save_google_client`, `calendar_sync_forget_google_client` | The owner's OAuth client: `OAuthClient::from_file` or id and secret → `Google::save_client`; the id is kept in the app's settings (`calendar_sync_google_client_id`). Forgetting is refused while a Google account of the open vault uses it. |
+| `calendar_sync_sign_in_google`, `calendar_sync_cancel_sign_in`, `calendar_sync_reauthorize` | `begin_sign_in` → the host opens the address with the opener plugin's Rust API → `connect` or `reauthorize`. One sign-in at a time. |
+| `calendar_sync_preview` | `SyncEngine::preview` for named calendars: what a first pass would bring in. Writes nothing. |
+| `calendar_sync_set_calendar` | On, off, read-only in Mosaic; asks for a pass when a calendar is switched on. |
+| `calendar_sync_now` | Asks the scheduler for a pass of one account or of all. |
+| `calendar_sync_confirm_deletions`, `calendar_sync_relist_calendar` | The person's two decisions about a calendar; each asks for a pass. |
+| `calendar_sync_set_account_enabled`, `calendar_sync_remove_account`, `calendar_sync_adopt_vault` | Pause or resume; remove (keep or trash its events; a notice when Google didn't confirm the end of access); sync from a copy of a vault. |
+| `calendar_sync_conflicts`, `calendar_sync_restore_conflict`, `calendar_sync_dismiss_conflict`, `calendar_sync_log`, `calendar_sync_event_infos` | Reads and the two answers to a conflict record. |
+| `calendar_sync_create_event`, `calendar_sync_move_event` | `sync_create_event_in_calendar`, `sync_move_event_to_calendar`. |
+
+What crosses to the webview: `views.rs` types only. No password, token, code, verifier, state
+or client secret is in any of them, in the `calendar-sync-changed` event (a vault session and
+nothing else) or in an error; the sign-in address is opened by the host and never leaves it.
+An account's `config` (the server's addresses) and a calendar's `remote_id` are left out too.
+A password and a client file come in as a command argument, once; the form empties the field
+before the request is sent. The webview's CSP and capabilities are unchanged.
+
+Not for agents: there is no MCP tool and no `mosaic` command for calendar accounts, not even
+a read-only status. Connecting, signing in, removing, confirming deletions and listing again
+are a person's decisions, and a status tool alone did not earn its place in the tool list
+(115 tools, 93,820 of 94,200 bytes): its description would not fit without raising the
+budget, to answer a question the person sees in Settings.
+All twenty-three rows in [MCP_COVERAGE.md](MCP_COVERAGE.md) are exclusions. Agents keep
+working on events through the planner tools; a synced event they change is sent by the next
+pass, and a read-only one is refused by the planner with its reason.
+
+### When a pass runs
+
+`scheduler.rs` decides; `calendar_sync.rs` supplies the threads and the clock.
+
+- **One pass per account at a time.** A request while one runs starts nothing; the running
+  pass is followed by exactly one more, however many requests came. A dry run, a new
+  password, a sign-in and a removal hold the account the same way, and are refused with
+  "this account is syncing right now; try again in a moment" while a pass runs.
+- **After launch**: the first look for due accounts is 20 seconds after the app started,
+  then every 30 seconds.
+- **On the timer**: an account is due when it is `active` or `needs_setup`, the engine's own
+  wait (`retry_at`) is over, and the last pass the app started for it is at least
+  **15 minutes** ago. A paused account and one that needs credentials are never due.
+- **After a change in Mosaic**: five seconds after the last `planner-changed`, the accounts
+  that have something to send (`sync_has_outbound_work` per account) get a pass, under the
+  same `retry_at`.
+- **The engine's waits are kept.** The app never asks the engine sooner than `retry_at`
+  allows: "Sync now" inside that wait answers `waiting` without a request to the server, and
+  the account's card says when Mosaic tries again.
+- **After a calendar's first pass**, which only pulls, one more follows at once to send what
+  was put into the calendar in Mosaic meanwhile.
+- **No loop.** A pass that ends with something still to send right away (the engine's own
+  waits normally rule that out) is not repeated at once: the wait before the next pass that
+  an edit starts doubles from 30 seconds up to 15 minutes. "Sync now" and the timer are not
+  held back by it.
+- **No account, no work**: a vault without accounts costs one cheap read of the planner per
+  tick and no thread, no Keychain access and no request.
+- **A copy of a vault** syncs nothing (`vault_copy`); the timer skips it.
+- **Off the main thread.** Each account's passes run on a thread of their own
+  (`mosaic-calendar-sync`) that ends with them; the timer and the wait after an edit have a
+  thread each. Commands that reach the network are `async` and do the work on the runtime's
+  blocking threads, so no command holds up the window. Nothing waits for a pass at quit: a pass holds the planner lock
+  only for single steps, and the engine is built to be interrupted anywhere (step 12 of the
+  first-run list).
+- **`calendar-sync-changed`** is sent when a pass starts and when it ends, and after every
+  command that changes an account or a calendar. The views read the overview again.
+- A pass that can't start because the Keychain lacks the account's secret records no wait:
+  it is tried again at the next interval, and the sentence is shown as the account's last
+  error.
+
+### What the person sees
+
+- **Settings › Calendar accounts** (its code and styles load when the section is opened).
+  Add account: kind (from the host's list, so a third kind is one more entry) → for CalDAV a
+  form with presets for iCloud, Fastmail, Nextcloud and "other"; for Google the client setup
+  with the steps of [What the owner sets up at Google](#what-the-owner-sets-up-at-google),
+  then "Sign in with Google" with a waiting state that says it waits up to five minutes,
+  that a "blocked" page in the browser is never reported back, and that Cancel ends the
+  wait → **what a first sync would bring in**, per calendar → the calendars to switch on.
+  Nothing is imported before that last step.
+- Per account: state in a few words with the core's sentence, last sync, next retry, "Sync
+  now" ("Try now" while it waits for setup), "Reconnect" when it needs credentials, pause,
+  resume, remove (keep the events, the default, or move them to Trash). Per calendar: on or
+  off (a calendar that never synced shows its preview first), read-only in Mosaic, its last
+  error, "List everything again" when `cannot_read_changes`.
+- **Held-back deletions**: a notice on the calendar and in the Calendar view, and a dialog
+  that says how many of how many, from which calendar and in which direction, lists the
+  titles, and has "Keep the events" as its default and focused action. Keeping changes
+  nothing: the deletions stay held back.
+- **Conflict records** ("Versions that sync replaced"): what Mosaic had, why it was replaced,
+  Restore or Dismiss. `conditional_writes_refused` arrives the same way (a record of kind
+  `read_only_local_change` and the event read-only with its reason).
+- **A copy of a vault**: the core's sentence with "Sync from this copy", in Settings and
+  above the Calendar; everything else about sync is disabled until then.
+- **Event editor**: a Calendar field once an account has a synced calendar. A new event goes
+  to "Mosaic only" or to a writable synced calendar; a local event (as a whole series, never
+  one occurrence) can be moved into one; an event that is synced shows its calendar and
+  stays in it. A read-only event opens with "This event can't be changed here because …"
+  (the core's reason), its fields disabled and no Save or Archive; dragging or resizing it in
+  the grid is refused with the same sentence before anything is sent. An event whose create
+  the server refused for good says so (`create_refused`); changing it sends it again.
+- **Recent sync activity**: the log, on request.
+
+### Decisions that were open
+
+- The first connection is the preview described above; it is also shown when a calendar that
+  never synced is switched on later.
+- The calendar picker moves a local event into a synced calendar directly. Moving between
+  two synced calendars, or back to local, is not offered: the core has no such operation.
+- A remote calendar is its own calendar in Mosaic; there is no mapping of a remote calendar
+  onto another Mosaic calendar, because Mosaic's local events have no calendars to map to.
+- The Google client is entered in the add-account flow (file chooser, pasted contents, or id
+  and secret) and listed afterwards by its id with "Forget this client". The "unverified
+  app" page and the 7-day expiry in "Testing" are said before the sign-in starts.
+- The Google address field stays until a real account shows that Google's root always names
+  the principal.
+
+Still open: whether `organized_with_attendees` should become writable, and with what warning.
+

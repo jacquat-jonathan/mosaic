@@ -75,6 +75,17 @@ pub enum Located {
     Inconclusive,
 }
 
+/// Whether an item to read is known to be in the calendar it is read from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placed {
+    /// This pass saw it in the calendar's own delta or listing, or located it there just now.
+    Seen,
+    /// Named some other way (a removed occurrence, the fallback after a map miss, the engine's
+    /// read-back): its master is located before its content counts, because a calendar-scoped
+    /// GET may answer for an event in another calendar or in Deleted Items (A23).
+    Unchecked,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Anchor {
     /// An event of this kind passed the check in this calendar: a 404 of the kind means gone.
@@ -96,7 +107,8 @@ struct Memo {
     seen: HashMap<String, Vec<(String, Kind)>>,
     /// What Mosaic holds per calendar, from `changes`.
     known: HashMap<String, Vec<(String, Kind)>>,
-    /// Ids this pass is checking as removed (never anchors).
+    /// Ids this pass is checking as removed, or has put through the located check: none of them
+    /// anchors its calendar (an item can't vouch for itself).
     removing: HashMap<String, HashSet<String>>,
     /// Complete id listings, per calendar.
     listings: HashMap<String, HashSet<String>>,
@@ -235,6 +247,10 @@ impl<A: Authorizer> GraphProvider<A> {
     // The located check
 
     /// Whether `id` is in `calendar`. `kind`: what Mosaic knows the item to be.
+    ///
+    /// Every conclusion rests on the calendar's anchor of the item's kind: a failed anchor makes
+    /// the check inconclusive whatever `/calendar` answers, and with no anchor to be had the
+    /// calendar's complete listing decides (addendum 1).
     pub(super) async fn located(
         &self,
         calendar: &str,
@@ -244,6 +260,11 @@ impl<A: Authorizer> GraphProvider<A> {
         let Some(calendars) = self.memo().calendars.clone() else {
             return Ok(Located::Inconclusive);
         };
+        self.memo()
+            .removing
+            .entry(calendar.to_string())
+            .or_default()
+            .insert(id.to_string());
         // Step 1, not scoped to a calendar: is the event anywhere in the mailbox?
         let url = self
             .transport
@@ -267,23 +288,27 @@ impl<A: Authorizer> GraphProvider<A> {
                     Anchor::Failed => Located::Inconclusive,
                 });
             }
-            _ if answer.status >= 500 => return Ok(Located::Inconclusive),
             _ => return Ok(Located::Inconclusive),
         };
+        // The calendar's anchor of this kind, before anything `/calendar` says counts.
+        match self.anchor(calendar, kind).await? {
+            Anchor::Failed => return Ok(Located::Inconclusive),
+            Anchor::Listing => return self.by_listing(calendar, id).await,
+            Anchor::Passed => {}
+        }
         // Step 2: which calendar is it in?
         let (status, code, found) = self.calendar_of(id).await?;
         match (status, found) {
             (200, Some(found)) if found == calendar => Ok(Located::Present),
             (200, Some(found)) if calendars.contains(&found) => Ok(Located::Removed),
-            (404, _) if code.as_deref() == Some(DELETED_ITEMS_CODE) => {
-                Ok(match self.anchor(calendar, kind).await? {
-                    Anchor::Passed => Located::Removed,
-                    Anchor::Listing => self.by_listing(calendar, id).await?,
-                    Anchor::Failed => Located::Inconclusive,
-                })
-            }
+            (404, _) if code.as_deref() == Some(DELETED_ITEMS_CODE) => Ok(Located::Removed),
             _ => Ok(Located::Inconclusive),
         }
+    }
+
+    /// A write changed `calendar`: its listing read earlier in the pass no longer holds.
+    pub(super) fn wrote(&self, calendar: &str) {
+        self.memo().listings.remove(calendar);
     }
 
     /// `GET /me/events/{id}/calendar`: status, error code and the calendar id.
@@ -442,8 +467,9 @@ impl<A: Authorizer> GraphProvider<A> {
         calendar: &str,
         id: &str,
         kind: Option<Kind>,
+        placed: Placed,
     ) -> Result<Option<(RemoteItem, Payload)>, ProviderError> {
-        self.fetch_item_at(calendar, id, kind, self.horizon(calendar))
+        self.fetch_item_at(calendar, id, kind, self.horizon(calendar), placed)
             .await
     }
 
@@ -454,6 +480,7 @@ impl<A: Authorizer> GraphProvider<A> {
         id: &str,
         kind: Option<Kind>,
         horizon: NaiveDate,
+        placed: Placed,
     ) -> Result<Option<(RemoteItem, Payload)>, ProviderError> {
         let expand = format!(
             "singleValueExtendedProperties($filter=id eq '{}' or id eq '{}' or id eq '{}')",
@@ -480,6 +507,15 @@ impl<A: Authorizer> GraphProvider<A> {
         let master = answer.json()?;
         if text(&master, "id").is_none() {
             return Err(unreadable());
+        }
+        if placed == Placed::Unchecked {
+            // A 200 here doesn't say the event is in this calendar.
+            let kind = text(&master, "type").and_then(Kind::of).or(kind);
+            match self.located(calendar, id, kind).await? {
+                Located::Present => {}
+                Located::Removed => return Ok(None),
+                Located::Inconclusive => return Err(inconclusive()),
+            }
         }
         let mut payload = Payload {
             v: 1,
@@ -665,7 +701,17 @@ impl<A: Authorizer> GraphProvider<A> {
             if bytes > BUDGET_BYTES {
                 return Ok(true);
             }
-            match self.fetch_item(calendar, &id, kind).await? {
+            let placed = if self
+                .memo()
+                .seen
+                .get(calendar)
+                .is_some_and(|seen| seen.iter().any(|(seen, _)| seen == &id))
+            {
+                Placed::Seen
+            } else {
+                Placed::Unchecked
+            };
+            match self.fetch_item(calendar, &id, kind, placed).await? {
                 Some((item, _)) => {
                     bytes += item.payload.len();
                     payloads.insert(item.remote_id.clone(), item.version.clone());
@@ -748,7 +794,12 @@ impl<A: Authorizer> GraphProvider<A> {
             if let Some(kind) = known_kinds.get(id.as_str()) {
                 match self.located(calendar, id, *kind).await? {
                     Located::Removed => removed.push(id.clone()),
-                    Located::Present => named.push((id.clone(), *kind)),
+                    Located::Present => {
+                        if let Some(kind) = kind {
+                            self.remember_seen(calendar, [(id.clone(), *kind)]);
+                        }
+                        named.push((id.clone(), *kind));
+                    }
                     Located::Inconclusive => return Err(inconclusive()),
                 }
             } else if let Some(series) = occurrences.get(&cursor::occurrence_hash(id)) {
@@ -1030,8 +1081,9 @@ impl<A: Authorizer> SyncProvider for GraphProvider<A> {
                 .find(|(id, _)| id == remote_id)
                 .map(|(_, kind)| *kind)
         });
+        // The engine's read-back: located whatever this pass saw before.
         Ok(self
-            .fetch_item(calendar, remote_id, kind)
+            .fetch_item(calendar, remote_id, kind, Placed::Unchecked)
             .await?
             .map(|(item, _)| item))
     }

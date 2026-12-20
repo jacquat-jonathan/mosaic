@@ -9,7 +9,9 @@ use crate::calendar_sync::fake_graph::{
     CalendarAnswer, FakeGraph, GRAPH_HOST, GraphFault, ME_ID, ME_MAIL, ME_UPN, MS_CLIENT_ID, token,
 };
 use crate::calendar_sync::microsoft::http::{CALENDAR_UNREADABLE, GraphTransport};
-use crate::calendar_sync::microsoft::provider::{GraphProvider, INCONCLUSIVE, LISTING_INCOMPLETE};
+use crate::calendar_sync::microsoft::provider::{
+    GraphProvider, INCONCLUSIVE, LISTING_INCOMPLETE, segment,
+};
 use crate::calendar_sync::oauth::Authorizer;
 use crate::calendar_sync::{ProviderError, SyncProvider, engine};
 use crate::planner::{
@@ -899,6 +901,253 @@ fn a_quiet_calendar_anchors_on_a_known_single_and_the_last_single_is_confirmed_b
     );
 }
 
+/// A single event moved years ahead in Outlook: the delta reports it removed, though it is
+/// still in its calendar.
+fn move_far_ahead(outlook: &Outlook, subject: &str) {
+    let id = outlook.remote(&outlook.work, subject);
+    outlook.graph.edit_event(
+        &id,
+        json!({"start": {"dateTime": "2029-06-01T09:00:00", "timeZone": "W. Europe Standard Time"},
+               "end": {"dateTime": "2029-06-01T10:00:00", "timeZone": "W. Europe Standard Time"}}),
+    );
+}
+
+#[test]
+fn when_calendar_names_another_listed_calendar_for_every_event_nothing_is_concluded() {
+    // rule: B2
+    let outlook = Outlook::with(|graph, work| {
+        graph.put_event(
+            work,
+            single("Keep", "2026-03-10T09:00:00", "2026-03-10T10:00:00"),
+        );
+        graph.put_event(
+            work,
+            single("Far", "2026-03-11T09:00:00", "2026-03-11T10:00:00"),
+        );
+    });
+    outlook.add_calendar("Home");
+    outlook.sync();
+    move_far_ahead(&outlook, "Far");
+    // Every event "is" in the other listed calendar: a move, if anything but the anchor
+    // were believed.
+    outlook
+        .graph
+        .quirks(|quirks| quirks.calendar_answer = CalendarAnswer::AnotherListedCalendar);
+    let report = outlook.run(SyncMode::Apply);
+    assert!(
+        error_of(&report, "Work").is_some_and(|error| error.contains(INCONCLUSIVE)),
+        "{report:?}"
+    );
+    assert!(!outlook.trashed("Far"));
+    assert!(!outlook.trashed("Keep"));
+    // Nothing was concluded: Mosaic still shows what it had.
+    assert_eq!(outlook.event("Far").start_value, "2026-03-11T08:00:00.000Z");
+    assert!(outlook.graph.writes().is_empty());
+    assert_eq!(error_of(&report, "Home"), None);
+}
+
+#[test]
+fn the_only_single_among_series_moved_years_ahead_is_kept_and_follows() {
+    // rule: B2
+    // Addendum 1: with no other single to anchor on, the complete listing decides; it holds
+    // the event, so the event is not trashed, whatever `/calendar` answers.
+    for answer in [
+        CalendarAnswer::Normal,
+        CalendarAnswer::AnotherListedCalendar,
+    ] {
+        let outlook = Outlook::with(|graph, work| {
+            graph.put_event(
+                work,
+                weekly(
+                    "Standup",
+                    "2026-03-02T09:00:00",
+                    "2026-03-02T09:15:00",
+                    &["monday"],
+                    1,
+                ),
+            );
+            graph.put_event(
+                work,
+                single("Lone", "2026-03-11T09:00:00", "2026-03-11T10:00:00"),
+            );
+        });
+        outlook.add_calendar("Home");
+        outlook.sync();
+        move_far_ahead(&outlook, "Lone");
+        outlook
+            .graph
+            .quirks(|quirks| quirks.calendar_answer = answer);
+        let report = outlook.sync();
+        assert_eq!(
+            actions(&report),
+            [(SyncAction::PullUpdate, "Lone".to_string())],
+            "{answer:?}"
+        );
+        assert!(!outlook.trashed("Lone"), "{answer:?}");
+        assert_eq!(
+            outlook.event("Lone").start_value,
+            "2029-06-01T07:00:00.000Z"
+        );
+        assert!(outlook.graph.writes().is_empty());
+    }
+}
+
+/// The remote calendar of each live, untrashed event titled `title`.
+fn live_in(outlook: &Outlook, title: &str) -> Vec<String> {
+    let calendars = outlook
+        .planner
+        .sync_calendars(Some(&outlook.account.id))
+        .unwrap();
+    let events = outlook.planner.events(true, false).unwrap();
+    let store = outlook.planner.store().unwrap();
+    events
+        .into_iter()
+        .filter(|event| event.title == title && event.trashed_at.is_none())
+        .map(|event| {
+            let info = store.sync_event_info(&event.id).unwrap().unwrap();
+            calendars
+                .iter()
+                .find(|calendar| calendar.id == info.calendar_id)
+                .unwrap()
+                .remote_id
+                .clone()
+        })
+        .collect()
+}
+
+#[test]
+fn a_series_moved_to_another_calendar_is_in_one_only_even_when_a_scoped_read_answers_anyway() {
+    // rule: B2
+    // A calendar view reports a moved series by its occurrences; the series they name is read
+    // and located before it counts, because the calendar-scoped read may answer for an event
+    // in another calendar (A23).
+    for anywhere in [false, true] {
+        let outlook = Outlook::with(|graph, work| {
+            graph.put_event(
+                work,
+                single("Keep", "2026-03-10T09:00:00", "2026-03-10T10:00:00"),
+            );
+            graph.put_event(
+                work,
+                weekly(
+                    "Series",
+                    "2026-03-02T09:00:00",
+                    "2026-03-02T09:15:00",
+                    &["monday"],
+                    1,
+                ),
+            );
+        });
+        let home = outlook.add_calendar("Home");
+        outlook.sync();
+        let series = outlook.remote(&outlook.work, "Series");
+        outlook.graph.move_event(&series, &home);
+        outlook
+            .graph
+            .quirks(|quirks| quirks.scoped_get_anywhere = anywhere);
+        outlook.sync();
+        assert_eq!(
+            live_in(&outlook, "Series"),
+            std::slice::from_ref(&home),
+            "{anywhere}"
+        );
+        assert_eq!(
+            live_in(&outlook, "Keep"),
+            std::slice::from_ref(&outlook.work)
+        );
+        assert!(outlook.graph.writes().is_empty());
+        let quiet = outlook.sync();
+        assert!(actions(&quiet).is_empty(), "{quiet:?}");
+    }
+}
+
+#[test]
+fn a_removed_occurrence_the_map_doesnt_know_reads_every_series_again_and_locates_it() {
+    // rule: B2
+    let outlook = Outlook::on_disk(|graph, work| {
+        for (subject, day, start) in [
+            ("Standup", "monday", "2026-03-02T09:00:00"),
+            ("Review", "tuesday", "2026-03-03T09:00:00"),
+            ("Other", "wednesday", "2026-03-04T09:00:00"),
+        ] {
+            let end = format!("{}T09:15:00", &start[..10]);
+            graph.put_event(work, weekly(subject, start, &end, &[day], 1));
+        }
+        graph.put_event(
+            work,
+            single("Bump", "2026-03-10T09:00:00", "2026-03-10T10:00:00"),
+        );
+    });
+    let home = outlook.add_calendar("Home");
+    outlook.sync();
+    // Later, one change moves the pass's "modified since" past the events made at the start.
+    outlook.clock.advance(Duration::hours(1));
+    outlook.graph.set_now(clock_now(&outlook.clock));
+    let bump = outlook.remote(&outlook.work, "Bump");
+    outlook
+        .graph
+        .edit_event(&bump, json!({"subject": "Bumped"}));
+    outlook.sync();
+    // The stored occurrence map is lost (as when the cursor grows past its limit).
+    let work = outlook.calendar(&outlook.work);
+    let database = outlook
+        .vault
+        .as_ref()
+        .unwrap()
+        .path()
+        .join(".mosaic/planner.sqlite3");
+    let conn = rusqlite::Connection::open(&database).unwrap();
+    let cursor: String = conn
+        .query_row(
+            "SELECT cursor FROM sync_calendars WHERE id = ?1",
+            [&work.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let mut cursor: Value = serde_json::from_str(&cursor).unwrap();
+    assert!(!cursor["occ"].as_str().unwrap().is_empty());
+    cursor["occ"] = json!("");
+    cursor["series"] = json!([]);
+    conn.execute(
+        "UPDATE sync_calendars SET cursor = ?1 WHERE id = ?2",
+        [&cursor.to_string(), &work.id],
+    )
+    .unwrap();
+    drop(conn);
+    outlook.clock.advance(Duration::hours(1));
+    outlook.graph.set_now(clock_now(&outlook.clock));
+    let standup = outlook.remote(&outlook.work, "Standup");
+    let review = outlook.remote(&outlook.work, "Review");
+    let other = outlook.remote(&outlook.work, "Other");
+    let skipped = outlook.graph.occurrence_start(&standup, 2);
+    outlook.graph.delete_occurrence(&standup, 2);
+    outlook.graph.move_event(&review, &home);
+    outlook
+        .graph
+        .quirks(|quirks| quirks.scoped_get_anywhere = true);
+    outlook.take_requests();
+    outlook.sync();
+    // The skip arrived, and the moved series is in one calendar only.
+    let starts = outlook.starts("Standup", "2026-03-01", "2026-06-30");
+    assert_eq!(starts.len(), 11);
+    assert!(!starts.contains(&skipped.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)));
+    assert_eq!(live_in(&outlook, "Review"), std::slice::from_ref(&home));
+    assert_eq!(
+        live_in(&outlook, "Other"),
+        std::slice::from_ref(&outlook.work)
+    );
+    // Nothing named "Other" but the fallback: it was read again and located.
+    let requests = outlook.graph.requests();
+    let asked = |path: String| requests.iter().any(|request| request.path == path);
+    let other = segment(&other);
+    assert!(asked(format!("/v1.0/me/events/{other}/calendar")));
+    assert!(asked(format!(
+        "/v1.0/me/calendars/{}/events/{other}/instances",
+        segment(&outlook.work)
+    )));
+    assert!(outlook.graph.writes().is_empty());
+}
+
 #[test]
 fn a_failing_second_page_of_calendars_fails_the_pass_and_marks_nothing_missing() {
     // rule: B2
@@ -1607,8 +1856,16 @@ fn the_check_before_writing_catches_a_server_change_even_when_if_match_is_ignore
     assert_eq!(refused, Err(ProviderError::Conflict { remote_id: None }));
     assert!(outlook.graph.writes().is_empty());
     // And the engine keeps both versions.
-    outlook.sync();
-    assert!(outlook.conflicts() > 0 || outlook.event("Mosaic's lunch").title == "Mosaic's lunch");
+    let report = outlook.sync();
+    assert_eq!(
+        actions(&report),
+        [(SyncAction::Conflict, "Outlook's lunch".to_string())]
+    );
+    assert_eq!(outlook.titles(), ["Outlook's lunch"]);
+    assert_eq!(
+        outlook.conflict_records(),
+        [(SyncConflictKind::BothChanged, "Mosaic's lunch".to_string())]
+    );
     assert!(outlook.graph.writes().is_empty());
 }
 
@@ -1646,10 +1903,18 @@ fn a_412_is_a_conflict_and_mosaics_version_is_kept_as_a_record() {
         .sync_event_info(&event.id)
         .unwrap()
         .unwrap();
-    assert!(
-        info.read_only == Some(crate::calendar_sync::ReadOnlyReason::ConditionalWritesRefused)
-            || outlook.conflicts() > 0,
-        "{report:?} {info:?}"
+    assert_eq!(
+        info.read_only,
+        Some(crate::calendar_sync::ReadOnlyReason::ConditionalWritesRefused),
+        "{report:?}"
+    );
+    assert_eq!(event.title, "Lunch");
+    assert_eq!(
+        outlook.conflict_records(),
+        [(
+            SyncConflictKind::ReadOnlyLocalChange,
+            "Mosaic's lunch".to_string()
+        )]
     );
 }
 

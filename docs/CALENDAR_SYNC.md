@@ -1299,29 +1299,43 @@ listing `Incomplete` ("Outlook's list of the calendar's events left out an event
 elsewhere; nothing was concluded"), so nothing is deleted from a list that can't be vouched for.
 At most 50 000 events per calendar, 50 per page, 32 MB of items per answer to the engine.
 
-**The located check.** Nothing is concluded deleted from a windowed answer. An item counts as
-removed from a calendar **only** when:
+**The located check.** Nothing is concluded deleted from a windowed answer. Every conclusion
+rests on the calendar's **anchor** for an event of the same type: once per calendar per pass,
+another event the pass has just seen in that calendar's delta or listing (or a known one) must
+answer `/calendar` with exactly that calendar's id (A31). The event under check never anchors
+its own calendar. With a passing anchor, an item counts as removed from a calendar **only**
+when:
 
 - (a) Graph answers 404 for it by id everywhere (`/me/events/{id}`);
 - (b) its `/me/events/{id}/calendar` answers an id that equals another calendar's id from this
   pass's complete calendar list (moved to another calendar); or
 - (c) its `/calendar` answers 404 with `ErrorItemNotFound` (assumed for an event in Deleted
-  Items, A23), in a calendar whose **anchor** passed for an event of the same type.
+  Items, A23),
 
-The anchor: once per calendar per pass, an event the pass has just seen in that calendar's delta
-or listing must answer `/calendar` with exactly that calendar's id (A31). Any other answer is
-**inconclusive**: that calendar fails for the pass with "Outlook answered in a way Mosaic doesn't
-recognise", nothing is concluded, and a check before a write never turns into `NotFound`. When
-no other known item of the needed type exists in the calendar, removals are confirmed against
-the calendar's complete `/events` id listing instead.
+and as present only when `/calendar` answers exactly this calendar. A failed anchor makes every
+check in that calendar **inconclusive**, whatever `/calendar` answers; so does any other answer:
+that calendar fails for the pass with "Outlook answered in a way Mosaic doesn't recognise",
+nothing is concluded, and a check before a write never turns into `NotFound`. When no other
+known item of the needed type exists in the calendar, the calendar's complete `/events` id
+listing decides instead: present if it holds the item, removed if it doesn't.
+
+An item the pass didn't see in the calendar's own delta or listing (the series of a removed
+occurrence, every series read again after a removal the occurrence map doesn't know, and the
+engine's read-back after a write) is located this way before its content counts, because a
+calendar-scoped `GET` may answer for an event that is in another calendar or in Deleted Items
+(A23). A series with more instances up to the horizon than Mosaic reads is read-only
+(`unsupported_recurrence`), and no skipped occurrence is derived from the instances it got.
 
 ### Writing
 
 Every decision that a change can't be sent (`Unsendable`) is taken by the codec **before any
 request**, so a provider error `Unsendable` from `create` or `update` means nothing was sent:
-a rule Outlook can't hold, a change of the meeting link ("Outlook's meeting link can't be
-changed here"), a change beyond the horizon ("Outlook events can be changed in Mosaic up to five
-years ahead"), or new times for a series whose times are fixed.
+a rule Outlook can't hold (including, until A32 is checked, a monthly series on the 29th, 30th
+or 31st and a yearly one on 29 February, created or changed in Mosaic), a change of the meeting
+link ("Outlook's meeting link can't be changed here"), a change beyond the horizon ("Outlook
+events can be changed in Mosaic up to five years ahead"), new times for a series whose times are
+fixed, or a change of an event Mosaic reads as read-only ("Mosaic can't change this event as
+Outlook holds it"; the engine plans none, so this is only a backstop).
 
 - **Every write is calendar-scoped and conditional**: `If-Match` with the item's `@odata.etag`.
   Before an update or a delete, the item is located in its calendar and its version recomputed
@@ -1385,7 +1399,7 @@ nothing is concluded. **All 32 are unverified.**
 | A20 | A tenant that requires admin consent shows its own page, or redirects with 65001/90094/90095. | Either way the person sees the admin-approval text. | step 10 |
 | A21 | Users may register apps in their tenant (often switched off at work); personal accounts can register one too. | The owner needs an administrator. | — |
 | A22 | Calendars expose `canEdit` and `hexColor`; holidays and birthdays are `canEdit: false`. | Writes to them are refused, per event. | step 3 |
-| A23 | `GET /me/events/{id}/calendar` returns the calendar the event is in, with the same id that `/me/calendars` lists under `IdType="ImmutableId"`. For an event in Deleted Items it answers 404 with `ErrorItemNotFound` (a guess, in one constant). `GET /me/events/{id}` answers 404 only for an event gone from the mailbox. | **Fails closed.** Another id form, 404 everywhere, or 404 for one event type makes the anchor fail, so the calendar fails each pass: nothing is deleted, nothing is created, and edits wait. A different 404 code makes removals inconclusive (the same). The only undetectable case, Graph naming another listed calendar wrongly, is for the first-run gate. | step 8 |
+| A23 | `GET /me/events/{id}/calendar` returns the calendar the event is in, with the same id that `/me/calendars` lists under `IdType="ImmutableId"`. For an event in Deleted Items it answers 404 with `ErrorItemNotFound` (a guess, in one constant). `GET /me/events/{id}` answers 404 only for an event gone from the mailbox. A calendar-scoped `GET /me/calendars/{cal}/events/{id}` may or may not answer 404 for an event outside that calendar. | **Fails closed.** Another id form, 404 everywhere, 404 for one event type, or another listed calendar's id for every event makes the anchor fail, so the calendar fails each pass: nothing is deleted, nothing is created, and edits wait. A different 404 code makes removals inconclusive (the same). A calendar-scoped read that answers anyway changes nothing: what the pass didn't see in the calendar's own listing is located first. The only undetectable case, Graph naming another listed calendar wrongly for some events but not for the anchor, is for the first-run gate. | step 8 |
 | A24 | A client can't set `iCalUId`; Graph generates it. | If it can, the `MosaicUid` property is still used (harmless). | — |
 | A25 | A deleted occurrence can't be brought back through Graph. | Un-skipping could be supported later. | — |
 | A26 | Microsoft has no endpoint for an app to end its own grant (`revokeSignInSessions` ends every session of the user and is not used). | The removal notice is more pessimistic than needed. | step 7 |

@@ -10,7 +10,7 @@
 
 use super::codec::{self, Envelope, OccurrenceOp};
 use super::http::{self, Place, Request};
-use super::provider::{GraphProvider, Kind, Located, segment};
+use super::provider::{GraphProvider, Kind, Located, Placed, segment};
 use crate::calendar_sync::oauth::Authorizer;
 use crate::calendar_sync::provider::ProviderError;
 use serde_json::Value;
@@ -100,7 +100,9 @@ pub(super) async fn create<A: Authorizer>(
             body: Some(&body),
             ..Request::get(&url)
         })
-        .await?;
+        .await;
+    provider.wrote(calendar);
+    let answer = answer?;
     if !answer.ok() {
         return Err(http::failure(Place::Write, &answer));
     }
@@ -121,7 +123,8 @@ pub(super) async fn create<A: Authorizer>(
             .and_then(|text| chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").ok())
             .unwrap_or_else(|| provider.horizon(calendar));
         let Some((_, fresh)) = provider
-            .fetch_item_at(calendar, &id, Some(Kind::Series), horizon)
+            // Made in this calendar a moment ago.
+            .fetch_item_at(calendar, &id, Some(Kind::Series), horizon, Placed::Seen)
             .await?
         else {
             return Err(ProviderError::Incomplete(
@@ -163,7 +166,7 @@ async fn checked<A: Authorizer>(
         .map(|(_, _, horizon)| horizon)
         .unwrap_or_else(|| provider.horizon(calendar));
     let Some((item, payload)) = provider
-        .fetch_item_at(calendar, remote_id, kind, horizon)
+        .fetch_item_at(calendar, remote_id, kind, horizon, Placed::Seen)
         .await?
     else {
         return Err(ProviderError::NotFound);
@@ -194,7 +197,9 @@ async fn send_one<A: Authorizer>(
             body,
             ..Request::get(&url)
         })
-        .await?;
+        .await;
+    provider.wrote(calendar);
+    let answer = answer?;
     if answer.ok() {
         Ok(())
     } else {
@@ -245,7 +250,13 @@ pub(super) async fn update<A: Authorizer>(
                 .map(|(_, _, horizon)| horizon)
                 .unwrap_or_else(|| provider.horizon(calendar));
             let Some((_, fresh)) = provider
-                .fetch_item_at(calendar, remote_id, Some(Kind::Series), horizon)
+                .fetch_item_at(
+                    calendar,
+                    remote_id,
+                    Some(Kind::Series),
+                    horizon,
+                    Placed::Seen,
+                )
                 .await?
             else {
                 return Err(ProviderError::Incomplete(

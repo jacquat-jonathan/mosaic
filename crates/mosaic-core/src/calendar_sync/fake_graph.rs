@@ -499,6 +499,9 @@ pub enum CalendarAnswer {
     OtherIdForm,
     /// 404 for every event (A23 wrong).
     NotFoundEverywhere,
+    /// The id of another listed calendar for every event (A23 wrong in the one way the located
+    /// check can't see from a single answer: only the anchor shows it).
+    AnotherListedCalendar,
     /// 500.
     Failing,
 }
@@ -533,6 +536,9 @@ pub struct GraphQuirks {
     pub deleted_items: DeletedItemsAnswer,
     /// `/me/events/{id}` and `/calendar` answer 404 for series masters (one type only).
     pub masters_not_found: bool,
+    /// A calendar-scoped GET of an event (and of its instances) answers wherever the event is
+    /// in the mailbox: in another calendar or in Deleted Items (A23 says it may or may not 404).
+    pub scoped_get_anywhere: bool,
     /// Calendars per page of `/me/calendars`; 0: all on one.
     pub calendar_page_size: usize,
     /// This page of `/me/calendars` (from 0) answers 500.
@@ -590,7 +596,9 @@ struct GCalendar {
 #[derive(Debug, Clone)]
 enum Change {
     Touched(String),
-    Gone(Vec<String>),
+    /// Ids gone from the calendar, each with the start that puts it in a delta window or not
+    /// (`None`: in every window). A delta reports each one whose start is in its window.
+    Gone(Vec<(String, Option<DateTime<Utc>>)>),
 }
 
 struct GraphState {
@@ -1079,23 +1087,40 @@ impl GraphState {
             .collect()
     }
 
+    /// The start of a single event, as a delta window places it.
+    fn single_start(event: &GEvent) -> Option<DateTime<Utc>> {
+        event.fields.get("start").and_then(|start| {
+            if event.fields.get("isAllDay").and_then(Value::as_bool) == Some(true) {
+                start
+                    .get("dateTime")
+                    .and_then(Value::as_str)
+                    .and_then(|text| NaiveDate::parse_from_str(text.get(..10)?, "%Y-%m-%d").ok())
+                    .map(|date| Utc.from_utc_datetime(&date.and_time(NaiveTime::MIN)))
+            } else {
+                instant_of(start)
+            }
+        })
+    }
+
+    /// What a calendar view holds of an event, as `@removed` names it when the event leaves:
+    /// a single by its id, a series by its live occurrences (never by its master, which a
+    /// calendar view doesn't list).
+    fn view_entries(&self, event: &GEvent) -> Vec<(String, Option<DateTime<Utc>>)> {
+        if Self::kind(event) == "singleInstance" {
+            return vec![(event.id.clone(), Self::single_start(event))];
+        }
+        let from = self.now() - Duration::days(3650);
+        let to = self.now() + Duration::days(3650);
+        self.live_occurrences(event, from, to)
+            .into_iter()
+            .map(|start| (Self::occurrence_id(event, start), Some(start)))
+            .collect()
+    }
+
     /// What a delta page lists for one event in the window: the single, or the occurrences.
     fn delta_items(&self, event: &GEvent, from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<Value> {
         if Self::kind(event) == "singleInstance" {
-            let start = event.fields.get("start").and_then(|start| {
-                if event.fields.get("isAllDay").and_then(Value::as_bool) == Some(true) {
-                    start
-                        .get("dateTime")
-                        .and_then(Value::as_str)
-                        .and_then(|text| {
-                            NaiveDate::parse_from_str(text.get(..10)?, "%Y-%m-%d").ok()
-                        })
-                        .map(|date| Utc.from_utc_datetime(&date.and_time(NaiveTime::MIN)))
-                } else {
-                    instant_of(start)
-                }
-            });
-            return match start {
+            return match Self::single_start(event) {
                 Some(start) if start >= from && start < to => vec![json!({
                     "id": event.id, "type": "singleInstance", "changeKey": Self::change_key(event.change)
                 })],
@@ -1264,7 +1289,8 @@ impl GraphState {
                 if let Some(status) = unreadable(calendar) {
                     return graph_error(status, "ErrorAccessDenied");
                 }
-                let Some(event) = self.events.get(*id).filter(|event| event.calendar.as_deref() == Some(*calendar)) else {
+                let anywhere = self.quirks.scoped_get_anywhere;
+                let Some(event) = self.events.get(*id).filter(|event| anywhere || event.calendar.as_deref() == Some(*calendar)) else {
                     return graph_error(404, "ErrorItemNotFound");
                 };
                 let range = |name: &str| {
@@ -1295,8 +1321,9 @@ impl GraphState {
                 json_reply(200, self.page(&host, &format!("/me/calendars/{}/events/{}/instances", urlencode(calendar), urlencode(id)), items, skip, size, &extra).to_string())
             }
             ("GET", ["me", "calendars", calendar, "events", id]) => {
+                let anywhere = self.quirks.scoped_get_anywhere;
                 if let Some(event) = self.events.get(*id) {
-                    if event.calendar.as_deref() != Some(*calendar) {
+                    if !anywhere && event.calendar.as_deref() != Some(*calendar) {
                         return graph_error(404, "ErrorItemNotFound");
                     }
                     return json_reply(200, self.render(event, text_body).to_string());
@@ -1304,7 +1331,7 @@ impl GraphState {
                 match self.occurrence(id) {
                     Some((master, start)) => {
                         let event = &self.events[&master];
-                        if event.calendar.as_deref() != Some(*calendar) {
+                        if !anywhere && event.calendar.as_deref() != Some(*calendar) {
                             return graph_error(404, "ErrorItemNotFound");
                         }
                         json_reply(200, self.render_occurrence(event, start, text_body).to_string())
@@ -1340,10 +1367,16 @@ impl GraphState {
                         DeletedItemsAnswer::FolderId => json_reply(200, json!({"id": "AAMkDeletedItems-folder"}).to_string()),
                     };
                 };
-                let id = if self.quirks.calendar_answer == CalendarAnswer::OtherIdForm {
-                    format!("AQMk{}", calendar.trim_start_matches("AAMk"))
-                } else {
-                    calendar.clone()
+                let id = match self.quirks.calendar_answer {
+                    CalendarAnswer::OtherIdForm => {
+                        format!("AQMk{}", calendar.trim_start_matches("AAMk"))
+                    }
+                    CalendarAnswer::AnotherListedCalendar => self
+                        .calendars
+                        .iter()
+                        .find(|listed| &listed.id != calendar)
+                        .map_or_else(|| calendar.clone(), |listed| listed.id.clone()),
+                    _ => calendar.clone(),
                 };
                 json_reply(200, json!({"id": id}).to_string())
             }
@@ -1433,22 +1466,27 @@ impl GraphState {
                         if !seen.insert(id.clone()) {
                             continue;
                         }
-                        match self
+                        // An event that left the calendar since has its own `Gone` record.
+                        let Some(event) = self
                             .events
                             .get(id)
                             .filter(|event| event.calendar.as_deref() == Some(calendar))
-                        {
-                            Some(event) => {
-                                items.extend(self.delta_items(event, window_from, window_to))
-                            }
-                            None => {
-                                items.push(json!({"id": id, "@removed": {"reason": "deleted"}}))
-                            }
+                        else {
+                            continue;
+                        };
+                        let listed = self.delta_items(event, window_from, window_to);
+                        if listed.is_empty() && Self::kind(event) == "singleInstance" {
+                            // Changed so that it left the window (moved years ahead, say): a
+                            // calendar view reports it removed, though it is still there.
+                            items.push(json!({"id": id, "@removed": {"reason": "deleted"}}));
                         }
+                        items.extend(listed);
                     }
                     Change::Gone(ids) => {
-                        for id in ids {
-                            items.push(json!({"id": id, "@removed": {"reason": "deleted"}}));
+                        for (id, start) in ids {
+                            if start.is_none_or(|start| start >= window_from && start < window_to) {
+                                items.push(json!({"id": id, "@removed": {"reason": "deleted"}}));
+                            }
                         }
                     }
                 }
@@ -1693,7 +1731,7 @@ impl GraphState {
         event.exceptions.remove(&start);
         let occurrence = Self::occurrence_id(event, start);
         self.occurrence_changed(&master);
-        self.record(calendar, Change::Gone(vec![occurrence]));
+        self.record(calendar, Change::Gone(vec![(occurrence, Some(start))]));
         Reply::new(204)
     }
 
@@ -1705,14 +1743,7 @@ impl GraphState {
         let Some(calendar) = event.calendar.clone() else {
             return;
         };
-        let mut gone = vec![id.to_string()];
-        let from = self.now() - Duration::days(3650);
-        let to = self.now() + Duration::days(3650);
-        gone.extend(
-            self.live_occurrences(event, from, to)
-                .into_iter()
-                .map(|start| Self::occurrence_id(event, start)),
-        );
+        let gone = self.view_entries(event);
         self.bump(id);
         if let Some(event) = self.events.get_mut(id) {
             event.calendar = None;
@@ -1939,10 +1970,14 @@ impl FakeGraph {
     /// Deletes an event for good: it no longer answers at all.
     pub fn purge_event(&self, id: &str) {
         let mut state = self.state();
+        let Some(event) = state.events.get(id) else {
+            return;
+        };
+        let gone = state.view_entries(event);
         if let Some(event) = state.events.remove(id)
             && let Some(calendar) = event.calendar
         {
-            state.record(&calendar, Change::Gone(vec![id.to_string()]));
+            state.record(&calendar, Change::Gone(gone));
         }
     }
 
@@ -1956,11 +1991,12 @@ impl FakeGraph {
         else {
             return;
         };
+        let gone = state.view_entries(&state.events[id]);
         state.bump(id);
         if let Some(event) = state.events.get_mut(id) {
             event.calendar = Some(calendar.to_string());
         }
-        state.record(&from, Change::Gone(vec![id.to_string()]));
+        state.record(&from, Change::Gone(gone));
         state.record(calendar, Change::Touched(id.to_string()));
     }
 
@@ -1987,7 +2023,7 @@ impl FakeGraph {
         event.exceptions.remove(&start);
         let occurrence = GraphState::occurrence_id(event, start);
         state.occurrence_changed(id);
-        state.record(&calendar, Change::Gone(vec![occurrence]));
+        state.record(&calendar, Change::Gone(vec![(occurrence, Some(start))]));
     }
 
     /// Changes the `n`th occurrence of a series in Outlook.

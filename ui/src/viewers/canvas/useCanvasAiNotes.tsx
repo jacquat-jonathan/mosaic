@@ -7,6 +7,7 @@ import { aiNoteOf, type CanvasDoc, type CanvasNode } from "./jsonCanvas";
 import { readingOrder } from "./cardTasks";
 import type { CanvasState } from "./canvasState";
 import type { FindHit } from "./canvasFind";
+import { t } from "../../i18n";
 
 /**
  * Notes for the AI on cards: how many there are, editing one, the toolbar's menu of them (each
@@ -29,9 +30,9 @@ export function useCanvasAiNotes(
   /** Asks for the card's note for the AI (blank removes it), as one step. */
   const editAiNote = async (id: string, current: string | undefined) => {
     const text = await useUi.getState().askText({
-      title: "Note for the AI",
+      title: t("Note for the AI"),
       value: current ?? "",
-      placeholder: "What should the AI change here? E.g. split this service in two",
+      placeholder: t("What should the AI change here? E.g. split this service in two"),
     });
     if (text === null || !s.open.current) return;
     setCardsField([id], "aiNote", text.trim() || undefined);
@@ -49,9 +50,9 @@ export function useCanvasAiNotes(
     const ui = useUi.getState();
     const id = useChat.getState().create([path]);
     useChat.getState().update(id, {
-      draft:
-        "Apply the notes for the AI on this canvas: each card's `aiNote` says what to change. " +
-        "Remove each note from its card once you've acted on it, and tell me about any you couldn't apply.",
+      draft: t(
+        "Apply the notes for the AI on this canvas: each card's `aiNote` says what to change. Remove each note from its card once you've acted on it, and tell me about any you couldn't apply.",
+      ),
     });
     useUi.setState({ destination: "ai", leftSidebar: true, aiSection: "chats" });
     ui.openView("chat", id);
@@ -63,7 +64,7 @@ export function useCanvasAiNotes(
         ?.replace(/[#*_`>[\]]/g, "")
         .replace(/\s+/g, " ")
         .trim()
-        .slice(0, 48) || "Untitled card";
+        .slice(0, 48) || t("Untitled card");
     return [
       ...cards.map((n) => ({ label: name(n), detail: aiNoteOf(n), action: () => showCard(n.id) })),
       { label: "", separator: true },
@@ -71,9 +72,9 @@ export function useCanvasAiNotes(
       // editor/aiNotes.ts).
       ...(isNoteWindow()
         ? []
-        : [{ label: "Ask AI to apply them…", icon: <Bot size={14} />, action: askAiToApplyNotes }]),
+        : [{ label: t("Ask AI to apply them…"), icon: <Bot size={14} />, action: askAiToApplyNotes }]),
       {
-        label: "Remove all notes for AI",
+        label: t("Remove all notes for AI"),
         danger: true,
         action: () =>
           setCardsField(

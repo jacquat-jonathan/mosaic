@@ -21,6 +21,7 @@ import { useDark } from "../../../theme";
 import { timingSvg } from "../../../diagrams/timing";
 import { clickableTasks, toggleTaskAt, useFollowText } from "../cardText";
 import { CardActions } from "./CardActions";
+import { t } from "../../../i18n";
 
 /**
  * The height card `id` needs to show its text exactly (larger or smaller than now), from the page,
@@ -183,7 +184,7 @@ export function TextCard({
         ref={ref}
         className="canvas-text-edit nodrag nowheel"
         defaultValue={text}
-        placeholder="Write Markdown…"
+        placeholder={t("Write Markdown…")}
         // Every keystroke goes to the file's buffer, so it autosaves and a change on disk meanwhile
         // asks what to keep instead of replacing what was typed.
         onInput={(e) => onText(id, e.currentTarget.value)}
@@ -229,7 +230,7 @@ export function TextCard({
           dangerouslySetInnerHTML={{ __html: html }}
         />
       ) : (
-        <span className="canvas-placeholder">{locked ? "" : "Double-click to write"}</span>
+        <span className="canvas-placeholder">{locked ? "" : t("Double-click to write")}</span>
       )}
     </div>
   );
@@ -273,7 +274,7 @@ export function TimingCard({
         autoFocus
         className="canvas-text-edit timing-edit nodrag nowheel"
         defaultValue={text}
-        placeholder={"Title\nDoor: Closed@0 Open@5 Closed@12\ntime: 0..20 s"}
+        placeholder={t("Title\nDoor: Closed@0 Open@5 Closed@12\ntime: 0..20 s")}
         onInput={(e) => onText(id, e.currentTarget.value)}
         onBlur={() => setEditing(false)}
         onKeyDown={(e) => {

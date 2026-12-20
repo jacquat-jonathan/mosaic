@@ -226,8 +226,8 @@ function passForced(code, file, used, lines) {
     (path.parentPath.isObjectProperty() && ID_KEYS.has(path.parent.key.name ?? path.parent.key.value)) ||
     path.parentPath.isSwitchCase() ||
     path.parentPath.isTSLiteralType() ||
-    // ["today", "Plan Today"]: the id that leads an option tuple.
-    (path.parentPath.isArrayExpression() && path.parent.elements[0] === path.node && /^[a-z][\w-]*$/.test(path.node.value ?? '')) ||
+    // ["today", "Plan Today"], ["Small", "small"]: the id in an option tuple.
+    (path.parentPath.isArrayExpression() && /^[a-z][\w-]*$/.test(path.node.value ?? '')) ||
     (path.parentPath.isBinaryExpression() && ['===', '!==', '==', '!=', 'in'].includes(path.parent.operator)) ||
     path.findParent((p) => p.isTemplateLiteral() && p.node !== path.node);
   traverse(ast, {

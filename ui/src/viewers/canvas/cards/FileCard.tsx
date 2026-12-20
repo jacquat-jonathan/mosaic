@@ -15,6 +15,7 @@ import { cardDrawZoom } from "../../pdfScale";
 import { fileStamp } from "../canvasModel";
 import { CardActions } from "./CardActions";
 import { useLinkClicks, useRenderedBlocks } from "./TextCard";
+import { t, tc } from "../../../i18n";
 
 export function FileCard({
   id,
@@ -70,7 +71,7 @@ export function FileCard({
       {/** biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline */}
       {/** biome-ignore lint/a11y/useKeyWithClickEvents: a11y baseline */}
       <div className="canvas-file-body nowheel" onClick={onClick}>
-        {!exists && <span className="canvas-placeholder">File not found: {file}</span>}
+        {!exists && <span className="canvas-placeholder">{t("File not found: {file}", { file })}</span>}
         {preview?.img && <img src={preview.img} alt={file} />}
         {preview?.html && (
           <div
@@ -85,7 +86,7 @@ export function FileCard({
           <PdfCardPage id={id} file={file} version={stamp ?? ""} page={page} selected={selected} />
         )}
         {exists && !preview && kind !== "image" && kind !== "markdown" && kind !== "pdf" && (
-          <span className="canvas-placeholder">{kind} file</span>
+          <span className="canvas-placeholder">{t("{kind} file", { kind })}</span>
         )}
       </div>
     </div>
@@ -224,17 +225,22 @@ function PdfCardPage({
   return (
     <div ref={holder} className="canvas-pdf" data-page={drawn || undefined}>
       {error ? (
-        <span className="canvas-placeholder">Couldn't show this PDF: {error}</span>
+        <span className="canvas-placeholder">{t("Couldn't show this PDF: {error}", { error })}</span>
       ) : (
-        !doc && <span className="canvas-placeholder">Loading PDF…</span>
+        !doc && <span className="canvas-placeholder">{t("Loading PDF…")}</span>
       )}
-      <canvas ref={canvas} hidden={!!error || !doc} role="img" aria-label={`${file}, page ${shown}`} />
+      <canvas
+        ref={canvas}
+        hidden={!!error || !doc}
+        role="img"
+        aria-label={t("{file}, page {shown}", { file, shown })}
+      />
       {selected && count > 0 && !error && (
-        <div className="canvas-pdf-pager nodrag" role="group" aria-label="Page">
+        <div className="canvas-pdf-pager nodrag" role="group" aria-label={t("Page")}>
           <button
             type="button"
             className="nodrag"
-            aria-label="Previous page"
+            aria-label={t("Previous page")}
             disabled={shown <= 1}
             onClick={(e) => {
               e.stopPropagation();
@@ -243,13 +249,11 @@ function PdfCardPage({
           >
             ‹
           </button>
-          <span aria-live="polite">
-            p. {shown} / {count}
-          </span>
+          <span aria-live="polite">{tc("PDF page of pages", "p. {shown} / {count}", { shown, count })}</span>
           <button
             type="button"
             className="nodrag"
-            aria-label="Next page"
+            aria-label={t("Next page")}
             disabled={shown >= count}
             onClick={(e) => {
               e.stopPropagation();
@@ -268,7 +272,7 @@ export function LinkCard({ url }: { url: string }) {
   return (
     <div className="canvas-link">
       <ExternalLink size={16} />
-      <button type="button" className="nodrag" onClick={() => void openExternal(url)} title="Open in browser">
+      <button type="button" className="nodrag" onClick={() => void openExternal(url)} title={t("Open in browser")}>
         {url}
       </button>
     </div>

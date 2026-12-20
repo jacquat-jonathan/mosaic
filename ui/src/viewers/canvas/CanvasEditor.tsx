@@ -93,6 +93,7 @@ import { useCanvasClipboard } from "./useCanvasClipboard";
 import { useCanvasKeyHandler } from "./canvasKeys";
 import { onEdgeContextMenu, onNodeContextMenu, useColorPicker, type CanvasMenuActions } from "./canvasMenus";
 import { markCanvasUsed } from "./canvasFocus";
+import { t, tc } from "../../i18n";
 
 const EDGE_TYPES = { diagram: DiagramEdge };
 /**
@@ -130,19 +131,21 @@ export function CanvasEditor({ buffer }: { buffer: Buffer }) {
   const showSource = mode === "source" || !parsed.doc;
   return (
     <div className="viewer">
-      <DocumentToolbar label="Canvas controls">
+      <DocumentToolbar label={t("Canvas controls")}>
         <SegmentedControl<"canvas" | "source">
-          label="Canvas view"
+          label={t("Canvas view")}
           value={showSource ? "source" : "canvas"}
           onChange={setMode}
           options={[
-            { value: "canvas", label: "Canvas" },
-            { value: "source", label: "Source" },
+            { value: "canvas", label: t("Canvas") },
+            { value: "source", label: t("Source") },
           ]}
         />
         {parsed.error && (
           <Notice tone="error">
-            Can't display this canvas: {parsed.error}. The file is left untouched — fix it in Source.
+            {t("Can't display this canvas: {error}. The file is left untouched — fix it in Source.", {
+              error: parsed.error,
+            })}
           </Notice>
         )}
         <span className="spacer" />
@@ -382,17 +385,23 @@ function CanvasFlow({
       count = (await pdf.promise).numPages;
     } catch (e) {
       if (!(e instanceof PdfStale))
-        ui.showMessage({ text: `Couldn't open this PDF: ${errorMessage(e)}`, tone: "error" });
+        ui.showMessage({ text: t("Couldn't open this PDF: {error}", { error: errorMessage(e) }), tone: "error" });
       return;
     } finally {
       pdf.release();
     }
     if (!open.current) return;
-    const text = await ui.askText({ title: `Show page (1–${count})`, value: String(Math.min(current, count)) });
+    const text = await ui.askText({
+      title: t("Show page (1–{count})", { count }),
+      value: String(Math.min(current, count)),
+    });
     if (text === null || !open.current) return;
     const page = /^\s*\d+\s*$/.test(text) ? Number(text) : Number.NaN;
     if (!(page >= 1 && page <= count)) {
-      ui.showMessage({ text: `There is no page “${text.trim()}”: this PDF has pages 1 to ${count}.`, tone: "error" });
+      ui.showMessage({
+        text: t("There is no page “{text}”: this PDF has pages 1 to {count}.", { text: text.trim(), count }),
+        tone: "error",
+      });
       return;
     }
     setCardField(id, "page", page, 1);
@@ -419,36 +428,36 @@ function CanvasFlow({
     const spread = (axis: Axis) => () => editDoc((doc) => moveCards(doc, distributeBoxes(boxes(doc), axis)));
     return [
       {
-        label: "Align",
+        label: t("Align"),
         disabled: cards.length < 2,
         children: [
-          { label: "Left edges", action: align("left") },
-          { label: "Centres", action: align("center") },
-          { label: "Right edges", action: align("right") },
+          { label: t("Left edges"), action: align("left") },
+          { label: t("Centres"), action: align("center") },
+          { label: t("Right edges"), action: align("right") },
           { label: "", separator: true },
-          { label: "Top edges", action: align("top") },
-          { label: "Middles", action: align("middle") },
-          { label: "Bottom edges", action: align("bottom") },
+          { label: t("Top edges"), action: align("top") },
+          { label: t("Middles"), action: align("middle") },
+          { label: t("Bottom edges"), action: align("bottom") },
         ],
       },
       {
-        label: "Distribute",
+        label: t("Distribute"),
         disabled: cards.length < 3,
         children: [
-          { label: "Horizontally", action: spread("horizontal") },
-          { label: "Vertically", action: spread("vertical") },
+          { label: t("Horizontally"), action: spread("horizontal") },
+          { label: t("Vertically"), action: spread("vertical") },
         ],
       },
       ...(refId && ids.has(refId)
         ? [
             {
-              label: "Match size",
+              label: t("Match size"),
               disabled: cards.length < 2,
               children: (
                 [
-                  ["Width of this card", "width"],
-                  ["Height of this card", "height"],
-                  ["Size of this card", "both"],
+                  [t("Width of this card"), "width"],
+                  [t("Height of this card"), "height"],
+                  [t("Size of this card"), "both"],
                 ] as const
               ).map(([label, what]) => ({ label, action: () => matchSizes(boxes, refId, what) })),
             },
@@ -681,9 +690,11 @@ function CanvasFlow({
   };
 
   const addFile = async () => {
-    const p = await useUi
-      .getState()
-      .askText({ title: "Add a file card", value: "", placeholder: "Vault path or note name, e.g. Projects/Plan" });
+    const p = await useUi.getState().askText({
+      title: t("Add a file card"),
+      value: "",
+      placeholder: t("Vault path or note name, e.g. Projects/Plan"),
+    });
     if (!p) return;
     const resolved = resolveLink(p, useVault.getState().entries, path) ?? p;
     addNode({ type: "file", file: resolved });
@@ -810,7 +821,7 @@ function CanvasFlow({
             const card = paletteCard(item);
             if (card) addNode(card);
           }}
-          onGroup={() => addNode({ type: "group", label: "Group" })}
+          onGroup={() => addNode({ type: "group", label: t("Group") })}
           onFile={() => void addFile()}
           onFit={() =>
             void flow.fitView({
@@ -834,16 +845,18 @@ function CanvasFlow({
               button.getBoundingClientRect().bottom + 4,
               [
                 {
-                  label: "Copy as Mermaid",
+                  label: t("Copy as Mermaid"),
                   action: () => {
                     void navigator.clipboard
                       .writeText(canvasToMermaid(docRef.current))
-                      .catch((e) => useVault.getState().setError(`Couldn't copy: ${errorMessage(e)}`));
+                      .catch((e) =>
+                        useVault.getState().setError(t("Couldn't copy: {error}", { error: errorMessage(e) })),
+                      );
                   },
                 },
-                { label: "Present", action: present },
+                { label: t("Present"), action: present },
                 {
-                  label: "Insert template",
+                  label: t("Insert template"),
                   // Boards first (the ones made for a whiteboard), then the diagrams.
                   children: [
                     ...DIAGRAM_TEMPLATES.filter((t) => BOARD_TEMPLATES.includes(t.id)),
@@ -856,34 +869,34 @@ function CanvasFlow({
                 },
                 { label: "", separator: true },
                 {
-                  label: "Show minimap",
+                  label: t("Show minimap"),
                   checked: showMinimap,
                   action: () => useSettings.getState().set("canvasMinimap", !showMinimap),
                 },
                 {
-                  label: "Snap to grid",
+                  label: t("Snap to grid"),
                   checked: snapToGrid,
                   action: () => useSettings.getState().set("canvasSnapToGrid", !snapToGrid),
                 },
                 { label: "", separator: true },
                 {
-                  label: "Hover shows",
+                  label: t("Hover shows"),
                   children: [
-                    ["Neighbouring cards", "neighbours"],
-                    ["Whole paths along the arrows", "arrows"],
+                    [t("Neighbouring cards"), "neighbours"],
+                    [t("Whole paths along the arrows"), "arrows"],
                   ].map(([label, mode]) => ({
                     label,
                     checked: hoverMode === mode,
-                    detail: "When the connections have no flow names",
+                    detail: t("When the connections have no flow names"),
                     action: () => changeHoverMode(mode as HoverMode),
                   })),
                 },
                 ...(flowNames.length
                   ? [
                       {
-                        label: "Show flow",
+                        label: t("Show flow"),
                         children: [
-                          { label: "None", checked: !pickedFlow, action: () => setPickedFlow(null) },
+                          { label: t("None"), checked: !pickedFlow, action: () => setPickedFlow(null) },
                           ...flowNames.map((name) => ({
                             label: name,
                             checked: pickedFlow === name,
@@ -894,10 +907,10 @@ function CanvasFlow({
                     ]
                   : []),
                 ...(["svg", "png"] as const).map((format) => ({
-                  label: `Export as ${format.toUpperCase()}`,
+                  label: t("Export as {format}", { format: format.toUpperCase() }),
                   action: () =>
                     void exportCanvas(path, withLiveTitles(docRef.current), format).catch((e) =>
-                      useVault.getState().setError(`Couldn't export: ${errorMessage(e)}`),
+                      useVault.getState().setError(t("Couldn't export: {error}", { error: errorMessage(e) })),
                     ),
                 })),
               ],
@@ -912,7 +925,7 @@ function CanvasFlow({
         <DesignSystemScope className="present-hud canvas-presentation-controls">
           {presenting.index + 1} / {presenting.steps.length}
           {presenting.steps[presenting.index].label && ` · ${presenting.steps[presenting.index].label}`}
-          <span> · ← → to move, Esc to stop</span>
+          <span> {tc("presentation controls", "· ← → to move, Esc to stop")}</span>
         </DesignSystemScope>
       )}
       <CardActions.Provider value={cardActions}>
@@ -976,8 +989,8 @@ function CanvasFlow({
           <input
             ref={findInput}
             type="search"
-            aria-label="Find on canvas"
-            placeholder="Find on canvas"
+            aria-label={t("Find on canvas")}
+            placeholder={t("Find on canvas")}
             value={findQuery}
             onChange={(e) => {
               setFindQuery(e.target.value);
@@ -1011,17 +1024,20 @@ function CanvasFlow({
           <span className="canvas-find-count" aria-live="polite">
             {findQuery.trim()
               ? findHits.length
-                ? `${Math.min(findAt, findHits.length - 1) + 1} of ${findHits.length}`
-                : "No matches"
+                ? t("{number} of {count}", {
+                    number: Math.min(findAt, findHits.length - 1) + 1,
+                    count: findHits.length,
+                  })
+                : t("No matches")
               : ""}
           </span>
-          <IconButton label="Previous match" disabled={!findHits.length} onClick={() => stepFind(-1)}>
+          <IconButton label={t("Previous match")} disabled={!findHits.length} onClick={() => stepFind(-1)}>
             <ChevronUp size={16} aria-hidden />
           </IconButton>
-          <IconButton label="Next match" disabled={!findHits.length} onClick={() => stepFind(1)}>
+          <IconButton label={t("Next match")} disabled={!findHits.length} onClick={() => stepFind(1)}>
             <ChevronDown size={16} aria-hidden />
           </IconButton>
-          <IconButton label="Close find" onClick={closeFind}>
+          <IconButton label={t("Close find")} onClick={closeFind}>
             <X size={16} aria-hidden />
           </IconButton>
         </DesignSystemScope>
@@ -1030,17 +1046,17 @@ function CanvasFlow({
         <DesignSystemScope className="canvas-stray-tasks" role="status">
           <span>
             {strayTasks.length === 1
-              ? "1 Board task made from this note is still on the Board"
-              : `${strayTasks.length} Board tasks made from these notes are still on the Board`}
+              ? t("1 Board task made from this note is still on the Board")
+              : t("{count} Board tasks made from these notes are still on the Board", { count: strayTasks.length })}
           </span>
           <Button
             disabled={trashingStray}
-            title="Move them to the Board's trash, where they can be restored"
+            title={t("Move them to the Board's trash, where they can be restored")}
             onClick={() => void trashStrayTasks()}
           >
-            Move to trash
+            {t("Move to trash")}
           </Button>
-          <IconButton label="Dismiss" disabled={trashingStray} onClick={() => setStrayTasks([])}>
+          <IconButton label={t("Dismiss")} disabled={trashingStray} onClick={() => setStrayTasks([])}>
             <X size={16} aria-hidden />
           </IconButton>
         </DesignSystemScope>

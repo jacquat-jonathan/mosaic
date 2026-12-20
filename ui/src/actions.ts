@@ -350,11 +350,15 @@ export async function newDiagram(dir: string) {
   const { DIAGRAM_TEMPLATES } = await import("./diagrams/templates");
   useUi.getState().openPicker({
     placeholder: t("New diagram from…"),
-    items: DIAGRAM_TEMPLATES.map((t) => ({ id: t.id, label: t.label, detail: t.detail })),
+    items: DIAGRAM_TEMPLATES.map((template) => ({
+      id: template.id,
+      label: t(template.label),
+      detail: t(template.detail),
+    })),
     hint: tc("keyboard hint", "↵ create · esc cancel"),
     onPick: (item) => {
-      const t = DIAGRAM_TEMPLATES.find((x) => x.id === item.id)!;
-      void newFileOfKind(dir, t.stem, "canvas", t.content).then(
+      const template = DIAGRAM_TEMPLATES.find((x) => x.id === item.id)!;
+      void newFileOfKind(dir, template.stem, "canvas", template.content).then(
         (path) => path && useVault.getState().setRenaming(path),
       );
     },

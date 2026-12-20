@@ -5,4 +5,5 @@
 //! verified".
 
 pub mod codec;
+pub mod http;
 pub mod zones;

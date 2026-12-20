@@ -18,8 +18,9 @@ export interface CalendarSyncState {
   info(eventId: string | null | undefined): SyncEventView | null;
   /**
    * {@link CalendarSyncState.info}, asked of the host first when the events' sync state has not
-   * been read yet (the view just opened): before that, a read-only synced event would look like
-   * one Mosaic may change. `null` also when it can't be read.
+   * been read yet (the view just opened, or the last read failed): before that, a read-only synced
+   * event would look like one Mosaic may change. Rejects when it can't be read: the event may be a
+   * read-only synced one, so it is not known to be changeable.
    */
   infoNow(eventId: string | null | undefined): Promise<SyncEventView | null>;
   /** What needs the person in Settings › Calendar accounts, one sentence each. */
@@ -94,10 +95,12 @@ export function useCalendarSync(root: string, current: () => boolean): CalendarS
           setReadFor(root);
         }
       } catch {
-        // The planner view says why the planner can't be read; sync adds nothing to that.
+        // The planner view says why the planner can't be read; sync adds nothing to that. What
+        // syncs is not known now: `infoNow` asks again rather than take every event as free.
         if (valid()) {
           setOverview(null);
           setInfos(new Map());
+          setReadFor(null);
         }
       }
     })();
@@ -128,11 +131,8 @@ export function useCalendarSync(root: string, current: () => boolean): CalendarS
     infoNow = useCallback(
       async (eventId: string | null | undefined) => {
         if (read || !eventId) return info(eventId);
-        try {
-          return (await calendarSync.eventInfos()).find((item) => item.event_id === eventId) ?? null;
-        } catch {
-          return null;
-        }
+        // A failed read rejects: not read is not known (a vault with no account was read above).
+        return (await calendarSync.eventInfos()).find((item) => item.event_id === eventId) ?? null;
       },
       [read, info],
     );

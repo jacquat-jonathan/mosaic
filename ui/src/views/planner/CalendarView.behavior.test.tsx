@@ -999,6 +999,25 @@ describe("calendar accounts in the calendar", () => {
     await act(async () => answer(readOnly));
   });
 
+  it("deletes no event while what syncs can't be read, and deletes it once it can", async () => {
+    vi.spyOn(calendarSync, "overview").mockResolvedValue(overview([syncedCalendar()]));
+    const infos = vi.spyOn(calendarSync, "eventInfos").mockRejectedValue(new Error("planner busy"));
+    render(<CalendarView initialMode="week" />);
+    await screen.findByTestId("week-view");
+    await waitFor(() => expect(infos).toHaveBeenCalled());
+    const timed = calendarRange.events[0];
+    await act(async () => invoke(childProps.week, "onEventDelete", timed));
+    expect(
+      await screen.findByText("“Planning” wasn't deleted: Mosaic couldn't read whether it can be changed here. Try again."),
+    ).toBeTruthy();
+    expect(api.archivePlannerEvent).not.toHaveBeenCalled();
+    expect(api.trashPlannerEvent).not.toHaveBeenCalled();
+    // Readable again, and the event is an ordinary one of the calendar: it goes.
+    infos.mockResolvedValue([info("series-1")]);
+    await act(async () => invoke(childProps.week, "onEventDelete", timed));
+    await waitFor(() => expect(api.trashPlannerEvent).toHaveBeenCalled());
+  });
+
   it("gives the editor the synced calendars and the event's state, and leaves a read-only event where it is", async () => {
     vi.spyOn(calendarSync, "overview").mockResolvedValue(
       overview([syncedCalendar(), syncedCalendar({ id: "cal-2", name: "Holidays", server_read_only: true })]),

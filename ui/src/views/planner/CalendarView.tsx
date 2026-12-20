@@ -34,6 +34,7 @@ import { WeekView } from "./WeekView";
 import { WorkSessionEditor } from "./WorkSessionEditor";
 import { useCalendarMode } from "./useCalendarMode";
 import { useCalendarSubscriptions } from "./useCalendarSubscriptions";
+import type { SyncEventView } from "../../ipc/calendarSync";
 import { useCalendarSync } from "./useCalendarSync";
 import { useUi } from "../../state/ui";
 import { useResizeQueue } from "./useResizeQueue";
@@ -534,7 +535,17 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       // Asked before anything is written: archiving is allowed for a read-only event, so the
       // planner would archive it and only then refuse the Trash, leaving it hidden. Right after
       // the view opens, what sync knows is read first.
-      const info = await sync.infoNow(occurrence.series_id);
+      let info: SyncEventView | null;
+      try {
+        info = await sync.infoNow(occurrence.series_id);
+      } catch {
+        // It may be a read-only synced event: nothing is archived on a guess.
+        if (current())
+          setActionError(
+            `“${occurrence.title}” wasn't deleted: Mosaic couldn't read whether it can be changed here. Try again.`,
+          );
+        return false;
+      }
       if (!current() || refusedAsReadOnly(occurrence, info)) return false;
       if (!editorDraft.current?.dirty()) setEditor(null);
       return sessionAction(async () => {

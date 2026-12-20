@@ -172,3 +172,17 @@ test("what needs the person is said above the calendar, one sentence each", asyn
   ]);
   expect(syncedCalendars(copy).every((item) => !item.writable)).toBe(true);
 });
+
+test("an event's sync state that can't be read is not taken for an event that doesn't sync", async () => {
+  const account = await connect();
+  await calendarSync.setCalendar(account.calendars[0].id, { enabled: true });
+  const infos = vi.spyOn(calendarSync, "eventInfos").mockRejectedValue(new Error("planner busy"));
+  const { result } = renderHook(() => useCalendarSync("/mock/vault", () => true));
+  await waitFor(() => expect(infos).toHaveBeenCalled());
+  await settled();
+  // The view's own read failed, so it asks again, and that fails too: no answer is made up.
+  await expect(result.current.infoNow("any-event")).rejects.toThrow("planner busy");
+  infos.mockResolvedValue([]);
+  await expect(result.current.infoNow("any-event")).resolves.toBeNull();
+});
+

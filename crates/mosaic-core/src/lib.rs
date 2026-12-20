@@ -6,6 +6,7 @@ pub mod api;
 pub mod app_install;
 pub mod backup;
 pub mod calendar_subscriptions;
+pub mod calendar_sync;
 pub mod chat;
 pub mod days;
 pub mod diag;

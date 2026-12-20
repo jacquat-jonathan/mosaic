@@ -11,6 +11,8 @@ mod recurrence;
 mod schema;
 mod service;
 mod split;
+mod sync_apply;
+mod sync_store;
 mod tasks;
 mod todos;
 
@@ -29,7 +31,17 @@ pub use ical::{
     IcalImportCandidate, IcalImportPreview, IcalImportResult, OverlayOccurrence, ParsedFeed,
     ical_calendar_color, ical_warnings, overlay_occurrences, validate_ical,
 };
+pub(crate) use ical::{
+    SyncVevent, sync_escaped, sync_exported_rule, sync_folded, sync_occurrence_key,
+    sync_override_occurrence, sync_vevents,
+};
 pub use service::{PlannerService, PlannerUnavailable};
+pub use sync_store::{
+    EventSyncInfo, NewSyncAccount, SYNC_LOG_LIMIT, SYNC_SCHEMA_VERSION, SyncAccount,
+    SyncAccountStatus, SyncAction, SyncCalendar, SyncChange, SyncConflict, SyncConflictKind,
+    SyncDirection, SyncGuardTrip, SyncLinkState, SyncLogEntry, VAULT_COPY,
+};
+pub(crate) use sync_store::{Link, LogEntry, PushPlan, ReconcileMode};
 
 pub const SCHEMA_VERSION: i64 = 7;
 

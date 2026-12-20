@@ -1984,6 +1984,80 @@ impl PlannerService {
     }
 }
 
+/// One `VEVENT` as calendar sync reads it: the same reading an import uses, so a synced event and
+/// an imported one are understood alike.
+#[derive(Debug, Clone)]
+pub(crate) struct SyncVevent {
+    pub uid: String,
+    /// The `RECURRENCE-ID` value as written; empty for the series itself, `RDATE:<start>` for an
+    /// occurrence an `RDATE` adds.
+    pub recurrence_id: String,
+    /// The occurrence `recurrence_id` names, as the planner stores a start.
+    pub recurrence_key: Option<String>,
+    /// The starts `EXDATE` removes.
+    pub excluded_occurrences: Vec<String>,
+    pub cancelled: bool,
+    pub event: CreateEvent,
+}
+
+/// Every event of an iCalendar document, with the warnings an import would show.
+pub(crate) fn sync_vevents(
+    content: &str,
+    fallback_timezone: &str,
+) -> Result<(Vec<SyncVevent>, Vec<String>)> {
+    let parsed = parse(content, fallback_timezone)?;
+    Ok((
+        parsed
+            .events
+            .into_iter()
+            .map(|event| SyncVevent {
+                uid: event.uid,
+                recurrence_id: event.recurrence_id,
+                recurrence_key: event.recurrence_key,
+                excluded_occurrences: event.excluded_occurrences,
+                cancelled: event.cancelled,
+                event: event.event,
+            })
+            .collect(),
+        parsed.warnings,
+    ))
+}
+
+/// See [`series_occurrence_key`].
+pub(crate) fn sync_occurrence_key(series: &PlannerEvent, value: &str) -> String {
+    series_occurrence_key(series, value)
+}
+
+/// The occurrence of `series` a `RECURRENCE-ID` names (its key and start), if the series has it.
+pub(crate) fn sync_override_occurrence(
+    series: &PlannerEvent,
+    recurrence_key: &str,
+) -> Option<(String, String)> {
+    let date = occurrence_date(recurrence_key, &series.timezone)
+        .ok()
+        .and_then(|value| NaiveDate::parse_from_str(&value, "%Y-%m-%d").ok())?;
+    super::recurrence::expand(series, date, date)
+        .ok()?
+        .into_iter()
+        .find(|(key, start, _)| key == recurrence_key || start == recurrence_key)
+        .map(|(key, start, _)| (key, start))
+}
+
+/// See [`exported_rule`].
+pub(crate) fn sync_exported_rule(event: &PlannerEvent, rule: &str) -> Result<String> {
+    exported_rule(event, rule)
+}
+
+/// A text value escaped as RFC 5545 3.3.11 asks.
+pub(crate) fn sync_escaped(value: &str) -> String {
+    escaped(value)
+}
+
+/// One content line folded at 75 octets.
+pub(crate) fn sync_folded(line: &str) -> String {
+    folded(line)
+}
+
 #[cfg(test)]
 mod compatibility_tests {
     use super::*;

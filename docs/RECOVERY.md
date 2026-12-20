@@ -31,7 +31,9 @@ mosaic backup restore /backup/full /path/to/recovered --apply --include-private-
 This can include deleted note versions, proposals, private workflow answers/transcripts, bookmarks,
 and agents' access rules. The flag is not encryption. Store the bundle on encrypted storage with
 appropriate access controls, or encrypt it using your normal backup tooling before transferring it.
-Mosaic does not export passwords, feed URLs, or Keychain references. Notes/history themselves can
+Mosaic does not export passwords, feed URLs, or Keychain references, with one exception: the
+planner snapshot of a vault with calendar sync accounts names those accounts (see the table),
+never their passwords. Notes/history themselves can
 contain secrets written by their author; there is no content redaction. Bundles initially have a
 private staging-directory mode; preserve that protection when copying them elsewhere.
 
@@ -43,6 +45,7 @@ private staging-directory mode; preserve that protection when copying them elsew
 | Agent rules, bookmarks, scheduler state/transcripts | Excluded (workflows start paused) | Known per-vault JSON files | Restored under fresh identity; workflows paused, unfinished runs marked interrupted. Without restored rules, the vault shows a banner until the person sets or keeps its folder rules for AI |
 | Vault preferences and template configuration | Excluded | Only this vault's entries | Installed for destination without changing source/global settings; HTML preview script and internet permissions are reset |
 | Calendar subscriptions | Count/reconnection notice only | Same | Re-add subscriptions explicitly; credentials and feed URLs excluded |
+| Calendar sync accounts (tables in the planner database, when the vault has any) | Included with the planner: server address, user name, synced events with their original iCalendar text, queue and log. No password | Same | Listed in the restored vault, but nothing is synced there until the person chooses to sync from that copy; see [CALENDAR_SYNC.md](CALENDAR_SYNC.md#copies-of-a-vault) |
 | Search indexes, calendar caches, SQLite journal/SHM files | Excluded | Excluded | Derived index rebuilt in memory during validation and rebuilt normally on open |
 | Source vault ID, old planner migration backup, unknown `.mosaic` files, Git metadata | Excluded | Excluded | Fresh identity, no accidental history sharing |
 | Global app settings, recent-vault list, UI layout, installed agents/tools | Excluded | Excluded | Keep destination machine settings |

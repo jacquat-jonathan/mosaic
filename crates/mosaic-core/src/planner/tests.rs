@@ -2689,6 +2689,13 @@ fn every_planner_write_goes_through_write_store() {
         "activity",
         "activity_page",
         "export_snapshot",
+        "sync_accounts",
+        "sync_calendars",
+        "sync_has_outbound_work",
+        "sync_event_info",
+        "sync_event_infos",
+        "sync_log",
+        "sync_conflicts",
     ];
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/planner");
     let mut checked = 0;

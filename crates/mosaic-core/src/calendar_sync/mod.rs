@@ -1,0 +1,33 @@
+//! Two-way calendar sync: accounts at calendar services whose events live in the planner next to
+//! Mosaic's own.
+//!
+//! - [`engine`]: one pass for one account (pull, reconcile, push the queue, record), and the dry
+//!   run of it. It knows no wire protocol.
+//! - [`provider`]: what a calendar service has to offer for that ([`SyncProvider`]).
+//! - [`caldav`]: the CalDAV provider (iCloud, Fastmail, Nextcloud), with [`ics`] reading and
+//!   patching its iCalendar items.
+//! - The storage is the planner database's (`planner/sync_store.rs`); secrets are in the Keychain.
+//!
+//! `docs/CALENDAR_SYNC.md` has the rules: conflicts, deletions, what is read-only and why.
+
+pub mod caldav;
+pub mod engine;
+pub mod ics;
+pub mod model;
+pub mod provider;
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
+
+#[cfg(test)]
+mod tests;
+
+pub use engine::{
+    CalendarSyncReport, Clock, SyncEngine, SyncMode, SyncOutcome, SyncReport, SyncStep,
+    SystemClock, remove_account, secret_id,
+};
+pub use model::{
+    DecodeContext, EventState, ReadOnlyReason, RemoteCalendar, RemoteContent, RemoteItem,
+    RemoteOverride, RemoteSeries, SeriesState,
+};
+pub use provider::{ChangeSet, EncodeRequest, ProviderError, SyncProvider};

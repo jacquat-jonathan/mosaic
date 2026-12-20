@@ -97,6 +97,7 @@ impl Cut {
     ) -> Result<Self> {
         expect_revision(tx, "events", series_id, expected_revision)?;
         let series = event_in(tx, series_id)?;
+        super::sync_store::ensure_writable(tx, series_id)?;
         let found = if series.recurrence_rule.is_some() {
             find_occurrence(&series, occurrence_key)?
         } else {
@@ -391,6 +392,8 @@ impl PlannerStore {
             return Ok(after);
         }
         let continued = insert_event(&tx, input, None, &at)?;
+        // In a synced calendar the new series is created there too, next to the shortened one.
+        super::sync_store::inherit_calendar(&tx, series_id, &continued, &at)?;
         for (key, (action, replacement)) in &cut.exceptions {
             let carried = match cut.slot(key) {
                 Slot::Earlier | Slot::Stale => continue,

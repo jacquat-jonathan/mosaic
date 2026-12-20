@@ -29,6 +29,26 @@ pub fn manual_redirect_client(timeout: Duration) -> Result<reqwest::Client, Stri
         .map_err(|e| format!("couldn't start a download: {e}"))
 }
 
+/// A [`manual_redirect_client`] for tests against a server on this computer: plain HTTP is
+/// allowed, the system proxy is ignored, and each of `names` resolves to its address.
+#[cfg(any(test, feature = "test-support"))]
+pub fn local_test_client(
+    timeout: Duration,
+    names: &[(String, std::net::SocketAddr)],
+) -> Result<reqwest::Client, String> {
+    let mut builder = base()
+        .https_only(false)
+        .no_proxy()
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none());
+    for (name, address) in names {
+        builder = builder.resolve(name, *address);
+    }
+    builder
+        .build()
+        .map_err(|e| format!("couldn't start a download: {e}"))
+}
+
 fn streaming_builder(idle: Duration) -> reqwest::ClientBuilder {
     builder().read_timeout(idle)
 }

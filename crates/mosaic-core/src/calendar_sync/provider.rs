@@ -1,0 +1,137 @@
+//! What a calendar service has to offer for the sync engine to work with it.
+//!
+//! The engine never speaks a wire protocol and never reads a payload: it asks a provider what
+//! changed, hands every payload back to the same provider to be read ([`SyncProvider::decode`])
+//! or written ([`SyncProvider::encode`]), and makes every remote write conditional on the version
+//! it last saw. CalDAV is one provider; a JSON API with delta tokens and change keys (Microsoft
+//! Graph) fits the same trait without the engine changing. See `docs/CALENDAR_SYNC.md`.
+
+use super::model::{DecodeContext, RemoteCalendar, RemoteItem, RemoteSeries, SeriesState};
+use chrono::{DateTime, Utc};
+use std::future::Future;
+use std::time::Duration;
+
+/// Why a provider call failed. No variant carries a URL, a user name or a secret.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProviderError {
+    /// The server refused the credentials. The account is paused until new ones are saved.
+    #[error("the calendar server refused the sign-in")]
+    Auth,
+    /// The stored cursor is no longer valid: everything has to be listed again.
+    #[error("the calendar server no longer knows the last sync position")]
+    CursorInvalid,
+    /// A conditional write lost: the item changed on the server, or already exists there. For a
+    /// create, `remote_id` is the item in the way when the provider knows it.
+    #[error("the event changed on the calendar server")]
+    Conflict { remote_id: Option<String> },
+    /// The item, or the calendar, is not on the server.
+    #[error("not found on the calendar server")]
+    NotFound,
+    /// The server refused this write and would refuse it again (forbidden, invalid data).
+    #[error("the calendar server refused the change: {0}")]
+    Rejected(String),
+    /// The server is busy (429, 503): try again later, after `retry_after` if it said so.
+    #[error("the calendar server is busy")]
+    Busy { retry_after: Option<Duration> },
+    /// The answer was cut short, malformed or inconsistent. Nothing may be concluded from it; in
+    /// particular not that events were deleted.
+    #[error("the calendar server's answer was incomplete: {0}")]
+    Incomplete(String),
+    /// The server couldn't be reached, or answered with an error.
+    #[error("the calendar server couldn't be reached: {0}")]
+    Unavailable(String),
+}
+
+/// What changed in one remote calendar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeSet {
+    /// The changes since the cursor that was passed.
+    Delta {
+        changed: Vec<RemoteItem>,
+        /// The remote ids of deleted items.
+        removed: Vec<String>,
+        cursor: Option<String>,
+    },
+    /// The complete, verified list of the calendar's items. An item Mosaic holds that is not in
+    /// `present` was deleted on the server, so a provider must fail with
+    /// [`ProviderError::Incomplete`] rather than return a list it can't vouch for.
+    Full {
+        /// Every item's remote id and version.
+        present: Vec<(String, String)>,
+        /// The items that are new or whose version differs from the one passed as known.
+        changed: Vec<RemoteItem>,
+        cursor: Option<String>,
+    },
+}
+
+/// What [`SyncProvider::encode`] turns into a payload to send.
+#[derive(Debug, Clone, Copy)]
+pub struct EncodeRequest<'a> {
+    /// The identity the event has (or gets) on the server.
+    pub uid: &'a str,
+    /// The item as the server last had it; `None` for an event the server never had.
+    pub base_payload: Option<&'a str>,
+    /// What Mosaic had when `base_payload` was read; `None` when every field is to be written.
+    pub base: Option<&'a SeriesState>,
+    /// What Mosaic has now.
+    pub current: &'a SeriesState,
+    pub now: DateTime<Utc>,
+}
+
+/// One account at one calendar service. Calendars are named by [`RemoteCalendar::remote_id`],
+/// items by [`RemoteItem::remote_id`]; both are the provider's own and opaque to the engine.
+pub trait SyncProvider: Sync {
+    /// The account's calendars that hold events.
+    fn calendars(&self) -> impl Future<Output = Result<Vec<RemoteCalendar>, ProviderError>> + Send;
+
+    /// What changed in `calendar` since `cursor`, or everything when there is none. `known` is
+    /// what Mosaic holds (remote id, version), so a full listing only downloads what differs.
+    fn changes(
+        &self,
+        calendar: &str,
+        cursor: Option<&str>,
+        known: &[(String, String)],
+    ) -> impl Future<Output = Result<ChangeSet, ProviderError>> + Send;
+
+    /// One item as the server has it now, or `None` when it isn't there.
+    fn fetch(
+        &self,
+        calendar: &str,
+        remote_id: &str,
+    ) -> impl Future<Output = Result<Option<RemoteItem>, ProviderError>> + Send;
+
+    /// Creates an item, only if none with this identity exists
+    /// ([`ProviderError::Conflict`] otherwise). Returns its remote id.
+    fn create(
+        &self,
+        calendar: &str,
+        uid: &str,
+        payload: &str,
+    ) -> impl Future<Output = Result<String, ProviderError>> + Send;
+
+    /// Replaces an item, only if the server still has `version`
+    /// ([`ProviderError::Conflict`] otherwise).
+    fn update(
+        &self,
+        calendar: &str,
+        remote_id: &str,
+        version: &str,
+        payload: &str,
+    ) -> impl Future<Output = Result<(), ProviderError>> + Send;
+
+    /// Deletes an item, only if the server still has `version`.
+    fn delete(
+        &self,
+        calendar: &str,
+        remote_id: &str,
+        version: &str,
+    ) -> impl Future<Output = Result<(), ProviderError>> + Send;
+
+    /// Reads a payload: the event series it holds (normally one) and whether Mosaic may change
+    /// them. Never fails: a payload that can't be read gives a series with nothing to show.
+    fn decode(&self, payload: &str, context: &DecodeContext) -> Vec<RemoteSeries>;
+
+    /// The payload to send so the server's item says what Mosaic has now, changing only what
+    /// differs from `base` and keeping everything else of `base_payload` as it is.
+    fn encode(&self, request: &EncodeRequest<'_>) -> Result<String, ProviderError>;
+}

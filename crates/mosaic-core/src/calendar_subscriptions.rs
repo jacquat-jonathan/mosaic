@@ -1148,7 +1148,7 @@ fn url_hash(url: &Url) -> String {
 // Downloads a feed with `client`, following calendar web pages to the one feed they link to.
 /// Which addresses a feed may be fetched from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Addresses {
+pub(crate) enum Addresses {
     /// Only public internet addresses: a feed link (or a page or redirect it leads to) must not
     /// make Mosaic probe the computer itself or the local network.
     Public,
@@ -1212,7 +1212,7 @@ fn reachable_ip(ip: std::net::IpAddr, addresses: Addresses) -> bool {
 
 /// Resolves `url`'s host (on a short-lived thread: name lookup blocks) and refuses it unless
 /// every address it has is allowed. The error never says what the host is or answered.
-async fn ensure_reachable(url: &Url, addresses: Addresses) -> Result<()> {
+pub(crate) async fn ensure_reachable(url: &Url, addresses: Addresses) -> Result<()> {
     use std::future::poll_fn;
     use std::net::ToSocketAddrs;
     use std::sync::Mutex as StdMutex;

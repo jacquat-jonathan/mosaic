@@ -235,8 +235,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
   // Calendar accounts: which calendars sync, and which events can't be changed from Mosaic.
   const sync = useCalendarSync(root, current);
   /** Says why a read-only synced event stays where it is; the planner would refuse the change. */
-  const refusedAsReadOnly = (occurrence: EventOccurrence) => {
-    const info = sync.info(occurrence.series_id);
+  const refusedAsReadOnly = (occurrence: EventOccurrence, info = sync.info(occurrence.series_id)) => {
     if (!info?.read_only) return false;
     setActionError(
       `“${occurrence.title}” can't be changed here because ${info.read_only_explanation ?? "it is read-only in Mosaic"}.`,
@@ -537,18 +536,22 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
     const series = events.find((item) => item.id === occurrence.series_id);
     if (!series) return;
     setActionError(null);
-    // Asked before anything is written: archiving is allowed for a read-only event, so the
-    // planner would archive it and only then refuse the Trash, leaving it hidden.
-    if (refusedAsReadOnly(occurrence)) return;
-    if (!editorDraft.current?.dirty()) setEditor(null);
-    void sessionAction(async () => {
-      if (occurrence.recurring) {
-        await api.cancelPlannerEventOccurrence(series.id, series.revision, occurrence.occurrence_key);
-        return;
-      }
-      const archived = await api.archivePlannerEvent(series.id, series.revision);
-      if (current()) await api.trashPlannerEvent(archived.id, archived.revision);
-    });
+    void (async () => {
+      // Asked before anything is written: archiving is allowed for a read-only event, so the
+      // planner would archive it and only then refuse the Trash, leaving it hidden. Right after
+      // the view opens, what sync knows is read first.
+      const info = await sync.infoNow(occurrence.series_id);
+      if (!current() || refusedAsReadOnly(occurrence, info)) return;
+      if (!editorDraft.current?.dirty()) setEditor(null);
+      await sessionAction(async () => {
+        if (occurrence.recurring) {
+          await api.cancelPlannerEventOccurrence(series.id, series.revision, occurrence.occurrence_key);
+          return;
+        }
+        const archived = await api.archivePlannerEvent(series.id, series.revision);
+        if (current()) await api.trashPlannerEvent(archived.id, archived.revision);
+      });
+    })();
   };
   const chooseIcal = async (file: File) => {
     const version = ++importGeneration.current;

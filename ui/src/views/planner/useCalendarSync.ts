@@ -16,6 +16,12 @@ export interface CalendarSyncState {
   calendars: SyncedCalendarChoice[];
   /** What sync knows of an event of this vault, by the event's id. */
   info(eventId: string | null | undefined): SyncEventView | null;
+  /**
+   * {@link CalendarSyncState.info}, asked of the host first when the events' sync state has not
+   * been read yet (the view just opened): before that, a read-only synced event would look like
+   * one Mosaic may change. `null` also when it can't be read.
+   */
+  infoNow(eventId: string | null | undefined): Promise<SyncEventView | null>;
   /** What needs the person in Settings › Calendar accounts, one sentence each. */
   attention: string[];
   /** Reads the accounts and the events' sync state again. */
@@ -66,7 +72,9 @@ export function syncedCalendars(overview: SyncOverview | null): SyncedCalendarCh
  */
 export function useCalendarSync(root: string, current: () => boolean): CalendarSyncState {
   const [overview, setOverview] = useState<SyncOverview | null>(null),
-    [infos, setInfos] = useState<Map<string, SyncEventView>>(() => new Map());
+    [infos, setInfos] = useState<Map<string, SyncEventView>>(() => new Map()),
+    // The vault whose events' sync state `infos` holds, once it has been read.
+    [readFor, setReadFor] = useState<string | null>(null);
   const version = useRef(0);
   // Read when a request starts and when it answers: a caller's new function is no new request.
   const isCurrent = useRef(current);
@@ -81,7 +89,10 @@ export function useCalendarSync(root: string, current: () => boolean): CalendarS
         if (!valid()) return;
         setOverview(next);
         const list = next.accounts.length ? await calendarSync.eventInfos() : [];
-        if (valid()) setInfos(new Map(list.map((item) => [item.event_id, item])));
+        if (valid()) {
+          setInfos(new Map(list.map((item) => [item.event_id, item])));
+          setReadFor(root);
+        }
       } catch {
         // The planner view says why the planner can't be read; sync adds nothing to that.
         if (valid()) {
@@ -112,6 +123,21 @@ export function useCalendarSync(root: string, current: () => boolean): CalendarS
     info = useCallback(
       (eventId: string | null | undefined) => (eventId ? (infos.get(eventId) ?? null) : null),
       [infos],
+    ),
+    read = readFor === root,
+    infoNow = useCallback(
+      async (eventId: string | null | undefined) => {
+        if (read || !eventId) return info(eventId);
+        try {
+          return (await calendarSync.eventInfos()).find((item) => item.event_id === eventId) ?? null;
+        } catch {
+          return null;
+        }
+      },
+      [read, info],
     );
-  return useMemo(() => ({ calendars, info, attention, reload }), [calendars, info, attention, reload]);
+  return useMemo(
+    () => ({ calendars, info, infoNow, attention, reload }),
+    [calendars, info, infoNow, attention, reload],
+  );
 }

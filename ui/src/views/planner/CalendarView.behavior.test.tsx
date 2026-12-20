@@ -850,6 +850,33 @@ describe("calendar accounts in the calendar", () => {
     expect(openSettings).toHaveBeenCalledWith("accounts");
   });
 
+  it("does not archive a read-only synced event deleted before the view has read what syncs", async () => {
+    vi.spyOn(calendarSync, "overview").mockResolvedValue(overview([syncedCalendar()]));
+    const readOnly = [
+      info("series-1", { read_only: "organizer_is_someone_else", read_only_explanation: "someone else organizes it" }),
+    ];
+    let answer: (value: SyncEventView[]) => void = () => {};
+    // The view's own first read is slow; the one the deletion asks for answers.
+    const infos = vi
+      .spyOn(calendarSync, "eventInfos")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      )
+      .mockResolvedValue(readOnly);
+    render(<CalendarView initialMode="week" />);
+    await screen.findByTestId("week-view");
+    await waitFor(() => expect(infos).toHaveBeenCalledTimes(1));
+    const timed = calendarRange.events[0];
+    await act(async () => invoke(childProps.week, "onEventDelete", timed));
+    expect(await screen.findByText("“Planning” can't be changed here because someone else organizes it.")).toBeTruthy();
+    expect(api.archivePlannerEvent).not.toHaveBeenCalled();
+    expect(api.trashPlannerEvent).not.toHaveBeenCalled();
+    await act(async () => answer(readOnly));
+  });
+
   it("gives the editor the synced calendars and the event's state, and leaves a read-only event where it is", async () => {
     vi.spyOn(calendarSync, "overview").mockResolvedValue(
       overview([syncedCalendar(), syncedCalendar({ id: "cal-2", name: "Holidays", server_read_only: true })]),

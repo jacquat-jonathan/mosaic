@@ -5202,6 +5202,461 @@
       ]
     },
     {
+      "name": "this and following events from the first occurrence showing replace that occurrence's own edit, and move the later exceptions with a change of day",
+      "files": {},
+      "steps": [
+        {
+          "cmd": "planner_create_event",
+          "args": {
+            "input": {
+              "title": "Standup",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-04-06T09:00:00Z",
+              "end_value": "2099-04-06T09:30:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": "FREQ=DAILY;COUNT=6"
+            }
+          },
+          "save": "series"
+        },
+        {
+          "cmd": "planner_replace_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 1,
+            "occurrenceKey": "2099-04-06",
+            "input": {
+              "title": "Once",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-04-06T12:00:00Z",
+              "end_value": "2099-04-06T12:30:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "expect": {
+            "series_id": "$saved.series.id",
+            "title": "Once"
+          }
+        },
+        {
+          "cmd": "planner_cancel_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 2,
+            "occurrenceKey": "2099-04-08"
+          },
+          "expect": {
+            "revision": 3
+          }
+        },
+        {
+          "cmd": "planner_replace_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 3,
+            "occurrenceKey": "2099-04-09",
+            "input": {
+              "title": "Kept",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-04-09T15:00:00Z",
+              "end_value": "2099-04-09T15:30:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "expect": {
+            "series_id": "$saved.series.id",
+            "title": "Kept"
+          }
+        },
+        {
+          "cmd": "planner_replace_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 4,
+            "occurrenceKey": "2099-04-10",
+            "input": {
+              "title": "Next",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-04-10T16:00:00Z",
+              "end_value": "2099-04-10T16:30:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "expect": {
+            "series_id": "$saved.series.id",
+            "title": "Next"
+          }
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2099-04-01",
+            "to": "2099-04-30"
+          },
+          "expect": {
+            "events": [
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-06",
+                "title": "Once",
+                "start_value": "2099-04-06T12:00:00.000Z"
+              },
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-07",
+                "title": "Standup",
+                "start_value": "2099-04-07T09:00:00.000Z"
+              },
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-09",
+                "title": "Kept",
+                "start_value": "2099-04-09T15:00:00.000Z"
+              },
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-10",
+                "title": "Next",
+                "start_value": "2099-04-10T16:00:00.000Z"
+              },
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-11",
+                "title": "Standup",
+                "start_value": "2099-04-11T09:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "planner_replace_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 5,
+            "occurrenceKey": "2099-04-06",
+            "input": {
+              "title": "Later",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-04-07T10:00:00Z",
+              "end_value": "2099-04-07T10:30:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": "FREQ=DAILY;COUNT=6"
+            },
+            "scope": "following"
+          },
+          "expect": {
+            "id": "$saved.series.id",
+            "series_id": null,
+            "title": "Later",
+            "revision": 6,
+            "start_value": "2099-04-07T10:00:00.000Z",
+            "recurrence_rule": "FREQ=DAILY;COUNT=6"
+          }
+        },
+        {
+          "cmd": "planner_events",
+          "args": {
+            "includeArchived": true,
+            "includeTrashed": true
+          },
+          "expect": [
+            {
+              "id": "$saved.series.id",
+              "revision": 6
+            }
+          ]
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2099-04-01",
+            "to": "2099-04-30"
+          },
+          "expect": {
+            "events": [
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-07",
+                "title": "Later",
+                "start_value": "2099-04-07T10:00:00.000Z"
+              },
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-08",
+                "title": "Later",
+                "start_value": "2099-04-08T10:00:00.000Z"
+              },
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-10",
+                "title": "Kept",
+                "start_value": "2099-04-09T15:00:00.000Z"
+              },
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-11",
+                "title": "Next",
+                "start_value": "2099-04-10T16:00:00.000Z"
+              },
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-12",
+                "title": "Later",
+                "start_value": "2099-04-12T10:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "planner_cancel_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 6,
+            "occurrenceKey": "2099-04-07"
+          },
+          "expect": {
+            "revision": 7
+          }
+        },
+        {
+          "cmd": "planner_replace_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 7,
+            "occurrenceKey": "2099-04-08",
+            "input": {
+              "title": "Solo",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-04-08T18:00:00Z",
+              "end_value": "2099-04-08T18:30:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": null
+            }
+          },
+          "expect": {
+            "series_id": "$saved.series.id",
+            "title": "Solo"
+          }
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2099-04-01",
+            "to": "2099-04-30"
+          },
+          "expect": {
+            "events": [
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-08",
+                "title": "Solo",
+                "start_value": "2099-04-08T18:00:00.000Z"
+              },
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-10",
+                "title": "Kept",
+                "start_value": "2099-04-09T15:00:00.000Z"
+              },
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-11",
+                "title": "Next",
+                "start_value": "2099-04-10T16:00:00.000Z"
+              },
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-12",
+                "title": "Later",
+                "start_value": "2099-04-12T10:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "planner_replace_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 8,
+            "occurrenceKey": "2099-04-08",
+            "input": {
+              "title": "Last",
+              "description": "",
+              "location": "",
+              "meeting_url": null,
+              "participants": [],
+              "epic_id": null,
+              "color": null,
+              "all_day": false,
+              "start_value": "2099-04-08T11:00:00Z",
+              "end_value": "2099-04-08T11:30:00Z",
+              "timezone": "UTC",
+              "recurrence_rule": "FREQ=DAILY;COUNT=6"
+            },
+            "scope": "following"
+          },
+          "expect": {
+            "id": "$saved.series.id",
+            "title": "Last",
+            "revision": 9,
+            "start_value": "2099-04-08T11:00:00.000Z",
+            "recurrence_rule": "FREQ=DAILY;COUNT=5"
+          }
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2099-04-01",
+            "to": "2099-04-30"
+          },
+          "expect": {
+            "events": [
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-08",
+                "title": "Last",
+                "start_value": "2099-04-08T11:00:00.000Z"
+              },
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-10",
+                "title": "Kept",
+                "start_value": "2099-04-09T15:00:00.000Z"
+              },
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-11",
+                "title": "Next",
+                "start_value": "2099-04-10T16:00:00.000Z"
+              },
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-12",
+                "title": "Last",
+                "start_value": "2099-04-12T11:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "cmd": "planner_cancel_event_occurrence",
+          "args": {
+            "seriesId": "$saved.series.id",
+            "expectedRevision": 9,
+            "occurrenceKey": "2099-04-08",
+            "scope": "following"
+          },
+          "expect": {
+            "id": "$saved.series.id",
+            "revision": 10
+          }
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2099-04-01",
+            "to": "2099-04-30"
+          },
+          "expect": {
+            "events": []
+          }
+        },
+        {
+          "cmd": "planner_events",
+          "args": {
+            "includeArchived": false,
+            "includeTrashed": false
+          },
+          "expect": []
+        },
+        {
+          "cmd": "planner_restore_event",
+          "args": {
+            "id": "$saved.series.id",
+            "expectedRevision": 10
+          },
+          "expect": {
+            "id": "$saved.series.id",
+            "revision": 11
+          }
+        },
+        {
+          "cmd": "planner_calendar_range",
+          "args": {
+            "from": "2099-04-01",
+            "to": "2099-04-30"
+          },
+          "expect": {
+            "events": [
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-08",
+                "title": "Last",
+                "start_value": "2099-04-08T11:00:00.000Z"
+              },
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-10",
+                "title": "Kept",
+                "start_value": "2099-04-09T15:00:00.000Z"
+              },
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-11",
+                "title": "Next",
+                "start_value": "2099-04-10T16:00:00.000Z"
+              },
+              {
+                "series_id": "$saved.series.id",
+                "occurrence_key": "2099-04-12",
+                "title": "Last",
+                "start_value": "2099-04-12T11:00:00.000Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "this and following events are refused for anything but one of the planner's own repeating events",
       "files": {},
       "steps": [

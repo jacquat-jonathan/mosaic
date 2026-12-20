@@ -11,6 +11,7 @@ const TREE_KEYS = [
   ["⌥-click", "Open in a new tab"],
   ["↵", "Rename the selected file"],
   ["⌘⌫", "Move the selection to the Trash"],
+  ["⌘Z", "Undo the last move to the Trash"],
   ["⌘A", "Select everything visible"],
   ["esc", "Clear the selection"],
 ];

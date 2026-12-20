@@ -418,6 +418,74 @@ fn a_fold_inside_a_character_keeps_the_event() {
     assert_eq!(preview.candidates.len(), 1);
 }
 
+#[test]
+fn an_imported_time_that_a_clock_change_skips_is_moved_forward_and_the_file_comes_in() {
+    // 02:30 on the night the clocks go from 02:00 to 03:00 in Zurich does not exist. The
+    // event is placed at the next time that does (03:30 there, 01:30 UTC), as the planner
+    // places its own repeating events, and the event next to it is imported as it is.
+    let content = calendar(&format!(
+        "{}\r\n{}",
+        event(
+            "UID:gap\r\nSUMMARY:Night shift\r\nDTSTART;TZID=Europe/Zurich:20260329T023000\r\nDTEND;TZID=Europe/Zurich:20260329T043000"
+        ),
+        event(GOOD)
+    ));
+    let mut store = PlannerStore::in_memory().unwrap();
+    let preview = store
+        .preview_ical_import("file:gap.ics", &content, "Europe/Zurich")
+        .unwrap();
+    assert_eq!(preview.warnings, Vec::<String>::new());
+    let found: Vec<(&str, &str, &str, &str)> = preview
+        .candidates
+        .iter()
+        .map(|candidate| {
+            (
+                candidate.title.as_str(),
+                candidate.start_value.as_str(),
+                candidate.end_value.as_str(),
+                candidate.timezone.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                "Night shift",
+                "2026-03-29T01:30:00.000Z",
+                "2026-03-29T02:30:00.000Z",
+                "Europe/Zurich"
+            ),
+            (
+                "Good",
+                "2026-03-10T09:00:00.000Z",
+                "2026-03-10T10:00:00.000Z",
+                "Europe/Zurich"
+            ),
+        ]
+    );
+    let keys: Vec<String> = preview
+        .candidates
+        .iter()
+        .map(|candidate| candidate.key.clone())
+        .collect();
+    let imported = store.import_ical(&preview, &keys, false).unwrap();
+    assert_eq!(imported.imported_event_ids.len(), 2);
+    // A subscribed feed with the same event shows it at the same moment.
+    let shown = overlay_occurrences(
+        &content,
+        "feed",
+        "Feed",
+        None,
+        "2026-03-29",
+        "2026-03-29",
+        "Europe/Zurich",
+    )
+    .unwrap();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].start_value, "2026-03-29T01:30:00.000Z");
+}
+
 /// Event rows as the planner database might hold them: written by another version, or edited
 /// by hand. Each is (all_day, start, end, timezone, rule).
 const HOSTILE_ROWS: &[(bool, &str, &str, &str, Option<&str>)] = &[

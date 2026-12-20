@@ -46,7 +46,7 @@ throwaway calendar, and keep a calendar that matters **read-only in Mosaic** for
    The server address is filled in.
 3. User name: your Apple Account e-mail address. App password: the one you just made.
 4. **Connect**, look at what each calendar would bring in, tick the calendars to sync, and
-   choose **Sync**.
+   choose the button that says how many: **Sync 1 calendar**, **Sync 2 calendars** and so on.
 
 If Apple later revokes the app-specific password (it does when you change your Apple Account
 password), the account shows **Needs your password**: make a new one and choose

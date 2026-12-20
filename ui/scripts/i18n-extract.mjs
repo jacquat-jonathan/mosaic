@@ -19,12 +19,12 @@ const PLURAL = '\u0005';
 export const FUNCTIONS = ['t', 'tn', 'tc', 'tx', 'msg', 'msgc'];
 
 /** Lower-case keys allowed without a context: units and the like. */
-export const LOWERCASE_ALLOWED = new Set(['min', 'h', 'px', 'pt', 'ms', 'x', 'or', 'and', 'vs.']);
+export const LOWERCASE_ALLOWED = new Set(['min', 'h', 'px', 'pt', 'ms', 'x', 'or', 'and', 'vs.', 'and {count} more']);
 /** Names that are written lower-case at the start of a sentence too. */
-const LOWERCASE_NAMES = /^(macOS|iCloud|iOS|iPadOS|iPhone|iPad|npm|npx|pnpm)\b/u;
+const LOWERCASE_NAMES = /^(macOS|iCloud|iCalendar|iOS|iPadOS|iPhone|iPad|npm|npx|pnpm)\b/u;
 /** Words a key may not end with (a sentence cut in two), except the phrases listed after. */
 const TRAILING = new Set(['in', 'of', 'to', 'the', 'a', 'an', 'for', 'with', 'from', 'at', 'by', 'into', 'onto']);
-export const TRAILING_ALLOWED = new Set(['Log in', 'Sign in', 'Zoom in', 'Zoom In', 'Zoom to', 'Check in', 'Opt in', 'Plug in', 'Zoom in or out of', 'Capture to', 'Replace with', 'New notes go in', 'New attachments go in', 'Blocked by', 'Group timeline by', 'Add to', 'Add a group (a frame to put cards in)']);
+export const TRAILING_ALLOWED = new Set(['Log in', 'Sign in', 'Zoom in', 'Zoom In', 'Zoom to', 'Check in', 'Opt in', 'Plug in', 'Zoom in or out of', 'Capture to', 'Replace with', 'New notes go in', 'New attachments go in', 'Blocked by', 'Group timeline by', 'Add to', 'Add a group (a frame to put cards in)', 'Synced. An event stays in the calendar it is in', '{name} is connected. Nothing has been imported yet: this is what a first sync would bring in']);
 
 /** Source files whose text is interface text: tests, the mock vault, the design-system gallery and the i18n module itself are not. */
 export function sourceFiles(dir = SRC) {

@@ -95,7 +95,7 @@ export function ReminderPicker({
     const next = (current + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
     buttons[next]?.focus();
   };
-  const label = remindAt ? `Change reminder for ${title}` : `Set a reminder for ${title}`;
+  const label = remindAt ? t("Change reminder for {title}", { title }) : t("Set a reminder for {title}", { title });
   return (
     <div ref={anchor} className="reminder-anchor" data-variant={variant}>
       {variant === "icon" ? (

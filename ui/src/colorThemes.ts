@@ -547,7 +547,7 @@ export function sanitizeCustomThemes(raw: unknown): CustomTheme[] {
     themes.push({
       id,
       // A name cleared while editing must not lose the theme.
-      name: name.trim().slice(0, CUSTOM_THEME_NAME_MAX) || "My theme",
+      name: name.trim().slice(0, CUSTOM_THEME_NAME_MAX) || t("My theme"),
       light: pickColors(light),
       dark: pickColors(dark),
     });

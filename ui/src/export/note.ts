@@ -271,8 +271,8 @@ export async function noteToHtml(path: string): Promise<string> {
 }
 
 /** Shows why an export failed instead of letting the menu command fail silently. */
-function reportExportError(what: string, error: unknown): null {
-  useVault.getState().setError(t("Couldn't {what}: {error}", { what, error: errorMessage(error) }));
+function reportExportError(message: string): null {
+  useVault.getState().setError(message);
   return null;
 }
 
@@ -286,7 +286,7 @@ export async function exportNoteHtml(path: string): Promise<string | null> {
     await useWorkspace.getState().open(written.path, { newTab: true });
     return written.path;
   } catch (error) {
-    return reportExportError("export the note as HTML", error);
+    return reportExportError(t("Couldn't export the note as HTML: {error}", { error: errorMessage(error) }));
   }
 }
 
@@ -301,7 +301,7 @@ export async function printNote(path: string): Promise<void> {
   try {
     body = await noteBody(path, await noteText(path));
   } catch (error) {
-    reportExportError("print the note", error);
+    reportExportError(t("Couldn't print the note: {error}", { error: errorMessage(error) }));
     return;
   }
   closePreview?.();

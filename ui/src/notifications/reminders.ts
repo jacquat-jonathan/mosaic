@@ -110,7 +110,7 @@ export function deriveReminders(tasks: PlannerTask[], todos: PlannerTodo[], now:
     add(
       { kind: "task", id: task.id, remindAt: task.remind_at },
       task.title,
-      `Board task · ${formatReminder(task.remind_at, now)}`,
+      t("Board task · {when}", { when: formatReminder(task.remind_at, now) }),
       { view: "board", id: task.id },
     );
   }
@@ -121,7 +121,7 @@ export function deriveReminders(tasks: PlannerTask[], todos: PlannerTodo[], now:
     add(
       { kind: "todo", id: todo.id, remindAt: todo.remind_at },
       task?.title ?? todo.title,
-      `To-do · ${formatReminder(todo.remind_at, now)}`,
+      t("To-do · {when}", { when: formatReminder(todo.remind_at, now) }),
       { view: "todo" },
     );
   }

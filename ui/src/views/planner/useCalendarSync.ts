@@ -3,6 +3,7 @@ import { calendarSync, onCalendarSyncChanged, type SyncEventView, type SyncOverv
 import { onPlannerReload } from "../../state/plannerChanges";
 import { sentence, signInOf } from "../calendarAccounts/words";
 import type { EventMark } from "./eventMarks";
+import { t, tn } from "../../i18n";
 
 /** A synced calendar the event editor can put an event into, or show as an event's calendar. */
 export interface SyncedCalendarChoice {
@@ -33,8 +34,6 @@ export interface CalendarSyncState {
   reload(): void;
 }
 
-const plural = (count: number, one: string, many: string) => (count === 1 ? `1 ${one}` : `${count} ${many}`);
-
 /** What the calendar view says above the grid, from the accounts as they are. */
 export function syncAttention(overview: SyncOverview | null): string[] {
   if (!overview?.accounts.length) return [];
@@ -43,17 +42,28 @@ export function syncAttention(overview: SyncOverview | null): string[] {
   for (const account of overview.accounts) {
     if (account.status === "needs_credentials")
       out.push(
-        `“${account.name}” is not syncing: ${signInOf(overview.kinds, account) === "browser" ? "it needs you to sign in again" : "it needs your password"}.`,
+        signInOf(overview.kinds, account) === "browser"
+          ? t("“{name}” is not syncing: it needs you to sign in again.", { name: account.name })
+          : t("“{name}” is not syncing: it needs your password.", { name: account.name }),
       );
     for (const calendar of account.calendars)
       if (calendar.needs_confirmation)
         out.push(
-          `Sync of “${calendar.name}” stopped before deleting ${plural(calendar.needs_confirmation.deletions, "event", "events")}. Nothing is deleted until you decide.`,
+          tn(
+            calendar.needs_confirmation.deletions,
+            "Sync of “{name}” stopped before deleting {count} event. Nothing is deleted until you decide.",
+            "Sync of “{name}” stopped before deleting {count} events. Nothing is deleted until you decide.",
+            { name: calendar.name },
+          ),
         );
   }
   if (overview.open_conflicts)
     out.push(
-      `Sync replaced ${plural(overview.open_conflicts, "change", "changes")} you made in Mosaic. Your versions are kept for you to restore.`,
+      tn(
+        overview.open_conflicts,
+        "Sync replaced {count} change you made in Mosaic. Your versions are kept for you to restore.",
+        "Sync replaced {count} changes you made in Mosaic. Your versions are kept for you to restore.",
+      ),
     );
   return out;
 }

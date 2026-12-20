@@ -59,16 +59,27 @@ export function useCanvasTasks(
       arrows = merge.arrows.length;
       return merge.doc;
     }, new Set());
-    const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
     useUi.getState().showMessage({
       text:
         cards || arrows
-          ? t("Added {list} from “{epicTitle}”.", {
-              list: [cards ? count(cards, "task card") : "", arrows ? count(arrows, "arrow") : ""]
-                .filter(Boolean)
-                .join(" and "),
-              epicTitle: request.epicTitle,
-            })
+          ? cards && arrows
+            ? t("Added {cards} and {arrows} from “{epicTitle}”.", {
+                cards: tn(cards, "{count} task card", "{count} task cards"),
+                arrows: tn(arrows, "{count} arrow", "{count} arrows"),
+                epicTitle: request.epicTitle,
+              })
+            : cards
+              ? tn(
+                  cards,
+                  "Added {count} task card from “{epicTitle}”.",
+                  "Added {count} task cards from “{epicTitle}”.",
+                  {
+                    epicTitle: request.epicTitle,
+                  },
+                )
+              : tn(arrows, "Added {count} arrow from “{epicTitle}”.", "Added {count} arrows from “{epicTitle}”.", {
+                  epicTitle: request.epicTitle,
+                })
           : request.tasks.length
             ? t("Every task of “{epicTitle}” is on this canvas already.", { epicTitle: request.epicTitle })
             : t("“{epicTitle}” has no tasks yet.", { epicTitle: request.epicTitle }),

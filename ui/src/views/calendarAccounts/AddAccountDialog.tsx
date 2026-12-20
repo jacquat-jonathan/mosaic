@@ -11,6 +11,7 @@ import { errorMessage } from "../../ipc/types";
 import { DesignSystemScope } from "../DesignSystemScope";
 import { viewerZone } from "../planner/zonedTime";
 import { additions, eventTime, sentence } from "./words";
+import { type MessageKey, msg, t, tc, tn } from "../../i18n";
 
 type Step =
   | { at: "kind" }
@@ -21,13 +22,21 @@ type Step =
   | { at: "calendars"; account: SyncAccountView; report: SyncReport | null; chosen: string[] };
 
 /** What the owner sets up at Google, once (docs/CALENDAR_SYNC.md). */
-const GOOGLE_STEPS = [
-  "At console.cloud.google.com, make a project (or pick one).",
-  "Under “APIs & Services”, open the Library and enable both the “CalDAV API” and the “Google Calendar API”. It is not verified which of the two Google requires; enabling both costs nothing.",
-  "Set up the OAuth consent screen: user type “External”, an app name and your address.",
-  "Under “Data access”, choose “Add or remove scopes” and add https://www.googleapis.com/auth/calendar. If the list doesn't offer it, paste it under “Manually add scopes”.",
-  "Under “Clients”, create a client of type “Desktop app” and download its JSON file straight away: the secret is shown only then.",
-  "Under “Audience”, set the publishing status to “In production” for your own use. If it stays in “Testing”, add your address as a test user and expect to sign in again every 7 days.",
+const GOOGLE_STEPS: MessageKey[] = [
+  msg("At console.cloud.google.com, make a project (or pick one)."),
+  msg(
+    "Under “APIs & Services”, open the Library and enable both the “CalDAV API” and the “Google Calendar API”. It is not verified which of the two Google requires; enabling both costs nothing.",
+  ),
+  msg("Set up the OAuth consent screen: user type “External”, an app name and your address."),
+  msg(
+    "Under “Data access”, choose “Add or remove scopes” and add https://www.googleapis.com/auth/calendar. If the list doesn't offer it, paste it under “Manually add scopes”.",
+  ),
+  msg(
+    "Under “Clients”, create a client of type “Desktop app” and download its JSON file straight away: the secret is shown only then.",
+  ),
+  msg(
+    "Under “Audience”, set the publishing status to “In production” for your own use. If it stays in “Testing”, add your address as a test user and expect to sign in again every 7 days.",
+  ),
 ];
 
 /**
@@ -182,22 +191,22 @@ export function AddAccountDialog({
         setStep({ at: "kind" });
       }}
     >
-      Back
+      {t("Back")}
     </Button>
   );
   const cancel = (
     <Button disabled={busy} onClick={onClose}>
-      Cancel
+      {t("Cancel")}
     </Button>
   );
 
-  let title = "Add a calendar account",
-    description: string | undefined = "Choose where the calendars are.",
+  let title = t("Add a calendar account"),
+    description: string | undefined = t("Choose where the calendars are."),
     body: ReactNode,
     actions: ReactNode = cancel;
   if (step.at === "kind") {
     body = (
-      <div className="calendar-account-kinds" role="group" aria-label="Kind of account">
+      <div className="calendar-account-kinds" role="group" aria-label={t("Kind of account")}>
         {overview.kinds.map((kind, index) => (
           <Button key={kind.id} ref={index === 0 ? first : undefined} variant="secondary" onClick={() => choose(kind)}>
             <strong>{kind.name}</strong>
@@ -208,13 +217,13 @@ export function AddAccountDialog({
     );
   } else if (step.at === "password") {
     const chosen = step.kind.presets.find((item) => item.id === preset);
-    title = `Connect a ${step.kind.name} account`;
-    description = "Mosaic keeps the password in your macOS Keychain and nowhere else.";
+    title = t("Connect a {kind} account", { kind: step.kind.name });
+    description = t("Mosaic keeps the password in your macOS Keychain and nowhere else.");
     body = (
       <>
         {step.kind.presets.length > 0 && (
           <Select
-            label="Service"
+            label={t("Service")}
             value={preset}
             autoFocus
             onChange={(event) => {
@@ -230,8 +239,10 @@ export function AddAccountDialog({
           </Select>
         )}
         <TextField
-          label="Server address"
+          label={t("Server address")}
           value={server}
+          data-untranslated
+          // i18n-ignore: the start of an address, not words
           placeholder="https://"
           autoComplete="off"
           spellCheck={false}
@@ -239,7 +250,7 @@ export function AddAccountDialog({
           onChange={(event) => setServer(event.target.value)}
         />
         <TextField
-          label="User name"
+          label={t("User name")}
           value={username}
           hint={chosen?.user_hint}
           autoComplete="off"
@@ -248,7 +259,7 @@ export function AddAccountDialog({
           onChange={(event) => setUsername(event.target.value)}
         />
         <TextField
-          label="App password"
+          label={t("App password")}
           type="password"
           value={password}
           hint={chosen?.password_hint}
@@ -256,7 +267,11 @@ export function AddAccountDialog({
           required
           onChange={(event) => setPassword(event.target.value)}
         />
-        <TextField label="Name in Mosaic (optional)" value={name} onChange={(event) => setName(event.target.value)} />
+        <TextField
+          label={t("Name in Mosaic (optional)")}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
       </>
     );
     actions = (
@@ -269,37 +284,47 @@ export function AddAccountDialog({
           form={form}
           disabled={busy || !server.trim() || !username.trim() || !password}
         >
-          {busy ? "Connecting…" : "Connect"}
+          {busy ? t("Connecting…") : t("Connect")}
         </Button>
       </>
     );
   } else if (step.at === "client") {
-    title = clientOnly ? "Set up the Google sign-in client again" : "Set up Google sign-in";
-    description = clientOnly
-      ? `This Mac's Keychain doesn't have the secret of your Google sign-in client${clientOnly.account ? `, which ${clientOnly.account} needs to sign in again` : ""}. Give Mosaic the client's file again: the one you downloaded when you made the client, or a new one from the same Google Cloud project.`
-      : "Mosaic has no Google client of its own. You make one, once, in your own Google Cloud project, and give Mosaic its file.";
+    title = clientOnly ? t("Set up the Google sign-in client again") : t("Set up Google sign-in");
+    description = !clientOnly
+      ? t(
+          "Mosaic has no Google client of its own. You make one, once, in your own Google Cloud project, and give Mosaic its file.",
+        )
+      : clientOnly.account
+        ? t(
+            "This Mac's Keychain doesn't have the secret of your Google sign-in client, which {account} needs to sign in again. Give Mosaic the client's file again: the one you downloaded when you made the client, or a new one from the same Google Cloud project.",
+            { account: clientOnly.account },
+          )
+        : t(
+            "This Mac's Keychain doesn't have the secret of your Google sign-in client. Give Mosaic the client's file again: the one you downloaded when you made the client, or a new one from the same Google Cloud project.",
+          );
     body = (
       <>
         {clientOnly ? (
           <p className="mds-hint">
-            If you no longer have the file, make a new “Desktop app” client in the same Google Cloud project (under
-            “Clients”) and download its file. Accounts, calendars and events in Mosaic stay as they are.
+            {t(
+              "If you no longer have the file, make a new “Desktop app” client in the same Google Cloud project (under “Clients”) and download its file. Accounts, calendars and events in Mosaic stay as they are.",
+            )}
           </p>
         ) : (
           <>
             <ol className="calendar-account-steps">
               {GOOGLE_STEPS.map((text) => (
-                <li key={text}>{text}</li>
+                <li key={text}>{t(text)}</li>
               ))}
             </ol>
             <p className="mds-hint">
-              These steps were written without access to Google's console and may not match it word for word.
+              {t("These steps were written without access to Google's console and may not match it word for word.")}
             </p>
           </>
         )}
         <div className="calendar-account-file">
           <label className="mds-button mds-button--secondary">
-            Choose the downloaded file…
+            {t("Choose the downloaded file…")}
             <input
               type="file"
               accept="application/json,.json"
@@ -315,7 +340,7 @@ export function AddAccountDialog({
           </label>
         </div>
         <TextArea
-          label="Or paste the file's contents"
+          label={t("Or paste the file's contents")}
           rows={3}
           value={clientFile}
           autoComplete="off"
@@ -323,16 +348,16 @@ export function AddAccountDialog({
           onChange={(event) => setClientFile(event.target.value)}
         />
         <details className="calendar-account-typed">
-          <summary>Enter the client id and secret instead</summary>
+          <summary>{t("Enter the client id and secret instead")}</summary>
           <TextField
-            label="Client id"
+            label={t("Client id")}
             value={clientId}
             autoComplete="off"
             spellCheck={false}
             onChange={(event) => setClientId(event.target.value)}
           />
           <TextField
-            label="Client secret"
+            label={t("Client secret")}
             type="password"
             value={clientSecret}
             autoComplete="off"
@@ -351,29 +376,36 @@ export function AddAccountDialog({
           form={form}
           disabled={busy || !(clientFile.trim() || (clientId.trim() && clientSecret.trim()))}
         >
-          {busy ? "Saving…" : "Save client"}
+          {busy ? t("Saving…") : t("Save client")}
         </Button>
       </>
     );
   } else if (step.at === "google") {
-    title = "Sign in with Google";
-    description =
-      "Your browser opens Google's sign-in page. Google is expected to show an “unverified app” page first: choose Advanced, then continue.";
+    title = t("Sign in with Google");
+    description = t(
+      "Your browser opens Google's sign-in page. Google is expected to show an “unverified app” page first: choose Advanced, then continue.",
+    );
     body = (
       <>
         <TextField
-          label="Google address"
+          label={t("Google address")}
           type="email"
           value={address}
+          data-untranslated
+          // i18n-ignore: an example address, not words
           placeholder="you@gmail.com"
-          hint="The address of the Google account whose calendars you want."
+          hint={t("The address of the Google account whose calendars you want.")}
           autoComplete="off"
           spellCheck={false}
           autoFocus
           required
           onChange={(event) => setAddress(event.target.value)}
         />
-        <TextField label="Name in Mosaic (optional)" value={name} onChange={(event) => setName(event.target.value)} />
+        <TextField
+          label={t("Name in Mosaic (optional)")}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
       </>
     );
     actions = (
@@ -381,33 +413,36 @@ export function AddAccountDialog({
         {cancel}
         {back}
         <Button variant="primary" type="submit" form={form} disabled={busy || !address.trim()}>
-          Sign in with Google
+          {t("Sign in with Google")}
         </Button>
       </>
     );
   } else if (step.at === "waiting") {
-    title = "Waiting for your browser";
-    description = "Finish signing in on Google's page, then come back here.";
+    title = t("Waiting for your browser");
+    description = t("Finish signing in on Google's page, then come back here.");
     body = (
       <div className="calendar-account-waiting" role="status">
-        <p>Mosaic waits up to five minutes and connects the account as soon as Google sends you back.</p>
+        <p>{t("Mosaic waits up to five minutes and connects the account as soon as Google sends you back.")}</p>
         <p>
-          If the page in your browser says that the app is blocked or not allowed (an administrator of a Google
-          Workspace can do that), Google doesn't tell Mosaic. Press Cancel: the wait ends and nothing is connected.
+          {t(
+            "If the page in your browser says that the app is blocked or not allowed (an administrator of a Google Workspace can do that), Google doesn't tell Mosaic. Press Cancel: the wait ends and nothing is connected.",
+          )}
         </p>
       </div>
     );
     actions = (
       <Button variant="secondary" autoFocus onClick={() => void calendarSync.cancelSignIn()}>
-        Cancel sign-in
+        {t("Cancel sign-in")}
       </Button>
     );
   } else {
     const { account, report, chosen } = step;
-    title = "Choose calendars to sync";
-    description = `${account.name} is connected. Nothing has been imported yet: this is what a first sync would bring in.`;
+    title = t("Choose calendars to sync");
+    description = t("{name} is connected. Nothing has been imported yet: this is what a first sync would bring in.", {
+      name: account.name,
+    });
     body = (
-      <ul className="calendar-account-preview" aria-label="Calendars of the account">
+      <ul className="calendar-account-preview" aria-label={t("Calendars of the account")}>
         {account.calendars.map((calendar) => {
           const changes = report?.calendars.find((item) => item.calendar_id === calendar.id)?.changes ?? null,
             added = changes?.filter((change) => change.action === "pull_create") ?? [];
@@ -429,19 +464,23 @@ export function AddAccountDialog({
                 />
                 <span>
                   <strong>{calendar.name}</strong>
-                  {calendar.server_read_only && " (read-only: this account can't change it)"}
+                  {calendar.server_read_only && (
+                    <> {tc("after a calendar's name", "(read-only: this account can't change it)")}</>
+                  )}
                 </span>
               </label>
-              <p className="mds-hint">{changes ? additions(added.length) : "Mosaic couldn't look into it yet."}</p>
+              <p className="mds-hint">{changes ? additions(added.length) : t("Mosaic couldn't look into it yet.")}</p>
               {added.length > 0 && (
                 <ul className="calendar-account-preview-events">
                   {added.slice(0, 5).map((change, index) => (
                     <li key={`${change.title}:${change.event_time}:${index}`}>
-                      {change.title || "(no title)"}
+                      {change.title || tc("an event without a title", "(no title)")}
                       <span className="mds-hint"> · {eventTime(change.event_time)}</span>
                     </li>
                   ))}
-                  {added.length > 5 && <li className="mds-hint">and {added.length - 5} more</li>}
+                  {added.length > 5 && (
+                    <li className="mds-hint">{tn(added.length - 5, "and {count} more", "and {count} more")}</li>
+                  )}
                 </ul>
               )}
             </li>
@@ -452,10 +491,14 @@ export function AddAccountDialog({
     actions = (
       <>
         <Button disabled={busy} onClick={onClose}>
-          Not now
+          {t("Not now")}
         </Button>
         <Button variant="primary" type="submit" form={form} disabled={busy || !chosen.length}>
-          {busy ? "Syncing…" : chosen.length === 1 ? "Sync 1 calendar" : `Sync ${chosen.length} calendars`}
+          {busy
+            ? t("Syncing…")
+            : chosen.length === 1
+              ? t("Sync 1 calendar")
+              : t("Sync {count} calendars", { count: chosen.length })}
         </Button>
       </>
     );

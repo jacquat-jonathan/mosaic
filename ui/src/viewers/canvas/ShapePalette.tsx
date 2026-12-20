@@ -99,7 +99,7 @@ export function ShapePalette({
               {STICKERS.map((s) =>
                 tile(
                   { sticker: s.emoji },
-                  s.name,
+                  t(s.name),
                   <span className="palette-emoji" aria-hidden="true">
                     {s.emoji}
                   </span>,

@@ -487,13 +487,12 @@ async function setFolderColor(path: string, color: string) {
 
 function folderColorMenu(path: string): MenuItem {
   const current = useVaultPreferences.getState().value.folder_colors[path] ?? "";
-  const label = (value: string, fallback: string) => (value ? fallback : t("No color"));
   const shown = FOLDER_COLOR_OPTIONS.find((option) => option.value === current);
   return {
     label: t("Color"),
-    detail: label(current, shown?.label ?? current),
+    detail: !current ? t("No color") : shown ? t(shown.label) : current,
     children: FOLDER_COLOR_OPTIONS.map((option) => ({
-      label: label(option.value, option.label),
+      label: option.value ? t(option.label) : t("No color"),
       checked: option.value === current,
       action: () => void setFolderColor(path, option.value),
     })),

@@ -541,7 +541,8 @@ function AvailableBoardView() {
   const keyboard = useBoardKeyboard<PlannerTaskStatus>({
     root: boardElement,
     order,
-    refusal: lifecycle === "active" ? null : "archived and deleted tasks can't be moved.",
+    refusal:
+      lifecycle === "active" ? null : tc("why a card can't be moved", "archived and deleted tasks can't be moved."),
     cardElement,
     move: moveByKey,
     cardTitle: (id) => tasks.find((item) => item.id === id)?.title ?? t("The task"),

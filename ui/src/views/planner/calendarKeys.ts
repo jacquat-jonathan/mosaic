@@ -153,7 +153,7 @@ export const spokenTime = (hour: number) => {
 };
 /** A stretch of one day: "Thursday 14 May, 10:00 to 11:00". */
 export const spokenSlot = (day: string, start: number, end: number) =>
-  `${spokenDay(day)}, ${spokenTime(start)} to ${spokenTime(end)}`;
+  t("{day}, {start} to {end}", { day: spokenDay(day), start: spokenTime(start), end: spokenTime(end) });
 
 /** When an event, work session or subscribed event is, on the viewer's clock. */
 export function spokenWhen(
@@ -171,7 +171,12 @@ export function spokenWhen(
   // An end at midnight belongs to the day it closes.
   return start.day === end.day || (end.hour === 0 && plusIsoDays(start.day, 1) === end.day)
     ? spokenSlot(start.day, start.hour, end.hour)
-    : `${spokenDay(start.day)} ${spokenTime(start.hour)} to ${spokenDay(end.day)} ${spokenTime(end.hour)}`;
+    : t("{startDay} {startTime} to {endDay} {endTime}", {
+        startDay: spokenDay(start.day),
+        startTime: spokenTime(start.hour),
+        endDay: spokenDay(end.day),
+        endTime: spokenTime(end.hour),
+      });
 }
 
 /**

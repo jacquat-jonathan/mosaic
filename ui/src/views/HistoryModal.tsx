@@ -13,6 +13,7 @@ import { DesignSystemScope } from "./DesignSystemScope";
 import "../design-system/patterns.css";
 import "./historyModal.css";
 import { t } from "../i18n";
+import { dateTime } from "../i18n/format";
 
 export function HistoryModal() {
   const spec = useUi((state) => state.history);
@@ -238,10 +239,7 @@ function History({ path, focus, root }: { path: string; focus?: number; root?: s
                     onKeyDown={(event) => move(event, version.id)}
                     onClick={() => selectVersion(version.id)}
                   >
-                    <time
-                      dateTime={new Date(version.time).toISOString()}
-                      title={new Date(version.time).toLocaleString()}
-                    >
+                    <time dateTime={new Date(version.time).toISOString()} title={dateTime(new Date(version.time))}>
                       {ago(version.time)}
                     </time>
                     <strong>{who(version)}</strong>

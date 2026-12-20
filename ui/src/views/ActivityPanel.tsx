@@ -29,6 +29,7 @@ import { DesignSystemScope } from "./DesignSystemScope";
 import "../design-system/patterns.css";
 import "./activityPanel.css";
 import { msgc, t, tn, tx, type MessageKey } from "../i18n";
+import { dateTime } from "../i18n/format";
 
 /**
  * How an operation's row looks and reads, from the summary the core gave it ("Renamed #a to #b",
@@ -74,7 +75,7 @@ const actionLabel = (action: string) => action.charAt(0).toUpperCase() + action.
 const changeIcon = (action: string) =>
   action === "created" ? FilePlus2 : action === "deleted" ? FileX2 : action === "renamed" ? FolderInput : FilePenLine;
 const stamp = (time: number) => (
-  <time dateTime={new Date(time).toISOString()} title={new Date(time).toLocaleString()}>
+  <time dateTime={new Date(time).toISOString()} title={dateTime(new Date(time))}>
     {ago(time)}
   </time>
 );

@@ -24,7 +24,7 @@ import {
   type TimelineZoom,
 } from "./timelineModel";
 import "./timelineView.css";
-import { t } from "../../i18n";
+import { t, tc } from "../../i18n";
 
 const ROW = 34,
   SECTION = 30,
@@ -342,11 +342,16 @@ export function TimelineView({
                     const late = lateText(row.late);
                     const label = [
                       task.title,
-                      `${shortDay(range.start, today)} to ${shortDay(range.end, today)}`,
-                      range.endFrom === "due" ? `due ${shortDay(range.end, today)}` : "no due date",
+                      tc("a timeline bar's dates", "{start} to {end}", {
+                        start: shortDay(range.start, today),
+                        end: shortDay(range.end, today),
+                      }),
+                      range.endFrom === "due"
+                        ? tc("a timeline bar's due date", "due {date}", { date: shortDay(range.end, today) })
+                        : tc("a timeline bar's due date", "no due date"),
                       statusTitle(task.status),
-                      row.overdue ? "overdue" : "",
-                      range.startsAfterDue ? "work planned after the due date" : "",
+                      row.overdue ? tc("a timeline bar's state", "overdue") : "",
+                      range.startsAfterDue ? tc("a timeline bar's state", "work planned after the due date") : "",
                       late,
                     ]
                       .filter(Boolean)

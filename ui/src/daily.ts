@@ -1,6 +1,7 @@
 // Daily notes: one note per day in a folder (Settings › Editor & files), created from an optional
 // template the first time it's opened.
 
+import { date as formatDate } from "./i18n/format";
 import { api } from "./ipc/api";
 import { errorMessage, type Entry } from "./ipc/types";
 import { resolveLink } from "./links";
@@ -17,7 +18,7 @@ export function fillTemplate(template: string, d = new Date()): string {
   const values: Record<string, string> = {
     date: dayStamp(d),
     title: dayStamp(d),
-    weekday: d.toLocaleDateString("en-US", { weekday: "long" }),
+    weekday: formatDate(d, { weekday: "long" }, "en-US"),
     time: `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`,
   };
   return template.replace(/\{\{\s*(date|title|weekday|time)\s*\}\}/g, (_m, k: string) => values[k]);

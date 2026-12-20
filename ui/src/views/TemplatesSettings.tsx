@@ -186,9 +186,9 @@ function Editor({ root }: { root: string }) {
         const path = `${trimFolder(config.folder)}/${name}`;
         try {
           await api.create(path, content, generation);
-          results.push(`Added ${name}`);
+          results.push(t("Added {name}", { name }));
         } catch (cause) {
-          if ((cause as { code?: string }).code === "already_exists") results.push(`Kept existing ${name}`);
+          if ((cause as { code?: string }).code === "already_exists") results.push(t("Kept existing {name}", { name }));
           else throw cause;
         }
       }

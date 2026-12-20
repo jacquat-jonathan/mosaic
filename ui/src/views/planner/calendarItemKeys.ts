@@ -11,7 +11,7 @@ import { movedHour, shiftDay, spokenDay, spokenSlot, spokenTime, spokenWhen } fr
 import { announce } from "./plannerAnnouncer";
 import { useKeptFocus, useSerialQueue } from "./plannerFocus";
 import { toZoned, viewerZone } from "./zonedTime";
-import { t } from "../../i18n";
+import { t, tc } from "../../i18n";
 
 /** Something the calendar draws that can take the focus. */
 export type CalendarItem =
@@ -44,10 +44,17 @@ const times = (item: CalendarItem) =>
 /** An item's accessible name: what it is and when, and that a subscribed event can't be changed. */
 export const calendarItemLabel = (item: CalendarItem) =>
   item.kind === "event"
-    ? `${item.event.title}, ${spokenWhen(item.event)}`
+    ? tc("an event's accessible name", "{title}, {when}", { title: item.event.title, when: spokenWhen(item.event) })
     : item.kind === "session"
-      ? `Work session: ${item.session.task_title}, ${spokenWhen(item.session.session)}`
-      : `${item.overlay.title}, ${spokenWhen(item.overlay)}, read-only, from ${item.overlay.source_name}`;
+      ? t("Work session: {title}, {when}", {
+          title: item.session.task_title,
+          when: spokenWhen(item.session.session),
+        })
+      : t("{title}, {when}, read-only, from {source}", {
+          title: item.overlay.title,
+          when: spokenWhen(item.overlay),
+          source: item.overlay.source_name,
+        });
 
 /** The item as it is loaded now: a queued move starts from where the move before it ended. */
 function loaded(data: PlannerCalendarRange, item: CalendarItem): CalendarItem | null {

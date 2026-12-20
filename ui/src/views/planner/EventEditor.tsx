@@ -20,6 +20,7 @@ import { formatCalendarDate, parseCalendarDate } from "./calendarModel";
 import { fromZoned, toZoned, viewerZone } from "./zonedTime";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { sessionGeneration } from "../../state/vaultSession";
+import { t, tc } from "../../i18n";
 
 type Repeat = "none" | "daily" | "weekdays" | "weekly" | "monthly" | "yearly" | "custom";
 /** How much of a repeating event the editor changes: one occurrence, it and every later one, or all. */
@@ -97,14 +98,14 @@ export function recurrence(
 }
 /** Why the event can't be saved as it stands, mirroring what the planner refuses. */
 export function eventError(input: CreatePlannerEvent, repeating: boolean, interval: number): string | null {
-  if (!input.title) return "Enter a title.";
-  if (!input.start_value || !input.end_value) return "Enter a start and an end.";
+  if (!input.title) return t("Enter a title.");
+  if (!input.start_value || !input.end_value) return t("Enter a start and an end.");
   if (
     input.all_day ? input.end_value <= input.start_value : Date.parse(input.end_value) < Date.parse(input.start_value)
   )
-    return input.all_day ? "The last day can't be before the first." : "End must be after start.";
+    return input.all_day ? t("The last day can't be before the first.") : t("End must be after start.");
   if (repeating && !(Number.isInteger(interval) && interval >= 1 && interval <= 366))
-    return "Repeat every 1 to 366 periods.";
+    return t("Repeat every 1 to 366 periods.");
   return null;
 }
 function nextDay(value: string) {
@@ -139,7 +140,7 @@ function CalendarDateInput({
       type="text"
       disabled={disabled}
       inputMode="numeric"
-      placeholder="dd/mm/yyyy"
+      placeholder={tc("date format hint", "dd/mm/yyyy")}
       value={text}
       onChange={(event) => {
         const next = event.target.value;
@@ -279,10 +280,12 @@ export function EventEditor({
   // A series whose times are fixed (`times_only`) keeps only its times, repetition and "this and
   // following" locked: one occurrence, and everything else of the series, can change.
   const lockedBecause =
-    sync?.read_only && !sync.times_only ? (sync.read_only_explanation ?? "it is read-only in Mosaic") : null;
+    sync?.read_only && !sync.times_only
+      ? (sync.read_only_explanation ?? tc("why an event can't be changed", "it is read-only in Mosaic"))
+      : null;
   const timesLockedBecause =
     sync?.read_only && sync.times_only && scope !== "occurrence"
-      ? (sync.read_only_explanation ?? "they can't be changed from Mosaic")
+      ? (sync.read_only_explanation ?? tc("why a series' times can't be changed", "they can't be changed from Mosaic"))
       : null;
   /** The synced calendar a local event goes to; "" keeps it in Mosaic only. An event that is
    *  synced is in its own calendar, whenever the editor learns of it. */
@@ -373,9 +376,9 @@ export function EventEditor({
       asking.current ??= useUi
         .getState()
         .ask({
-          title: "Discard event changes?",
-          body: "Your changes to this event have not been saved.",
-          confirmLabel: "Discard changes",
+          title: t("Discard event changes?"),
+          body: t("Your changes to this event have not been saved."),
+          confirmLabel: t("Discard changes"),
           danger: true,
         })
         .finally(() => {
@@ -471,17 +474,17 @@ export function EventEditor({
     <DesignSystemScope
       as="aside"
       className="planner-editor event-editor planner-editor-design"
-      aria-label={isExisting ? `Edit ${title}` : "New event"}
+      aria-label={isExisting ? t("Edit {title}", { title }) : t("New event")}
     >
       <header>
-        <h2>{isExisting ? "Event" : "New event"}</h2>
-        <IconButton label="Close event editor" onClick={onClose}>
+        <h2>{isExisting ? t("Event") : t("New event")}</h2>
+        <IconButton label={t("Close event editor")} onClick={onClose}>
           <X size={16} />
         </IconButton>
       </header>
       {changedElsewhere && (
         <Notice tone="warning">
-          This event changed elsewhere.{" "}
+          {t("This event changed elsewhere.")}{" "}
           {onReload && (
             <Button
               disabled={busy}
@@ -491,34 +494,40 @@ export function EventEditor({
                 })
               }
             >
-              Reload latest
+              {t("Reload latest")}
             </Button>
           )}
         </Notice>
       )}
       {error && !conflict && <Notice tone="error">{error}</Notice>}
-      {lockedBecause && <Notice>This event can't be changed here because {lockedBecause}.</Notice>}
+      {lockedBecause && (
+        <Notice>{t("This event can't be changed here because {lockedBecause}.", { lockedBecause })}</Notice>
+      )}
       {timesLockedBecause && (
         <Notice>
-          The times and repetition of this series can't be changed here because {timesLockedBecause}. Its other details,
-          and single occurrences, can.
+          {t(
+            "The times and repetition of this series can't be changed here because {timesLockedBecause}. Its other details, and single occurrences, can.",
+            { timesLockedBecause },
+          )}
         </Notice>
       )}
       {sync?.unsendable && (
         <Notice tone="warning">
-          The calendar service can't take this change, so none of it was sent: {sync.unsendable}. Change the event again
-          to retry.
+          {t(
+            "The calendar service can't take this change, so none of it was sent: {unsendable}. Change the event again to retry.",
+            { unsendable: sync.unsendable },
+          )}
         </Notice>
       )}
       {sync?.create_refused && (
         <Notice tone="warning">
-          The calendar account refused this event, so it is in Mosaic only. Changing it sends it again.
+          {t("The calendar account refused this event, so it is in Mosaic only. Changing it sends it again.")}
         </Notice>
       )}
-      <fieldset className="planner-editor-fields" disabled={busy || !!lockedBecause} aria-label="Event details">
+      <fieldset className="planner-editor-fields" disabled={busy || !!lockedBecause} aria-label={t("Event details")}>
         {recurring && (
           <fieldset className="event-scope">
-            <legend>Edit</legend>
+            <legend>{t("Edit")}</legend>
             <label>
               <input
                 name={scopeName}
@@ -526,7 +535,7 @@ export function EventEditor({
                 checked={scope === "occurrence"}
                 onChange={() => chooseScope("occurrence")}
               />{" "}
-              This occurrence
+              {t("This occurrence")}
             </label>
             <label>
               <input
@@ -536,7 +545,7 @@ export function EventEditor({
                 checked={scope === "following"}
                 onChange={() => chooseScope("following")}
               />{" "}
-              This and following events
+              {t("This and following events")}
             </label>
             <label>
               <input
@@ -545,16 +554,16 @@ export function EventEditor({
                 checked={scope === "series"}
                 onChange={() => chooseScope("series")}
               />{" "}
-              Entire series
+              {t("Entire series")}
             </label>
           </fieldset>
         )}
         <label>
-          Title
+          {t("Title")}
           <input className="mds-input" autoFocus value={title} onChange={(event) => setTitle(event.target.value)} />
         </label>
         <label>
-          Description
+          {t("Description")}
           <textarea
             className="mds-input"
             rows={4}
@@ -569,16 +578,16 @@ export function EventEditor({
             disabled={!!timesLockedBecause}
             onChange={(event) => toggleAllDay(event.target.checked)}
           />{" "}
-          All day
+          {t("All day")}
         </label>
         <div className={`event-date-fields ${allDay ? "all-day" : ""}`}>
           <label>
-            Start day
+            {t("Start day")}
             <CalendarDateInput value={startDay} onChange={setStartDay} disabled={!!timesLockedBecause} />
           </label>
           {!allDay && (
             <label>
-              Start time
+              {t("Start time")}
               <input
                 className="mds-input"
                 type="time"
@@ -590,12 +599,12 @@ export function EventEditor({
             </label>
           )}
           <label>
-            End day
+            {t("End day")}
             <CalendarDateInput value={endDay} onChange={setEndDay} disabled={!!timesLockedBecause} />
           </label>
           {!allDay && (
             <label>
-              End time
+              {t("End time")}
               <input
                 className="mds-input"
                 type="time"
@@ -608,15 +617,16 @@ export function EventEditor({
           )}
         </div>
         <p className="panel-meta">
-          Times in {viewerZone()}
-          {timezone !== viewerZone() && ` · the event's time zone is ${timezone}`}
+          {timezone !== viewerZone()
+            ? t("Times in {viewerZone} · the event's time zone is {timezone}", { viewerZone: viewerZone(), timezone })
+            : t("Times in {viewerZone}", { viewerZone: viewerZone() })}
         </p>
-        {validation && validation !== "Enter a title." && <Notice tone="error">{validation}</Notice>}
+        {validation && validation !== t("Enter a title.") && <Notice tone="error">{validation}</Notice>}
         {scope !== "occurrence" && (
           <>
             <div className="planner-editor-row">
               <label>
-                Repeat
+                {t("Repeat")}
                 <select
                   className="mds-input"
                   disabled={!!timesLockedBecause}
@@ -626,18 +636,18 @@ export function EventEditor({
                     setRepeat(event.target.value as Repeat);
                   }}
                 >
-                  <option value="none">Does not repeat</option>
-                  <option value="daily">Daily</option>
-                  <option value="weekdays">Weekdays</option>
-                  <option value="weekly">Weekly</option>
-                  <option value="monthly">Monthly</option>
-                  <option value="yearly">Yearly</option>
-                  {repeat === "custom" && <option value="custom">Custom (kept as written)</option>}
+                  <option value="none">{t("Does not repeat")}</option>
+                  <option value="daily">{t("Daily")}</option>
+                  <option value="weekdays">{t("Weekdays")}</option>
+                  <option value="weekly">{t("Weekly")}</option>
+                  <option value="monthly">{t("Monthly")}</option>
+                  <option value="yearly">{t("Yearly")}</option>
+                  {repeat === "custom" && <option value="custom">{t("Custom (kept as written)")}</option>}
                 </select>
               </label>
               {repeat !== "none" && (
                 <label>
-                  Every
+                  {t("Every")}
                   <input
                     className="mds-input"
                     type="number"
@@ -645,7 +655,7 @@ export function EventEditor({
                     max="366"
                     disabled={!!timesLockedBecause}
                     value={interval}
-                    aria-invalid={validation?.startsWith("Repeat every") ? true : undefined}
+                    aria-invalid={validation === t("Repeat every 1 to 366 periods.") ? true : undefined}
                     onChange={(event) => {
                       setRecurrenceChanged(true);
                       setIntervalChanged(true);
@@ -657,7 +667,7 @@ export function EventEditor({
             </div>
             {repeat !== "none" && (
               <label>
-                Repeat until
+                {t("Repeat until")}
                 <input
                   className="mds-input"
                   type="date"
@@ -676,7 +686,7 @@ export function EventEditor({
         {(calendarChoices.length > 0 || !!sync) && (
           <>
             <label>
-              Calendar
+              {t("Calendar")}
               <select
                 className="mds-input"
                 value={calendar}
@@ -684,8 +694,8 @@ export function EventEditor({
                 aria-describedby={calendarHint}
                 onChange={(event) => setCalendar(event.target.value)}
               >
-                {!sync && <option value="">Mosaic only (not synced)</option>}
-                {sync && !ownCalendar && <option value={sync.calendar_id}>A synced calendar</option>}
+                {!sync && <option value="">{t("Mosaic only (not synced)")}</option>}
+                {sync && !ownCalendar && <option value={sync.calendar_id}>{t("A synced calendar")}</option>}
                 {calendarChoices.map((item) => (
                   <option value={item.id} key={item.id}>
                     {item.label}
@@ -696,20 +706,20 @@ export function EventEditor({
             <p className="panel-meta" id={calendarHint}>
               {sync
                 ? sync.pending && !sync.create_refused
-                  ? "Synced. A change made in Mosaic is waiting to be sent."
-                  : "Synced. An event stays in the calendar it is in."
+                  ? t("Synced. A change made in Mosaic is waiting to be sent.")
+                  : t("Synced. An event stays in the calendar it is in.")
                 : isExisting && scope !== "series"
-                  ? "Choose “Entire series” to put a repeating event into a synced calendar."
+                  ? t("Choose “Entire series” to put a repeating event into a synced calendar.")
                   : calendar
-                    ? "Saved here first, then sent to the calendar account at the next sync."
-                    : "Kept in this vault only."}
+                    ? t("Saved here first, then sent to the calendar account at the next sync.")
+                    : t("Kept in this vault only.")}
             </p>
           </>
         )}
         <label>
-          Epic
+          {t("Epic")}
           <select className="mds-input" value={epic} onChange={(event) => setEpic(event.target.value)}>
-            <option value="">No epic</option>
+            <option value="">{t("No epic")}</option>
             {epics
               .filter((item) => !item.archived_at)
               .map((item) => (
@@ -720,32 +730,32 @@ export function EventEditor({
           </select>
         </label>
         <label>
-          Color
+          {t("Color")}
           <span className="event-color-control">
             <input
               className="mds-input"
-              aria-label="Color"
+              aria-label={t("Color")}
               type="color"
               value={visibleColor}
               onChange={(event) => setColor(event.target.value)}
             />
             <output>
               <i style={{ backgroundColor: visibleColor }} />
-              {color ? visibleColor : epic ? "Epic color" : "Default color"}
+              {color ? visibleColor : epic ? t("Epic color") : t("Default color")}
             </output>
             {color && (
               <Button type="button" onClick={() => setColor("")}>
-                Use {epic ? "epic" : "default"}
+                {epic ? t("Use epic") : t("Use default")}
               </Button>
             )}
           </span>
         </label>
         <label>
-          Location
+          {t("Location")}
           <input className="mds-input" value={location} onChange={(event) => setLocation(event.target.value)} />
         </label>
         <label>
-          Meeting URL
+          {t("Meeting URL")}
           <input
             className="mds-input"
             type="url"
@@ -754,10 +764,12 @@ export function EventEditor({
           />
         </label>
         <label>
-          Participants
+          {t("Participants")}
           <input
             className="mds-input"
             value={participants}
+            data-untranslated
+            // i18n-ignore: example addresses, not words
             placeholder="anna@example.com, sam@example.com"
             onChange={(event) => setParticipants(event.target.value)}
           />
@@ -775,7 +787,7 @@ export function EventEditor({
           <>
             <span />
             <Button variant="secondary" onClick={onClose}>
-              Close
+              {t("Close")}
             </Button>
           </>
         ) : (
@@ -783,16 +795,16 @@ export function EventEditor({
             {series ? (
               <Button variant="danger" disabled={busy} onClick={() => void remove()}>
                 {recurring && scope === "occurrence"
-                  ? "Delete occurrence"
+                  ? t("Delete occurrence")
                   : recurring && scope === "following"
-                    ? "Delete this and following"
-                    : "Archive"}
+                    ? t("Delete this and following")
+                    : t("Archive")}
               </Button>
             ) : (
               <span />
             )}
             <Button variant="secondary" disabled={busy || !!validation} onClick={() => void save()}>
-              {busy ? "Saving…" : "Save"}
+              {busy ? t("Saving…") : t("Save")}
             </Button>
           </>
         )}

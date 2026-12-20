@@ -532,15 +532,24 @@ function AiClients({ info, loading, name }: { info: CliInfo | null; loading: boo
           </Notice>
           {conflicts.map((reg) => {
             const fix = removeCommand(reg);
-            const where = reg.project ? `${reg.scope} registration in ${reg.project}` : "registration for all projects";
             return (
               <div key={`${reg.scope}:${reg.project ?? ""}`} className="connection-conflict">
                 <p className="connection-note">
-                  {tx(
-                    "<strong>The {where}</strong> runs <code>{list}</code>.",
-                    { strong: (text) => <strong>{text}</strong>, code: (text) => <code>{text}</code> },
-                    { where, list: [reg.entry.command, ...reg.entry.args].join(" ") },
-                  )}
+                  {reg.project
+                    ? tx(
+                        "<strong>The {scope} registration in {project}</strong> runs <code>{list}</code>.",
+                        { strong: (text) => <strong>{text}</strong>, code: (text) => <code>{text}</code> },
+                        {
+                          scope: reg.scope,
+                          project: reg.project,
+                          list: [reg.entry.command, ...reg.entry.args].join(" "),
+                        },
+                      )
+                    : tx(
+                        "<strong>The registration for all projects</strong> runs <code>{list}</code>.",
+                        { strong: (text) => <strong>{text}</strong>, code: (text) => <code>{text}</code> },
+                        { list: [reg.entry.command, ...reg.entry.args].join(" ") },
+                      )}
                 </p>
                 <ul className="mds-hint connection-note">
                   {reg.problems.map((problem) => (
@@ -726,11 +735,22 @@ function DesktopSetup({
 }
 
 function probeSummary(result: ProbeResult) {
-  if (!result.ok) return `The server didn't respond correctly: ${result.error ?? "unknown error"}`;
-  const tools = `${result.tools} tools`;
+  if (!result.ok)
+    return t("The server didn't respond correctly: {error}", {
+      error: result.error ?? tc("an error without a message", "unknown error"),
+    });
   return result.no_vault
-    ? `The server works (${tools}), but no vault opens yet: ${result.no_vault}`
-    : t("The server works: Claude can connect and use its {tools}.", { tools });
+    ? tn(
+        result.tools,
+        "The server works ({count} tools), but no vault opens yet: {reason}",
+        "The server works ({count} tools), but no vault opens yet: {reason}",
+        { reason: result.no_vault },
+      )
+    : tn(
+        result.tools,
+        "The server works: Claude can connect and use its {count} tools.",
+        "The server works: Claude can connect and use its {count} tools.",
+      );
 }
 
 /** Runs the bundled server like Claude Desktop does and reports whether a client could use it. */

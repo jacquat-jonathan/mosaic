@@ -115,7 +115,7 @@ export function ThemeBuilder({ onClose }: { onClose(): void }) {
   const [source, setSource] = useState<string>(selected);
   const [code, setCode] = useState("");
   const [importError, setImportError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<Draft>(() => ({ name: "My theme", ...paletteFromColor(seed) }));
+  const [draft, setDraft] = useState<Draft>(() => ({ name: t("My theme"), ...paletteFromColor(seed) }));
   const [darkEdited, setDarkEdited] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [imported, setImported] = useState<string | null>(null);

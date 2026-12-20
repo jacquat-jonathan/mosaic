@@ -7,7 +7,7 @@ import { useWorkspace } from "../../../state/workspace";
 import { useVault } from "../../../state/vault";
 import { api, fileUrl, openExternal } from "../../../ipc/api";
 import { kindOf } from "../../../ipc/kinds";
-import { errorMessage } from "../../../ipc/types";
+import { errorMessage, type FileKind } from "../../../ipc/types";
 import { renderMarkdown } from "../../../markdown";
 import type { pdfjs } from "../../pdfEngine";
 import { openPdf, PdfStale, renderPdfPage } from "../../pdfRender";
@@ -15,7 +15,26 @@ import { cardDrawZoom } from "../../pdfScale";
 import { fileStamp } from "../canvasModel";
 import { CardActions } from "./CardActions";
 import { useLinkClicks, useRenderedBlocks } from "./TextCard";
-import { t, tc } from "../../../i18n";
+import { type MessageKey, msgc, t, tc } from "../../../i18n";
+
+/** What a file card says in place of a preview, by the file's kind. */
+const KIND_FILE: Record<FileKind, MessageKey> = {
+  markdown: msgc("a file card without a preview", "markdown file"),
+  canvas: msgc("a file card without a preview", "canvas file"),
+  excalidraw: msgc("a file card without a preview", "excalidraw file"),
+  html: msgc("a file card without a preview", "html file"),
+  image: msgc("a file card without a preview", "image file"),
+  pdf: msgc("a file card without a preview", "pdf file"),
+  audio: msgc("a file card without a preview", "audio file"),
+  video: msgc("a file card without a preview", "video file"),
+  csv: msgc("a file card without a preview", "csv file"),
+  json: msgc("a file card without a preview", "json file"),
+  yaml: msgc("a file card without a preview", "yaml file"),
+  graphviz: msgc("a file card without a preview", "graphviz file"),
+  code: msgc("a file card without a preview", "code file"),
+  text: msgc("a file card without a preview", "text file"),
+  other: msgc("a file card without a preview", "other file"),
+};
 
 export function FileCard({
   id,
@@ -87,7 +106,7 @@ export function FileCard({
           <PdfCardPage id={id} file={file} version={stamp ?? ""} page={page} selected={selected} />
         )}
         {exists && !preview && kind !== "image" && kind !== "markdown" && kind !== "pdf" && (
-          <span className="canvas-placeholder">{t("{kind} file", { kind })}</span>
+          <span className="canvas-placeholder">{t(KIND_FILE[kind])}</span>
         )}
       </div>
     </div>

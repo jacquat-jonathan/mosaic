@@ -10,6 +10,7 @@ import { statusTitle } from "../../views/planner/plannerModel";
 import { useBoardTasks, taskView, watchBoardTasks } from "./taskCards";
 import type { CanvasNode } from "./jsonCanvas";
 import { t, tn } from "../../i18n";
+import { date as formatDate } from "../../i18n/format";
 
 /** Shows the tasks of the open vault while mounted (see `watchBoardTasks`). */
 export function useWatchBoardTasks() {
@@ -19,7 +20,7 @@ export function useWatchBoardTasks() {
 
 const dueLabel = (due: string) => {
   const date = new Date(`${due}T00:00:00`);
-  return Number.isNaN(date.getTime()) ? due : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return Number.isNaN(date.getTime()) ? due : formatDate(date, { month: "short", day: "numeric" });
 };
 
 export function TaskCard({

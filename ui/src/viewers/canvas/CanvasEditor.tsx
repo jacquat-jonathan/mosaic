@@ -173,7 +173,13 @@ function flowAriaLabels(): Partial<AriaLabelConfig> {
       "Press enter or space to select a node. Press delete to remove it and escape to cancel.",
     ),
     "node.a11yDescription.ariaLiveMessage": ({ direction, x, y }) =>
-      t("Moved selected node {direction}. New position, x: {x}, y: {y}", { direction, x, y }),
+      direction === "up"
+        ? t("Moved selected node up. New position, x: {x}, y: {y}", { x, y })
+        : direction === "down"
+          ? t("Moved selected node down. New position, x: {x}, y: {y}", { x, y })
+          : direction === "left"
+            ? t("Moved selected node left. New position, x: {x}, y: {y}", { x, y })
+            : t("Moved selected node right. New position, x: {x}, y: {y}", { x, y }),
     "edge.a11yDescription.default": t(
       "Press enter or space to select an edge. You can then press delete to remove it or escape to cancel.",
     ),

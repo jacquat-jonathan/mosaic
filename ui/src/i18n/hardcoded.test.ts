@@ -18,22 +18,7 @@ const { scan, scanAll } = gate as {
  * Every `i18n-ignore` marker in ui/src. Change it in the same diff as a marker added or removed, so a
  * reviewer sees each one.
  */
-const MARKERS = 14;
-
-/**
- * Files still waiting for their extraction: the calendar views and calendar accounts, which the
- * calendar sync branches below this one change. Emptied by the commit that extracts them.
- */
-const PENDING = [
-  "src/views/calendarAccounts/",
-  "src/views/planner/CalendarView.tsx",
-  "src/views/planner/EventEditor.tsx",
-  "src/views/planner/MonthView.tsx",
-  "src/views/planner/WeekView.tsx",
-  "src/views/planner/eventMarks.tsx",
-  "src/views/planner/useCalendarSync.ts",
-  "src/design-system/components.tsx",
-];
+const MARKERS = 17;
 
 test("the gate knows exactly the functions that mark interface text", () => {
   for (const name of FUNCTIONS as string[])
@@ -43,10 +28,9 @@ test("the gate knows exactly the functions that mark interface text", () => {
 
 test("no interface text is left outside t, tn, tc, tx, msg and msgc, and every marker allows something", () => {
   const { findings, markers, unused } = scanAll();
-  const open = findings.filter((f) => !PENDING.some((pending) => f.file.startsWith(pending)));
   const hint = "wrap it in t()/msg() (src/i18n), or mark it `// i18n-ignore: <reason>` and update MARKERS";
   expect(
-    open.map((f) => `${f.file}:${f.line}: ${f.what} ${f.text}`),
+    findings.map((f) => `${f.file}:${f.line}: ${f.what} ${f.text}`),
     hint,
   ).toEqual([]);
   expect(unused, "a marker with nothing to allow").toEqual([]);

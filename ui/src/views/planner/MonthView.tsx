@@ -35,6 +35,8 @@ import {
 import { monthKeyTarget, nearestWeekday, spokenDate } from "./calendarKeys";
 import { announce, usePlannerAnnouncer } from "./plannerAnnouncer";
 import "./calendarKeyboard.css";
+import { t, tn } from "../../i18n";
+import { date as formatDate } from "../../i18n/format";
 
 type MonthEntry =
   | { kind: "event"; key: string; label: string; color: string; event: EventOccurrence }
@@ -133,7 +135,7 @@ export function MonthView({
   // copy elsewhere would shift the item by the days between.
   const startsHere = (item: { all_day: boolean; start_value: string }, day: string) =>
     item.all_day || toZoned(item.start_value, zone).day === day;
-  const weekdays = days.slice(0, 5).map((day) => day.toLocaleDateString(undefined, { weekday: "short" }));
+  const weekdays = days.slice(0, 5).map((day) => formatDate(day, { weekday: "short" }));
   // Each timed item's first and last day on the viewer's clock are worked out once per data change
   // (a new cache when the items change), not once per cell. Like `touchesDay`: the end is exclusive,
   // and a zero-length item belongs to its own day.
@@ -242,7 +244,9 @@ export function MonthView({
     void Promise.resolve(written).then((ok) => {
       if (ok !== false)
         announce(
-          `${from.title} deleted.${target.kind === "event" && target.event.recurring ? " Only this occurrence was deleted." : ""}`,
+          target.kind === "event" && target.event.recurring
+            ? t("{title} deleted. Only this occurrence was deleted.", { title: from.title })
+            : t("{title} deleted.", { title: from.title }),
         );
     });
   };
@@ -253,7 +257,9 @@ export function MonthView({
         className="planner-month"
         role="grid"
         ref={gridRef}
-        aria-label={`Calendar, ${anchor.toLocaleDateString(undefined, { month: "long", year: "numeric" })}`}
+        aria-label={t("Calendar, {month}", {
+          month: formatDate(anchor, { month: "long", year: "numeric" }),
+        })}
       >
         {/** biome-ignore lint/a11y/useFocusableInteractive: a11y baseline */}
         <div className="planner-month-row" role="row">
@@ -262,7 +268,7 @@ export function MonthView({
             <div
               className="planner-month-weekday"
               role="columnheader"
-              aria-label={days[index]?.toLocaleDateString(undefined, { weekday: "long" })}
+              aria-label={days[index] && formatDate(days[index], { weekday: "long" })}
               key={`${weekday}:${index}`}
             >
               {weekday}
@@ -327,7 +333,7 @@ export function MonthView({
                       setDragPreview({
                         day: "",
                         targetDay: day,
-                        label: `◷ ${task?.label ?? "Work session"}`,
+                        label: `◷ ${task?.label ?? t("Work session")}`,
                         color: task?.color ?? "var(--accent)",
                       });
                       return;
@@ -361,12 +367,12 @@ export function MonthView({
                   <span className="planner-month-date">{date.getDate()}</span>
                   {shown > 0 && (
                     <span className="planner-sr-only" id={`${cellId}-${day}`}>
-                      {shown === 1 ? "1 item" : `${shown} items`}
+                      {tn(shown, "{count} item", "{count} items")}
                     </span>
                   )}
                   {work > 0 && (
-                    <span className="planner-workload" title={`${work} planned minutes`}>
-                      {Math.round((work / 60) * 10) / 10}h
+                    <span className="planner-workload" title={t("{work} planned minutes", { work })}>
+                      {t("{hours}h", { hours: Math.round((work / 60) * 10) / 10 })}
                     </span>
                   )}
                   {due.map((marker) => (
@@ -474,7 +480,9 @@ export function MonthView({
                       </span>
                     ),
                   )}
-                  {entries.length > 3 && <span className="calendar-more">+{entries.length - 3} more</span>}
+                  {entries.length > 3 && (
+                    <span className="calendar-more">{tn(entries.length - 3, "+{count} more", "+{count} more")}</span>
+                  )}
                 </div>
               );
             })}
@@ -486,7 +494,9 @@ export function MonthView({
           ref={contextMenu}
           className="planner-session-menu"
           role="menu"
-          aria-label={contextTarget.keyboard ? `Delete ${contextTarget.keyboard.title}?` : "Actions"}
+          aria-label={
+            contextTarget.keyboard ? t("Delete {title}?", { title: contextTarget.keyboard.title }) : t("Actions")
+          }
           style={{ left: contextTarget.x, top: contextTarget.y }}
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => {
@@ -500,7 +510,7 @@ export function MonthView({
           }}
         >
           <button type="button" role="menuitem" onClick={() => confirmDelete(contextTarget)}>
-            Delete
+            {t("Delete")}
           </button>
         </div>
       )}

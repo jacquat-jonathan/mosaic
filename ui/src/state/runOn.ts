@@ -12,7 +12,7 @@ import { useVault } from "./vault";
 import { baseName } from "../paths";
 import { sessionGeneration, vaultOperation } from "./vaultSession";
 import { useWorkspace } from "./workspace";
-import { t } from "../i18n";
+import { t, tc } from "../i18n";
 
 /** The workflows a person can run on this kind of item, by title. None in a note's own window:
  *  workflows are started, watched and reported on in the main window, and the host refuses a
@@ -47,8 +47,10 @@ const noteTitle = (path: string) => `"${baseName(path).replace(/\.(md|markdown)$
 
 /** The item as messages name it. */
 function subjectLabel(subject: RunSubject): string {
-  if (subject.kind === "task") return subject.title ? `"${subject.title}"` : "a task";
-  return subject.kind === "selection" ? `selected text in ${noteTitle(subject.path)}` : noteTitle(subject.path);
+  if (subject.kind === "task") return subject.title ? `"${subject.title}"` : tc("what a workflow runs on", "a task");
+  return subject.kind === "selection"
+    ? tc("what a workflow runs on", "selected text in {note}", { note: noteTitle(subject.path) })
+    : noteTitle(subject.path);
 }
 
 /** Asks the workflow's question, if it has one. `null` means the person cancelled. */

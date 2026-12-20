@@ -2,6 +2,7 @@ import { dayStamp } from "../daily";
 import { registerNotificationSource, type Notification, type NotificationSource } from "./registry";
 import { deriveReminders, REMINDER_KIND } from "./reminders";
 import { msg, t, tn, type MessageKey } from "../i18n";
+import { time as formatTime } from "../i18n/format";
 
 /** Finished runs older than this stop being news. */
 export const RECENT_RUN_SECONDS = 7 * 86_400;
@@ -111,7 +112,7 @@ const taskDueSoon: NotificationSource = {
 /** An event or work session is "starting soon" this many minutes before it starts. */
 export const STARTING_SOON_MINUTES = 10;
 
-const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const time = (ms: number) => formatTime(new Date(ms), { hour: "numeric", minute: "2-digit" }, []);
 const startingSoon: NotificationSource = {
   kind: "starting-soon",
   label: msg("Starting soon"),

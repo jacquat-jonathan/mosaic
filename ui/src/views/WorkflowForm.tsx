@@ -25,7 +25,7 @@ import { viewPath } from "./specialTabs";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { templatePermissions, templateSource, type WorkflowTemplate } from "../workflows/gallery";
 import "./workflowEditor.css";
-import { msg, t, tn, tx } from "../i18n";
+import { msg, msgc, t, tn, tx } from "../i18n";
 
 // Unlike the editor's FRONTMATTER_RE, this also matches fences with nothing between them.
 const AGENT_FRONTMATTER_RE = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?=\r?\n|$)/;
@@ -121,8 +121,10 @@ export function workflowContent(
   return `${head}${instructions === undefined && fm ? body : `${eol}${body}`}`;
 }
 /** Why a workflow run by new notes can't have the shell. */
-export const SHELL_EVENTS_REASON = "a new note's content must never steer shell commands.";
-const SHELL_WITH_EVENTS = `Turn off shell commands or note-created triggers: ${SHELL_EVENTS_REASON}`;
+export const SHELL_EVENTS_REASON = msgc(
+  "why shell commands and note-created triggers don't go together",
+  "a new note's content must never steer shell commands.",
+);
 /** What turning shell commands on allows. */
 export const SHELL_WARNING = msg(
   "Shell commands run as you. They can read and change any file on this Mac, outside the vault and in hidden folders too, reach the network and your secrets even with web access off, and change your Claude Code settings. They bypass folder rules, history, review and Undo. Turn this on only for instructions you trust.",
@@ -342,7 +344,11 @@ export function WorkflowForm({
         ...otherEvents,
         ...(eventEnabled ? eventFolders : []).map((folder) => `created in ${folder ? `${folder}/` : "/"}`),
       ];
-      if (shell && events.length) invalid("shell", SHELL_WITH_EVENTS);
+      if (shell && events.length)
+        invalid(
+          "shell",
+          t("Turn off shell commands or note-created triggers: {reason}", { reason: t(SHELL_EVENTS_REASON) }),
+        );
       // Left alone unless the person touched this section, so a hand-written `run-on` or `ask` is kept as it is.
       const menu = menuTouched ? { runOn: [...runOn, ...unknownRunOn], ask } : undefined;
       let path: string;
@@ -637,7 +643,7 @@ export function WorkflowForm({
                     ["sat", t("Saturdays")],
                     ["sun", t("Sundays")],
                     ["every", t("Every few hours")],
-                    ...(custom ? [["custom", `Existing schedule: ${custom}`]] : []),
+                    ...(custom ? [["custom", t("Existing schedule: {custom}", { custom })]] : []),
                   ].map(([value, label]) => (
                     <option key={value} value={value}>
                       {label}
@@ -770,8 +776,8 @@ export function WorkflowForm({
               hintId={`${id}-shell-hint`}
               hint={
                 hasEvents && !shell
-                  ? t("Not available with “Run when a Markdown note is created”: {SHELL_EVENTS_REASON}", {
-                      SHELL_EVENTS_REASON,
+                  ? t("Not available with “Run when a Markdown note is created”: {reason}", {
+                      reason: t(SHELL_EVENTS_REASON),
                     })
                   : t(
                       "Off by default. Lets runs use Bash to run commands, for example to start a server. Not available with note-created triggers.",

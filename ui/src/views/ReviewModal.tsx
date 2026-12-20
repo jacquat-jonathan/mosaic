@@ -15,15 +15,18 @@ import "./reviewModal.css";
 import { t, tc, tn, tx } from "../i18n";
 
 export const proposalWho = (proposal: Proposal) =>
-  proposal.actor ?? (proposal.source === "cli" ? "mosaic command" : "an agent");
-export function proposalWhat(proposal: Proposal): string {
+  proposal.actor ??
+  (proposal.source === "cli" ? tc("who proposed a change", "mosaic command") : tc("who proposed a change", "an agent"));
+/** "{who} wants to create “{name}”.", one sentence per action. */
+export function proposalSentence(proposal: Proposal, name: string): string {
+  const values = { who: proposalWho(proposal), name };
   return proposal.action === "created"
-    ? "wants to create"
+    ? t("{who} wants to create “{name}”.", values)
     : proposal.action === "deleted"
-      ? "wants to delete"
+      ? t("{who} wants to delete “{name}”.", values)
       : proposal.action === "renamed"
-        ? "wants to rename"
-        : "wants to change";
+        ? t("{who} wants to rename “{name}”.", values)
+        : t("{who} wants to change “{name}”.", values);
 }
 type Props = { proposal: Proposal; onClose(): void; returnFocusRef?: RefObject<HTMLElement | null> };
 export function ReviewModal(props: Props) {
@@ -300,7 +303,7 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
         }
       >
         <p>
-          {proposalWho(proposal)} {proposalWhat(proposal)} “{name}”.{" "}
+          {proposalSentence(proposal, name)}{" "}
           {proposal.action === "renamed"
             ? t("Accepting renames it to {to_path}.", { to_path: proposal.to_path })
             : proposal.binary

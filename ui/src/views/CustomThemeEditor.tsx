@@ -139,7 +139,7 @@ export function CustomThemeEditor({ theme }: { theme: CustomTheme }) {
         maxLength={CUSTOM_THEME_NAME_MAX}
         onChange={(event) => updateCustomTheme(theme.id, { name: event.target.value })}
         onBlur={(event) => {
-          if (!event.target.value.trim()) updateCustomTheme(theme.id, { name: "My theme" });
+          if (!event.target.value.trim()) updateCustomTheme(theme.id, { name: t("My theme") });
         }}
       />
       <div className="custom-theme-grid" role="group" aria-label={t("Theme colors")}>

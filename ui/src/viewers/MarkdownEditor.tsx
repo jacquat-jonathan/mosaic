@@ -78,8 +78,14 @@ export function editorContextFor(path: string): EditorContext {
       return importPastedImages(pasted, attachmentDir(path)).then(
         (paths) => embedsFor(paths, path),
         (e) => {
-          const what = pasted.every((f) => f.type.startsWith("image/")) ? "image" : "file";
-          useVault.getState().setError(t("Couldn't save the pasted {what}: {error}", { what, error: errorMessage(e) }));
+          const error = errorMessage(e);
+          useVault
+            .getState()
+            .setError(
+              pasted.every((f) => f.type.startsWith("image/"))
+                ? t("Couldn't save the pasted image: {error}", { error })
+                : t("Couldn't save the pasted file: {error}", { error }),
+            );
           return "";
         },
       );

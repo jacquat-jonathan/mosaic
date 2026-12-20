@@ -635,7 +635,9 @@ export const useVault = create<VaultState>((set, get) => {
         if (!current()) return false;
         if (failed_links_in?.length) {
           set({
-            error: `Some links still couldn't be fixed: ${failed_links_in.map((f) => `${f.path} (${f.error})`).join(", ")}`,
+            error: t("Some links still couldn't be fixed: {list}", {
+              list: failed_links_in.map((f) => `${f.path} (${f.error})`).join(", "),
+            }),
           });
           return false;
         }

@@ -29,7 +29,7 @@ export function CalendarEventTitle({ children }: { children: string }) {
     return () => observer.disconnect();
   }, [children]);
   return (
-    <strong ref={label} className="planner-card-title">
+    <strong ref={label} className="planner-card-title" data-user-content>
       {children}
     </strong>
   );

@@ -19,13 +19,6 @@ const ALLOWED = new Set(
   ).split(" "),
 );
 
-/**
- * Not extracted yet: the calendar views and calendar accounts, and design-system/components.tsx (the
- * folder colour names, the dialog's close button), which the calendar sync branches below this one
- * change. Emptied by the commit that extracts them.
- */
-const PENDING = [".calendar-accounts", ".mds-color-picker", ".mds-dialog-header > button"];
-
 const SKIPPED = [
   "[data-user-content]",
   "[data-untranslated]",
@@ -43,7 +36,6 @@ const SKIPPED = [
   "script",
   "style",
   "template",
-  ...PENDING,
 ].join(", ");
 
 /** The words of plain English the page shows: in its visible text and in its accessible names. */
@@ -127,6 +119,16 @@ test("in the pseudo-locale, the main views show no text that bypasses t()", asyn
     await open(page, view);
     await expectNoPlainEnglish(page, view, page.locator(ready));
   }
+
+  // The calendar with the mock vault's events: the week, a new event's editor and the month.
+  await open(page, "mosaic:calendar");
+  const calendar = page.locator(".planner-calendar");
+  await expectNoPlainEnglish(page, "the calendar's week", calendar.locator(".planner-timed-item"));
+  await calendar.locator(".planner-hour-cell").nth(9).press("Enter");
+  await expectNoPlainEnglish(page, "the event editor", page.locator(".event-editor"));
+  await page.locator(".event-editor header button").click();
+  await calendar.locator('.mds-segmented input[value="month"]').check();
+  await expectNoPlainEnglish(page, "the calendar's month", calendar.locator(".planner-month"));
 
   await open(page, "mosaic:settings");
   const sections = page.locator(".settings-nav button");

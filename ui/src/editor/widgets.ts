@@ -389,7 +389,9 @@ export class MediaWidget extends WidgetType {
       el.classList.add("cm-embed-missing");
       const shown = this.remote && this.remote.length > 80 ? `${this.remote.slice(0, 80)}…` : this.remote;
       el.textContent = this.remote
-        ? t("Remote {kind} not loaded (offline mode): {shown}", { kind: this.kind, shown })
+        ? this.kind === "video"
+          ? t("Remote video not loaded (offline mode): {shown}", { shown })
+          : t("Remote audio not loaded (offline mode): {shown}", { shown })
         : t("Missing file: {name}", { name: this.name });
       return el;
     }

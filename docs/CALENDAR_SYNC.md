@@ -1363,7 +1363,12 @@ host's tests pins it.
   one occurrence) can be moved into one; an event that is synced shows its calendar and
   stays in it. A read-only event opens with "This event can't be changed here because …"
   (the core's reason), its fields disabled and no Save or Archive; dragging or resizing it in
-  the grid is refused with the same sentence before anything is sent. An event whose create
+  the grid, or deleting it from its context menu, is refused with the same sentence before
+  anything is sent (the planner allows archiving a read-only event, so a delete that was
+  only refused at the Trash would leave it archived). In "Archived local events…" such an
+  event can be restored from the archive, but has no Delete, and none can be restored from
+  Deleted; the row says why. Those are all the ways the UI changes an event: the editor's
+  Save and Archive, the grid's move, resize and Delete, and the archive's two buttons. An event whose create
   the server refused for good says so (`create_refused`); changing it sends it again.
 - **Recent sync activity**: the log, on request.
 

@@ -884,6 +884,23 @@ describe("calendar accounts in the calendar", () => {
     await act(async () => invoke(childProps.week, "onEventResize", timed, 30));
     expect(screen.getByText("“Planning” can't be changed here because someone else organizes it.")).toBeTruthy();
     expect(api.updatePlannerEvent).not.toHaveBeenCalled();
+    // Delete from its context menu: nothing is archived on the way to a Trash that would refuse it.
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await act(async () => invoke(childProps.week, "onEventDelete", timed));
+    expect(screen.getByText("“Planning” can't be changed here because someone else organizes it.")).toBeTruthy();
+    expect(api.archivePlannerEvent).not.toHaveBeenCalled();
+    expect(api.trashPlannerEvent).not.toHaveBeenCalled();
+    expect(api.cancelPlannerEventOccurrence).not.toHaveBeenCalled();
+    // The archive is told which events are read-only, in the event's own words.
+    fireEvent.click(screen.getByText("Calendars"));
+    fireEvent.click(screen.getByRole("button", { name: "Archived local events…" }));
+    const readOnly = (
+      childProps.archives as { readOnly(event: { id: string; series_id: string | null }): string | null }
+    ).readOnly;
+    expect(readOnly({ id: "series-1", series_id: null })).toBe("someone else organizes it");
+    expect(readOnly({ id: "replacement", series_id: "series-1" })).toBe("someone else organizes it");
+    expect(readOnly({ id: "series-recurring", series_id: null })).toBeNull();
+    act(() => invoke(childProps.archives, "onClose"));
 
     // An event that syncs and can be changed moves as any other.
     await act(async () => invoke(childProps.week, "onEventMove", recurring, "2026-10-29", 11));

@@ -824,6 +824,15 @@ describe("synced calendars", () => {
     expect(screen.getByLabelText("Calendar").matches(":disabled")).toBe(true);
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+    // The only buttons close the editor: its history is there to read (nothing in it restores an
+    // older version), and no key saves what the fields show.
+    await screen.findByText(/^Activity/);
+    expect(
+      screen.getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent),
+    ).toEqual(["Close event editor", "Close"]);
+    fireEvent.keyDown(screen.getByLabelText("Title"), { key: "Enter" });
+    fireEvent.keyDown(screen.getByLabelText("Title"), { key: "s", metaKey: true });
+    fireEvent.keyDown(document.body, { key: "s", metaKey: true });
     await userEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(close).toHaveBeenCalledTimes(1);
     expect(update).not.toHaveBeenCalled();

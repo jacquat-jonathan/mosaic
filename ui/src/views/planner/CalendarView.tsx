@@ -536,6 +536,10 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
   const deleteEvent = (occurrence: EventOccurrence) => {
     const series = events.find((item) => item.id === occurrence.series_id);
     if (!series) return;
+    setActionError(null);
+    // Asked before anything is written: archiving is allowed for a read-only event, so the
+    // planner would archive it and only then refuse the Trash, leaving it hidden.
+    if (refusedAsReadOnly(occurrence)) return;
     if (!editorDraft.current?.dirty()) setEditor(null);
     void sessionAction(async () => {
       if (occurrence.recurring) {
@@ -998,7 +1002,15 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
         />
       )}
       {archivesOpen && (
-        <EventArchiveDialog returnFocusRef={editorReturn} onClose={() => setArchivesOpen(false)} onChange={load} />
+        <EventArchiveDialog
+          returnFocusRef={editorReturn}
+          readOnly={(event) => {
+            const info = sync.info(event.series_id ?? event.id);
+            return info?.read_only ? (info.read_only_explanation ?? "it is read-only in Mosaic") : null;
+          }}
+          onClose={() => setArchivesOpen(false)}
+          onChange={load}
+        />
       )}
     </div>
   );

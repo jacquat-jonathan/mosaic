@@ -103,6 +103,9 @@ pub(crate) struct Registry {
     /// Every window is being closed for a vault switch, and one of them refused.
     closing_all: bool,
     kept: bool,
+    /// What the app is renaming or moving right now (`rename_path`): each file or folder under
+    /// the name it had before. See [`Registry::shown_in`].
+    moving: Vec<String>,
 }
 
 impl Registry {
@@ -137,6 +140,34 @@ impl Registry {
             .iter()
             .find(|w| w.label == label)
             .map(|w| w.path.as_str())
+    }
+
+    /// The app starts renaming or moving `from` (a file, or a folder with everything in it).
+    pub(crate) fn begin_move(&mut self, from: &str) {
+        self.moving.push(from.to_owned());
+    }
+
+    /// That rename ended: carried out and followed ([`Registry::renamed`]), or failed.
+    pub(crate) fn end_move(&mut self, from: &str) {
+        if let Some(at) = self.moving.iter().position(|m| m == from) {
+            self.moving.remove(at);
+        }
+    }
+
+    /// The file the window `label` shows, and whether the app is renaming or moving it right
+    /// now. While it is, the file is missing under the name the window knows and nothing has
+    /// told the window yet: the window waits for the move instead of taking its file for
+    /// deleted. Once the move is followed the path is the new one, whether or not the window
+    /// has heard.
+    pub(crate) fn shown_in(&self, label: &str) -> Option<(String, bool)> {
+        let path = self.path_of(label)?;
+        let moving = self.moving.iter().any(|from| {
+            path == from
+                || path
+                    .strip_prefix(from.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+        });
+        Some((path.to_owned(), moving))
     }
 
     /// The files that have a window, in the order their windows were opened.
@@ -204,6 +235,7 @@ impl Registry {
         }
         self.root = Some(root.to_owned());
         self.front = None;
+        self.moving.clear();
         Activated {
             stale: std::mem::take(&mut self.windows)
                 .into_iter()
@@ -502,6 +534,37 @@ pub(crate) fn vault_activated(app: &AppHandle, root: &str) {
     }
 }
 
+/// A rename or move the app is carrying out, from before the file moves until the note windows
+/// were told (or it failed). While it lasts, a note window that finds its file missing learns
+/// from `note_window_path` that it is moving, whichever of the watcher's event and the move's
+/// own reaches it first.
+pub(crate) struct Moving<'a> {
+    app: &'a AppHandle,
+    from: String,
+}
+
+/// The app is about to rename or move `from`, spelled as the vault lists it.
+pub(crate) fn moving<'a>(app: &'a AppHandle, from: &str) -> Moving<'a> {
+    registry(app).begin_move(from);
+    Moving {
+        app,
+        from: from.to_owned(),
+    }
+}
+
+impl Moving<'_> {
+    /// The file is at `to` now: its windows follow, then stop waiting.
+    pub(crate) fn done(self, to: &str) {
+        moved(self.app, &self.from, to);
+    }
+}
+
+impl Drop for Moving<'_> {
+    fn drop(&mut self) {
+        registry(self.app).end_move(&self.from);
+    }
+}
+
 /// A file or folder was renamed or moved through Mosaic: note windows follow their files.
 pub(crate) fn moved(app: &AppHandle, from: &str, to: &str) {
     let moved = registry(app).renamed(from, to);
@@ -638,18 +701,35 @@ pub(crate) fn open_note_window(
     Ok(paths)
 }
 
-/// The file the calling note window shows; none when the caller isn't a note window (or its file
-/// left the registry while it was loading).
+/// The file the calling note window shows (`note_window_path`).
+#[derive(Serialize, specta::Type, Debug, PartialEq, Eq)]
+pub(crate) struct NoteWindowFile {
+    /// None when the caller isn't a note window, or its file left the registry while it loaded.
+    path: Option<String>,
+    /// The app is renaming or moving the file right now: it is missing under `path` and the
+    /// window will be told where it went. A window never takes a moving file for deleted.
+    moving: bool,
+}
+
+/// The file the calling note window shows, and whether the app is moving it right now. A note
+/// window asks when it opens, and again when its file is missing on disk, to tell a rename from
+/// a deletion.
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn note_window_path(
     window: WebviewWindow,
     windows: State<'_, NoteWindows>,
-) -> Option<String> {
-    windows
-        .registry()
-        .path_of(window.label())
-        .map(str::to_owned)
+) -> NoteWindowFile {
+    match windows.registry().shown_in(window.label()) {
+        Some((path, moving)) => NoteWindowFile {
+            path: Some(path),
+            moving,
+        },
+        None => NoteWindowFile {
+            path: None,
+            moving: false,
+        },
+    }
 }
 
 /// Shows `path` where it belongs when that isn't the calling window: in the window of its own if
@@ -828,6 +908,56 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(registry.path_of("note-3"), Some("Notes2/Other.md"));
+    }
+
+    #[test]
+    fn a_window_knows_its_file_is_moving_from_before_the_move_until_it_was_followed() {
+        let mut registry = Registry::default();
+        registry.activated("/vault");
+        registry.open("Notes/Plan.md");
+        registry.open("Notes2/Other.md");
+        let shown = |registry: &Registry, label: &str| registry.shown_in(label).unwrap();
+        assert_eq!(shown(&registry, "note-1"), ("Notes/Plan.md".into(), false));
+        assert_eq!(registry.shown_in("main"), None);
+        // The app starts renaming the file: missing on disk from now on, and not deleted.
+        registry.begin_move("Notes/Plan.md");
+        assert_eq!(shown(&registry, "note-1"), ("Notes/Plan.md".into(), true));
+        assert_eq!(
+            shown(&registry, "note-2"),
+            ("Notes2/Other.md".into(), false)
+        );
+        // Followed: the window's file is the new one, even before the window hears of it.
+        registry.renamed("Notes/Plan.md", "Notes/Roadmap.md");
+        assert_eq!(registry.shown_in("note-1").unwrap().0, "Notes/Roadmap.md");
+        registry.end_move("Notes/Plan.md");
+        assert_eq!(
+            shown(&registry, "note-1"),
+            ("Notes/Roadmap.md".into(), false)
+        );
+        // A folder: every window inside it waits, and no folder that only starts with its name.
+        registry.begin_move("Notes");
+        assert!(shown(&registry, "note-1").1);
+        assert!(!shown(&registry, "note-2").1);
+        // The move failed: nothing was renamed, and nothing is moving any more.
+        registry.end_move("Notes");
+        assert_eq!(
+            shown(&registry, "note-1"),
+            ("Notes/Roadmap.md".into(), false)
+        );
+        // Two moves of one path at once (a retry while the first still rewrites links) end one
+        // by one; ending one nobody began changes nothing.
+        registry.begin_move("Notes");
+        registry.begin_move("Notes");
+        registry.end_move("Notes");
+        assert!(shown(&registry, "note-1").1);
+        registry.end_move("Notes");
+        registry.end_move("Notes");
+        assert!(!shown(&registry, "note-1").1);
+        // Another vault: nothing of the old one is moving there.
+        registry.begin_move("Notes");
+        registry.activated("/other");
+        registry.open("Notes/Plan.md");
+        assert!(!registry.shown_in("note-3").unwrap().1);
     }
 
     #[test]

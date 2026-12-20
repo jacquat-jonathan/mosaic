@@ -55,7 +55,11 @@ overrides it, `settings::app_support_dir`); **Cache** is `~/Library/Caches/mosai
   whose buffer has no unsaved changes reloads on `vault-changed`; one with unsaved changes shows
   the Conflict bar. The host keeps one window per file, so two buffers of one file should not
   arise; if they do (a tab opened while its note was moving to a window), the hash check is what
-  protects the file. A note window never outlives its activation: the main window has every note
+  protects the file. A rename or move is never taken for a deletion: the host marks a file as
+  moving from before `rename_path` touches the disk until its window was told
+  (`note-window-moved`), and a note window that finds its file missing (the watcher's report, or
+  a save) asks the host (`note_window_path`) before it closes or flags anything, so the order in
+  which the two reach it doesn't matter. A note window never outlives its activation: the main window has every note
   window save and close before it switches vaults, and the host closes any that is left when
   another vault is activated ([VAULT_SESSIONS.md](VAULT_SESSIONS.md)).
 - **Backups.** The only automatic copy is the planner backup taken before a schema migration. A

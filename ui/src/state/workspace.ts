@@ -116,6 +116,18 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     }, ms);
   };
 
+  /**
+   * Note window: its file is missing under `path`. Another window renames and moves files, so only
+   * the host knows whether this is a rename or move the app is carrying out: the watcher's report and
+   * a save can both find the file gone before the move's own event (`note-window-moved`) arrives.
+   * `moving`: on its way, the event follows. `to`: the host followed it there already. Null: gone.
+   */
+  const whereItWent = async (path: string): Promise<{ moving: true } | { moving: false; to: string } | null> => {
+    const host = await api.noteWindowFile().catch(() => null);
+    if (host?.moving) return { moving: true };
+    return host?.path && host.path !== path ? { moving: false, to: host.path } : null;
+  };
+
   /** One write of a file's buffer; the outcome applies to the buffer wherever it is when it returns. */
   const writeOnce = async (p: SaveState) => {
     const path = p.path;
@@ -152,8 +164,15 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       else if (isCoreError(e) && e.code === "not_found") {
         // Moved while the write was on its way: write it at its new path. Otherwise it was deleted
         // on disk, and a retry cannot succeed: the deleted bar offers to save it again or discard it.
+        const move = p.path === path && isNoteWindow() ? await whereItWent(path) : null;
+        if (!current()) return;
         if (p.path !== path) p.again = true;
-        else updateBuffer(path, { deleted: true });
+        // Being moved by the app: saved where it went once this window hears, never flagged deleted.
+        else if (move?.moving) schedule(p, RETRY_MS);
+        else if (move) {
+          get().renamed(path, move.to);
+          p.again = true;
+        } else updateBuffer(path, { deleted: true });
       } else {
         updateBuffer(p.path, { error: errorMessage(e) });
         // Keep trying (an offline disk, a full disk) until it saves; never in another activation.
@@ -520,6 +539,17 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         if (!(isCoreError(e) && e.code === "not_found")) return;
       }
       if (!current() || underRename(path)) return;
+      if (!disk && isNoteWindow()) {
+        // Missing, in a note window: a rename is not a deletion, whichever of the watcher's report
+        // and the move's own event comes first. The buffer follows the file; nothing closes.
+        const move = await whereItWent(path);
+        if (!current()) return;
+        if (move?.moving) return;
+        if (move) {
+          get().renamed(path, move.to);
+          return get().externalChange(move.to);
+        }
+      }
       // Typing an editor hasn't reported yet is an unsaved edit: the disk's version mustn't replace it.
       flushPendingEdits();
       const now = get().buffers[path];

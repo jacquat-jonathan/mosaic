@@ -505,7 +505,7 @@ names in Notes are proposals for the slice, not commitments.
 | `show_capture` | excluded (window: quick capture window) | |
 | `hide_capture` | excluded (window: quick capture window) | |
 | `open_note_window` | excluded (window: a note in a window of its own) | |
-| `note_window_path` | excluded (window: a note in a window of its own) | |
+| `note_window_path` | excluded (window: a note in a window of its own; also says whether the app is moving its file right now) | |
 | `show_note` | excluded (window: a note in a window of its own) | |
 | `run_in_main_window` | excluded (window: a note in a window of its own) | |
 | `close_note_window` | excluded (window: a note in a window of its own) | |

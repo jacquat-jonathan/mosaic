@@ -99,7 +99,8 @@ export const noteWindowCommands = {
     // In the app the main window opened the vault before this window existed. A page has its own
     // mock, so it opens the vault itself.
     if (own !== null && !M.opened) await cmds().openVault(DEFAULT_ROOT);
-    return own;
+    // Every page has its own vault: no other window can be moving this one's file.
+    return { path: own, moving: false };
   },
   showNote: async (path, generation) => {
     checkGeneration(generation);

@@ -654,9 +654,14 @@ fn rename_path(
     generation: String,
 ) -> CmdResult<Renamed> {
     let ws = state.get_for(&generation)?;
+    // From here until its windows were told, the file is missing under its old name: a note
+    // window that notices first (the watcher is quick, rewriting links is not) must not take
+    // it for deleted. Named as the vault lists it, which is how windows know their files.
+    let was = ws.vault.spelled(&from).unwrap_or_else(|_| from.clone());
+    let moving = note_windows::moving(&app, &was);
     let renamed = ws.files.rename(&from, &to, true)?;
     tessera::follow_move(&app, &ws, &from, &renamed.path);
-    note_windows::moved(&app, &from, &renamed.path);
+    moving.done(&renamed.path);
     Ok(renamed)
 }
 

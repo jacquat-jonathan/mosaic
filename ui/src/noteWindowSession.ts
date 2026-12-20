@@ -30,7 +30,7 @@ async function adopt(vault: VaultInfo): Promise<boolean> {
  * show (no vault, or the file left the host's list while the page loaded).
  */
 export async function openNoteWindowSession(): Promise<string | null> {
-  const path = await api.noteWindowPath();
+  const { path } = await api.noteWindowFile();
   const vault = path ? await api.currentVault() : null;
   if (!path || !vault) return null;
   if (!(await adopt(vault))) return null;

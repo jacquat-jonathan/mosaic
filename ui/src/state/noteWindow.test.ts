@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../ipc/api";
 import type { VaultInfo } from "../ipc/types";
 import { setWindowCloser, setWindowKindForTests, useNoteWindows } from "../noteWindow";
-import { type Buffer, resetBuffersForTests } from "./buffers";
+import { type Buffer, RETRY_MS, resetBuffersForTests } from "./buffers";
 import {
   JOURNAL_DELAY_MS,
   journalNow,
@@ -154,6 +154,109 @@ describe("a note in a window of its own", () => {
     ws().renamed("Notes", "Archive/Notes");
     expect(ws().panes[0]).toMatchObject({ tabs: ["Archive/Notes/Plan.md"], active: "Archive/Notes/Plan.md" });
     expect(ws().buffers["Archive/Notes/Plan.md"]).toMatchObject({ content: "mine", dirty: true });
+  });
+
+  // Another window renames the file: this one hears of it twice, from the watcher (the old path is
+  // gone) and from the host (`note-window-moved`), in either order. Neither order may close the
+  // window as "deleted" or flag its unsaved changes as a deleted file's.
+  const gone = { code: "not_found", message: "not found" };
+  const diskAfterMove = (from: string, to: string) =>
+    vi.mocked(api.read).mockImplementation(async (path) => {
+      if (path === from) throw gone;
+      return onDisk(to, "saved");
+    });
+
+  test("a rename the watcher reports before the host does never closes the window", async () => {
+    show(note("Notes/Plan.md", { baseHash: "hash of saved" }));
+    diskAfterMove("Notes/Plan.md", "Notes/Roadmap.md");
+    // The app is still carrying the rename out (rewriting links): the host says so.
+    const host = vi.spyOn(api, "noteWindowFile").mockResolvedValue({ path: "Notes/Plan.md", moving: true });
+    await ws().externalChange("Notes/Plan.md");
+    expect(closed).toEqual([]);
+    expect(ws().buffers["Notes/Plan.md"]).toMatchObject({ deleted: false, content: "saved" });
+    // Then the move's own event.
+    host.mockResolvedValue({ path: "Notes/Roadmap.md", moving: false });
+    ws().renamed("Notes/Plan.md", "Notes/Roadmap.md");
+    await ws().externalChange("Notes/Roadmap.md");
+    expect(closed).toEqual([]);
+    expect(ws().panes[0]).toMatchObject({ tabs: ["Notes/Roadmap.md"], active: "Notes/Roadmap.md" });
+    expect(ws().buffers["Notes/Roadmap.md"]).toMatchObject({ deleted: false, dirty: false, content: "saved" });
+  });
+
+  test("a rename the watcher reports first never flags unsaved changes as a deleted file's", async () => {
+    show(note("Notes/Plan.md", { content: "mine", dirty: true }));
+    diskAfterMove("Notes/Plan.md", "Notes/Roadmap.md");
+    vi.spyOn(api, "noteWindowFile").mockResolvedValue({ path: "Notes/Plan.md", moving: true });
+    await ws().externalChange("Notes/Plan.md");
+    expect(closed).toEqual([]);
+    expect(ws().buffers["Notes/Plan.md"]).toMatchObject({ deleted: false, dirty: true, content: "mine" });
+  });
+
+  test("a rename the host already followed moves the buffer, before its event arrives", async () => {
+    show(note("Notes/Plan.md", { content: "mine", dirty: true }));
+    diskAfterMove("Notes/Plan.md", "Notes/Roadmap.md");
+    // The watcher's report was slow: the rename is done and followed, its event still on its way.
+    vi.spyOn(api, "noteWindowFile").mockResolvedValue({ path: "Notes/Roadmap.md", moving: false });
+    await ws().externalChange("Notes/Plan.md");
+    expect(closed).toEqual([]);
+    expect(Object.keys(ws().buffers)).toEqual(["Notes/Roadmap.md"]);
+    expect(ws().buffers["Notes/Roadmap.md"]).toMatchObject({ deleted: false, dirty: true, content: "mine" });
+    // The event, late: nothing left to move.
+    ws().renamed("Notes/Plan.md", "Notes/Roadmap.md");
+    expect(ws().panes[0].tabs).toEqual(["Notes/Roadmap.md"]);
+  });
+
+  test("a rename the host reports before the watcher does never closes the window", async () => {
+    show(note("Notes/Plan.md", { content: "mine", dirty: true }));
+    diskAfterMove("Notes/Plan.md", "Notes/Roadmap.md");
+    const host = vi.spyOn(api, "noteWindowFile").mockResolvedValue({ path: "Notes/Roadmap.md", moving: false });
+    ws().renamed("Notes/Plan.md", "Notes/Roadmap.md");
+    // The watcher's report of the old path, afterwards: no buffer is there any more.
+    await ws().externalChange("Notes/Plan.md");
+    await ws().externalChange("Notes/Roadmap.md");
+    expect(closed).toEqual([]);
+    expect(host).not.toHaveBeenCalled();
+    expect(ws().buffers["Notes/Roadmap.md"]).toMatchObject({ deleted: false, dirty: true, content: "mine" });
+  });
+
+  test("a save that finds the file moving waits for the move, then saves where the file went", async () => {
+    vi.useFakeTimers();
+    show(note("Notes/Plan.md", { content: "mine", dirty: true }));
+    const write = vi
+      .spyOn(api, "write")
+      .mockRejectedValueOnce(gone)
+      .mockResolvedValue({ path: "Notes/Roadmap.md", hash: "written", review: null } as unknown as Written);
+    const host = vi.spyOn(api, "noteWindowFile").mockResolvedValue({ path: "Notes/Plan.md", moving: true });
+    await ws().save("Notes/Plan.md");
+    expect(ws().buffers["Notes/Plan.md"]).toMatchObject({ deleted: false, dirty: true });
+    // The move's event; the save that waited is made at the new path.
+    host.mockResolvedValue({ path: "Notes/Roadmap.md", moving: false });
+    ws().renamed("Notes/Plan.md", "Notes/Roadmap.md");
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    expect(write.mock.calls.map(([path]) => path)).toEqual(["Notes/Plan.md", "Notes/Roadmap.md"]);
+    expect(ws().buffers["Notes/Roadmap.md"]).toMatchObject({ deleted: false, dirty: false, baseHash: "written" });
+    expect(closed).toEqual([]);
+  });
+
+  test("a save that finds the file already moved follows it at once", async () => {
+    show(note("Notes/Plan.md", { content: "mine", dirty: true }));
+    const write = vi
+      .spyOn(api, "write")
+      .mockRejectedValueOnce(gone)
+      .mockResolvedValue({ path: "Notes/Roadmap.md", hash: "written", review: null } as unknown as Written);
+    vi.spyOn(api, "noteWindowFile").mockResolvedValue({ path: "Notes/Roadmap.md", moving: false });
+    await ws().save("Notes/Plan.md");
+    expect(write.mock.calls.map(([path]) => path)).toEqual(["Notes/Plan.md", "Notes/Roadmap.md"]);
+    expect(ws().buffers["Notes/Roadmap.md"]).toMatchObject({ deleted: false, dirty: false });
+  });
+
+  test("a file that is gone and not moving is still a deleted file", async () => {
+    show(note("Notes/Plan.md", { content: "mine", dirty: true }));
+    vi.mocked(api.read).mockRejectedValue(gone);
+    vi.spyOn(api, "write").mockRejectedValue(gone);
+    vi.spyOn(api, "noteWindowFile").mockResolvedValue({ path: "Notes/Plan.md", moving: false });
+    await ws().save("Notes/Plan.md");
+    expect(ws().buffers["Notes/Plan.md"]).toMatchObject({ deleted: true, dirty: true, content: "mine" });
   });
 
   test("never opens, switches or reconnects a vault itself", async () => {

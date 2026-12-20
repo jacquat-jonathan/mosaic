@@ -487,8 +487,9 @@ export const api = {
   /** Opens `path` in a window of its own, or brings the window it has to the front; the files that
    *  have a window now (src-tauri/src/note_windows.rs). */
   openNoteWindow: (path: string, generation = sessionGeneration()) => cmd.openNoteWindow(path, generation),
-  /** The file this note window shows; null in any other window. */
-  noteWindowPath: () => cmd.noteWindowPath(),
+  /** The file this note window shows (none in any other window), and whether the app is renaming or
+   *  moving it right now: asked again when the file is missing, to tell a rename from a deletion. */
+  noteWindowFile: () => cmd.noteWindowPath(),
   /** Shows `path` where it belongs when that isn't this window: in the window of its own if it has
    *  one, or, asked by a note window, in the main window. False: this window shows it itself. */
   showNote: (path: string, generation = sessionGeneration()) => cmd.showNote(path, generation),

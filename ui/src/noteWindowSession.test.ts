@@ -301,7 +301,7 @@ describe("the page of a note window", () => {
   });
 
   test("is not a main window: it opens no note window and closes none", async () => {
-    expect(await api.noteWindowPath()).toBe("Plan.md");
+    expect(await api.noteWindowFile()).toEqual({ path: "Plan.md", moving: false });
     const focus = vi.spyOn(window, "focus").mockImplementation(() => {});
     await api.raiseWindow();
     expect(focus).toHaveBeenCalledTimes(1);

@@ -334,10 +334,11 @@ export const commands = {
 	 */
 	openNoteWindow: (path: string, generation: string) => __TAURI_INVOKE<string[]>("open_note_window", { path, generation }),
 	/**
-	 *  The file the calling note window shows; none when the caller isn't a note window (or its file
-	 *  left the registry while it was loading).
+	 *  The file the calling note window shows, and whether the app is moving it right now. A note
+	 *  window asks when it opens, and again when its file is missing on disk, to tell a rename from
+	 *  a deletion.
 	 */
-	noteWindowPath: () => __TAURI_INVOKE<string | null>("note_window_path"),
+	noteWindowPath: () => __TAURI_INVOKE<NoteWindowFile>("note_window_path"),
 	/**
 	 *  Shows `path` where it belongs when that isn't the calling window: in the window of its own if
 	 *  it has one, or, asked by a note window, in the main window (a note window shows one file).
@@ -996,6 +997,17 @@ export type MoveTask = {
 };
 
 export type NewNoteLocation = "current" | "root" | "folder";
+
+/**  The file the calling note window shows (`note_window_path`). */
+export type NoteWindowFile = {
+	/**  None when the caller isn't a note window, or its file left the registry while it loaded. */
+	path: string | null,
+	/**
+	 *  The app is renaming or moving the file right now: it is missing under `path` and the
+	 *  window will be told where it went. A window never takes a moving file for deleted.
+	 */
+	moving: boolean,
+};
 
 /**  How far closing every note window got (`close_note_windows`). */
 export type NoteWindowsClosing = {

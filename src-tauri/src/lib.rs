@@ -281,6 +281,10 @@ fn activate(app: AppHandle, state: &AppState, ws: Workspace) -> CmdResult<VaultI
             for (from, to) in &changes.renames {
                 note_windows::moved(&events, from, to);
             }
+            // A note a window deleted is there again: that deletion is no longer the window's
+            // to report.
+            let root = event_ws.vault.root().to_path_buf();
+            note_windows::files_changed(&events, |path| root.join(path).is_file());
             let _ = events.emit(
                 "vault-changed",
                 VaultChanges {
@@ -1064,12 +1068,16 @@ fn replace_in_files(
 /// Undoes every change of one operation (a tag rename, a replace, a move to the Trash) together.
 #[tauri::command(async)]
 #[specta::specta]
-fn undo_operation(
+fn undo_operation<R: tauri::Runtime>(
+    app: AppHandle<R>,
     state: State<AppState>,
     id: i64,
     generation: String,
 ) -> CmdResult<OperationUndone> {
-    state.get_for(&generation)?.files.undo_operation(id)
+    let undone = state.get_for(&generation)?.files.undo_operation(id)?;
+    // A note window that made this deletion and is still open has nothing left to report.
+    note_windows::deletion_undone(&app, id);
+    Ok(undone)
 }
 
 #[tauri::command(async)]
@@ -1410,7 +1418,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             restore_version,
             ai_activity,
             undo_change,
-            undo_operation,
+            undo_operation::<tauri::Wry>,
             absolute_path,
             assets::asset_path,
             open_in_default_app,

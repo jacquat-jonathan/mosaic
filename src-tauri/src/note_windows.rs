@@ -160,6 +160,27 @@ impl Registry {
         }
     }
 
+    /// The deletion `operation` was undone: the note is back, and a window that made it has no
+    /// deletion of its own to report if its file goes missing later for another reason.
+    fn undone(&mut self, operation: i64) {
+        for window in &mut self.windows {
+            if window.trashed.as_ref().and_then(|t| t.operation) == Some(operation) {
+                window.trashed = None;
+            }
+        }
+    }
+
+    /// Files changed. A window whose note `exists` again (restored from the Trash by hand, made
+    /// anew by someone) did not close on its deletion: what that deletion did is forgotten, so
+    /// its operation is never handed to the main window for a later, unrelated disappearance.
+    fn back(&mut self, exists: impl Fn(&str) -> bool) {
+        for window in &mut self.windows {
+            if window.trashed.is_some() && exists(&window.path) {
+                window.trashed = None;
+            }
+        }
+    }
+
     /// What the window `label` shows, and what its own deletion of it did, if it deleted it.
     /// Asked once, as the window closes.
     fn closing_deleted(&mut self, label: &str) -> Option<(String, Option<Trashed>)> {
@@ -945,6 +966,21 @@ pub(crate) fn trashed<R: Runtime>(app: &AppHandle<R>, label: &str, trashed: &Tra
     }
 }
 
+/// The deletion `operation` was undone (`undo_operation`): no note window reports it any more.
+pub(crate) fn deletion_undone<R: Runtime>(app: &AppHandle<R>, operation: i64) {
+    // Where there are no note windows at all (a command run without the app around it), there
+    // is nothing to forget.
+    if let Some(windows) = app.try_state::<NoteWindows>() {
+        windows.inner().registry().undone(operation);
+    }
+}
+
+/// The vault's files changed: a note window whose deleted note `exists` again forgets what its
+/// deletion did.
+pub(crate) fn files_changed<R: Runtime>(app: &AppHandle<R>, exists: impl Fn(&str) -> bool) {
+    registry(app).back(exists);
+}
+
 /// Closes the calling note window, which has saved its note (⌘W, or its file was deleted: the
 /// main window then says so, since the window that could have is gone, and offers the Undo of a
 /// deletion the window made itself).
@@ -1366,6 +1402,55 @@ mod tests {
         assert_eq!(sent[0].1["trashed"], serde_json::Value::Null);
     }
 
+    /// The window deleted its note and is still open when the deletion is undone (the main
+    /// window's Undo command). If the note goes missing again later, by someone else's hand,
+    /// the main window gets no operation to undo: the one the window knew is spent.
+    #[test]
+    fn a_deletion_that_was_undone_is_not_handed_to_the_main_window_later() {
+        let host = Host::new();
+        host.open("Home.md").unwrap();
+        host.sent();
+        let delete = |label: &str| {
+            crate::delete_path(
+                host.window(label),
+                host.app.state(),
+                "Home.md".into(),
+                "1".into(),
+            )
+        };
+        let undo = |id: i64| {
+            crate::undo_operation(host.app.handle().clone(), host.app.state(), id, "1".into())
+        };
+        let own = delete("note-1").unwrap();
+        undo(own.operation.unwrap()).unwrap();
+        assert!(host.vault.path().join("Home.md").is_file());
+        // Deleted again, from the main window this time.
+        delete(MAIN).unwrap();
+        close_note_window(host.window("note-1"), true);
+        let sent = host.sent();
+        assert_eq!(sent[0].1["path"], "Home.md");
+        assert_eq!(sent[0].1["trashed"], serde_json::Value::Null);
+
+        // The same when the file simply is there again (put back by hand) as the watcher reports.
+        host.open("Notes/Plan.md").unwrap();
+        host.sent();
+        crate::delete_path(
+            host.window("note-2"),
+            host.app.state(),
+            "Notes/Plan.md".into(),
+            "1".into(),
+        )
+        .unwrap();
+        let root = host.vault.path().to_path_buf();
+        std::fs::write(root.join("Notes/Plan.md"), "back").unwrap();
+        files_changed(host.app.handle(), |path| root.join(path).is_file());
+        std::fs::remove_file(root.join("Notes/Plan.md")).unwrap();
+        close_note_window(host.window("note-2"), true);
+        let sent = host.sent();
+        assert_eq!(sent[0].1["path"], "Notes/Plan.md");
+        assert_eq!(sent[0].1["trashed"], serde_json::Value::Null);
+    }
+
     #[test]
     fn a_window_reports_only_the_deletion_of_the_note_it_shows_and_once() {
         let mut windows = Registry::default();
@@ -1402,6 +1487,44 @@ mod tests {
         // A window that isn't open has nothing to say.
         windows.trashed("note-9", &trashed(&["a.md"], Some(8)));
         assert_eq!(windows.closing_deleted("note-9"), None);
+    }
+
+    /// A window that deleted its note normally closes at once. When it didn't (the deletion was
+    /// undone first, or the file is there again), a later disappearance of the file is not that
+    /// deletion: its operation must not reach the main window as something to undo.
+    #[test]
+    fn a_deletion_that_was_undone_or_whose_file_came_back_is_not_reported_later() {
+        let mut windows = Registry::default();
+        windows.activated("/v");
+        windows.open("/v", "a.md");
+        windows.open("/v", "b.md");
+        windows.open("/v", "c.md");
+        let trashed = |path: &str, operation| Trashed {
+            deleted: vec![path.to_string()],
+            operation,
+            ..Trashed::default()
+        };
+        windows.trashed("note-1", &trashed("a.md", Some(7)));
+        windows.trashed("note-2", &trashed("b.md", Some(8)));
+        windows.trashed("note-3", &trashed("c.md", None));
+
+        // Another operation was undone: nothing changes. Then this window's own.
+        windows.undone(8_000);
+        windows.undone(7);
+        assert_eq!(
+            windows.closing_deleted("note-1"),
+            Some(("a.md".into(), None))
+        );
+        // b.md is still gone, c.md is back (it had no operation: put back by hand).
+        windows.back(|path| path == "c.md" || path == "a.md");
+        assert_eq!(
+            windows.closing_deleted("note-3"),
+            Some(("c.md".into(), None))
+        );
+        assert_eq!(
+            windows.closing_deleted("note-2"),
+            Some(("b.md".into(), Some(trashed("b.md", Some(8)))))
+        );
     }
 
     #[test]

@@ -558,3 +558,89 @@ fn a_dry_run_leaves_the_planner_database_exactly_as_it_was() {
     assert_eq!(dump(&bench), before);
     assert!(bench.writes().is_empty());
 }
+
+#[test]
+fn an_account_in_a_state_this_mosaic_does_not_know_is_treated_as_paused() {
+    // The accounts table as a newer Mosaic might make it: with a state this one has no name
+    // for. `CREATE TABLE IF NOT EXISTS` leaves the table as it finds it.
+    let vault = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(vault.path().join(".mosaic")).unwrap();
+    Connection::open(vault.path().join(".mosaic/planner.sqlite3"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE sync_accounts (
+                id TEXT PRIMARY KEY,
+                provider TEXT NOT NULL,
+                name TEXT NOT NULL,
+                config_json TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN
+                    ('active', 'needs_credentials', 'needs_setup', 'disabled', 'held_by_policy')),
+                status_detail TEXT,
+                failures INTEGER NOT NULL DEFAULT 0,
+                backoff_until TEXT,
+                last_sync_at TEXT,
+                last_error TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );",
+        )
+        .unwrap();
+    let bench = Bench::build(
+        std::sync::Arc::new(crate::calendar_sync::testing::FakeCalDav::start(
+            super::USER,
+            super::PASSWORD,
+        )),
+        Some(vault),
+        true,
+    );
+    bench.sync();
+    // Something waits to be sent, and would be.
+    bench.create_in(
+        "work",
+        super::timed(
+            "Mine",
+            "2026-05-04T08:00:00Z",
+            "2026-05-04T09:00:00Z",
+            "Europe/Zurich",
+        ),
+    );
+    assert!(bench.planner.sync_has_outbound_work().unwrap());
+
+    assert_eq!(
+        other_program(&bench)
+            .execute("UPDATE sync_accounts SET status = 'held_by_policy'", [])
+            .unwrap(),
+        1
+    );
+    // Read as paused, by the list and by whatever decides that a pass is worth making.
+    let accounts = bench.planner.sync_accounts().unwrap();
+    assert_eq!(
+        accounts[0].status,
+        crate::planner::SyncAccountStatus::Disabled
+    );
+    assert!(!bench.planner.sync_has_outbound_work().unwrap());
+    // A pass sends nothing, in a dry run or for real, and changes nothing about the account.
+    bench.server.take_requests();
+    assert_eq!(bench.plan().outcome, SyncOutcome::Disabled);
+    assert_eq!(
+        bench.run(crate::calendar_sync::SyncMode::Apply).outcome,
+        SyncOutcome::Disabled
+    );
+    assert!(bench.server.take_requests().is_empty());
+    assert_eq!(bench.remote_titles("work"), Vec::<String>::new());
+    let status: String = other_program(&bench)
+        .query_row("SELECT status FROM sync_accounts", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(status, "held_by_policy");
+    // The same vault opened again reads it the same way.
+    let again = reopened(&bench);
+    assert_eq!(
+        again.planner.sync_accounts().unwrap()[0].status,
+        crate::planner::SyncAccountStatus::Disabled
+    );
+    assert_eq!(
+        again.run(crate::calendar_sync::SyncMode::Apply).outcome,
+        SyncOutcome::Disabled
+    );
+    assert!(again.server.take_requests().is_empty());
+}

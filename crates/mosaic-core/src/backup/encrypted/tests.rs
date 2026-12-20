@@ -518,6 +518,53 @@ fn a_supplied_passphrase_loses_one_line_break_and_nothing_else() {
 }
 
 #[test]
+fn the_longest_passphrase_is_taken_with_its_line_break_and_one_byte_more_is_not() {
+    let longest = "a".repeat(4096);
+    let bare = Passphrase::read_from(longest.as_bytes()).unwrap();
+    // The line break a file or `echo` ends with is not part of the passphrase, so it doesn't
+    // count against its length either.
+    for ending in ["\n", "\r\n"] {
+        let supplied = format!("{longest}{ending}");
+        let read = Passphrase::read_from(supplied.as_bytes())
+            .unwrap_or_else(|e| panic!("{ending:?}: {e}"));
+        assert!(read.matches(&bare), "{ending:?}");
+    }
+    // Delivered a few bytes at a time, as a pipe may.
+    struct Trickle<'a>(&'a [u8]);
+    impl Read for Trickle<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.len().min(buf.len()).min(7);
+            buf[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+    let supplied = format!("{longest}\n");
+    assert!(
+        Passphrase::read_from(Trickle(supplied.as_bytes()))
+            .unwrap()
+            .matches(&bare)
+    );
+    // One byte more is too long, however it ends and however much follows.
+    let over = "a".repeat(4097);
+    for supplied in [
+        over.clone(),
+        format!("{over}\n"),
+        format!("{over}\r\n"),
+        format!("{longest}\n\n"),
+        format!("{longest}\r\n\n"),
+        format!("{longest}\n{longest}"),
+        "a".repeat(100_000),
+    ] {
+        let refused = message(Passphrase::read_from(supplied.as_bytes()));
+        assert!(refused.contains("longer than 4096"), "{}", supplied.len());
+        assert!(!refused.contains("aaaa"));
+        let refused = message(Passphrase::read_from(Trickle(supplied.as_bytes())));
+        assert!(refused.contains("longer than 4096"), "{}", supplied.len());
+    }
+}
+
+#[test]
 fn an_age_file_that_is_not_a_bundle_is_refused_without_writing_outside_the_staging() {
     let temp = tempfile::tempdir().unwrap();
     let support = folder(temp.path(), "support");
@@ -594,4 +641,114 @@ fn an_age_file_that_is_not_a_bundle_is_refused_without_writing_outside_the_stagi
     let file = seal_tar("bare.age", &[("mosaic-backup/content/a.md", regular)]);
     assert!(restore_encrypted(&file, &dest, &support, false, &passphrase()).is_err());
     assert!(!dest.exists() && leftovers(temp.path()).is_empty());
+}
+
+/// Seals a hand-made tar stream as an encrypted bundle would be.
+fn seal_archive(file: &Path, fill: impl FnOnce(&mut tar::Builder<&mut dyn Write>)) {
+    let mut recipient = age::scrypt::Recipient::new(SecretString::from(PASSPHRASE));
+    recipient.set_work_factor(QUICK);
+    let mut writer =
+        age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
+            .unwrap()
+            .wrap_output(fs::File::create(file).unwrap())
+            .unwrap();
+    {
+        let mut tar = tar::Builder::new(&mut writer as &mut dyn Write);
+        fill(&mut tar);
+        tar.finish().unwrap();
+    }
+    writer.finish().unwrap();
+}
+
+#[test]
+fn a_name_or_header_larger_than_any_bundles_is_refused_before_it_is_read_into_memory() {
+    let temp = tempfile::tempdir().unwrap();
+    let support = folder(temp.path(), "support");
+    let dest = temp.path().join("restored");
+    let note = |tar: &mut tar::Builder<&mut dyn Write>, path: &str| {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_mode(0o600);
+        header.set_size(4);
+        tar.append_data(&mut header, path, &b"note"[..]).unwrap();
+    };
+    // A GNU long name of 3 MiB in front of a file: the archive reader would read all of it.
+    let long_name = temp.path().join("long-name.age");
+    seal_archive(&long_name, |tar| {
+        let name = format!("mosaic-backup/content/{}.md", "a".repeat(3 * 1024 * 1024));
+        note(tar, &name);
+    });
+    // A PAX extended header of 3 MiB, as a hand-made archive might carry attributes.
+    let pax = temp.path().join("pax.age");
+    seal_archive(&pax, |tar| {
+        let record = format!("3145745 comment={}\n", "b".repeat(3 * 1024 * 1024));
+        let mut header = tar::Header::new_ustar();
+        header.set_entry_type(tar::EntryType::XHeader);
+        header.set_path("PaxHeaders/a.md").unwrap();
+        header.set_size(record.len() as u64);
+        header.set_cksum();
+        tar.append(&header, record.as_bytes()).unwrap();
+        note(tar, "mosaic-backup/content/a.md");
+    });
+    // A folder entry that claims megabytes of content, which the reader would skip over.
+    let folder_with_content = temp.path().join("folder.age");
+    seal_archive(&folder_with_content, |tar| {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Directory);
+        header.set_path("mosaic-backup/content/").unwrap();
+        header.set_size(3 * 1024 * 1024);
+        header.set_cksum();
+        tar.append(&header, &vec![0u8; 3 * 1024 * 1024][..])
+            .unwrap();
+        note(tar, "mosaic-backup/content/a.md");
+    });
+    for file in [&long_name, &pax, &folder_with_content] {
+        for refused in [
+            message(restore_encrypted(
+                file,
+                &dest,
+                &support,
+                false,
+                &passphrase(),
+            )),
+            message(preview_encrypted(file, &dest, &passphrase())),
+        ] {
+            assert!(
+                refused.contains("a name or header larger than a bundle ever has"),
+                "{}: {refused}",
+                file.display()
+            );
+        }
+        assert!(!dest.exists() && leftovers(temp.path()).is_empty());
+    }
+}
+
+#[test]
+fn the_longest_paths_a_vault_can_hold_survive_an_encrypted_round_trip() {
+    let temp = tempfile::tempdir().unwrap();
+    let (vault, support) = fixture(temp.path());
+    // Far past the 100 bytes a tar header holds, so each of these gets a long name in the
+    // archive: a deep path of long folder names, and names in a script that takes three bytes
+    // a character.
+    let deep: PathBuf = (0..12)
+        .map(|level| format!("{level}-{}", "d".repeat(200)))
+        .collect();
+    let wide = format!("{}.md", "名".repeat(80));
+    fs::create_dir_all(vault.join(&deep)).unwrap();
+    fs::write(vault.join(&deep).join(&wide), "deep and wide\n").unwrap();
+    assert!(deep.join(&wide).as_os_str().len() > 2500);
+    // And a file of a few megabytes, so content well past the limit between files still flows.
+    let large = vec![7u8; 5 * 1024 * 1024];
+    fs::write(vault.join("large.bin"), &large).unwrap();
+
+    let file = temp.path().join("vault.mosaic-backup.age");
+    seal_quick(&vault, &support, &file);
+    let dest = temp.path().join("restored");
+    restore_encrypted(&file, &dest, &support, false, &passphrase()).unwrap();
+    assert_eq!(
+        fs::read(dest.join(&deep).join(&wide)).unwrap(),
+        b"deep and wide\n"
+    );
+    assert_eq!(fs::read(dest.join("large.bin")).unwrap(), large);
+    assert!(leftovers(temp.path()).is_empty());
 }

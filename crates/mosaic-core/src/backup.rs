@@ -5,6 +5,7 @@ use crate::{Error, Result, settings::Settings};
 use rusqlite::{Connection, OpenFlags, backup::Backup};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use staging::Staging;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -15,10 +16,12 @@ use std::{
 use unicode_normalization::UnicodeNormalization;
 
 mod encrypted;
+mod staging;
 pub use encrypted::{
     ENCRYPTED_EXTENSION, MIN_PASSPHRASE_CHARS, Passphrase, create_encrypted, is_encrypted,
     preview_encrypted, restore_encrypted,
 };
+pub use staging::remove_staging;
 
 const FORMAT: u32 = 1;
 /// Modification times of the content files (ms since the epoch, by bundle path). A sidecar outside
@@ -404,10 +407,12 @@ fn create_bundle(
     if destination.try_exists().map_err(|e| io(&destination, e))? {
         return Err(invalid("backup destination already exists"));
     }
-    let stage = tempfile::Builder::new()
-        .prefix(".mosaic-backup-")
-        .tempdir_in(destination.parent().unwrap())
+    // Beside the destination, where it is renamed into place: it becomes the bundle (or, for an
+    // encrypted one, sits inside that operation's private staging).
+    let stage = Staging::new(staging::BACKUP_PREFIX, destination.parent(), false)
         .map_err(|e| io(&destination, e))?;
+    // Every backup begins by clearing what an interrupted one left in the temporary folder.
+    staging::sweep_stale(stage.path());
     let content = stage.path().join("content");
     fs::create_dir(&content).map_err(|e| io(&content, e))?;
     let mut content_files = Vec::new();
@@ -540,7 +545,9 @@ fn validate(bundle: &Path) -> Result<Manifest> {
     let mut paths = BTreeSet::new();
     let mut portable_paths = BTreeSet::new();
     // SQLite must never read undeclared WAL/journal sidecars from the input bundle.
-    let checked_databases = tempfile::tempdir().map_err(|e| io(bundle, e))?;
+    // Private: these are copies of the bundle's databases, in the shared temporary folder.
+    let checked_databases =
+        Staging::new(staging::BACKUP_CHECK_PREFIX, None, true).map_err(|e| io(bundle, e))?;
     let checked_root = canonical(checked_databases.path())?;
     for entry in &manifest.files {
         if !allowed(&entry.path, manifest.private_state)
@@ -649,18 +656,14 @@ fn restore_staged(
         // Checked before any work: the settings are updated last, after publication.
         Settings::try_load_in(support).map_err(|e| io(support, e))?;
     }
-    let stage = tempfile::Builder::new()
-        .prefix(".mosaic-restore-")
-        .tempdir_in(dest.parent().unwrap())
-        .map_err(|e| io(&dest, e))?;
+    let stage =
+        Staging::new(staging::RESTORE_PREFIX, dest.parent(), false).map_err(|e| io(&dest, e))?;
     let id = uuid::Uuid::new_v4().to_string();
     let state_parent = support.join("vaults");
     let state_stage = if private {
         fs::create_dir_all(&state_parent).map_err(|e| io(&state_parent, e))?;
         Some(
-            tempfile::Builder::new()
-                .prefix(".restore-")
-                .tempdir_in(&state_parent)
+            Staging::new(".restore-", Some(&state_parent), false)
                 .map_err(|e| io(&state_parent, e))?,
         )
     } else {

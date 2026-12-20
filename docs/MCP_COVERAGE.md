@@ -683,9 +683,9 @@ doesn't take a partial run for a whole one. A dry run only reports and exits wit
 `mosaic backup create` and `mosaic backup restore` have no MCP tool, so they are not in the table:
 they are **terminal only**. A recovery bundle is written outside the vault, restoring one makes a new
 vault, and an encrypted bundle needs its passphrase, which is typed on the terminal (not shown) or
-read from `--passphrase-file` or `--passphrase-stdin`. It is never an argument, an environment
-variable or a `mosaic call` argument, and `mosaic backup` refuses to run for a restricted workflow
-(`--may-change`). See [RECOVERY.md](RECOVERY.md).
+read from `--passphrase-file` or `--passphrase-stdin` (a pipe, never a terminal). It is never an
+argument, an environment variable or a `mosaic call` argument, and `mosaic backup` refuses to run
+for a restricted workflow (`--may-change`). See [RECOVERY.md](RECOVERY.md).
 
 Known differences between the surfaces: the app toggles bookmarks through the core like the CLI and
 MCP, but still saves the whole list to reorder it or follow a rename; the 20 MB import limit belongs

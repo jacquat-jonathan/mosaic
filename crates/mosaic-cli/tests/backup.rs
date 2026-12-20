@@ -386,6 +386,259 @@ mod encrypted {
         bench.assert_passphrase_was_never_written();
     }
 
+    #[test]
+    fn a_passphrase_file_may_be_a_link_and_is_judged_by_the_file_it_leads_to() {
+        let bench = Bench::new();
+        let bundle = "vault.mosaic-backup.age";
+        let link = |name: &str, to: &str| {
+            let _ = fs::remove_file(bench.path(name));
+            std::os::unix::fs::symlink(bench.path(to), bench.path(name)).unwrap();
+            bench.at(name)
+        };
+        let create =
+            |file: &str| bench.create(bundle, &["--encrypt", "--passphrase-file", file], None);
+
+        // A link to a file others can read is as readable as that file, whatever the link's own
+        // permissions say (a link's are always open).
+        bench.passphrase_file("open", &format!("{PASSPHRASE}\n"), 0o644);
+        let out = create(&link("link", "open"));
+        assert!(!out.status.success());
+        assert!(err(&out).contains("chmod 600"), "{}", err(&out));
+        assert!(!bench.path(bundle).exists());
+        fs::remove_file(bench.path("open")).unwrap();
+        // A link to nothing, and one to a folder, name the file and create nothing.
+        let out = create(&link("link", "missing"));
+        assert!(!out.status.success());
+        assert!(err(&out).contains("passphrase file"), "{}", err(&out));
+        let out = create(&link("link", "vault"));
+        assert!(!out.status.success());
+        assert!(err(&out).contains("not a regular file"), "{}", err(&out));
+        assert!(!bench.path(bundle).exists());
+        // A link to a file that is its owner's alone works like the file: dotfiles are often
+        // kept as links. Through a chain of links too.
+        let direct = link("link", "passphrase");
+        let chained = link("chain", "link");
+        let out = create(&chained);
+        assert!(out.status.success(), "{}", err(&out));
+        let out = bench.restore(
+            bundle,
+            "restored",
+            &["--apply", "--passphrase-file", &direct],
+            None,
+        );
+        assert!(out.status.success(), "{}", err(&out));
+        assert_eq!(
+            fs::read(bench.path("restored/Note.md")).unwrap(),
+            b"persisted"
+        );
+        // The links lead to the passphrase file itself, the one place it is allowed to be.
+        fs::remove_file(bench.path("link")).unwrap();
+        fs::remove_file(bench.path("chain")).unwrap();
+        bench.assert_passphrase_was_never_written();
+    }
+
+    /// The staging folders in this bench's temporary folder.
+    fn staged(bench: &Bench) -> Vec<PathBuf> {
+        fs::read_dir(bench.path("tmp"))
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().path())
+                    .filter(|path| {
+                        let name = path.file_name().unwrap().to_str().unwrap();
+                        name.starts_with(".mosaic-backup-")
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Ctrl-C (or `kill`) while the unencrypted copy of the vault is staged: the copy must not
+    /// outlive the command. The backup is stopped once its staging holds the note, which is
+    /// before the passphrase's key is derived (about a second of work) and long before the end.
+    #[test]
+    fn a_backup_that_is_stopped_takes_its_unencrypted_copy_with_it() {
+        for (signal, status) in [("INT", 130), ("TERM", 143), ("HUP", 129)] {
+            let bench = Bench::new();
+            let bundle = "vault.mosaic-backup.age";
+            let mut child = bench
+                .command()
+                .args(["--vault", &bench.at("vault"), "backup", "create"])
+                .args([&bench.at(bundle), "--encrypt", "--passphrase-file"])
+                .arg(bench.at("passphrase"))
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let started = std::time::Instant::now();
+            let stage = loop {
+                let note = staged(&bench)
+                    .into_iter()
+                    .find(|stage| stage.join("bundle/content/Note.md").is_file());
+                if let Some(stage) = note {
+                    break stage;
+                }
+                assert!(
+                    child.try_wait().unwrap().is_none(),
+                    "{signal}: it finished before its staging was seen"
+                );
+                assert!(started.elapsed().as_secs() < 60, "{signal}: no staging");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            };
+            // The copy is there, unencrypted, and nobody else on this machine can open it.
+            assert_eq!(
+                fs::read(stage.join("bundle/content/Note.md")).unwrap(),
+                b"persisted"
+            );
+            let mode = fs::metadata(&stage).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{signal}");
+
+            let sent = Command::new("kill")
+                .args([format!("-{signal}"), child.id().to_string()])
+                .status()
+                .unwrap();
+            assert!(sent.success());
+            let out = child.wait_with_output().unwrap();
+            assert_eq!(out.status.code(), Some(status), "{signal}: {}", err(&out));
+            assert!(
+                err(&out).contains("working copy was removed"),
+                "{}",
+                err(&out)
+            );
+            assert_eq!(staged(&bench), Vec::<PathBuf>::new(), "{signal}");
+            // Nothing half-made where the backup was going either: no bundle, no partial file.
+            let mut left: Vec<_> = fs::read_dir(bench.temp.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .filter(|name| !["cache", "settings"].contains(&name.as_str()))
+                .collect();
+            left.sort();
+            assert_eq!(left, ["passphrase", "tmp", "vault"], "{signal}");
+            bench.outputs.borrow_mut().push(out);
+            bench.assert_passphrase_was_never_written();
+        }
+    }
+
+    #[test]
+    fn a_backup_clears_the_staging_an_earlier_one_left_behind_long_ago() {
+        let bench = Bench::new();
+        let tmp = bench.path("tmp");
+        let left = |name: &str, hours: u64| {
+            let stage = tmp.join(name);
+            fs::create_dir_all(stage.join("bundle/content")).unwrap();
+            fs::write(stage.join("bundle/content/Old.md"), "left unencrypted").unwrap();
+            let then = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
+            fs::File::open(&stage).unwrap().set_modified(then).unwrap();
+            stage
+        };
+        let crashed = left(".mosaic-backup-crashed", 25);
+        let running = left(".mosaic-backup-running", 1);
+        let unrelated = left("someone-elses-folder", 25);
+
+        // An unencrypted backup clears it as well as an encrypted one.
+        let out = bench.create("plain", &[], None);
+        assert!(out.status.success(), "{}", err(&out));
+        assert!(!crashed.exists(), "a day-old leftover is removed");
+        assert!(running.exists(), "one that may still be in use is not");
+        assert!(unrelated.exists());
+
+        let crashed = left(".mosaic-backup-crashed", 25);
+        let file = bench.at("passphrase");
+        let out = bench.create(
+            "vault.mosaic-backup.age",
+            &["--encrypt", "--passphrase-file", &file],
+            None,
+        );
+        assert!(out.status.success(), "{}", err(&out));
+        assert!(!crashed.exists() && running.exists() && unrelated.exists());
+        // And its own staging went when it finished.
+        assert_eq!(staged(&bench), [running]);
+    }
+
+    /// `script` lends a terminal (the util-linux one). None where it is missing.
+    #[cfg(target_os = "linux")]
+    fn on_a_terminal(bench: &Bench, command: &str) -> Option<Command> {
+        let has_script = Command::new("script")
+            .arg("--version")
+            .output()
+            .is_ok_and(|out| out.status.success());
+        if !has_script {
+            eprintln!("skipped: needs the util-linux script command");
+            return None;
+        }
+        let mut script = Command::new("script");
+        script.args([
+            "-qec",
+            &format!("'{}' {command}", env!("CARGO_BIN_EXE_mosaic")),
+        ]);
+        script.arg("/dev/null");
+        bench.isolate(&mut script);
+        Some(script)
+    }
+
+    /// `--passphrase-stdin` is for a pipe or a file. On a terminal it would read what is typed
+    /// with the terminal showing every character, so it is refused before anything is read.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_passphrase_is_not_read_from_a_terminal_that_would_show_it() {
+        let bench = Bench::new();
+        let file = bench.at("passphrase");
+        let out = bench.create(
+            "vault.mosaic-backup.age",
+            &["--encrypt", "--passphrase-file", &file],
+            None,
+        );
+        assert!(out.status.success(), "{}", err(&out));
+        let commands = [
+            format!(
+                "--vault '{}' backup create '{}' --encrypt --passphrase-stdin",
+                bench.at("vault"),
+                bench.at("typed.mosaic-backup.age")
+            ),
+            format!(
+                "backup restore '{}' '{}' --apply --passphrase-stdin",
+                bench.at("vault.mosaic-backup.age"),
+                bench.at("restored")
+            ),
+        ];
+        for command in commands {
+            let Some(mut script) = on_a_terminal(&bench, &command) else {
+                return;
+            };
+            let mut child = script
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            // Nothing is typed and the input ends, so a command that did read the terminal would
+            // find it empty rather than wait. It has ended, with its reason, by the time the
+            // terminal's output does.
+            drop(child.stdin.take().unwrap());
+            let mut shown = String::new();
+            child
+                .stdout
+                .take()
+                .unwrap()
+                .read_to_string(&mut shown)
+                .unwrap();
+            assert!(!child.wait().unwrap().success(), "{shown}");
+            assert!(shown.contains("this is a terminal"), "{shown}");
+            assert!(shown.contains("Leave the option out"), "{shown}");
+        }
+        assert!(!bench.path("typed.mosaic-backup.age").exists());
+        assert!(!bench.path("restored").exists());
+        // Piped, the same option works as before.
+        let out = bench.restore(
+            "vault.mosaic-backup.age",
+            "restored",
+            &["--apply", "--passphrase-stdin"],
+            Some(&format!("{PASSPHRASE}\n")),
+        );
+        assert!(out.status.success(), "{}", err(&out));
+        bench.assert_passphrase_was_never_written();
+    }
+
     /// On a terminal the passphrase is typed twice and never shown. `script` lends the terminal
     /// (the util-linux one; skipped where it is missing).
     #[cfg(target_os = "linux")]
@@ -425,6 +678,12 @@ mod encrypted {
                     assert_eq!(output.read(&mut byte).unwrap(), 1, "no {prompt:?}: {shown}");
                     shown.push(byte[0] as char);
                 }
+                // A person starts typing a moment after reading the prompt. The prompt is
+                // written before the terminal is told to stop showing what is typed (that is
+                // the order `rpassword` works in), so an answer sent the instant the prompt
+                // appears can arrive in between and be shown: that tests the typist's speed,
+                // not what a terminal shows of a passphrase typed at a prompt.
+                std::thread::sleep(std::time::Duration::from_millis(150));
                 input.write_all(format!("{answer}\n").as_bytes()).unwrap();
             }
             let mut rest = Vec::new();

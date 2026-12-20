@@ -9,6 +9,7 @@
 //!
 //! The passphrase lives in a zeroizing [`Passphrase`], is never logged, stored or put in an error,
 //! and no AI tool takes or returns one.
+use super::staging::{self, Staging};
 use super::{
     BackupOptions, MTIMES, Manifest, RestorePreview, Restored, allowed, bundle_mtimes, canonical,
     create_bundle, invalid, io, open_bundle_file, preview_of, restore_staged, target, validate,
@@ -57,7 +58,9 @@ impl Passphrase {
     /// trailing line break. It is read into a fixed buffer that is wiped afterwards.
     pub fn read_from(mut input: impl Read) -> Result<Self> {
         const LONGEST: usize = 4096;
-        let mut buf = age::secrecy::zeroize::Zeroizing::new([0u8; LONGEST + 1]);
+        // Room for the longest passphrase, its line break (`\r\n` at most) and one byte more,
+        // which is how input that goes on is told from input that ends there.
+        let mut buf = age::secrecy::zeroize::Zeroizing::new([0u8; LONGEST + 3]);
         let mut len = 0;
         while len < buf.len() {
             match input.read(&mut buf[len..]) {
@@ -67,14 +70,15 @@ impl Passphrase {
                 Err(e) => return Err(io(Path::new("passphrase"), e)),
             }
         }
-        if len > LONGEST {
-            return Err(invalid(format!(
-                "the passphrase is longer than {LONGEST} bytes"
-            )));
-        }
         let mut text = &buf[..len];
         if let Some(rest) = text.strip_suffix(b"\n") {
             text = rest.strip_suffix(b"\r").unwrap_or(rest);
+        }
+        // Measured without the line break, which is not part of the passphrase.
+        if text.len() > LONGEST {
+            return Err(invalid(format!(
+                "the passphrase is longer than {LONGEST} bytes"
+            )));
         }
         match std::str::from_utf8(text) {
             Ok("") => Err(invalid("the passphrase is empty")),
@@ -205,6 +209,36 @@ fn seal(
     Ok(())
 }
 
+/// The most the archive reader may take in between two files of a bundle: the 512-byte header,
+/// the padding of the file before, and a long name or extended header in front (a path is a few
+/// kilobytes at most; a megabyte also covers the extended attributes a hand-made archive can
+/// carry). The `tar` crate reads those into memory whole, whatever size they claim.
+const MAX_BETWEEN_FILES: u64 = 1024 * 1024;
+
+/// The decrypted stream as the archive reader sees it. While `left` holds an allowance, reads
+/// are counted against it, and a read past it fails: the reader is then between two files.
+struct Metered<'a, R> {
+    input: R,
+    left: &'a std::cell::Cell<Option<u64>>,
+}
+
+impl<R: Read> Read for Metered<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let Some(left) = self.left.get() else {
+            return self.input.read(buf);
+        };
+        if left == 0 {
+            return Err(std::io::Error::other(
+                "more than a bundle has between two files",
+            ));
+        }
+        let most = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+        let n = self.input.read(&mut buf[..most])?;
+        self.left.set(Some(left - n as u64));
+        Ok(n)
+    }
+}
+
 /// Decrypts `file` and hands each of its files to `each` (the path inside the bundle, and the
 /// content as a stream), then reads the stream to its authenticated end. A wrong passphrase, a
 /// truncated file and a tampered one each fail here, with a message of their own.
@@ -243,9 +277,28 @@ fn unseal(
             _ => damaged(),
         })?;
     {
-        let mut archive = tar::Archive::new(&mut reader);
-        for entry in archive.entries().map_err(|_| damaged())? {
-            let mut entry = entry.map_err(|_| damaged())?;
+        // What the archive reader takes in between one file and the next is what it keeps in
+        // memory: a header, and the long name or extended header in front of it.
+        let between = std::cell::Cell::new(None);
+        let mut archive = tar::Archive::new(Metered {
+            input: &mut reader,
+            left: &between,
+        });
+        let mut entries = archive.entries().map_err(|_| damaged())?;
+        loop {
+            between.set(Some(MAX_BETWEEN_FILES));
+            let next = entries.next();
+            let over = between.replace(None) == Some(0);
+            let mut entry = match next {
+                None => break,
+                Some(Ok(entry)) => entry,
+                Some(Err(_)) if over => {
+                    return Err(invalid(
+                        "not a Mosaic backup: the encrypted file holds a name or header larger than a bundle ever has",
+                    ));
+                }
+                Some(Err(_)) => return Err(damaged()),
+            };
             let kind = entry.header().entry_type();
             if kind.is_dir() {
                 continue;
@@ -356,20 +409,21 @@ fn create_sealed(
     if fs::symlink_metadata(&destination).is_ok() {
         return Err(invalid("backup destination already exists"));
     }
-    // The plaintext staging stays on this machine, in the user's private temporary folder: the
-    // destination may be a removable or synced disk, where only the sealed file belongs.
-    let stage = tempfile::Builder::new()
-        .prefix(".mosaic-backup-")
-        .tempdir()
+    // The plaintext staging stays on this machine, in the temporary folder: the destination may
+    // be a removable or synced disk, where only the sealed file belongs. It is made for its
+    // owner alone, since the temporary folder is one everybody shares on some systems.
+    let stage = Staging::new(staging::BACKUP_PREFIX, None, true)
         .map_err(|e| io(&std::env::temp_dir(), e))?;
     let bundle = stage.path().join("bundle");
     let mut manifest = create_bundle(root, &bundle, support, options, true)?;
     let parent = destination.parent().unwrap();
     let mut sealed = tempfile::Builder::new()
-        .prefix(".mosaic-backup-")
+        .prefix(staging::BACKUP_PREFIX)
         .suffix(".partial")
         .tempfile_in(parent)
         .map_err(|e| io(parent, e))?;
+    // An interrupted run takes its unfinished file with it.
+    let _unfinished = staging::watch(sealed.path());
     seal(
         &bundle,
         &manifest,
@@ -408,10 +462,9 @@ fn with_decrypted<T>(
     }
     let destination = target(destination)?;
     let parent = destination.parent().unwrap();
-    let stage = tempfile::Builder::new()
-        .prefix(".mosaic-restore-")
-        .tempdir_in(parent)
-        .map_err(|e| io(parent, e))?;
+    // Private: what the passphrase protects lies here unencrypted until the restore ends.
+    let stage =
+        Staging::new(staging::RESTORE_PREFIX, Some(parent), true).map_err(|e| io(parent, e))?;
     let plain = stage.path().join(TOP);
     extract(&bundle, &plain, passphrase)?;
     then(&plain)

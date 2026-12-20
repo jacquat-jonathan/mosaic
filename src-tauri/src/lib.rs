@@ -1599,6 +1599,9 @@ pub fn run() {
                 app.state::<AppState>().assets.clear();
                 update::clean_up_on_exit(&app.state::<update::UpdateState>());
                 window_state::flush();
+                // A backup still being made ends with the app: its unencrypted working copy
+                // must not stay behind in the temporary folder.
+                mosaic_core::backup::remove_staging();
             }
         });
 }

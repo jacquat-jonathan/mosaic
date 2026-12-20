@@ -28,6 +28,7 @@ pub(crate) fn run(
                 include_private_state: *include_private_state,
             };
             if !*encrypt {
+                remove_staging_when_stopped();
                 let result = backup::create(&root, destination, support, options)?;
                 return print(json, &result, |m| {
                     format!(
@@ -38,6 +39,7 @@ pub(crate) fn run(
                 });
             }
             let passphrase = passphrase(passphrase_file.as_deref(), *passphrase_stdin, true)?;
+            remove_staging_when_stopped();
             let result =
                 backup::create_encrypted(&root, destination, support, options, &passphrase)?;
             drop(passphrase);
@@ -68,6 +70,7 @@ pub(crate) fn run(
             } else {
                 None
             };
+            remove_staging_when_stopped();
             if *apply {
                 let result = match &passphrase {
                     Some(passphrase) => backup::restore_encrypted(
@@ -108,6 +111,53 @@ pub(crate) fn run(
     }
 }
 
+/// From here on the command may have unencrypted staging on disk (a copy of the vault being
+/// bundled, or of a bundle being unpacked). Ctrl-C, a request to terminate or the terminal
+/// closing would end the process where it stands and leave that copy behind, so each is taken
+/// here instead: the staging is removed, then the command ends with the status a shell expects
+/// for that signal. Called once the passphrase has been read, so the prompt is interrupted as
+/// before. Without it (the watcher could not be set up) the command works as it did.
+fn remove_staging_when_stopped() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .build()
+        else {
+            return;
+        };
+        // Registered before this returns, so no signal can arrive between the first staged file
+        // and the watcher: from now on these three no longer end the process by themselves.
+        let registered = {
+            let _runtime = runtime.enter();
+            (
+                signal(SignalKind::interrupt()),
+                signal(SignalKind::terminate()),
+                signal(SignalKind::hangup()),
+            )
+        };
+        let (Ok(mut interrupt), Ok(mut terminate), Ok(mut hangup)) = registered else {
+            return;
+        };
+        std::thread::spawn(move || {
+            // 128 + the signal's number, as a shell reports a command ended by it.
+            let status = runtime.block_on(async {
+                tokio::select! {
+                    _ = interrupt.recv() => 130,
+                    _ = terminate.recv() => 143,
+                    _ = hangup.recv() => 129,
+                }
+            });
+            backup::remove_staging();
+            eprintln!(
+                "mosaic: stopped before it finished; its unencrypted working copy was removed"
+            );
+            std::process::exit(status);
+        });
+    }
+}
+
 /// The passphrase, from the one place the options name; without one, typed on the terminal (twice
 /// for a new bundle, where a typo would lock the backup for good).
 fn passphrase(file: Option<&Path>, stdin: bool, new: bool) -> Result<Passphrase> {
@@ -115,6 +165,12 @@ fn passphrase(file: Option<&Path>, stdin: bool, new: bool) -> Result<Passphrase>
         return from_file(path);
     }
     if stdin {
+        // A terminal would show every character typed, and keep it in its scrollback.
+        if std::io::stdin().is_terminal() {
+            bail!(
+                "--passphrase-stdin reads the passphrase from a pipe or a file, and this is a terminal, which would show it as you type. Leave the option out to be asked for the passphrase without it being shown."
+            );
+        }
         return Ok(Passphrase::read_from(std::io::stdin().lock())?);
     }
     if !std::io::stdin().is_terminal() {

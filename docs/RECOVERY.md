@@ -100,9 +100,11 @@ your Mac, use FileVault.
   manager, apart from the bundle.
 - On a terminal Mosaic asks for it without showing it, twice for a new bundle. A script supplies it
   with `--passphrase-file <path>` (a file only you can read: `chmod 600`, anything more open is
-  refused; one trailing line break is dropped) or `--passphrase-stdin`. It is never taken from an
-  argument or an environment variable, where other processes and the shell's history could see it,
-  and it is never printed or logged.
+  refused; one trailing line break is dropped; a link is judged by the file it leads to) or
+  `--passphrase-stdin`, which reads a pipe or a redirected file and is refused on a terminal,
+  where what you type would be shown. A passphrase can be up to 4096 bytes long. It is never
+  taken from an argument or an environment variable, where other processes and the shell's
+  history could see it, and it is never printed or logged.
 - AI tools never see it. No MCP tool creates, opens or restores a bundle, and `mosaic call` has
   nothing that does ([MCP_COVERAGE.md](MCP_COVERAGE.md)).
 
@@ -136,13 +138,25 @@ Mosaic's tests decrypt a bundle this way, with the `age` library's plain interfa
 - Passphrase only: no key files or public-key recipients, and no ASCII-armoured (`-a`) files.
 - Encrypting and decrypting stream the bundle, so memory does not grow with the vault; deriving the
   key from the passphrase takes about a second and 256 MiB of memory, by design of the format.
-- Creating one first builds and validates the ordinary bundle in your private temporary folder
-  (`$TMPDIR`, on your Mac, never beside the destination), then reads the encrypted file back and
-  checks every file against the manifest before giving it its name. That needs free space for a
-  temporary copy of the vault. A dry run or restore unpacks into a private `.mosaic-restore-*`
-  folder beside the destination, where the restored vault goes anyway. Both are removed when the
-  command ends; a crash or power loss can leave one behind, unencrypted (`.mosaic-backup-*` in the
-  temporary folder, `.mosaic-restore-*` beside the destination). Delete it.
+- Creating one first builds and validates the ordinary bundle in a `.mosaic-backup-*` folder in
+  your temporary folder (`$TMPDIR`, on your Mac, never beside the destination), then reads the
+  encrypted file back and checks every file against the manifest before giving it its name. That
+  needs free space for a temporary copy of the vault. A dry run or restore unpacks into a
+  `.mosaic-restore-*` folder beside the destination, where the restored vault goes anyway. Both
+  folders are unencrypted while they exist and can be opened by your user alone (mode 700),
+  whatever the folder around them allows.
+- They are removed when the command ends, and also when it is stopped: Ctrl-C, `kill` (a
+  termination request) and closing the terminal make `mosaic backup` remove them, and the
+  unfinished encrypted file, before it exits; quitting Mosaic in the middle of a backup made
+  from Settings does the same. What can still leave one behind is a crash, a power loss or
+  `kill -9`. Every later backup removes the `.mosaic-backup-*` folders of yours in the temporary folder that nothing has
+  touched for a day; delete a newer one, or a `.mosaic-restore-*` folder beside a destination, by
+  hand.
+- Only the databases need that temporary copy (SQLite gives a consistent snapshot only as a
+  file). Notes and attachments are staged too, so that the manifest's sizes and checksums describe
+  exactly the bytes that get encrypted even if a note changes while the backup runs.
+- When opening an encrypted bundle, a file name or archive header larger than one megabyte is
+  refused; no bundle has one.
 - A new bundle never replaces an existing file.
 
 ## Consistency and recovery limits

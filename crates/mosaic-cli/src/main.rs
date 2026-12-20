@@ -852,7 +852,8 @@ enum BackupCmd {
         /// One trailing line break is dropped.
         #[arg(long, value_name = "PATH", requires = "encrypt")]
         passphrase_file: Option<PathBuf>,
-        /// Read the passphrase from standard input. One trailing line break is dropped.
+        /// Read the passphrase from standard input, which must be a pipe or a file (a terminal
+        /// would show it as you type). One trailing line break is dropped.
         #[arg(long, requires = "encrypt", conflicts_with = "passphrase_file")]
         passphrase_stdin: bool,
     },
@@ -870,7 +871,8 @@ enum BackupCmd {
         /// able to read (chmod 600). One trailing line break is dropped.
         #[arg(long, value_name = "PATH")]
         passphrase_file: Option<PathBuf>,
-        /// For an encrypted bundle: read the passphrase from standard input.
+        /// For an encrypted bundle: read the passphrase from standard input, which must be a
+        /// pipe or a file.
         #[arg(long, conflicts_with = "passphrase_file")]
         passphrase_stdin: bool,
     },

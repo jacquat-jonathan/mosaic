@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+// @vitest-environment jsdom
+import { describe, expect, it } from "vitest";
 import { api } from "../../ipc/api";
 
 describe("planner calendar browser API", () => {
   it("creates and independently moves sessions and expands recurring events", async () => {
-    vi.stubGlobal("window", { dispatchEvent: vi.fn() });
     const task = await api.createPlannerTask({
       epic_id: null,
       parent_id: null,
@@ -62,7 +62,6 @@ describe("planner calendar browser API", () => {
     expect(range.unscheduled_tasks.some((item) => item.id === task.id)).toBe(true);
   });
   it("previews, imports and deduplicates iCalendar events and exposes locked overlays", async () => {
-    vi.stubGlobal("window", { dispatchEvent: vi.fn() });
     const content =
       "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:ui-test@example.test\r\nDTSTART;VALUE=DATE:20261016\r\nDTEND;VALUE=DATE:20261017\r\nSUMMARY:UI import\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
     const preview = await api.previewPlannerIcal(content, "ui-test", "UTC");
@@ -77,4 +76,3 @@ describe("planner calendar browser API", () => {
     expect(await api.exportPlannerIcal()).toContain("UID:mosaic-");
   });
 });
-afterEach(() => vi.unstubAllGlobals());

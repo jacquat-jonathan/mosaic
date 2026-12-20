@@ -59,8 +59,11 @@ export type MockRemoteEvent = {
 /** A synced calendar, with what the server holds for it. */
 export type MockSyncCalendar = SyncCalendarView & {
   remote: MockRemoteEvent[];
-  /** How many held-back deletions the person confirmed for the next pass. */
-  confirmed: number;
+  /** The events the held-back report would delete, by id (the core's `StoredTrip::events`). */
+  held: string[];
+  /** The events whose deletion the person confirmed for the next pass: it deletes them only if
+   *  every event it would delete is one of them, as the core's approval does. */
+  approved: string[];
 };
 export type MockSyncAccount = Omit<SyncAccountView, "calendars" | "running" | "needs_client"> & {
   calendars: MockSyncCalendar[];

@@ -194,8 +194,8 @@ export const calendarSyncCommands = {
       syncChanged();
       throw err("conflict", GUARD_CHANGED);
     }
-    // For the next pass only, and for at most the number that was shown.
-    calendar.confirmed = calendar.needs_confirmation.deletions;
+    // For the next pass only, and only for the events that were shown (so at most that many).
+    calendar.approved = [...calendar.held];
     mockSyncRequest(syncAccount(calendar.account_id));
     syncChanged();
     return calendarView(calendar);

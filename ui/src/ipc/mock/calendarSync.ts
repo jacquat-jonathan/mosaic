@@ -144,7 +144,8 @@ function serverCalendar(
     events: 0,
     cannot_read_changes: false,
     remote: events,
-    confirmed: 0,
+    held: [],
+    approved: [],
   };
 }
 
@@ -209,7 +210,7 @@ export function syncCalendar(id: unknown): MockSyncCalendar {
 const eventOf = (link: MockSyncLink) => M.plannerEvents.find((event) => event.id === link.event_id);
 
 export function calendarView(calendar: MockSyncCalendar): SyncCalendarView {
-  const { remote: _remote, confirmed: _confirmed, ...view } = calendar;
+  const { remote: _remote, held: _held, approved: _approved, ...view } = calendar;
   return structuredClone({
     ...view,
     events: M.sync.links.filter(
@@ -445,7 +446,7 @@ export function mockSyncPass(account: MockSyncAccount) {
       links = M.sync.links.filter((link) => link.calendar_id === calendar.id),
       synced = links.filter((link) => link.state === "synced"),
       gone = synced.filter((link) => !calendar.remote.some((item) => item.uid === link.uid));
-    if (guardTrips(gone.length, synced.length) && calendar.confirmed < gone.length) {
+    if (guardTrips(gone.length, synced.length) && !gone.every((link) => calendar.approved.includes(link.event_id))) {
       // Nothing of this calendar's pull is applied, and nothing is pushed for it either. Every
       // pass that holds deletions back makes a new report, with a time of its own.
       const before = calendar.needs_confirmation?.at;
@@ -456,6 +457,7 @@ export function mockSyncPass(account: MockSyncAccount) {
         at: before && before >= at ? new Date(Date.parse(before) + 1).toISOString() : at,
         titles: gone.slice(0, 20).map((link) => eventOf(link)?.title ?? ""),
       };
+      calendar.held = gone.map((link) => link.event_id);
       log(calendar, "guard", "held", calendar.name, undefined, `${gone.length} of ${synced.length} events`);
       continue;
     }
@@ -530,7 +532,8 @@ export function mockSyncPass(account: MockSyncAccount) {
     calendar.last_sync_at = at;
     calendar.last_error = null;
     calendar.needs_confirmation = null;
-    calendar.confirmed = 0;
+    calendar.held = [];
+    calendar.approved = [];
     first ||= wasFirst;
   }
   account.last_sync_at = at;
@@ -644,13 +647,18 @@ export function mockSyncWritable(calendar: MockSyncCalendar) {
 
 /**
  * Test and demo hook (`mockInvoke("mock_calendar_sync", …)`): plays what happens outside Mosaic.
- * `server_removes`: the server loses `count` events of a calendar. `server_edits`: the server's
+ * `server_removes`: the server loses `count` events of a calendar (`server_puts_back`: those it
+ * lost come back). `server_edits`: the server's
  * copy of an event gets another title. `refuse_create`: the server refused a new event for good.
  * `account` / `calendar`: sets fields of one (a status, a retry time, a flag). `keychain_lost`: no
  * secret is in the Keychain any more (the vault on another Mac). `hold_pass`: passes that are
  * asked for from now on stay running; `finish_pass`: the running ones end (and one more starts
  * where one was asked for meanwhile). `vault_copy`, `hold_sign_in`, `finish_sign_in`: as named.
  */
+/** What `server_removes` took from each calendar's server, for `server_puts_back`. Held by the
+ *  calendar itself, so a reset mock (whose new calendars may reuse ids) starts with none. */
+const lost = new WeakMap<MockSyncCalendar, MockRemoteEvent[]>();
+
 export function mockCalendarSync(a: Record<string, unknown>): unknown {
   const calendarNamed = (name: unknown) => {
     const found = M.sync.accounts
@@ -662,7 +670,13 @@ export function mockCalendarSync(a: Record<string, unknown>): unknown {
   switch (a.op) {
     case "server_removes": {
       const calendar = calendarNamed(a.calendar);
-      calendar.remote.splice(0, Number(a.count));
+      lost.set(calendar, [...(lost.get(calendar) ?? []), ...calendar.remote.splice(0, Number(a.count))]);
+      return null;
+    }
+    case "server_puts_back": {
+      const calendar = calendarNamed(a.calendar);
+      calendar.remote.push(...(lost.get(calendar) ?? []));
+      lost.delete(calendar);
       return null;
     }
     case "server_adds": {

@@ -545,6 +545,38 @@ describe("passes that take time", () => {
     expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
     expect((await calendarNamed("Personal")).needs_confirmation).toMatchObject({ deletions: 30, total: 30 });
   });
+
+  test("a confirmation covers the events that were shown: as many others are held again", async () => {
+    await connect();
+    await hook("server_adds", { calendar: "Personal", count: 27, title: "Standup" });
+    const personal = await calendarNamed("Personal");
+    await calendarSync.setCalendar(personal.id, { enabled: true });
+    await hook("server_removes", { calendar: "Personal", count: 12 });
+    await calendarSync.now();
+    const shown = (await calendarNamed("Personal")).needs_confirmation!;
+    expect(shown.deletions).toBe(12);
+    // While the person confirms the 12, those come back on the server and twelve others go.
+    await hook("hold_pass");
+    await calendarSync.now();
+    await hook("server_puts_back", { calendar: "Personal" });
+    await hook("server_removes", { calendar: "Personal", count: 12 });
+    await calendarSync.confirmDeletions(personal.id, shown.at, shown.deletions);
+    await hook("finish_pass");
+    await hook("finish_pass");
+    // The same number, other events: nothing is deleted, and the new ones are asked about.
+    expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
+    const again = (await calendarNamed("Personal")).needs_confirmation!;
+    expect(again).toMatchObject({ deletions: 12 });
+    expect(again.at).not.toBe(shown.at);
+    expect(again.titles).not.toEqual(shown.titles);
+    // Confirmed in turn, those twelve go.
+    await hook("hold_pass", { value: false });
+    await calendarSync.confirmDeletions(personal.id, again.at, again.deletions);
+    await calendarSync.now();
+    expect((await events()).filter((item) => item.trashed_at).map((item) => item.title).sort()).toEqual(
+      [...again.titles].sort(),
+    );
+  });
 });
 
 describe("events in synced calendars", () => {

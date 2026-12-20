@@ -177,7 +177,9 @@ export function describeView(view: BoardFilters & { epicTitle?: string }): strin
   return [
     view.layout === "timeline" ? t("Timeline") : "",
     status,
-    view.search.trim() ? `“${view.search.trim()}”` : "",
+    view.search.trim()
+      ? tc("the search of a saved view, in its description", "“{text}”", { text: view.search.trim() })
+      : "",
     epic,
   ]
     .filter(Boolean)

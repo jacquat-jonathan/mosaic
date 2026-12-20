@@ -13,7 +13,9 @@
 //   5. literals held by text properties of objects (label:, title:, description:, hint:…), anywhere;
 //   6. literals passed as placeholder values of t, tc, tn and tx (a sentence put together from pieces);
 //   7. DOM built by hand: literals assigned to textContent, title, placeholder…, set as aria-label,
-//      title… attributes, or passed to createTextNode, append, prepend or replaceChildren.
+//      title… attributes, or passed to createTextNode, append, prepend or replaceChildren;
+//   8. a value put in typographic quotation marks by a template (`“${name}”`), anywhere: the
+//      marks belong in the sentence ("Moved “{name}” to the Trash."), so a translation can use its own.
 // A finding is allowed when the line before it, or its own line, carries `i18n-ignore: <reason>`.
 import { readFileSync } from 'node:fs';
 import { relative } from 'node:path';
@@ -44,6 +46,7 @@ export const DOM_TEXT = new Set(['textContent', 'innerText', 'title', 'placehold
 export const DOM_ATTRIBUTES = new Set(['aria-label', 'aria-description', 'aria-roledescription', 'aria-valuetext', 'title', 'placeholder', 'alt', 'data-tooltip']);
 
 const MARKER = /i18n-ignore:\s*\S/;
+const QUOTES = /[“”‘’«»„‚]/;
 // A colour ("#18394e") is not text, though it holds letters.
 const hasLetter = (s) => /\p{L}/u.test(s) && !/^#[0-9a-f]{3,8}$/i.test(s.trim());
 const isI18nCall = (node) => node?.type === 'CallExpression' && node.callee.type === 'Identifier' && FUNCTIONS.includes(node.callee.name);
@@ -103,6 +106,11 @@ export function scan(code, file) {
   };
   const ast = parse(code, file);
   traverse(ast, {
+    TemplateLiteral(path) {
+      // 8. Quotation marks around a value, with no words of their own.
+      const pieces = path.node.quasis.map((q) => q.value.cooked ?? '');
+      if (path.node.expressions.length && !pieces.some(hasLetter) && pieces.some((p) => QUOTES.test(p))) report(path.node, 'quoted value');
+    },
     JSXText(path) {
       if (hasLetter(path.node.value)) report(path.node, 'JSX text');
     },

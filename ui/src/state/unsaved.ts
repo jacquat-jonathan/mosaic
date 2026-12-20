@@ -9,7 +9,7 @@ import { useUi } from "./ui";
 import { useWorkspace } from "./workspace";
 import { FLUSH_MS, unsavedPaths } from "./buffers";
 import { isNoteWindow, useNoteWindows } from "../noteWindow";
-import { msg, t, tn, type MessageKey } from "../i18n";
+import { msg, t, tc, tn, type MessageKey } from "../i18n";
 
 /** Quitting the app, switching vaults, closing a note's own window, or reloading for a new language. */
 export type Leaving = "quit" | "switch" | "window" | "language";
@@ -47,7 +47,8 @@ export async function leaveWorkspace(leaving: Leaving, mayAsk: () => boolean = (
   if (!mayAsk()) return false;
   // The question is in this window: a note window behind the others comes forward with it.
   if (isNoteWindow()) void api.raiseWindow().catch(() => {});
-  const names = unsaved.map((path) => `“${path.split("/").pop()}”`);
+  // Quoted by a phrase of its own, so a translation can use its own quotation marks.
+  const names = unsaved.map((path) => tc("a file name in a list", "“{name}”", { name: path.split("/").pop() }));
   const listed =
     names.length > 3
       ? tn(names.length - 3, "{list} and {count} more", "{list} and {count} more", {

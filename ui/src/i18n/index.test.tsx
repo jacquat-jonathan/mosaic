@@ -35,7 +35,9 @@ test("placeholders are filled only when values are given; {{…}} and quoted bra
 test("plurals follow Intl.PluralRules and fall back to other", () => {
   expect(tn(1, "{count} note", "{count} notes")).toBe("1 note");
   expect(tn(0, "{count} note", "{count} notes")).toBe("0 notes");
-  expect(tn(2, "{count} note in {folder}", made("{count} notes in {folder}"), { folder: "Inbox" })).toBe("2 notes in Inbox");
+  expect(tn(2, "{count} note in {folder}", made("{count} notes in {folder}"), { folder: "Inbox" })).toBe(
+    "2 notes in Inbox",
+  );
   install({
     language: "fr",
     translate: (key) => (key.includes("note") ? { many: "{count} notes (many)", other: "{count} n." } : undefined),

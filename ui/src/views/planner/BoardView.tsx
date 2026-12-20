@@ -1263,7 +1263,7 @@ function AvailableBoardView() {
           returnFocusRef={scheduleReturn}
           onClose={() => setScheduling(null)}
           onScheduled={(when) => {
-            const said = `Scheduled “${scheduling.title}” for ${when}.`;
+            const said = t("Scheduled “{title}” for {when}.", { title: scheduling.title, when });
             setScheduling(null);
             setScheduledNotice(said);
             // Said once the dialog has closed: while it is open, the rest of the page is silent.

@@ -101,11 +101,11 @@ const ReplaceRowView = memo(function ReplaceRowView({ row, position, size, busy,
         type="checkbox"
         aria-label={
           row.match.replacement === ""
-            ? t("Line {line}: remove {quoted}", { line: row.match.line, quoted: quoted(row.match.matched) })
-            : t("Line {line}: {quoted} becomes {quoted2}", {
+            ? t("Line {line}: remove “{text}”", { line: row.match.line, text: oneLine(row.match.matched) })
+            : t("Line {line}: “{text}” becomes “{replacement}”", {
                 line: row.match.line,
-                quoted: quoted(row.match.matched),
-                quoted2: quoted(row.match.replacement),
+                text: oneLine(row.match.matched),
+                replacement: oneLine(row.match.replacement),
               })
         }
         checked={row.chosen}
@@ -136,7 +136,6 @@ function same(a: RowProps, b: RowProps) {
 }
 
 const oneLine = (text: string) => text.replace(/\r/g, "").replace(/\n/g, "↵");
-const quoted = (text: string) => `“${oneLine(text)}”`;
 
 /**
  * The replace part of the search panel: what to put in place of the search field's text, how to
@@ -537,18 +536,18 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
             (removing
               ? tn(
                   chosen,
-                  "Removes {find} once in {notes}. Nothing is put in its place.",
-                  "Removes {find} {count} times in {notes}. Nothing is put in its place.",
-                  { count: amount(chosen), find: quoted(request.find), notes: notesCount(selection.length) },
+                  "Removes “{find}” once in {notes}. Nothing is put in its place.",
+                  "Removes “{find}” {count} times in {notes}. Nothing is put in its place.",
+                  { count: amount(chosen), find: oneLine(request.find), notes: notesCount(selection.length) },
                 )
               : tn(
                   chosen,
-                  "Replaces {find} with {replacement} once in {notes}.",
-                  "Replaces {find} with {replacement} {count} times in {notes}.",
+                  "Replaces “{find}” with “{replacement}” once in {notes}.",
+                  "Replaces “{find}” with “{replacement}” {count} times in {notes}.",
                   {
                     count: amount(chosen),
-                    find: quoted(request.find),
-                    replacement: quoted(replace),
+                    find: oneLine(request.find),
+                    replacement: oneLine(replace),
                     notes: notesCount(selection.length),
                   },
                 )) +

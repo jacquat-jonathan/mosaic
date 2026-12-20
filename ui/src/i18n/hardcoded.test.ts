@@ -18,7 +18,7 @@ const { scan, scanAll } = gate as {
  * Every `i18n-ignore` marker in ui/src. Change it in the same diff as a marker added or removed, so a
  * reviewer sees each one.
  */
-const MARKERS = 17;
+const MARKERS = 18;
 
 test("the gate knows exactly the functions that mark interface text", () => {
   for (const name of FUNCTIONS as string[])
@@ -55,6 +55,12 @@ test("the gate finds each kind of text the plan names", () => {
   expect(whats(`function f(n) { return t("{count} {things}", { count: n, things: "notes" }); }`)).toHaveLength(1);
   // 7. DOM built by hand.
   expect(whats(`function f(el) { el.textContent = "Done"; el.setAttribute("aria-label", "Close"); }`)).toHaveLength(2);
+  // 8. Quotation marks put around a value, outside the sentence.
+  expect(whats("const names = paths.map((p) => `“${p}”`); const s = `«${n}»`;")).toEqual([
+    "quoted value",
+    "quoted value",
+  ]);
+  expect(whats('const crumb = `${a} › ${b}`; const sel = `[data-path="${p}"]`;')).toEqual([]);
 });
 
 test("wrapped text, ids, CSS and numbers pass", () => {

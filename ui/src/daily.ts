@@ -1,6 +1,7 @@
 // Daily notes: one note per day in a folder (Settings › Editor & files), created from an optional
 // template the first time it's opened.
 
+import { t } from "./i18n";
 import { date as formatDate } from "./i18n/format";
 import { api } from "./ipc/api";
 import { errorMessage, type Entry } from "./ipc/types";
@@ -80,9 +81,12 @@ export async function ensureDailyNote(
   if (!entries.some((e) => e.path === path)) {
     let template = "";
     if (prefs.daily_template) {
-      const t = resolveLink(prefs.daily_template, entries, null);
-      template = t ? ((await api.read(t)).content ?? "") : "";
-      if (!t) warn(`The daily note template “${prefs.daily_template}” wasn't found; the note starts empty.`);
+      const found = resolveLink(prefs.daily_template, entries, null);
+      template = found ? ((await api.read(found)).content ?? "") : "";
+      if (!found)
+        warn(
+          t("The daily note template “{name}” wasn't found; the note starts empty.", { name: prefs.daily_template }),
+        );
     }
     content = fillTemplate(template || "# {{title}}\n\n", d);
   }
@@ -91,7 +95,7 @@ export async function ensureDailyNote(
     try {
       created = (await api.carryOver(dayStamp(d), path, content)).created;
     } catch (e) {
-      warn(`Unfinished tasks weren't carried over: ${errorMessage(e)}`);
+      warn(t("Unfinished tasks weren't carried over: {error}", { error: errorMessage(e) }));
     }
   }
   if (!created && content !== null) {

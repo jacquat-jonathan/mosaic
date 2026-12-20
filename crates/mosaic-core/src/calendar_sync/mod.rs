@@ -26,6 +26,8 @@ pub mod provider;
 mod vtimezone;
 
 #[cfg(any(test, feature = "test-support"))]
+pub mod fake_graph;
+#[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 
 #[cfg(test)]

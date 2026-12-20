@@ -297,14 +297,14 @@ pub struct FakeCalDav {
     stop: Arc<AtomicBool>,
 }
 
-struct Reply {
-    status: u16,
-    headers: Vec<(String, String)>,
-    body: String,
+pub(super) struct Reply {
+    pub(super) status: u16,
+    pub(super) headers: Vec<(String, String)>,
+    pub(super) body: String,
 }
 
 impl Reply {
-    fn new(status: u16) -> Self {
+    pub(super) fn new(status: u16) -> Self {
         Self {
             status,
             headers: Vec::new(),
@@ -965,7 +965,7 @@ impl State {
     }
 }
 
-fn read_request(stream: &mut TcpStream) -> Option<Recorded> {
+pub(super) fn read_request(stream: &mut TcpStream) -> Option<Recorded> {
     let mut bytes = Vec::new();
     let mut chunk = [0u8; 8192];
     let head_end = loop {
@@ -1044,7 +1044,7 @@ fn reason(status: u16) -> &'static str {
 }
 
 /// Writes a complete answer.
-fn write_reply(stream: &mut TcpStream, reply: Reply) {
+pub(super) fn write_reply(stream: &mut TcpStream, reply: Reply) {
     let mut head = format!(
         "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\n",
         reply.status,

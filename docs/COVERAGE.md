@@ -204,7 +204,20 @@ The three rules that depend on fonts, colour and layout
 (`color-contrast`, `target-size`, `scrollable-region-focusable`) never fail: each state is scanned
 for them in light and dark, and the test attaches the difference from
 `ui/e2e/a11y-layout.recorded.json` (annotation `layout a11y`). `A11Y_RECORD=1` with one worker lists
-every state's problems instead of failing and rewrites that record.
+every state's problems instead of failing and rewrites that record (then run `biome format --write`
+on it).
+
+What these checks do not cover:
+
+- No screen reader is run: neither VoiceOver nor any other reads the app in CI, so what is
+  announced, and in what order, is checked only through names, roles and states.
+- axe runs in Chrome only, on the 38 recorded states of the mock app; WebKit (the engine the app
+  ships in) and screens outside those states are not scanned.
+- Colour contrast, target size and scrollable regions are reported, never failed.
+- The known findings stay: the Biome baseline (`a11y baseline` suppressions) and the `axe.allowed`
+  entries above are real problems held at their count, not fixed.
+- Static lint and axe see markup, not behaviour: focus order, focus return and keyboard traps are
+  checked only where an E2E spec walks them.
 
 ## Integration with other architecture PRs
 

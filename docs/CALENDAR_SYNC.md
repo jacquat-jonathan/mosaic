@@ -15,6 +15,7 @@ inside the test process. Before trusting it with a calendar that matters, follow
 | One sync pass | `calendar_sync/engine.rs` |
 | CalDAV: discovery, requests, XML, network rules | `calendar_sync/caldav/` |
 | iCalendar items: reading, and rewriting without loss | `calendar_sync/ics.rs` |
+| Time zone definitions for items Mosaic writes | `calendar_sync/vtimezone.rs` |
 | Tables, reconciliation, the outbound queue | `planner/sync_store.rs`, `planner/sync_apply.rs` |
 | The in-process CalDAV server for tests | `calendar_sync/testing.rs` (tests, and the `test-support` feature) |
 | Tests | `calendar_sync/tests/` |
@@ -49,14 +50,19 @@ is read-only) and are never sent: people noted on an event in Mosaic do not beco
    no longer listed marked `missing`; their events stay).
 2. For every calendar that is switched on, **pull**: ask what changed since the stored cursor,
    check the deletion guard, reconcile each changed and each removed item with the planner, then
-   store the new cursor.
+   store the new cursor. A provider may answer in parts (`ChangeSet::Partial`); the engine
+   stores each part and asks again, and concludes nothing about deletions before the last one.
 3. For the same calendar, **push** the queue: for each queued event decide create, update or
-   delete, send it conditionally, record it, read the item back.
+   delete, send it conditionally, record it, read the item back. **The first pass of a calendar
+   skips this step** (see [Pull-only by default](#pull-only-by-default)).
 4. Record the result on the account and the calendar.
 
 `SyncMode::Plan` (or `engine.plan(..)`) is a dry run: it reads from the server, writes nothing
-anywhere (not the server, not the planner, not the log) and returns the same report. Use it for
-the first-connection preview and to show what a held-back deletion would do.
+anywhere (not the server, not the planner, not the log; a test compares every row of the
+database before and after) and returns the same report. Use it to show what a held-back
+deletion would do. `engine.preview(account_id, &[calendar_id, ..])` is the same dry run with
+the named calendars looked at as if they were switched on: the first-connection preview, before
+the person switches anything on.
 
 The report (`SyncReport`) lists per calendar what happened (`SyncChange`: action, title, event,
 time, conflict kind), any deletions waiting for confirmation, and an error if that calendar
@@ -120,7 +126,24 @@ on the server.
 
 After a write, the item is read back. If what the server stored reads differently from what
 Mosaic sent, the server's version is shown and the sent version is kept as a conflict record
-(`server_changed_pushed_event`).
+(`server_changed_pushed_event`). If the server stored exactly what was sent and the event was
+changed again (or put in Trash) in Mosaic while the write was on its way, the newer state in
+Mosaic stands and goes out with the next pass; that is not a conflict.
+
+Two refusals are settled for good instead of being tried at every pass:
+
+- **A conditional write refused although the item is unchanged.** The server answers 412 and
+  the item still has exactly the version Mosaic named (a server that lists only weak ETags
+  does this, since no `If-Match` ever matches one). The event becomes read-only
+  (`conditional_writes_refused`), the change is put back and kept as a conflict record
+  (`read_only_local_change`), and the log says so. The event is writable again once it has
+  another version on the server.
+- **A create refused because the calendar already has the event as another entry.** This
+  happens when an event exported from Mosaic was imported into the calendar with another
+  program (it arrives as a second event with the identity `mosaic-<event id>@local`) and the
+  original is then moved into that calendar. The original leaves the calendar again and stays
+  in Mosaic as a local event; the log has a `push_create` `failed` entry. Nothing is lost and
+  nothing is asked twice.
 
 ### Deleting
 
@@ -130,6 +153,13 @@ Mosaic sent, the server's version is shown and the sent version is kept as a con
 - An event removed from the server goes to Mosaic's Trash, never away.
 - A cancelled event (`STATUS:CANCELLED`) is treated like one the server deleted, and so is an
   event that is no longer in an item that still exists.
+- An event whose row is **deleted outright** from the planner database is treated as deleted
+  in Mosaic. No Mosaic does that (events only ever go to Trash, and neither this version nor
+  1.2.0 empties it), but nothing in the database prevents another program from doing it, so a
+  trigger queues the deletion whoever makes it. The next pass deletes the item on the server
+  if it is unchanged there (counted by the deletion guard like any other), and brings the
+  event back as a new event if it changed there or is read-only (`pull_restore` in the log).
+  Seeing the unchanged item again never brings it back.
 - An item that can no longer be read (not a calendar any more, or grown past the size limit) is
   **not** a deletion: its events stay as they were, read-only (`unreadable`), until the server
   has a version that reads. A change waiting to be sent for such an event is put back and kept
@@ -144,7 +174,8 @@ A pass holds deletions back, **deleting nothing**, when one calendar would lose
 
 (`GUARD_MIN_DELETIONS`, `GUARD_MAX_PERCENT`, `GUARD_EVERYTHING_FROM` in `engine.rs`). This holds
 in both directions. On a pull, the count covers events whose item is gone, cancelled events and
-events taken out of an item that still exists.
+events taken out of an item that still exists. When a provider answers in parts, what earlier
+parts of the same pass already moved to the Trash counts with what the current part would.
 
 - Pull: nothing of that calendar's pull is applied, its cursor does not move, and nothing is
   pushed for it either. The report and the calendar carry `needs_confirmation`
@@ -155,8 +186,9 @@ events taken out of an item that still exists.
 
 Separately, an answer from the server is only read as "these events are gone" when it is
 complete and well-formed. A cut-off answer, invalid XML, a listing that doesn't contain the
-calendar itself, a missing sync position, or an error status makes the pass fail for that
-calendar and changes nothing. A calendar that really answers "no events" where there were many
+calendar itself or marks it with an error status (a server that lists only part of a large
+calendar puts 507 there), a missing sync position, or an error status makes the pass fail for
+that calendar and changes nothing. A calendar that really answers "no events" where there were many
 trips the guard.
 
 ### Read-only events
@@ -178,6 +210,7 @@ An event Mosaic can't safely write is read-only: the planner refuses to change i
 | `multiple_events_in_resource` | One item holds events with different UIDs (invalid, but it exists). Each is shown; the item is never rewritten. |
 | `detached_occurrence` | An edited occurrence whose series is not in the calendar (an invitation to one meeting of a series). |
 | `cancelled`, `malformed`, `unreadable` | Not shown, or shown as far as it could be read. |
+| `conditional_writes_refused` | The server refused a conditional write of this event although it had not changed there (see [Conflicts](#conflicts)). Until the event has another version on the server. |
 
 So an event is writable when it has no attendees and either no organizer or the account itself
 as organizer, repeats in a way Mosaic models, and is in a writable calendar.
@@ -189,6 +222,11 @@ still means read-only.
 ### Pull-only by default
 
 - Connecting imports nothing; switching a calendar on pulls it.
+- **The first pass of a calendar only pulls.** Until a pass has finished pulling a calendar
+  once (`SyncCalendar::last_sync_at` is set), nothing is sent to it, whatever is queued. What
+  was put into the calendar in Mosaic before that stays queued (`sync_has_outbound_work()` is
+  true) and goes out with the next pass. A first pass that failed is still a first pass the
+  next time.
 - Only events that are **linked** are ever sent, and an event becomes linked in three ways: it
   was pulled; it was created in a synced calendar (`sync_create_event_in_calendar`); the person
   moved it there (`sync_move_event_to_calendar`). Events that were in Mosaic before are never
@@ -216,8 +254,10 @@ pass returns `vault_copy` and sends nothing, and no account can be connected, un
   become conflict records), or
 - the accounts are removed there, after which new ones can be connected.
 
-A moved or renamed vault keeps its id and keeps syncing. A vault that has no id file at all
-(never opened in the app) syncs, and is bound when it gets one.
+A moved or renamed vault keeps its id and keeps syncing. A vault that has no id file yet (never
+opened in the app) gets one when the first account is connected, so a copy made afterwards is
+recognised. Sync data that is older than the id file (it can't be made any more) is bound when
+the vault gets one.
 
 ## The provider interface
 
@@ -271,6 +311,13 @@ pub trait SyncProvider: Sync {
 - `ChangeSet::Delta` lists changes and removals since the cursor. `ChangeSet::Full` is the
   **complete, verified** list of the calendar's items; an item Mosaic holds that is not in it
   counts as deleted. A provider that can't vouch for a full list must fail with `Incomplete`.
+- `ChangeSet::Partial { changed }` is some of the changed items, for a provider that would
+  otherwise have to hold a whole large calendar in memory. It says nothing about removals and
+  carries no cursor. The engine stores the items and calls `changes` again with the same cursor
+  and the grown `known` list, until a `Delta` or `Full` comes. Each `Partial` must contain an
+  item (remote id and version) that no earlier answer of the pass contained; otherwise the
+  engine stops with `Incomplete`. At most 1000 answers per calendar and pass. A dry run stops
+  after the first part, since it stores nothing and would get the same part again.
 - `ProviderError::CursorInvalid` makes the engine ask again without a cursor.
 - `Auth` pauses the account; `Busy` and `Unavailable` stop the pass and wait; `Incomplete` and
   `Rejected` fail one calendar or one event. No error carries an address, a user name or a
@@ -278,7 +325,9 @@ pub trait SyncProvider: Sync {
 - `decode` reports why a series is read-only (`RemoteSeries::read_only`). The scheduling rules
   above are the provider's to apply, since only it can read organizer and attendees.
 - `create` must be safe to repeat: a second create with the same `uid` fails with `Conflict`
-  naming the existing item, which the engine then fetches.
+  naming the existing item, which the engine then fetches. If that item already belongs to
+  another event in Mosaic, the engine takes the new event out of the calendar (see
+  [Conflicts](#conflicts)) instead of asking again.
 - The account settings JSON has two keys the engine reads: `default_timezone` (an IANA name;
   the zone floating and all-day times are read in, fixed at connection so an item reads the
   same on every pass) and `own_addresses`. The rest is the provider's.
@@ -292,7 +341,13 @@ pub trait SyncProvider: Sync {
   is then `CalDavProvider<OAuthToken>` plus its own `connect` (no `.well-known` discovery; the
   home is known) and account settings. Nothing in the engine changes.
 - `related()` in `caldav/http.rs` decides which hosts a request may go to, from the host the
-  account was connected with. Check it against the hosts Google's answers name.
+  account was connected with. Check it against the hosts Google's answers name; if they are
+  not sub- or sibling domains of the home's host, the Google provider needs its own list.
+- Google's ETags must be accepted in `If-Match` as the listing gives them. If they are not,
+  the first edit of each event ends as `conditional_writes_refused`; find that out on the real
+  service before anything else.
+- A large Google calendar arrives in parts of at most 32 MB of event text
+  (`DOWNLOAD_BUDGET`); nothing to do for it.
 - Store the refresh token under `secret_id(account_id)` like the password. Access tokens need
   not be stored.
 - Google sends invitations itself. The read-only rules already cover events with attendees;
@@ -351,18 +406,29 @@ The colour is Apple's `calendar-color`. An empty answer is an error, not "no cal
   only items whose ETag differs are downloaded. This is the path the deletion guard matters
   most for.
 - A server without `sync-collection`: the calendar's ctag (`ctag:<value>`) says whether
-  anything changed; if so, a `PROPFIND` listing of ETags and a multiget of what differs.
+  anything changed; if so, a `PROPFIND` listing of ETags and a multiget of what differs. A
+  listing whose entry for the calendar itself has an error status (507 from a server that cuts
+  long listings) is incomplete and fails the calendar's pass; it is never compared.
+- One answer about changes holds at most 32 MB of event text (`DOWNLOAD_BUDGET`). When more
+  than that changed, the provider returns what it has as `ChangeSet::Partial` and the engine
+  asks again: what was stored is not downloaded twice, and a pass that stops between two parts
+  is continued by the next.
 - A multiget answer that is too large is split in halves down to single `GET`s. An event that
   alone exceeds the size limit is kept as an item Mosaic can't show (or, if Mosaic showed it
   before, as the read-only event it was), and doesn't stop the rest.
 - Hrefs are compared as percent-encoded paths, whatever form the server used (absolute or
-  relative, `@` or `%40`).
+  relative, `@` or `%40`). A slash that is part of a name (`%2F`) stays encoded, so
+  `a%2Fb.ics` is requested under that name.
 - An item that disappears and reappears under another address with the same UID in one pull
   (a server that moved it) stays the same event.
 
 **Push.** Creates are `PUT <calendar>/<uid>.ics` with `If-None-Match: *`; updates `PUT` with
 `If-Match: <etag>`; deletes `DELETE` with `If-Match`. After a create, the address is taken from
-`Location`, else confirmed with a `GET`, else found by a UID query. The ETag a `PUT` returns is
+`Location`, else confirmed with a `GET`, else found by a UID query. A UID query matches
+substrings on the server, so every candidate's own text is checked for exactly this UID (at
+most 20 candidates). A create the server refuses with 403 or 409 without naming the item it
+collides with is answered by the same UID query, since some servers allow a UID only once per
+calendar. The ETag a `PUT` returns is
 not trusted: the item is always read back, which also gives the text the server really stored.
 Redirects are followed for reads only; a write that is redirected is not sent anywhere else:
 it fails for that event and says to connect the account again.
@@ -371,8 +437,16 @@ it fails for that event and says to connect the account again.
 `RECURRENCE-ID` children, using the same code as `.ics` import (`planner/ical.rs`): `TZID` with
 or without a `VTIMEZONE`, Windows zone names, floating times (read in the account's zone),
 all-day dates, `EXDATE`, edited and cancelled occurrences. Two additions for sync: a repeating
-event written in UTC keeps repeating on UTC's clock, and whatever import would have to
-approximate makes the event read-only instead (the table above).
+event written in UTC keeps repeating on UTC's clock (whatever default zone the calendar names
+in `X-WR-TIMEZONE`), and whatever import would have to approximate makes the event read-only
+instead (the table above). A local time that a clock change skips is moved forward the way the
+planner's own expansion of a series does; this also changed for `.ics` import, which used to
+refuse such a time.
+
+An item is unreadable, not followed, when its components are nested more than 16 deep
+(`MAX_DEPTH`) or it holds more than 5000 events (`MAX_EVENTS_PER_ITEM`). Everything about an
+item is worked out in one walk over it, and at most one extra reading in UTC, however many
+events and identities it holds.
 
 **Writing an item** (`ics::encode`). The stored text is parsed into lines that are kept as
 they are, and only the properties for fields that changed since `base_json` are replaced:
@@ -385,9 +459,23 @@ components and parameters, the original line folding of untouched lines. An item
 without a change is identical. Three deliberate exceptions, each a stale copy of a field
 Mosaic rewrote: `X-ALT-DESC` is dropped when the description changes,
 `X-APPLE-STRUCTURED-LOCATION` when the place changes, `CONFERENCE` when the meeting link is
-removed. Times are written in the form the item already used (UTC, zone, floating, date). A
-new event is written whole, with `TZID=<IANA name>` and no `VTIMEZONE`, as Mosaic's `.ics`
-export does.
+removed. Times are written in the form the item already used (UTC, zone, floating, date).
+
+- A rewritten `SUMMARY`, `DESCRIPTION`, `LOCATION` or `URL` keeps its parameters (`LANGUAGE`,
+  `X-` parameters) except those that described the old value's form: `ALTREP`, `ENCODING`,
+  `CHARSET`, `VALUE`, `FMTTYPE`.
+- No value Mosaic writes can start a new line: carriage returns and line feeds are taken out
+  of every written line, text values are escaped, and lines are folded.
+- **Time zones.** A new event is written whole, with `TZID=<IANA name>` and a `VTIMEZONE` that
+  defines it. When an edit gives an existing item a zone it did not name before, the
+  `VTIMEZONE` for that zone is added before the first component. Zones the item already named
+  are left as the item had them, defined or not: Mosaic does not add to what another program
+  wrote. The definition comes from the time zone database built into Mosaic
+  (`calendar_sync/vtimezone.rs`): yearly rules when the zone's changes follow one from the
+  year before the event on, a single fixed offset for a zone without changes, and otherwise
+  the individual changes of the following ten years. UTC needs none.
+- A skipped or edited occurrence whose time can't be written makes the send fail for that
+  event (logged, tried again later) instead of being left out.
 
 ## Storage and compatibility
 
@@ -400,7 +488,7 @@ Everything is in the vault's `.mosaic/planner.sqlite3`, in tables of sync's own:
 | `sync_calendars` | Calendars: remote id, name, colour, switches, cursor, last result, held-back deletions and their approval. |
 | `sync_links` | One row per remote series: calendar, UID, event id, remote id, version, payload, base, state (`synced`, `pending_create`, `gone`), read-only reason. |
 | `sync_outbox` | The outbound queue: event id, attempts, last error, next attempt. |
-| `sync_conflicts` | Versions that sync replaced, until restored or dismissed. |
+| `sync_conflicts` | Versions that sync replaced. Open ones are kept until restored or dismissed; of the resolved ones the newest 200 (`SYNC_RESOLVED_CONFLICT_LIMIT`). |
 | `sync_log` | The newest 5000 entries (`SYNC_LOG_LIMIT`): every write to the server (`push_create`, `push_update`, `push_delete`, with `ok`, `failed` or `conflict`), every change or deletion pulled into an existing event (`pull_update`, `pull_delete`, `pull_restore`), every `conflict` and `guard` decision, and account and calendar failures, each with event title, event time and result. Events merely added from the server are not logged (a first import would push everything else out). No addresses, no user names, no secrets. |
 
 **The planner schema version is not raised** (`user_version` stays 7). The tables are created
@@ -413,8 +501,10 @@ table, index and trigger with a vault that never synced (`tests/compatibility.rs
 
 **What an older Mosaic shows and does.** Synced events look like ordinary events there, all
 editable. The outbound queue is filled by SQLite **triggers** on `events` and
-`event_exceptions`, in the same transaction as the change, so edits made by an older Mosaic
-are queued too and sent by the next pass of a current one. An older Mosaic's edit to a
+`event_exceptions` (insert, update and delete), in the same transaction as the change, so edits
+made by an older Mosaic are queued too and sent by the next pass of a current one. The triggers
+are put back whenever a current Mosaic opens the planner and finds one missing (SQLite drops a
+table's triggers with the table, which a later rebuild of `events` would do). An older Mosaic's edit to a
 read-only event is put back at that pass and kept as a conflict record. Events created in an
 older Mosaic are local.
 
@@ -428,8 +518,9 @@ Restoring an old `planner.sqlite3` *in place* is not detected: the next pass the
 vault like a device that was away, which is safe by the conflict rules but can produce many
 conflict records.
 
-**Removing an account** (`calendar_sync::remove_account`) deletes its rows and its Keychain
-entry and changes nothing on the server. Its events stay in Mosaic as local events, or go to
+**Removing an account** (`calendar_sync::remove_account`) deletes its rows (calendars, links,
+queue entries and conflicts, each deleted by name; the planner's connections also have foreign
+keys switched on) and its Keychain entry and changes nothing on the server. Its events stay in Mosaic as local events, or go to
 Mosaic's Trash if asked.
 
 ## Secrets
@@ -452,9 +543,10 @@ The CalDAV client follows the rules of calendar subscriptions and reuses their c
   home without a public address) can't be connected.** This is a decision, not an oversight:
   it keeps a web page or a note from steering Mosaic to devices on the LAN.
 - Requests go only to hosts of the site the account was connected with: the same host, a
-  sub- or parent domain, or a sibling under a common parent of at least two labels. This is a
-  simple rule, not a public-suffix list: under a shared suffix such as `co.uk` it is wider than
-  one organisation.
+  sub- or parent domain, or a sibling under a common parent of at least two labels that is not
+  a domain unrelated organisations register under (a country's second level such as `co.uk`,
+  or a hosting domain such as `github.io`; a short built-in list, see
+  [Known limits](#known-limits)).
 - Redirects are followed by hand, at most 5, for `GET`, `PROPFIND` and `REPORT` only, each hop
   checked like the first.
 - 30 seconds per request; answers over 10 MB are refused; XML with a DTD is refused, so no
@@ -474,6 +566,7 @@ Besides `SyncEngine` and the CalDAV functions, on `PlannerService`:
 | `sync_confirm_deletions(calendar)` | Approve held-back deletions. |
 | `sync_conflicts(include_resolved)`, `sync_restore_conflict`, `sync_dismiss_conflict` | Conflict records. |
 | `sync_log(before_id, limit)` | The log, newest first, in pages. |
+| `SyncEngine::plan(account)`, `SyncEngine::preview(account, calendars)` | Dry runs: of the calendars that are on, or of named ones before they are. |
 | `sync_has_outbound_work` | Whether a pass has something to send now. |
 | `sync_vault_is_copy`, `sync_in_home_vault`, `sync_adopt_vault` | Copies of a vault. |
 
@@ -490,12 +583,43 @@ Report and record types derive `specta::Type` under the `specta` feature.
 - Creating, renaming or deleting calendars on the server.
 - Tasks (`VTODO`), alarms as Mosaic reminders, attachments, Mosaic participants as
   attendees.
-- `VTIMEZONE` for new events (written with an IANA `TZID` only; iCloud, Google and Fastmail
-  accept that).
-- A server that lists only weak ETags: updates to its events would be refused by the server
-  each time. Nothing is lost; the event stays queued and the log says so.
 - "Cancel this and following" on a whole series archives it in Mosaic, which sync does not
   send. Trash it to delete it on the server.
+
+## Known limits
+
+Things that are known, decided and not done, with the reason.
+
+- **Servers whose ETags `If-Match` doesn't accept** (weak ETags in listings). Their events can
+  be read but not changed: the first edit of each is refused, put back, kept as a conflict
+  record, and the event is read-only (`conditional_writes_refused`) until it changes on the
+  server. An unconditional write would be the only way to change such an event, and Mosaic
+  never sends one.
+- **A single refused write is taken at its word.** If a server answers 412 once by mistake for
+  an item that did not change, that event is read-only until its next change on the server.
+  The alternative, retrying, is what made such a server loop at every pass.
+- **Which hosts belong to one site** is decided by a simple rule and a short list of shared
+  suffixes, not by the public suffix list, which Mosaic doesn't carry. Under a shared suffix
+  that is not on the list, two unrelated hosts directly below it count as one site. What this
+  rule guards: a server's answer steering requests (with the password) to another host. An
+  account's own host is always the one the person entered.
+- **A dry run of a calendar that arrives in parts shows the first part** (up to 32 MB of event
+  text) and no deletions for it, since it stores nothing and can't ask for the next part.
+- **A server that reports changed items without ETags** has them downloaded again in every
+  answer. With more than 32 MB of such items changed at once, the pass can't make progress
+  and fails for that calendar with "the calendar's changes didn't come to an end".
+- **Open conflict records are never removed** on their own, however many there are: each is a
+  version of an event the person has not decided about.
+- **"This and following" done by a Mosaic that has that command but not sync** (no released
+  version: 1.2.0 has neither) would shorten the synced series, which a current Mosaic then
+  sends, while the new series it made is an ordinary local event that nothing connects to the
+  calendar. Other devices would lose the later occurrences until the person moves the new
+  series into the calendar. A current Mosaic links the new series itself.
+- **An item named like a new event's file but holding something else** (the address
+  `<uid>.ics` is taken by an item with another identity) is treated like "the calendar
+  already has this event": the new event stays in Mosaic only.
+- **A zone the item already named is never given a definition by Mosaic**, even when the
+  program that wrote the item left it out.
 
 ## First run against a real account
 
@@ -516,12 +640,16 @@ connecting a calendar that matters. It needs the UI or a small driver around `co
    all-day event's days.
 5. **Check the invitation**: it must be read-only in Mosaic with the reason shown.
 6. **Edit in Mosaic**: retitle the plain event, move the series' start by an hour, skip one
-   more occurrence. Sync. In the service's app, the changes must be there **and the alarm, the
+   more occurrence. Sync. (If an edit comes back undone and the event turns read-only with
+   "its calendar server doesn't accept the safe kind of change Mosaic makes", stop: this
+   service's versions don't work with conditional writes, see [Known limits](#known-limits).) In the service's app, the changes must be there **and the alarm, the
    place and everything else you did not touch must be unchanged**. Look at the sync log: one
    `push_update` per edited event, nothing else.
 7. **Check that no e-mail went out** to the guest address.
-8. **Create** an event in the test calendar from Mosaic, sync, find it in the service's app,
-   edit it there, sync, see the edit in Mosaic. Sync once more: the log must show nothing new.
+8. **Create** an event in the test calendar from Mosaic, in a time zone other than your own,
+   sync, find it in the service's app **at the right time**, edit it there, sync, see the edit
+   in Mosaic. Sync once more: the log must show nothing new. (An event created before the
+   calendar's first sync goes out with the second pass, not the first.)
 9. **Conflict**: change the same event's title in both places, sync. The service's title must
    win and Mosaic's must be offered as a conflict to restore.
 10. **Delete** one event on each side, sync, and check Trash in Mosaic for the one deleted on
@@ -538,14 +666,19 @@ If anything differs from this list, the sync log (`sync_log`) says what was sent
 only a real server can show and that the tests therefore don't cover: the exact discovery
 answers of each service, their ETag behaviour on `PUT`, how each rewrites an event on its own
 after a write (which would show up as `server_changed_pushed_event` conflicts), their rate
-limits, and whether each accepts a `TZID` without a `VTIMEZONE`.
+limits, whether each accepts its own listed ETags in `If-Match`, and what each does with the
+`VTIMEZONE` Mosaic writes for a new event.
 
 ## Open questions for the next steps
 
 - Where the app runs passes (on a timer, after an edit, on wake) and how it keeps to one pass
   per account. Passes hold the planner lock only for single steps, never across a request.
-- How the first connection is presented: `plan` gives the preview; the person then switches
-  calendars on.
+  After a calendar's first pass, `sync_has_outbound_work()` can still be true (the first pass
+  only pulls): run another.
+- How the first connection is presented: `preview` with the calendars the person is about to
+  switch on gives what would come in; the person then switches them on.
+- How `conditional_writes_refused` and a `push_create` that ended with the event staying local
+  are shown (both are in the log; the first also has a conflict record).
 - Whether `organized_with_attendees` should become writable later, and with what warning.
 - Whether the calendar picker lets a local event move into a synced calendar directly
   (`sync_move_event_to_calendar` exists) and what moving back should mean.

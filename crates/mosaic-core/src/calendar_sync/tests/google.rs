@@ -94,24 +94,65 @@ again_with_a_google_account!(property:
     the_interleavings_that_matter_most_converge,
 );
 
-/// The names of the `#[test]` functions of a test file.
+/// The names of the `#[test]` functions of a test file, wherever on a line the attribute is
+/// and whatever stands between it and the function (other attributes, a visibility).
 fn tests_of(source: &str) -> Vec<String> {
     let mut names = Vec::new();
-    let mut lines = source.lines();
-    while let Some(line) = lines.next() {
-        if line.trim() != "#[test]" {
-            continue;
+    let mut rest = source;
+    while let Some(at) = rest.find("#[test]") {
+        rest = &rest[at + "#[test]".len()..];
+        let mut declaration = rest.trim_start();
+        while declaration.starts_with("#[") {
+            let end = declaration.find(']').unwrap_or(declaration.len() - 1);
+            declaration = declaration[end + 1..].trim_start();
         }
-        let declaration = lines.next().unwrap_or_default();
-        let name = declaration
-            .trim()
+        let line = declaration.lines().next().unwrap_or_default();
+        let name = line
             .trim_start_matches("pub(super) ")
+            .trim_start_matches("pub(crate) ")
+            .trim_start_matches("pub ")
+            .trim_start_matches("async ")
             .strip_prefix("fn ")
-            .and_then(|rest| rest.split('(').next())
-            .unwrap_or_else(|| panic!("a test that isn't a plain function: {declaration}"));
-        names.push(name.to_string());
+            .and_then(|rest| rest.split(['(', '<']).next())
+            .unwrap_or_else(|| panic!("a test that isn't a plain function: {line}"));
+        names.push(name.trim().to_string());
     }
     names
+}
+
+/// What makes tests without a `#[test]` of their own in the file, which [`tests_of`] would
+/// not see.
+const TEST_MAKERS: [&str; 6] = [
+    "proptest!",
+    "macro_rules!",
+    "again_with_a_google_account!",
+    "#[test_case",
+    "#[rstest",
+    "#[tokio::test",
+];
+
+#[test]
+fn the_list_of_tests_finds_them_however_they_are_written() {
+    let source = "
+        #[test]
+        fn plain() {}
+        #[test] fn on_one_line() {}
+            #[test]
+            #[should_panic(expected = \"x\")]
+            pub(super) fn with_more(
+                argument: u8,
+            ) {}
+        mod inner { #[test] pub(crate) fn nested() {} }
+        proptest! {
+            #[test]
+            fn generated(ops in any::<u8>()) {}
+        }
+    ";
+    assert_eq!(
+        tests_of(source),
+        ["plain", "on_one_line", "with_more", "nested", "generated"]
+    );
+    assert!(TEST_MAKERS.iter().any(|maker| source.contains(maker)));
 }
 
 #[test]
@@ -133,16 +174,95 @@ fn every_scenario_and_safety_test_runs_with_a_google_account_too() {
             );
         }
         assert_eq!(tests.len(), again.len(), "{file}");
+        // Nothing in these files makes tests another way, which the list above would miss.
+        for maker in TEST_MAKERS {
+            assert!(
+                !source.contains(maker),
+                "{file} makes tests with {maker}: run them with a Google account too, by name"
+            );
+        }
     }
     // The property test's two: the fixed interleavings by name, the generated ones by
-    // `interleavings` below.
+    // `interleavings` below, which is the one `proptest!` of the file.
+    let property = include_str!("property.rs");
     assert_eq!(
-        tests_of(include_str!("property.rs")),
+        tests_of(property),
         [
             "any_interleaving_of_edits_on_both_sides_converges_without_losing_an_edit",
             property::NAMES[0],
         ]
     );
+    assert_eq!(property.matches("proptest!").count(), 1);
+    for maker in TEST_MAKERS.iter().filter(|maker| **maker != "proptest!") {
+        assert!(!property.contains(maker), "property.rs: {maker}");
+    }
+
+    // Every other file of the suite, and why its tests are not run a second time. A new file
+    // fails here until it is run with a Google account or given its reason.
+    let elsewhere = [
+        (
+            "caldav.rs",
+            "the dialect and the quirks of password CalDAV servers (iCloud, Fastmail, Nextcloud), \
+             set on the fake server per test; Google's own are in google.rs",
+        ),
+        (
+            "codec.rs",
+            "reading and writing iCalendar, with no account in it",
+        ),
+        (
+            "compatibility.rs",
+            "older Mosaics and copies of a vault on the planner database: decided before any \
+             request, the same for every provider",
+        ),
+        (
+            "fixtures.rs",
+            "payloads of real servers for the codec, with no account in it",
+        ),
+        ("google.rs", "this file"),
+        ("mod.rs", "the bench; no tests"),
+        (
+            "oauth.rs",
+            "the sign-in itself, against the fake sign-in service; no calendar in it",
+        ),
+        (
+            "storage.rs",
+            "what the sync tables survive (rows deleted outright, missing triggers, old records), \
+             done to the database behind the engine's back: nothing of it reaches a provider",
+        ),
+    ];
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/calendar_sync/tests");
+    let mut files: Vec<String> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    let mut known: Vec<&str> = elsewhere
+        .iter()
+        .map(|(file, _)| *file)
+        .chain(["property.rs", "safety.rs", "scenarios.rs"])
+        .collect();
+    known.sort_unstable();
+    assert_eq!(files, known);
+    assert!(elsewhere.iter().all(|(_, reason)| reason.len() > 8));
+}
+
+#[test]
+fn a_test_that_panics_with_a_google_account_leaves_the_next_one_a_password_account() {
+    assert!(!super::is_google());
+    let panicked = std::panic::catch_unwind(|| {
+        as_google(|| {
+            assert!(super::is_google());
+            panic!("on purpose");
+        })
+    });
+    assert!(panicked.is_err());
+    assert!(!super::is_google());
+    // And one inside another puts back what it found.
+    as_google(|| {
+        as_google(|| assert!(super::is_google()));
+        assert!(super::is_google());
+    });
+    assert!(!super::is_google());
 }
 
 mod interleavings {
@@ -753,13 +873,18 @@ fn a_write_google_refuses_without_a_reason_stops_the_pass_but_not_the_events_beh
     bench
         .server
         .fail_next(Some("PUT"), Fault::Status(403, None));
+    bench.server.take_requests();
     let report = bench.run(SyncMode::Apply);
     assert!(
         matches!(&report.outcome, SyncOutcome::Failed { message, .. }
             if message == "the calendar server refused the request"),
         "{report:?}"
     );
-    // It was not read as "the server already has this event": nothing was searched or read.
+    // It was not read as "the server already has this event": nothing was searched for, and
+    // nothing was asked or sent after the refusal.
+    let requests = bench.server.take_requests();
+    assert_eq!(uid_queries(&requests), 0);
+    assert_eq!(after_the_first(&requests, "PUT"), Vec::<String>::new());
     assert!(bench.remote_titles("work").len() == 2);
     let linked = |id: &str| bench.planner.sync_event_info(id).unwrap().is_some();
     assert!(linked(&first.id) && linked(&second.id));
@@ -1607,6 +1732,7 @@ fn removing_a_google_account_revokes_its_token_and_forgets_it_whatever_google_an
         bench.sync();
         let oauth = bench.server.google();
         let token = refresh_token(&bench);
+        assert!(bench.tokens.holds(&secret_id(&bench.account.id)));
         if refuse {
             oauth.quirks(|quirks| quirks.revoke_status = Some(503));
         }
@@ -1641,7 +1767,7 @@ fn removing_a_google_account_revokes_its_token_and_forgets_it_whatever_google_an
         assert_eq!(form["token"], token);
         assert_eq!(oauth.live_refresh_tokens().is_empty(), !refuse);
         // The access token this process held is dropped too.
-        assert_eq!(format!("{:?}", bench.tokens), "TokenCache(..)");
+        assert!(!bench.tokens.holds(&secret_id(&bench.account.id)));
     }
 }
 
@@ -1732,6 +1858,158 @@ fn a_google_account_talks_to_googles_two_origins_and_to_nothing_they_point_at() 
     );
     assert_eq!(bench.events().len(), 3);
     bench.sync();
+}
+
+#[test]
+fn a_renewed_token_goes_nowhere_an_answer_points_to_either() {
+    let bench = events(3);
+    bench.sync();
+    let oauth = bench.server.google();
+    let port = bench.server.port();
+    let elsewhere = format!("http://{OTHER_SITE_HOST}:{port}/caldav/v2/{USER}");
+    let multistatus = |entries: &str| {
+        Fault::Body(
+            207,
+            "application/xml; charset=utf-8".into(),
+            format!(
+                "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">{entries}</d:multistatus>"
+            ),
+            Vec::new(),
+        )
+    };
+    // The token is refused, renewed, and the request sent again. The answer to that second
+    // try lists the account's calendars at another site, by their full addresses.
+    let calls = oauth.token_calls("refresh_token");
+    oauth.expire_access_tokens();
+    bench.server.fail_request(
+        1,
+        multistatus(&format!(
+            "<d:response><d:href>{elsewhere}/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>\
+             <d:response><d:href>{elsewhere}/work/events/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>Work</d:displayname></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
+        )),
+    );
+    bench.server.take_requests();
+    let first = bench.run(SyncMode::Apply);
+    assert_eq!(oauth.token_calls("refresh_token"), calls + 1);
+    let sent = bench.server.take_requests();
+    assert_eq!(sent[0].method, "PROPFIND");
+    assert_eq!(
+        (sent[0].path.as_str(), sent[0].body.as_str()),
+        (sent[1].path.as_str(), sent[1].body.as_str())
+    );
+    assert_ne!(
+        sent[0].header("authorization"),
+        sent[1].header("authorization")
+    );
+    assert_eq!(astray(&bench.server), Vec::<String>::new(), "{first:?}");
+    assert_eq!(bench.events().len(), 3, "{first:?}");
+    assert!(bench.calendar("work").missing);
+
+    // The same for what a calendar's changes are said to be: an event at another site is
+    // not fetched from there, with the new token or without.
+    bench.clock.advance(Duration::hours(7));
+    bench.sync();
+    assert!(!bench.calendar("work").missing);
+    bench
+        .server
+        .put("work", "new.ics", &on_day("new", "New there", 9));
+    oauth.expire_access_tokens();
+    bench.server.fail_asking(
+        "REPORT",
+        "sync-collection",
+        multistatus(&format!(
+            "<d:response><d:href>{elsewhere}/work/events/far.ics</d:href><d:propstat><d:prop><d:getetag>\"far-1\"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:sync-token>http://example.test/sync/far</d:sync-token>"
+        )),
+    );
+    bench.server.take_requests();
+    let second = bench.run(SyncMode::Apply);
+    assert_eq!(oauth.token_calls("refresh_token"), calls + 2);
+    assert_eq!(astray(&bench.server), Vec::<String>::new(), "{second:?}");
+    assert!(
+        bench
+            .server
+            .take_requests()
+            .iter()
+            .all(|request| !request.path.contains("far.ics")),
+        "{second:?}"
+    );
+    assert_eq!(bench.events().len(), 3, "{second:?}");
+    assert!(
+        oauth
+            .requests()
+            .iter()
+            .all(|request| request.path == "/token")
+    );
+    // What the answers pointed at was left alone rather than followed: a calendar that is
+    // listed elsewhere is not among the account's (and nothing is concluded about its events),
+    // and changes said to be elsewhere stop the calendar's pass.
+    assert_eq!(first.outcome, SyncOutcome::Completed);
+    assert!(first.calendars.is_empty(), "{first:?}");
+    assert_eq!(
+        second.calendars[0].error.as_deref(),
+        Some("the calendar server's answer was incomplete: an entry points to another server")
+    );
+    bench.clock.advance(Duration::hours(7));
+    bench.sync();
+    assert_eq!(bench.events().len(), 4);
+}
+
+#[test]
+fn a_refused_create_that_names_the_identity_conflict_is_settled_by_the_event_google_has() {
+    // The local event was imported into the Google calendar by another program. Google
+    // refuses a second one with 403 and the CalDAV precondition, without saying where the
+    // first is. For Google a 403 otherwise stops the pass; not this one.
+    let bench = events(1);
+    let local = bench
+        .planner
+        .create_event(timed(
+            "Dentist",
+            "2026-04-04T10:00:00Z",
+            "2026-04-04T11:00:00Z",
+            "UTC",
+        ))
+        .unwrap();
+    let uid = format!("mosaic-{}@local", local.id);
+    bench
+        .server
+        .put("work", "imported.ics", &on_day(&uid, "Dentist", 4));
+    bench.sync();
+    assert_eq!(bench.titles(), ["Dentist", "Dentist", "Event 00"]);
+    bench
+        .planner
+        .sync_move_event_to_calendar(&local.id, &bench.calendar("work").id)
+        .unwrap();
+    bench.server.fail_next(
+        Some("PUT"),
+        Fault::Body(
+            403,
+            "application/xml; charset=utf-8".into(),
+            "<d:error xmlns:d=\"DAV:\" xmlns:cal=\"urn:ietf:params:xml:ns:caldav\"><cal:no-uid-conflict/></d:error>".into(),
+            Vec::new(),
+        ),
+    );
+    bench.server.take_requests();
+    let report = bench.run(SyncMode::Apply);
+    assert_eq!(report.outcome, SyncOutcome::Completed, "{report:?}");
+    let requests = bench.server.take_requests();
+    assert_eq!(uid_queries(&requests), 1);
+    // Asked once, refused, and settled by the event that is there: the local one stays in
+    // Mosaic only, as with any server that already has the event.
+    assert_eq!(bench.writes().len(), 0);
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.method == "PUT")
+            .count(),
+        1
+    );
+    assert_eq!(bench.planner.sync_event_info(&local.id).unwrap(), None);
+    assert!(!bench.planner.sync_has_outbound_work().unwrap());
+    assert_eq!(bench.server.names("work").len(), 2);
+    assert_eq!(bench.titles(), ["Dentist", "Dentist", "Event 00"]);
+    bench.server.take_requests();
+    assert!(super::actions(&bench.sync()).is_empty());
+    assert!(bench.writes().is_empty());
 }
 
 /// A secret as a URL writes it in a path, and as a form (or a query) writes it.

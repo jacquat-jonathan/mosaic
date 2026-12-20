@@ -56,10 +56,16 @@ thread_local! {
 /// Runs a test with every [`Bench`] it makes connected as a Google account: OAuth bearer
 /// tokens instead of the password, Google's addresses, Google's dialect, exact origins.
 pub(super) fn as_google<T>(test: impl FnOnce() -> T) -> T {
-    GOOGLE.set(true);
-    let result = test();
-    GOOGLE.set(false);
-    result
+    /// Puts the setting back however the test ends, so that one that panics leaves nothing
+    /// behind for whatever runs on its thread next.
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            GOOGLE.set(self.0);
+        }
+    }
+    let _reset = Reset(GOOGLE.replace(true));
+    test()
 }
 
 pub(super) fn is_google() -> bool {

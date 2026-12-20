@@ -53,6 +53,7 @@ again_with_a_google_account!(scenarios:
     an_edit_made_with_a_move_into_a_calendar_is_saved_with_the_move_or_not_at_all,
     a_repeating_event_with_skipped_and_edited_occurrences_goes_both_ways,
     this_and_following_becomes_an_update_of_the_series_and_a_new_item,
+    this_and_following_takes_the_later_skipped_and_edited_occurrences_to_the_new_item,
     all_day_zoned_and_clock_change_events_survive_the_trip_to_another_mosaic,
     the_same_identity_in_two_calendars_is_two_events,
     two_events_in_one_item_are_both_shown_read_only_and_the_item_is_never_rewritten,

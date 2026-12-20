@@ -411,6 +411,36 @@ describe("the account list", () => {
     expect(within(dialog).getByRole("alert").textContent).toBe("The calendar server didn't answer.");
   });
 
+  test("a dialog opened by a click gives focus back to its button, also where a click focuses nothing", async () => {
+    // WebKit on macOS (the app's WKWebView) doesn't focus a clicked button: `fireEvent.click`
+    // clicks the same way, without moving focus.
+    const user = userEvent.setup();
+    laidOut();
+    await connectAndSync();
+    await hook("server_removes", { calendar: "Personal", count: 3 });
+    await calendarSync.now();
+    await show();
+    const review = within(account("iCloud")).getByRole("button", { name: "Review…" });
+    expect(document.activeElement).not.toBe(review);
+    fireEvent.click(review);
+    const dialog = await screen.findByRole("dialog", { name: "3 events would be deleted" });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Keep the events" })),
+    );
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(account("iCloud")).getByRole("button", { name: "Review…" })),
+    );
+    // The same for Add account.
+    const add = screen.getByRole("button", { name: "Add account…" });
+    fireEvent.click(add);
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add account…" })));
+  });
+
   test("the deletion guard asks, and the default is to keep the events", async () => {
     const user = userEvent.setup();
     laidOut();

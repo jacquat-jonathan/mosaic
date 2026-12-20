@@ -879,5 +879,24 @@ mod tests {
             host.json("note-1", "planner_events", json!({ "generation": "1" })),
             ran
         );
+        // And it changes events through the planner's own commands, the ones the main window
+        // uses: a change there is queued for sync by the same write and refused for a
+        // read-only event by the same check, wherever it was made.
+        let event = json!({ "id": "e", "revision": 1, "input": {}, "generation": "1" });
+        for command in [
+            "planner_create_event",
+            "planner_update_event",
+            "planner_trash_event",
+            "planner_cancel_event_occurrence",
+            "planner_replace_event_occurrence",
+        ] {
+            for label in [MAIN, "note-1", "capture"] {
+                assert_eq!(
+                    host.json(label, command, event.clone()),
+                    ran,
+                    "{label} {command}"
+                );
+            }
+        }
     }
 }

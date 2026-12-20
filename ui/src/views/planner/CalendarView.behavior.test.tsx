@@ -1020,6 +1020,22 @@ describe("calendar accounts in the calendar", () => {
     await waitFor(() => expect(api.trashPlannerEvent).toHaveBeenCalled());
   });
 
+  it("deletes an event of a vault with no calendar account even when sync can't be read", async () => {
+    // The view's first read and every read of the events' sync state fail; the accounts, asked
+    // again, are none.
+    vi.spyOn(calendarSync, "overview")
+      .mockRejectedValueOnce(new Error("planner busy"))
+      .mockResolvedValue({ ...overview([]), accounts: [] });
+    const infos = vi.spyOn(calendarSync, "eventInfos").mockRejectedValue(new Error("planner busy"));
+    render(<CalendarView initialMode="week" />);
+    await screen.findByTestId("week-view");
+    const timed = calendarRange.events[0];
+    await act(async () => invoke(childProps.week, "onEventDelete", timed));
+    await waitFor(() => expect(api.trashPlannerEvent).toHaveBeenCalled());
+    expect(infos).toHaveBeenCalled();
+    expect(screen.queryByText(/wasn't deleted/)).toBeNull();
+  });
+
   it("gives the editor the synced calendars and the event's state, and leaves a read-only event where it is", async () => {
     vi.spyOn(calendarSync, "overview").mockResolvedValue(
       overview([syncedCalendar(), syncedCalendar({ id: "cal-2", name: "Holidays", server_read_only: true })]),

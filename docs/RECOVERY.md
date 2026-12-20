@@ -59,7 +59,10 @@ private staging-directory mode; preserve that protection when copying them elsew
 Absent Application Support state produces a warning, not invented history. Legacy external state
 that has never been migrated into the per-vault identity location is not silently imported by backup;
 open it with Mosaic first if that state is needed. Moving the original vault preserves its identity;
-restoring always behaves as a **copy**, even when the original no longer exists.
+restoring always behaves as a **copy**, even when the original no longer exists and the bundle is
+restored to the folder the original was in: every restore writes a new vault id. For calendar sync
+accounts this means the restored vault sends and deletes nothing until the person chooses **Sync
+from this copy** in Settings › Calendar accounts.
 
 Folder rules for AI live in Application Support, so they don't travel inside the vault. A Finder
 duplicate starts with its original's rules (recognised by the `.mosaic` folder's device and inode

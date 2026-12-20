@@ -128,6 +128,10 @@ and a synced event is an event like any other there. So:
   someone else) refuse their changes as they refuse yours.
 - They are not told which events are synced.
 
+A change you make to an event from a note window or quick capture is a change of your own like
+one made in the main window: it is sent the same way, a few seconds later, and a read-only
+event refuses it there too.
+
 What the stop-and-ask for deletions does here: it counts the deletions that are waiting to be
 sent for one calendar at one sync, yours and theirs together. When they are more than 10
 events **and** more than a fifth of the calendar, or every event of a calendar that has at
@@ -172,6 +176,13 @@ A vault that was copied, or restored from a backup, lists the accounts of the or
 syncs nothing, so that two copies can't both send their changes. Choose **Sync from this
 copy** in Settings › Calendar accounts when this copy is the one to keep in step, and enter
 the password or sign in again if this Mac doesn't have it.
+
+This holds even when you restore a backup to the folder where the vault was, on the same Mac
+(after moving the damaged vault away: a restore never writes over a folder). Until you choose
+**Sync from this copy**, Mosaic sends nothing to your calendars and deletes nothing there. Once
+you do, it catches up: what changed in your calendars since the backup comes in, and a change
+from the backup that your calendar changed again since is kept under **Versions that sync
+replaced** rather than sent.
 
 ## On another Mac, or when the Keychain entry is gone
 

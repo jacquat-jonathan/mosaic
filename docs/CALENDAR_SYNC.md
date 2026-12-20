@@ -321,6 +321,14 @@ pass returns `vault_copy` and sends nothing, and no account can be connected, un
   become conflict records), or
 - the accounts are removed there, after which new ones can be connected.
 
+A restored vault is a copy even in the folder the original was in, on the same Mac:
+`mosaic backup restore` (the only way to restore; the app has none) never writes over an
+existing folder, so the original must have been moved or deleted first, and the restore always
+writes a new id into the restored vault (`backup::restore` and `backup::restore_encrypted`
+alike). Its sync data still names the original's id, so it sends nothing, deletes nothing and
+connects nothing until the person chooses **Sync from this copy**
+(test `a_vault_restored_to_the_folder_it_was_backed_up_from_is_a_copy_too`).
+
 A moved or renamed vault keeps its id and keeps syncing. A vault that has no id file yet (never
 opened in the app) gets one when the first account is connected, so a copy made afterwards is
 recognised. Sync data that is older than the id file (it can't be made any more) is bound when
@@ -991,9 +999,10 @@ calendar, and these on top:
 2. Look at the stored account (`sync_accounts`): `principal_source` should be `reported` and
    `address` your address.
 3. Disable the CalDAV API in the Cloud project for a minute and sync, then the same with the
-   Google Calendar API: note which of the two stops sync (it is not known). The account must
-   say "Enable the CalDAV API and the Google Calendar API in your Google Cloud project", and
-   recover by itself after you enable it again. If it says "the calendar server refused the request" instead, the reason
+   Google Calendar API: note which of the two stops sync (it is not known; disabling the other
+   may change nothing). For the one that stops sync, the account must say "Enable the CalDAV
+   API and the Google Calendar API in your Google Cloud project", and recover by itself after
+   you enable it again. If it says "the calendar server refused the request" instead, the reason
    names are wrong; note what Google sent (with a network tool, not from Mosaic's log, which
    never holds it).
 4. Make an event in a **secondary** calendar at Google: it must be editable in Mosaic.
@@ -1056,7 +1065,8 @@ done. Listing the calendars of such an account reports the same error and change
 **Backups.** A backup bundle contains the planner database and therefore the accounts (server
 address and user name, or Google address and OAuth client id; no password, no token, no client
 secret), the links with the events' original text, the queue and the log. A restored vault does not sync until told to; see [Copies of a vault](#copies-of-a-vault).
-Restoring an old `planner.sqlite3` *in place* is not detected: the next pass then treats the
+That holds wherever the vault is restored, also to the folder the original was in. Copying an
+old `planner.sqlite3` over the current one by hand (not a restore) is not detected: the next pass then treats the
 vault like a device that was away, which is safe by the conflict rules but can produce many
 conflict records.
 
@@ -1332,8 +1342,8 @@ connecting a calendar that matters, in Settings › Calendar accounts.
     trashing every event of a calendar that has 3 or more always asks first.
 12. **Interrupt**: quit Mosaic (or cut the network) in the middle of a sync, start again, and
     check that nothing is doubled on either side.
-13. **Password**: revoke the app-specific password. Mosaic must pause the account and ask for
-    a new one, without losing an edit made meanwhile.
+13. **Password**: revoke the app-specific password. Mosaic must stop sending and ask for a
+    new one (the account shows "Needs your password"), without losing an edit made meanwhile.
 14. Only then switch on a real calendar, **read-only in Mosaic first** for a few days.
 15. **The Mac's part** (once, on a Mac): the Keychain, a note window beside the Calendar,
     quitting during a sync and a locked Keychain left alone, steps 17 to 20 of
@@ -1436,7 +1446,11 @@ host's tests pins it.
   at most thirty seconds after its first (edits that never pause, such as an agent working
   through a list, are not held back until they stop), the accounts that have something to send
   (`sync_outbound_accounts`: no other account is asked because one has work) get a pass, under
-  the same `retry_at`. The pass is for the vault that is open when that time comes: the wait
+  the same `retry_at`. A change counts wherever it was made: the main window, a note window or
+  quick capture (which reach the planner's event commands, never calendar sync's), an AI app
+  through the MCP server, or the `mosaic` command. Each is queued by the planner's triggers in
+  the same write, a read-only event refuses it with the same reason, and the same wait sends
+  it. The pass is for the vault that is open when that time comes: the wait
   keeps no vault of its own, so changes in a vault opened during a burst are sent with it, and
   no pass is started for a vault that was closed meanwhile (its changes go out the next time it
   is open).

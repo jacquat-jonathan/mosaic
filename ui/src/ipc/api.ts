@@ -463,6 +463,7 @@ export const api = {
   agentRules: () => cmd.getAgentRules(),
   printWindow: () => (inTauri ? cmd.printWindow() : Promise.resolve(window.print())),
   syncMenu: (items: MenuItemSync[]) => cmd.syncMenu(items),
+  setMenuTexts: (texts: Record<string, string>) => cmd.setMenuTexts(texts),
   /** The global quick capture shortcut, as a menu accelerator ("Shift+Cmd+Space"); null: none. */
   setCaptureShortcut: (accelerator: string | null) => cmd.setCaptureShortcut(accelerator),
   showCapture: () => cmd.showCapture(),

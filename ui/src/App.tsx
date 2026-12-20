@@ -16,7 +16,7 @@ import { revealInTree } from "./actions";
 import { useShortcuts } from "./shortcuts";
 import { startCaptureShortcut } from "./captureShortcut";
 import { startSpellcheckLanguage } from "./spellcheckLanguage";
-import { startMenu } from "./menu";
+import { sendMenuTexts, startMenu } from "./menu";
 import { startQuitGuard } from "./state/unsaved";
 import { startUnsavedJournal } from "./state/journal";
 import { RIGHT_DEFAULT, SIDEBAR_DEFAULT, useUi, type Destination } from "./state/ui";
@@ -113,6 +113,7 @@ export function App() {
     keep(startOpenNotesSync());
     keep(startNoteWindowSync());
     keep(startMenu());
+    void sendMenuTexts();
     keep(startQuitGuard());
     keep(Promise.resolve(startUnsavedJournal()));
     keep(Promise.resolve(startCaptureShortcut()));

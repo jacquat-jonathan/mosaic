@@ -16,6 +16,7 @@ export const appCommands = {
   printWindow: async () => notInMock("print_window"),
   // The browser has no native menu bar.
   syncMenu: async () => {},
+  setMenuTexts: async () => null,
   // The browser has no app to quit. The one request a page answers is a note window's, asked to
   // save and close before the main page switches vaults (../noteWindows.ts).
   ...noteWindowQuitCommands,

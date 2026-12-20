@@ -2,7 +2,7 @@
 
 Roadmap source of truth: the Mosaic vault's `Ideation/Next steps.md`; shipped work and decisions are in
 `Ideation/Done.md`, with individual milestone notes alongside them. This file is the repository's ordered,
-checkable implementation record through M33 and the planned M34-M38 calendar work. It is not kept
+checkable implementation record through M33 and the M34-M38 calendar work. It is not kept
 up to date per release: see [CHANGELOG.md](../CHANGELOG.md) for the current version and what shipped.
 
 ## Fixed decisions
@@ -320,7 +320,7 @@ Implemented for 0.18.0.
 
 ### M34-M38 — Independent planner and calendar
 
-Planned. Product decisions are in the vault's `Ideation/Calendar planning.md`; the code-facing design,
+Implemented. Product decisions are in the vault's `Ideation/Calendar planning.md`; the code-facing design,
 migration contract, milestones and acceptance criteria are in
 [`docs/CALENDAR_PLANNING_IMPLEMENTATION.md`](CALENDAR_PLANNING_IMPLEMENTATION.md).
 

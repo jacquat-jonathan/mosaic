@@ -983,9 +983,13 @@ fn finish(tx: Transaction<'_>, dry_run: bool) -> Result<()> {
     }
 }
 
+/// Whether another send would bring the server closer to what Mosaic has, given the series as
+/// the server now has it. Asked by [`ReconcileMode::more_to_send`].
+pub(crate) type MoreToSend<'a> = &'a dyn Fn(&SeriesState) -> bool;
+
 /// How one remote item is reconciled.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct ReconcileMode {
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ReconcileMode<'a> {
     /// Work out and report everything, then undo it.
     pub dry_run: bool,
     /// The item was just written by this pass: a difference means the server changed it.
@@ -994,6 +998,12 @@ pub(crate) struct ReconcileMode {
     pub force: bool,
     /// The item reads exactly as this pass wrote it: nothing in it is the server's change.
     pub own_write: bool,
+    /// With `own_write`: the provider's answer to whether what it sent was less than Mosaic has
+    /// on purpose (a series sent before its occurrences, say). When the item reads as less than
+    /// the event and this says another send would add to it, the event is kept as it is, the
+    /// server's version becomes the base, and the event stays queued for the rest. `None`, or
+    /// `false` (all a provider can carry was sent): the item is taken as it reads, as always.
+    pub more_to_send: Option<MoreToSend<'a>>,
 }
 
 /// What the push step should do for one queued event.
@@ -1160,7 +1170,7 @@ fn reconcile_series(
     item: &RemoteItem,
     series: &RemoteSeries,
     at: &str,
-    mode: ReconcileMode,
+    mode: ReconcileMode<'_>,
 ) -> Result<SyncChange> {
     let summary = format!("Updated from the calendar {}", calendar.name);
     let added = format!("Added from the calendar {}", calendar.name);
@@ -1320,6 +1330,7 @@ fn reconcile_series(
         read_only = Some(reason);
     }
     let mut keep_local = false;
+    let mut sent_part = None;
     let mut conflict = None;
     let mut after = local.clone();
     match &series.content {
@@ -1353,7 +1364,18 @@ fn reconcile_series(
                         sync_apply::snapshot(tx, event_id)?.unwrap_or_else(|| local.clone());
                     let deleted_locally =
                         local.deleted && link.base.as_ref().is_some_and(|base| !base.deleted);
-                    if local_changed
+                    if mode.own_write
+                        && !local_changed
+                        && writable
+                        && applied_state != local
+                        && mode.more_to_send.is_some_and(|more| more(&applied_state))
+                    {
+                        // This pass sent less than the event has, and the rest can follow: the
+                        // event stays as it is and queued, on top of what the server has now.
+                        undo(tx)?;
+                        keep_local = true;
+                        sent_part = Some(applied_state);
+                    } else if local_changed
                         && writable
                         && (mode.own_write
                             || (applied_state != local
@@ -1407,7 +1429,9 @@ fn reconcile_series(
             remote_id: Some(&item.remote_id),
             version: Some(&item.version),
             payload: Some(&item.payload),
-            base: if keep_local {
+            base: if sent_part.is_some() {
+                sent_part.as_ref()
+            } else if keep_local {
                 link.base.as_ref()
             } else {
                 Some(&after)
@@ -1421,6 +1445,13 @@ fn reconcile_series(
     )?;
     if !keep_local {
         unqueue(tx, event_id)?;
+    } else if sent_part.is_some() {
+        // The rest goes with the next pass, without a wait.
+        tx.execute(
+            "UPDATE sync_outbox SET next_attempt_at = NULL WHERE event_id = ?1",
+            [event_id],
+        )
+        .map_err(sql_error)?;
     }
     let action = if conflict.is_some() {
         SyncAction::Conflict
@@ -2321,7 +2352,7 @@ impl PlannerStore {
         item: &RemoteItem,
         decoded: &[RemoteSeries],
         at: &str,
-        mode: ReconcileMode,
+        mode: ReconcileMode<'_>,
     ) -> Result<Vec<SyncChange>> {
         let tx = write_transaction(&mut self.conn)?;
         let calendar = calendar_context(&tx, calendar_id)?;
@@ -2824,6 +2855,23 @@ impl PlannerStore {
         }
         bump_store_revision(&tx, at)?;
         tx.commit().map_err(sql_error)
+    }
+
+    /// After a send and its read-back: the event still waits, and the server's version is the
+    /// one the send started from (`before`), so the send added nothing although Mosaic has
+    /// more. Sending it again would do the same.
+    pub(crate) fn sync_sent_nothing_more(
+        &self,
+        event_id: &str,
+        before: Option<&SeriesState>,
+    ) -> Result<bool> {
+        let Some(link) = link_of_event(&self.conn, event_id)? else {
+            return Ok(false);
+        };
+        if !queued(&self.conn, event_id)? || link.base.as_ref() != before || before.is_none() {
+            return Ok(false);
+        }
+        Ok(sync_apply::snapshot(&self.conn, event_id)?.as_ref() != before)
     }
 
     /// Lets every change that waits as unsendable be tried again when something it depended on

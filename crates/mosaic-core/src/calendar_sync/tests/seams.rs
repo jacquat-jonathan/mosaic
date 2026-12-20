@@ -2,7 +2,8 @@
 //! never take (`ProviderError::Unsendable`) and a series whose times are fixed
 //! (`ReadOnlyReason::SeriesTimesFixed`). A stub provider sends through the bench's own CalDAV
 //! provider, refuses what a test marks, and can read a series with skipped or edited
-//! occurrences as one whose times are fixed, as a service that would drop them does.
+//! occurrences as one whose times are fixed, as a service that would drop them does, and can
+//! send less than the event has, as a service that sends a series before its occurrences does.
 
 use super::{Bench, TestProvider, block_on, timed};
 use crate::calendar_sync::engine::SyncReport;
@@ -25,6 +26,33 @@ struct Refusing<'a> {
     refused: &'a AtomicUsize,
     /// A series with skipped or edited occurrences reads as one whose times are fixed.
     fix_times: bool,
+    /// When the stub sends the event without its new skipped and edited occurrences.
+    short: &'a Short,
+}
+
+/// When [`Refusing`] leaves the new skipped and edited occurrences out of what it sends.
+enum Short {
+    Never,
+    /// A new series goes without them; an update carries them.
+    OnCreate,
+    /// An update that moves the series' times goes without them.
+    WithNewTimes,
+    /// Every other encode, starting with the first: a send that never adds the rest.
+    EveryOther(AtomicUsize),
+}
+
+impl Short {
+    fn applies(&self, request: &EncodeRequest<'_>) -> bool {
+        match self {
+            Self::Never => false,
+            Self::OnCreate => request.base.is_none(),
+            Self::WithNewTimes => request.base.is_some_and(|base| {
+                let (a, b) = (&base.master, &request.current.master);
+                (&a.start, &a.end, &a.timezone, &a.rule) != (&b.start, &b.end, &b.timezone, &b.rule)
+            }),
+            Self::EveryOther(calls) => calls.fetch_add(1, Ordering::SeqCst) % 2 == 0,
+        }
+    }
 }
 
 impl SyncProvider for Refusing<'_> {
@@ -76,6 +104,23 @@ impl SyncProvider for Refusing<'_> {
             self.refused.fetch_add(1, Ordering::SeqCst);
             return Err(ProviderError::Unsendable(SENTENCE));
         }
+        if self.short.applies(request) {
+            let mut less = request.current.clone();
+            match request.base {
+                Some(base) => {
+                    less.cancelled.clone_from(&base.cancelled);
+                    less.overrides.clone_from(&base.overrides);
+                }
+                None => {
+                    less.cancelled.clear();
+                    less.overrides.clear();
+                }
+            }
+            return self.inner.encode(&EncodeRequest {
+                current: &less,
+                ..*request
+            });
+        }
         self.inner.encode(request)
     }
 }
@@ -93,6 +138,7 @@ fn pass_as(bench: &Bench, asked: AskedBy, refused: &AtomicUsize) -> crate::Resul
         inner: bench.provider(),
         refused,
         fix_times: false,
+        short: &Short::Never,
     };
     let engine = SyncEngine::new(&bench.planner, &provider).with_clock(&bench.clock);
     block_on(engine.sync_account_for(&bench.account.id, SyncMode::Apply, asked))
@@ -441,11 +487,16 @@ fn a_queue_entry_left_marked_for_a_local_event_does_not_stop_its_move_into_a_cal
 
 /// One pass with the stub reading series with skipped or edited occurrences as fixed in time.
 fn pass_fixing(bench: &Bench) -> SyncReport {
+    pass_with(bench, true, &Short::Never)
+}
+
+fn pass_with(bench: &Bench, fix_times: bool, short: &Short) -> SyncReport {
     let refused = AtomicUsize::new(0);
     let provider = Refusing {
         inner: bench.provider(),
         refused: &refused,
-        fix_times: true,
+        fix_times,
+        short,
     };
     let engine = SyncEngine::new(&bench.planner, &provider).with_clock(&bench.clock);
     block_on(engine.sync_account(&bench.account.id, SyncMode::Apply)).unwrap()
@@ -685,4 +736,142 @@ fn a_read_only_reason_this_mosaic_does_not_know_blocks_every_change() {
         ReadOnlyReason::parse("series_times_fixed"),
         Some(ReadOnlyReason::SeriesTimesFixed)
     );
+}
+
+/// A weekly series made in Mosaic in `work`, past its calendar's first pass. Returns its id.
+fn weekly(bench: &Bench, title: &str) -> String {
+    let mut input = timed(
+        title,
+        "2026-05-04T08:00:00Z",
+        "2026-05-04T08:30:00Z",
+        "Europe/Zurich",
+    );
+    input.recurrence_rule = Some("FREQ=WEEKLY;COUNT=6".into());
+    bench.create_in("work", input).id
+}
+
+/// Skips the occurrence of 11 May and moves the one of 18 May an hour later.
+fn skip_and_edit(bench: &Bench, id: &str, at: &str) {
+    let event = bench.by_id(id);
+    let key = bench.occurrence_key(id, &format!("2026-05-11T{at}"));
+    bench
+        .planner
+        .cancel_event_occurrence(id, event.revision, &key)
+        .unwrap();
+    let event = bench.by_id(id);
+    let key = bench.occurrence_key(id, &format!("2026-05-18T{at}"));
+    let hour: u32 = at[..2].parse().unwrap();
+    let moved = |hour: u32| format!("2026-05-18T{:02}{}", hour, &at[2..8]);
+    bench
+        .planner
+        .replace_event_occurrence(
+            id,
+            event.revision,
+            &key,
+            timed(
+                "Moved one",
+                &format!("{}Z", moved(hour + 1)),
+                &format!("{}Z", moved(hour + 2)),
+                "Europe/Zurich",
+            ),
+        )
+        .unwrap();
+}
+
+fn item_of(bench: &Bench, id: &str) -> String {
+    let name = format!("mosaic-{id}@local.ics");
+    bench.server.get("work", &name).unwrap_or_default()
+}
+
+#[test]
+fn a_new_series_sent_without_its_occurrences_stays_queued_and_the_next_pass_sends_them() {
+    let bench = bench();
+    let id = weekly(&bench, "Planning");
+    skip_and_edit(&bench, &id, "08:00:00.000Z");
+    let occurrences = bench.occurrences("2026-05-01", "2026-06-30");
+    pass_with(&bench, false, &Short::OnCreate);
+    // The series is on the server without them; in Mosaic nothing was lost, and it still waits.
+    let item = item_of(&bench, &id);
+    assert_eq!(item.matches("BEGIN:VEVENT").count(), 1);
+    assert!(!item.contains("EXDATE"));
+    assert_eq!(bench.occurrences("2026-05-01", "2026-06-30"), occurrences);
+    let waiting = info(&bench, &id);
+    assert_eq!(
+        (waiting.state, waiting.pending),
+        (SyncLinkState::Synced, true)
+    );
+    assert!(bench.planner.sync_conflicts(false).unwrap().is_empty());
+    assert!(bench.planner.sync_has_outbound_work().unwrap());
+    // The next pass sends the rest as an update, and the event leaves the queue.
+    pass_with(&bench, false, &Short::OnCreate);
+    let item = item_of(&bench, &id);
+    assert_eq!(item.matches("BEGIN:VEVENT").count(), 2);
+    assert!(item.contains("EXDATE"));
+    assert!(item.contains("SUMMARY:Moved one\r\n"));
+    assert_eq!(bench.occurrences("2026-05-01", "2026-06-30"), occurrences);
+    assert!(!info(&bench, &id).pending);
+    bench.server.take_requests();
+    pass_with(&bench, false, &Short::OnCreate);
+    assert!(bench.writes().is_empty());
+}
+
+#[test]
+fn an_update_that_sent_new_times_first_sends_the_skip_with_the_next_pass() {
+    let bench = bench();
+    let id = weekly(&bench, "Review");
+    pass_with(&bench, false, &Short::WithNewTimes);
+    assert!(!info(&bench, &id).pending);
+    // An hour later, and one occurrence skipped, in one go.
+    bench.edit(&id, |update| {
+        update.start_value = "2026-05-04T09:00:00Z".into();
+        update.end_value = "2026-05-04T09:30:00Z".into();
+    });
+    let event = bench.by_id(&id);
+    let key = bench.occurrence_key(&id, "2026-05-11T09:00:00.000Z");
+    bench
+        .planner
+        .cancel_event_occurrence(&id, event.revision, &key)
+        .unwrap();
+    let occurrences = bench.occurrences("2026-05-01", "2026-06-30");
+    pass_with(&bench, false, &Short::WithNewTimes);
+    let item = item_of(&bench, &id);
+    assert!(item.contains("DTSTART;TZID=Europe/Zurich:20260504T110000\r\n"));
+    assert!(!item.contains("EXDATE"));
+    assert!(info(&bench, &id).pending);
+    assert_eq!(bench.occurrences("2026-05-01", "2026-06-30"), occurrences);
+    pass_with(&bench, false, &Short::WithNewTimes);
+    assert!(item_of(&bench, &id).contains("EXDATE;TZID=Europe/Zurich:20260511T110000\r\n"));
+    assert!(!info(&bench, &id).pending);
+    assert!(bench.planner.sync_conflicts(false).unwrap().is_empty());
+}
+
+#[test]
+fn a_send_that_adds_nothing_to_what_an_earlier_one_left_is_marked_not_tried_forever() {
+    let bench = bench();
+    let id = weekly(&bench, "Retro");
+    skip_and_edit(&bench, &id, "08:00:00.000Z");
+    let occurrences = bench.occurrences("2026-05-01", "2026-06-30");
+    let calls = Short::EveryOther(AtomicUsize::new(0));
+    // The create leaves the occurrences out and says the rest can follow; the follow-up send
+    // leaves them out again.
+    pass_with(&bench, false, &calls);
+    assert!(info(&bench, &id).pending);
+    pass_with(&bench, false, &calls);
+    let marked = info(&bench, &id);
+    assert_eq!(
+        marked.unsendable.as_deref(),
+        Some(crate::calendar_sync::engine::SENT_IN_PART)
+    );
+    assert!(!marked.pending);
+    assert_eq!(bench.occurrences("2026-05-01", "2026-06-30"), occurrences);
+    assert!(log_of(&bench, &id).iter().any(|line| {
+        line.result == "failed"
+            && line.detail.as_deref() == Some(crate::calendar_sync::engine::SENT_IN_PART)
+    }));
+    // Not sent again until it changes.
+    bench.server.take_requests();
+    pass_with(&bench, false, &calls);
+    pass_with(&bench, false, &calls);
+    assert!(bench.writes().is_empty());
+    assert!(!bench.planner.sync_has_outbound_work().unwrap());
 }

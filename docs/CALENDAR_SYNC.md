@@ -486,6 +486,20 @@ pub trait SyncProvider: Sync {
     `create_refused`). The sentence is the provider's own fixed text and is shown to the
     person; it never carries what the event says. See
     [A change the service can't take](#a-change-the-service-cant-take).
+- `encode` may send **less** than `current` on purpose, when the service needs the rest in a
+  later request (a series before its skipped and edited occurrences, say): `decode` of the
+  payload must then read as what the payload makes the server hold. After the read-back, when
+  the item reads as sent but less than the event (compared as `SeriesState`, so an epic, a
+  colour or participants never count), the engine asks `encode` once more, over the item and
+  without sending it, whether another send would add to it
+  (`ReconcileMode::more_to_send`). If so, the event stays as it is in Mosaic and queued, with
+  the server's version as its base, and the next pass sends the rest as an ordinary update. If
+  not (all a provider can carry was sent, as with a CalDAV zone an all-day date can't hold),
+  the item is taken as it reads, as always. A follow-up send that leaves the server where it
+  started while Mosaic still has more marks the event as one the service can't take, with
+  `SENT_IN_PART` ("Mosaic couldn't send all of this change"): never sent again unchanged, never
+  dropped silently. A part a provider can never carry must be refused with `Unsendable`, not
+  left out.
 - `calendar_addresses(calendar)` gives the addresses that count as the account's own in one
   calendar only. The engine adds them to `own_addresses` when it reads that calendar's items.
 - `decode` reports why a series is read-only (`RemoteSeries::read_only`). The scheduling rules

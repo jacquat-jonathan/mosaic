@@ -938,3 +938,58 @@ pub(super) fn a_calendar_can_be_looked_at_before_it_is_switched_on() {
             .unwrap();
     assert_eq!(preview.calendars.len(), 1);
 }
+
+#[test]
+pub(super) fn an_event_with_an_epic_a_colour_and_participants_leaves_the_queue_after_one_pass() {
+    // What sync doesn't carry can never keep an event waiting: a created and an updated event
+    // with all three are sent once and are done.
+    let bench = Bench::new();
+    bench.sync();
+    let epic = bench
+        .planner
+        .create_epic(crate::planner::CreateEpic {
+            title: "Launch".into(),
+            description: String::new(),
+            color: "#3366cc".into(),
+        })
+        .unwrap();
+    let mut input = timed(
+        "Kick-off",
+        "2026-05-04T08:00:00Z",
+        "2026-05-04T09:00:00Z",
+        "Europe/Zurich",
+    );
+    input.epic_id = Some(epic.id.clone());
+    input.color = Some("#cc3366".into());
+    input.participants = vec!["Grace".into(), "Linus".into()];
+    input.recurrence_rule = Some("FREQ=WEEKLY;COUNT=3".into());
+    let event = bench.create_in("work", input);
+    assert_eq!(
+        actions(&bench.sync()),
+        [(SyncAction::PushCreate, "Kick-off".to_string())]
+    );
+    let info = || bench.planner.sync_event_info(&event.id).unwrap().unwrap();
+    assert!(!info().pending);
+    assert!(!bench.planner.sync_has_outbound_work().unwrap());
+    bench.edit(&event.id, |update| {
+        update.title = "Kick-off, moved".into();
+        update.start_value = "2026-05-04T10:00:00Z".into();
+        update.end_value = "2026-05-04T11:00:00Z".into();
+    });
+    assert_eq!(
+        actions(&bench.sync()),
+        [(SyncAction::PushUpdate, "Kick-off, moved".to_string())]
+    );
+    assert!(!info().pending);
+    assert!(!bench.planner.sync_has_outbound_work().unwrap());
+    // They are still the event's in Mosaic, and a change to them alone sends nothing.
+    let kept = bench.by_id(&event.id);
+    assert_eq!(kept.epic_id.as_deref(), Some(epic.id.as_str()));
+    assert_eq!(kept.color.as_deref(), Some("#cc3366"));
+    assert_eq!(kept.participants, ["Grace", "Linus"]);
+    bench.edit(&event.id, |update| update.color = Some("#11aa55".into()));
+    bench.server.take_requests();
+    assert!(actions(&bench.sync()).is_empty());
+    assert!(bench.writes().is_empty());
+    assert!(!info().pending);
+}

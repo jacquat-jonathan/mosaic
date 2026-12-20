@@ -61,6 +61,7 @@ again_with_a_google_account!(scenarios:
     the_first_pass_of_a_calendar_only_brings_its_events_in,
     a_first_pass_that_failed_is_still_a_first_pass_the_next_time,
     a_calendar_can_be_looked_at_before_it_is_switched_on,
+    an_event_with_an_epic_a_colour_and_participants_leaves_the_queue_after_one_pass,
 );
 
 again_with_a_google_account!(safety:

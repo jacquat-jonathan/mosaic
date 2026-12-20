@@ -510,4 +510,50 @@ fn a_dry_run_leaves_the_planner_database_exactly_as_it_was() {
     );
     assert_eq!(dump(&bench), before);
     assert!(bench.writes().is_empty());
+
+    // A dry run that fails, also in the way that makes a real pass wait before the next one
+    // (a calendar whose changes never come to an end), stores no failure and no wait.
+    bench.server.quirks(|quirks| {
+        quirks.no_sync_collection = true;
+        quirks.restless_etags = true;
+    });
+    bench.server.data(|data| {
+        for index in 100..220 {
+            let name = format!("e{index}");
+            data.put("work", &format!("{name}.ics"), &on_day(&name, &name, 7));
+        }
+    });
+    let provider = bench.provider().with_download_budget(1_000);
+    let engine =
+        crate::calendar_sync::SyncEngine::new(&bench.planner, &provider).with_clock(&bench.clock);
+    let failed = super::block_on(engine.plan(&bench.account.id)).unwrap();
+    assert!(
+        matches!(
+            &failed.outcome,
+            crate::calendar_sync::SyncOutcome::Failed { retry_at: None, .. }
+        ),
+        "{failed:?}"
+    );
+    assert!(
+        failed.calendars[0]
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("didn't come to an end")),
+        "{failed:?}"
+    );
+    assert_eq!(dump(&bench), before);
+    bench.server.fail_next(
+        Some("PROPFIND"),
+        crate::calendar_sync::testing::Fault::Status(503, Some("120".into())),
+    );
+    let busy = super::block_on(engine.plan(&bench.account.id)).unwrap();
+    assert!(
+        matches!(
+            &busy.outcome,
+            crate::calendar_sync::SyncOutcome::Failed { retry_at: None, .. }
+        ),
+        "{busy:?}"
+    );
+    assert_eq!(dump(&bench), before);
+    assert!(bench.writes().is_empty());
 }

@@ -594,8 +594,13 @@ mod tests {
                     .count()
                     - 1;
                 assert!(observances <= MAX_SINGLE_CHANGES + 4, "{id} from {start}");
+                // The changes written one by one: those without a rule.
+                let rules = lines
+                    .iter()
+                    .filter(|line| line.starts_with("RRULE:"))
+                    .count();
                 let written = Written::read(&document(id, first, last), id, first, last);
-                if observances < MAX_SINGLE_CHANGES {
+                if observances - rules < MAX_SINGLE_CHANGES {
                     agrees_in(&written, id, first..=last);
                 } else {
                     // More single changes than are written: the start, and from before today

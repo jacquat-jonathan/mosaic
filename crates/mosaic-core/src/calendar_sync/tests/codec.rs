@@ -907,6 +907,16 @@ fn a_series_that_began_years_ago_gets_a_zone_definition_that_is_right_today() {
             "FREQ=WEEKLY;UNTIL=20300101T000000Z",
             2030 + ahead,
         ),
+        // The same for a series that ends after a number of occurrences, in a zone whose
+        // changes are only ever written one by one: 700 weeks from June 2026 end in 2039.
+        ("Africa/Cairo", 2026, "FREQ=WEEKLY;COUNT=700", 2039),
+        // Every second Monday counts in units of weeks too, and twice as far.
+        (
+            "Africa/Cairo",
+            2026,
+            "FREQ=DAILY;INTERVAL=2;BYDAY=MO;COUNT=300",
+            2037,
+        ),
     ] {
         let zone: Tz = id.parse().unwrap();
         let at = |year: i32, month: u32, day: u32| {

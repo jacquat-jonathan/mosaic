@@ -898,7 +898,8 @@ fn zones_named(calendar: &Component, written: bool) -> Vec<String> {
     zones
 }
 
-/// The years `state` itself names: its start, its end and the end of its repeat rule.
+/// The years `state` itself names: its start, its end, and where its repeat rule ends (its
+/// `UNTIL`, or the latest year its `COUNT` can reach).
 fn years_named(state: &EventState) -> Vec<i32> {
     let year = |value: &str| {
         instant(value)
@@ -906,15 +907,47 @@ fn years_named(state: &EventState) -> Vec<i32> {
             .or_else(|_| NaiveDate::parse_from_str(value, "%Y-%m-%d").map(|date| date.year()))
             .ok()
     };
-    let until = state.rule.as_deref().and_then(|rule| {
-        rule.split(';').find_map(|part| {
-            let (name, value) = part.split_once('=')?;
-            name.trim()
-                .eq_ignore_ascii_case("UNTIL")
-                .then(|| value.trim().get(..4)?.parse::<i32>().ok())?
-        })
-    });
-    [year(&state.start), year(&state.end), until]
+    let start = year(&state.start);
+    let parts: Vec<(String, &str)> = state
+        .rule
+        .as_deref()
+        .unwrap_or_default()
+        .split(';')
+        .filter_map(|part| part.split_once('='))
+        .map(|(name, value)| (name.trim().to_ascii_uppercase(), value.trim()))
+        .collect();
+    let part = |name: &str| {
+        parts
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| *value)
+    };
+    let until = part("UNTIL").and_then(|value| value.get(..4)?.parse::<i32>().ok());
+    // A series that ends after a number of occurrences: no rule spreads them further apart
+    // than one per its largest unit (a `BYMONTH` makes that a year, and so on), so this many
+    // of those units after the start is the latest it can end. Estimated, not expanded: the
+    // count can be anything.
+    let counted = part("COUNT")
+        .and_then(|value| value.parse::<i64>().ok())
+        .zip(start)
+        .map(|(count, start)| {
+            let unit_days = if part("FREQ") == Some("YEARLY") || part("BYMONTH").is_some() {
+                366
+            } else if part("FREQ") == Some("MONTHLY") || part("BYMONTHDAY").is_some() {
+                31
+            } else if part("FREQ") == Some("WEEKLY") || part("BYDAY").is_some() {
+                7
+            } else {
+                1
+            };
+            let interval = part("INTERVAL")
+                .and_then(|value| value.parse::<i64>().ok())
+                .unwrap_or(1)
+                .clamp(1, 1000);
+            let years = (count.clamp(0, 100_000) * interval * unit_days / 365 + 1).min(200);
+            start + i32::try_from(years).unwrap_or(200)
+        });
+    [start, year(&state.end), until, counted]
         .into_iter()
         .flatten()
         .collect()
@@ -927,8 +960,8 @@ fn years_named(state: &EventState) -> Vec<i32> {
 ///
 /// A definition covers the year before the series' earliest time through
 /// [`super::vtimezone::YEARS_AHEAD`] years after the latest of today, the series' last time and
-/// the end of its rule: a series that began long ago is still happening now, under the zone's
-/// rules of now.
+/// the end of its rule (by date or by count): a series that began long ago is still happening
+/// now, under the zone's rules of now.
 fn define_zones(
     calendar: &mut Component,
     series: &SeriesState,

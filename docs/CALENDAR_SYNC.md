@@ -482,7 +482,9 @@ removed. Times are written in the form the item already used (UTC, zone, floatin
   wrote. UTC needs none. The definition comes from the time zone database built into Mosaic
   (`calendar_sync/vtimezone.rs`) and covers **from the year before the series' first time
   through ten years after the latest of today, the series' last time and the end of its
-  repeat rule** (`YEARS_AHEAD`), because some programs place an event by the definition even
+  repeat rule** (`YEARS_AHEAD`; the end is its `UNTIL`, or for a rule with a `COUNT` the
+  latest year that many occurrences can reach, estimated from the rule's unit and interval
+  without expanding it), because some programs place an event by the definition even
   when they know the zone's name:
   - The **yearly rule the zone follows now** is taken from the database's latest years, never
     from the year the event started in, and written from the first year since which every

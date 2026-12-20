@@ -729,14 +729,25 @@ fn the_longest_paths_a_vault_can_hold_survive_an_encrypted_round_trip() {
     let (vault, support) = fixture(temp.path());
     // Far past the 100 bytes a tar header holds, so each of these gets a long name in the
     // archive: a deep path of long folder names, and names in a script that takes three bytes
-    // a character.
-    let deep: PathBuf = (0..12)
-        .map(|level| format!("{level}-{}", "d".repeat(200)))
-        .collect();
+    // a character. As deep as this system lets a path be (PATH_MAX: 4096 bytes on Linux, 1024
+    // on macOS), less room for the vault's own folder and for the staging folders a backup and
+    // a restore put the files under.
     let wide = format!("{}.md", "名".repeat(80));
+    let room = libc::PATH_MAX as usize - vault.as_os_str().len() - 256;
+    let mut deep = PathBuf::new();
+    for level in 0.. {
+        let next = deep.join(format!("{level}-{}", "d".repeat(200)));
+        if next.join(&wide).as_os_str().len() > room {
+            break;
+        }
+        deep = next;
+    }
     fs::create_dir_all(vault.join(&deep)).unwrap();
     fs::write(vault.join(&deep).join(&wide), "deep and wide\n").unwrap();
-    assert!(deep.join(&wide).as_os_str().len() > 2500);
+    // Within one folder of the most this system allows, and past the 255 bytes even a ustar
+    // header's prefix and name fields hold together.
+    let length = deep.join(&wide).as_os_str().len();
+    assert!(length > 512 && length + 205 > room, "{length} of {room}");
     // And a file of a few megabytes, so content well past the limit between files still flows.
     let large = vec![7u8; 5 * 1024 * 1024];
     fs::write(vault.join("large.bin"), &large).unwrap();

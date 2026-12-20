@@ -4,7 +4,7 @@
 //
 // The filter is a second layer. What actually stops remote loads is the Content-Security-Policy in
 // src-tauri/tauri.conf.json (`default-src`, `img-src`, `font-src`, `style-src`): those directives must
-// NOT be widened for this feature (customCssCsp.test.ts fails if they are).
+// NOT be widened for this feature (customCss.test.ts fails if they are).
 
 import { create } from "zustand";
 

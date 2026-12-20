@@ -415,7 +415,22 @@ mod tests {
         assert!(!allow_within(host.handle(), Kind::Quit, within));
         // The main window is saving; the note window says nothing (still loading, or hung).
         host.hold("main");
-        std::thread::sleep(within * 4);
+        // Wait until the deadline has passed, not for a fixed time: on a busy machine the
+        // thread that keeps it can run long after `within`.
+        let started = std::time::Instant::now();
+        while host
+            .app
+            .state::<QuitState>()
+            .gate()
+            .waiting
+            .contains_key("note-1")
+        {
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "the deadline never passed"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(
             host.carried_out().is_empty(),
             "a window that is saving is waited for"

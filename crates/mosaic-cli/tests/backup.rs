@@ -71,7 +71,10 @@ fn backup_cli_roundtrip_and_dry_run_are_isolated() {
 }
 
 mod encrypted {
-    use std::io::{Read, Write};
+    // Only the terminal tests, which run on Linux alone, read a child's output.
+    #[cfg(target_os = "linux")]
+    use std::io::Read;
+    use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Output, Stdio};

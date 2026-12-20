@@ -304,8 +304,11 @@ pub trait SyncProvider: Sync {
     /// differs from `base` and keeping everything else of `base_payload` as it is.
     fn encode(&self, request: &EncodeRequest<'_>) -> Result<String, ProviderError>;
 
-    /// Addresses that are the account's own in `calendar`, beyond the account's. Default: none.
-    fn calendar_addresses(&self, calendar: &str) -> Vec<String>;
+    /// Addresses that are the account's own in `calendar`, beyond the account's. The one
+    /// method with a default: none.
+    fn calendar_addresses(&self, _calendar: &str) -> Vec<String> {
+        Vec::new()
+    }
 }
 ```
 
@@ -656,9 +659,11 @@ less behaviour nobody verified.
 The cost: CalDAV needs the scope `https://www.googleapis.com/auth/calendar`, which is full
 access to the account's calendars, where the JSON API could do with two narrower ones. This
 was accepted because the client registration is the owner's own: the permission is given by
-the owner to their own Cloud project. Also: calendars can't be created through CalDAV (Mosaic
-doesn't), Google rewrites some properties of what it is sent (the engine reads every item back
-after a write), and tasks are not offered (Mosaic doesn't sync them).
+the owner to their own Cloud project. Also, as far as known and none of it verified (see
+[the table](#google-what-is-assumed-and-not-verified)): calendars can't be created through
+Google's CalDAV (Mosaic never tries), Google may rewrite some properties of what it is sent
+(the engine reads every item back after a write, whoever the server is), and tasks are not
+offered (Mosaic doesn't sync them).
 
 ### What the owner sets up at Google
 
@@ -668,24 +673,33 @@ not match it word for word.**
 
 1. Make a project (or pick one).
 2. **APIs & Services › Library**: enable the **CalDAV API**. The "Google Calendar API" is a
-   different one and is not needed. Without this, every request is refused and the account
-   says "Enable the CalDAV API in your Google Cloud project".
+   different one and, as far as known, is not needed (if sync is refused with the CalDAV API
+   on, enabling it as well costs nothing). Without the CalDAV API, every request is expected
+   to be refused and the account then says "Enable the CalDAV API in your Google Cloud
+   project".
 3. **OAuth consent screen** (Google Auth Platform): user type **External**; fill in the app
    name and your address.
 4. **Data access**: add the scope `https://www.googleapis.com/auth/calendar`.
 5. **Clients**: create a client of type **Desktop app**. **Download its JSON at once**: the
-   secret is shown only when the client is made. Mosaic reads that file
+   secret is believed to be shown only when the client is made (if it was missed, make
+   another client). Mosaic reads that file
    (`OAuthClient::from_file`) or takes the id and the secret typed in. Google calls it a
    secret and wants it at the token endpoint, but for a desktop client it is not one in the
    usual sense: it identifies the app, and the sign-in is protected by PKCE and the loopback
    redirect. Mosaic keeps it in the Keychain all the same.
-6. **Audience › Publishing status**: set **In production** for your own use. Google then shows
-   an "unverified app" screen at sign-in (Advanced › continue) and allows 100 users. If the
-   project stays in **Testing**, add your own address as a test user, and expect to sign in
-   again **every 7 days**: Google ends refresh tokens of projects in testing after that, and
-   the account then shows as "needs to be signed in".
-7. An administrator of a Google Workspace can block apps that are not verified; then the
-   sign-in fails in the browser and Mosaic reports "access was refused in the browser".
+6. **Audience › Publishing status**: set **In production** for your own use. Google is then
+   expected to show an "unverified app" screen at sign-in (Advanced › continue) and to allow a
+   limited number of users (100, as far as known). If the project stays in **Testing**, add
+   your own address as a test user, and expect to sign in again **every 7 days**: Google is
+   believed to end refresh tokens of projects in testing after that, and the account then
+   shows as "needs to be signed in".
+7. An administrator of a Google Workspace can block apps that are not verified. Google then
+   most likely shows a page of its own and never sends the browser back to Mosaic, so the
+   sign-in **times out after five minutes** ("the sign-in wasn't finished within five minutes; start it again") rather
+   than being reported as refused; if Google does send the browser back with a refusal,
+   Mosaic reports "access was refused in the browser". Either way nothing is stored. The app
+   says, while it waits, that a page in the browser which says the app is blocked or not
+   allowed means exactly this, and that Cancel ends the wait.
 
 ### Connecting
 
@@ -876,6 +890,12 @@ anything not on these lists is: the pass stops, the account waits, nothing is co
 | Revoking a refresh token ends the access tokens made from it; revoking one refresh token may end others of the same client and account. | Access remains until the person removes it in their Google account. |
 | Refresh tokens of a project in "Testing" end after 7 days; in production they last until revoked or unused for months. | The account asks to be signed in more or less often than documented. |
 | Two addresses that differ only in letter case are one Google account. | Signing in again could be accepted for an account whose address differs from the stored one in letter case only. |
+| The CalDAV endpoint works with the **CalDAV API** enabled in the Cloud project; the "Google Calendar API" is not needed. | Every request is refused; if the reason is recognised the account says what to enable, otherwise "the calendar server refused the request". Enable the other API too. |
+| A Desktop client's secret can be downloaded as JSON when the client is made, and is not shown again later. | The owner makes another client. Nothing in Mosaic depends on it. |
+| A project "In production" without verification shows an "unverified app" screen that can be passed, and is limited to 100 users. | The owner cannot sign in until the project is set up as Google then requires; Mosaic shows a refusal or a timeout. |
+| A Workspace whose administrator blocks unverified apps shows Google's own page and does not redirect. | If it does redirect with `error=access_denied`, Mosaic says "access was refused in the browser" at once instead of timing out after five minutes. |
+| Google rewrites some properties of an event it is sent (for example the organizer, the sequence, reminders). | Nothing depends on which: every written item is read back and what the server stored is what Mosaic shows ([Conflicts](#conflicts)). |
+| Calendars cannot be created or deleted through Google's CalDAV. | Mosaic never creates or deletes a calendar on any server. |
 
 Before connecting a Google calendar that matters, do
 [First run against a real account](#first-run-against-a-real-account) with a throwaway

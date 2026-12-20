@@ -217,6 +217,12 @@ const PROBES = [
   '<div class="canvas-find-bar">find</div><div class="canvas-stray-tasks">stray</div><div class="canvas-pdf"><canvas></canvas></div>',
   '<div class="canvas-color-swatch"></div><mark>marked</mark>',
   '<div class="toggle"><span></span></div><div class="segmented"><button type="button" class="active">a</button><button type="button" class="on">b</button></div>',
+  // Syntax classes outside a code line (headings, links) and a code block rendered outside the editor.
+  '<div class="cm-h cm-h2"><span class="tok-heading tok-meta">##</span> <span class="tok-keyword">kw</span></div>',
+  '<span class="cm-link"><span class="tok-url">u</span><span class="tok-link">l</span><span class="tok-string">s</span></span><span class="tok-url">bare</span>',
+  '<div class="md-render"><pre><code class="language-js"><span class="tok-keyword">const</span> <span class="tok-number">1</span> <span class="tok-comment">// c</span></code></pre><p><code>inline</code></p></div>',
+  // Elements the app hides with the hidden attribute: the table cell chevron, a PDF card's canvas.
+  '<button type="button" class="table-cell-menu" hidden></button><div class="canvas-pdf"><canvas hidden></canvas></div>',
 ].join('');
 
 const tab = (page, name) => page.getByRole('tab', { name, exact: true });
@@ -244,6 +250,8 @@ export const STATES = [
     await page.evaluate(() => window.__mosaic.useWorkspace.getState().open('Styles.md', { newTab: true }));
     await page.locator('.cm-editor .cm-content').filter({ hasText: 'Heading one' }).waitFor();
     await page.locator('.cm-editor .tok-keyword').first().waitFor();
+    // `==marked==` draws .cm-highlight, whose colours high contrast overrides with tokens.
+    await page.locator('.cm-editor .cm-highlight').first().waitFor();
   }],
   ['editor-selection', async (page) => {
     // Live preview shows a line's Markdown where the caret is; a selected word marks its other matches.
@@ -280,7 +288,28 @@ export const STATES = [
     await page.evaluate(() => window.__mosaic.useWorkspace.getState().open('mosaic:board', { newTab: true }));
     await page.locator('.planner-board, .board-design').first().waitFor();
   }],
+  ['column-limit', async (page) => {
+    const board = page.getByRole('main', { name: 'Task board', exact: true });
+    await page.evaluate(() =>
+      window.__mosaic.mockInvoke('planner_create_task', {
+        input: { epic_id: null, parent_id: null, title: 'Snapshot task', description: '', status: 'in-progress', due_date: null, estimate_minutes: 30 },
+      }),
+    );
+    await board.getByRole('article', { name: 'Snapshot task', exact: true }).waitFor();
+    await board.getByRole('button', { name: /^More for .*: In progress$/ }).first().click();
+    await page.getByRole('menuitem', { name: 'Set limit…' }).click();
+    await page.getByRole('dialog', { name: 'Limit for In progress' }).waitFor();
+  }],
+  ['schedule-task', async (page) => {
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+    await page.getByRole('main', { name: 'Task board', exact: true }).getByRole('article', { name: 'Snapshot task', exact: true }).focus();
+    await page.keyboard.press('s');
+    await page.getByRole('dialog', { name: 'Schedule “Snapshot task”', exact: true }).waitFor();
+  }],
   ['week', async (page) => {
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
     await page.evaluate(async () => {
       const start = new Date();
       start.setHours(9, 0, 0, 0);

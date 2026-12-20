@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Compares the CSS of two production UI builds rule by rule, to prove a stylesheet change moved text
-// without changing what the app loads. Not run in CI: it needs a "before" build to compare with.
+// without changing what the app loads. The comparison is not run in CI (it needs a "before" build),
+// but `scripts/tests/ui-styles.test.mjs` imports its parser (`parseRules`, `declarations`) and runs
+// in CI, so a change here must keep that test passing.
 //
 // Usage (from the repository root, after `pnpm --dir ui build` of each commit):
 //   node scripts/dev/css-rules.mjs --same   <before-dist> <after-dist>

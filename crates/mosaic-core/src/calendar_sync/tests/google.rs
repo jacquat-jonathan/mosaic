@@ -17,7 +17,9 @@ use crate::calendar_sync::testing::{
 use crate::calendar_sync::{
     ReadOnlyReason, SetupProblem, SyncEngine, SyncMode, SyncOutcome, secret_id,
 };
-use crate::planner::{PlannerService, SyncAccount, SyncAccountStatus, SyncCalendar};
+use crate::planner::{
+    EventSyncInfo, PlannerService, SyncAccount, SyncAccountStatus, SyncCalendar, SyncLinkState,
+};
 use chrono::Duration;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1093,8 +1095,31 @@ fn calendar_names_with_a_hash_or_an_at_sign_stay_escaped_in_every_address() {
     }
 }
 
+/// The sync log's `push_create` entries for one event, oldest first: result and detail.
+fn create_log(bench: &Bench, event_id: &str) -> Vec<(String, String)> {
+    let mut entries: Vec<(String, String)> = bench
+        .planner
+        .sync_log(None, 200)
+        .unwrap()
+        .into_iter()
+        .filter(|entry| {
+            entry.action == "push_create" && entry.event_id.as_deref() == Some(event_id)
+        })
+        .map(|entry| (entry.result, entry.detail.unwrap_or_default()))
+        .collect();
+    entries.reverse();
+    entries
+}
+
+fn uid_queries(requests: &[Recorded]) -> usize {
+    requests
+        .iter()
+        .filter(|request| request.method == "REPORT" && request.body.contains("calendar-query"))
+        .count()
+}
+
 #[test]
-fn an_event_google_refuses_to_take_and_does_not_have_stays_in_mosaic_and_is_not_sent_again() {
+fn an_event_google_refuses_three_passes_running_is_left_alone_until_it_is_changed() {
     let bench = events(2);
     bench.sync();
     let event = bench.create_in(
@@ -1106,47 +1131,119 @@ fn an_event_google_refuses_to_take_and_does_not_have_stays_in_mosaic_and_is_not_
             "UTC",
         ),
     );
+    let pending = EventSyncInfo {
+        event_id: event.id.clone(),
+        calendar_id: bench.calendar("work").id,
+        account_id: bench.account.id.clone(),
+        state: SyncLinkState::PendingCreate,
+        read_only: None,
+        pending: true,
+    };
     // Refused without the "this identity is taken" precondition, and a search by identity
-    // finds nothing (Google remembers the identity of an event in its own trash).
+    // finds nothing (Google remembers the identity of an event in its own trash). Once is
+    // not final, and neither is twice: the event waits its quarter of an hour and is offered
+    // again.
+    for pass in 1..=2 {
+        bench
+            .server
+            .fail_next(Some("PUT"), Fault::Status(409, None));
+        bench.server.take_requests();
+        bench.sync();
+        assert_eq!(uid_queries(&bench.server.take_requests()), 1, "pass {pass}");
+        assert_eq!(
+            bench.planner.sync_event_info(&event.id).unwrap(),
+            Some(pending.clone()),
+            "pass {pass}"
+        );
+        // Not before its wait is over.
+        bench.sync();
+        assert!(bench.writes().is_empty(), "pass {pass}");
+        bench.clock.advance(Duration::minutes(16));
+        assert!(bench.planner.sync_has_outbound_work().unwrap());
+    }
+    // The third pass that ends this way: the event is no longer sent. It is still an event
+    // of that calendar in Mosaic, waiting for nothing.
     bench
         .server
         .fail_next(Some("PUT"), Fault::Status(409, None));
-    bench.server.take_requests();
     bench.sync();
-    let requests = bench.server.take_requests();
-    assert!(
-        requests
-            .iter()
-            .any(|request| request.method == "REPORT" && request.body.contains("calendar-query")),
-        "the server was not asked whether it has the event"
+    assert_eq!(
+        bench.planner.sync_event_info(&event.id).unwrap(),
+        Some(EventSyncInfo {
+            pending: false,
+            ..pending.clone()
+        })
     );
-    // The event left the calendar and is an ordinary event of Mosaic's now.
-    assert_eq!(bench.planner.sync_event_info(&event.id).unwrap(), None);
     assert_eq!(bench.by_id(&event.id).title, "Deleted at Google before");
-    let log = bench.planner.sync_log(None, 20).unwrap();
-    assert!(
-        log.iter().any(|entry| entry.action == "push_create"
-            && entry.result == "failed"
-            && entry
-                .detail
-                .as_deref()
-                .is_some_and(|detail| detail.contains("stays in Mosaic only"))),
-        "{log:#?}"
+    let refused = (
+        "failed".to_string(),
+        crate::planner::CREATE_REFUSED.to_string(),
     );
-    // Nothing is tried again, now or later.
+    let given_up = (
+        "failed".to_string(),
+        crate::planner::CREATE_GIVEN_UP.to_string(),
+    );
+    assert_eq!(
+        create_log(&bench, &event.id),
+        [refused.clone(), refused.clone(), given_up.clone()]
+    );
+    assert!(given_up.1.contains("stays in Mosaic only"));
+    // Nothing is tried again by itself, now or later.
+    bench.server.take_requests();
     bench.clock.advance(Duration::hours(2));
     bench.sync();
-    bench.retitle(&event.id, "Still only here");
+    bench.clock.advance(Duration::hours(26));
     bench.sync();
     assert!(bench.writes().is_empty());
     assert_eq!(bench.server.names("work").len(), 2);
     assert!(!bench.planner.sync_has_outbound_work().unwrap());
 
+    // Changing the event offers it again, with three passes of its own before it is given up
+    // on a second time...
+    bench.retitle(&event.id, "Offered again");
+    assert!(bench.planner.sync_has_outbound_work().unwrap());
+    bench
+        .server
+        .fail_next(Some("PUT"), Fault::Status(409, None));
+    bench.sync();
+    assert_eq!(
+        bench.planner.sync_event_info(&event.id).unwrap(),
+        Some(pending.clone())
+    );
+    assert_eq!(create_log(&bench, &event.id).len(), 4);
+    // ...and this time the server takes it.
+    bench.clock.advance(Duration::minutes(16));
+    bench.sync();
+    assert!(
+        bench
+            .remote_titles("work")
+            .contains(&"Offered again".to_string())
+    );
+    assert_eq!(
+        bench
+            .planner
+            .sync_event_info(&event.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        SyncLinkState::Synced
+    );
+    assert_eq!(create_log(&bench, &event.id).last().unwrap().0, "ok");
+    assert_eq!(
+        bench
+            .planner
+            .store()
+            .unwrap()
+            .sync_create_refusals(&event.id)
+            .unwrap(),
+        0
+    );
+
     // When the server does say the identity is taken, or has the event, it is a collision as
     // for any server: the server's event is read instead.
     let other = bench.create_in("work", on_local("dup", "Mine"));
     bench.server.before(move |request, data| {
-        if request.method == "PUT" && data.names("work").len() == 2 {
+        if request.method == "PUT" && data.names("work").len() == 3 {
             data.put(
                 "work",
                 "theirs.ics",
@@ -1161,6 +1258,114 @@ fn an_event_google_refuses_to_take_and_does_not_have_stays_in_mosaic_and_is_not_
     bench.server.clear_before();
     assert_eq!(bench.by_id(&other.id).title, "Theirs");
     assert!(bench.planner.sync_event_info(&other.id).unwrap().is_some());
+}
+
+#[test]
+fn a_search_for_a_refused_event_that_fails_is_not_read_as_the_server_having_none() {
+    let bench = events(2);
+    bench.sync();
+    let event = bench.create_in(
+        "work",
+        timed(
+            "Refused and then not found out",
+            "2026-05-04T08:00:00Z",
+            "2026-05-04T09:00:00Z",
+            "UTC",
+        ),
+    );
+    let calendar = bench.calendar("work");
+    let queued = EventSyncInfo {
+        event_id: event.id.clone(),
+        calendar_id: calendar.id.clone(),
+        account_id: bench.account.id.clone(),
+        state: SyncLinkState::PendingCreate,
+        read_only: None,
+        pending: true,
+    };
+    // A listing that says on the calendar's own entry that it is not all of it.
+    let cut_short = format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>{}</d:href><d:status>HTTP/1.1 507 Insufficient Storage</d:status></d:response></d:multistatus>",
+        calendar.remote_id
+    );
+    let xml = |status: u16, body: &str| {
+        Fault::Body(
+            status,
+            "application/xml; charset=utf-8".into(),
+            body.to_string(),
+            Vec::new(),
+        )
+    };
+    let searches = [
+        // The server is in trouble, or the gateway in front of it.
+        Fault::Status(500, None),
+        Fault::Status(502, None),
+        Fault::Status(504, None),
+        // It doesn't understand the question, or doesn't find the calendar.
+        Fault::Status(400, None),
+        Fault::Status(404, None),
+        // A refusal Google gives no known reason for.
+        Fault::Status(403, None),
+        // An answer that stops half way, one with nothing a listing must have, one that is
+        // cut short and says so.
+        Fault::CutXml,
+        xml(207, &cut_short),
+        Fault::Drop,
+    ];
+    // More failed searches than passes it would take to give the event up.
+    assert!(searches.len() > crate::planner::SYNC_CREATE_REFUSED_PASSES as usize);
+    for search in searches {
+        let said = format!("{search:?}");
+        bench
+            .server
+            .fail_next(Some("PUT"), Fault::Status(409, None));
+        bench.server.fail_asking("REPORT", "calendar-query", search);
+        bench.server.take_requests();
+        bench.run(SyncMode::Apply);
+        assert_eq!(uid_queries(&bench.server.take_requests()), 1, "{said}");
+        // Queued, in its calendar, and never counted as "the server has none like it".
+        assert_eq!(
+            bench.planner.sync_event_info(&event.id).unwrap(),
+            Some(queued.clone()),
+            "{said}"
+        );
+        assert_eq!(
+            bench
+                .planner
+                .store()
+                .unwrap()
+                .sync_create_refusals(&event.id)
+                .unwrap(),
+            0,
+            "{said}"
+        );
+        // Past the event's own wait and whatever the account waits after a failed pass.
+        bench.clock.advance(Duration::hours(7));
+    }
+    assert!(
+        create_log(&bench, &event.id)
+            .iter()
+            .all(|(result, detail)| result == "failed"
+                && detail != crate::planner::CREATE_REFUSED
+                && detail != crate::planner::CREATE_GIVEN_UP),
+        "{:#?}",
+        create_log(&bench, &event.id)
+    );
+    // The next pass that gets through creates it.
+    bench.sync();
+    assert!(
+        bench
+            .remote_titles("work")
+            .contains(&"Refused and then not found out".to_string())
+    );
+    assert_eq!(
+        bench
+            .planner
+            .sync_event_info(&event.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        SyncLinkState::Synced
+    );
 }
 
 fn on_local(_uid: &str, title: &str) -> crate::planner::CreateEvent {

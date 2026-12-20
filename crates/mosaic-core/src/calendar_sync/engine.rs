@@ -1215,7 +1215,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                             .await?;
                         if self.planner.write_store()?.sync_create_refused(
                             link.id,
-                            Some(&remote_id),
+                            &remote_id,
                             &self.at(),
                         )? {
                             // The server's item is another event here already: asking again
@@ -1236,22 +1236,39 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                         Ok(true)
                     }
                     Err(ProviderError::CreateRefused) => {
-                        // Refused, and the server has no event with this identity to read
-                        // instead: asking again would be refused again, at every pass.
-                        self.planner.write_store()?.sync_create_refused(
-                            link.id,
-                            None,
-                            &self.at(),
-                        )?;
+                        // Refused, and the server was asked and has no event with this
+                        // identity to read instead. One such answer is not taken as final:
+                        // the event waits like any event whose send failed and is offered
+                        // again, and only after several passes ended this way is it left
+                        // out of the queue, until the person changes it.
+                        let earlier = self.planner.store()?.sync_create_refusals(event_id)?;
+                        if earlier + 1 < crate::planner::SYNC_CREATE_REFUSED_PASSES {
+                            self.log_write(
+                                calendar,
+                                event_id,
+                                (title, time),
+                                "push_create",
+                                "failed",
+                                Some(crate::planner::CREATE_REFUSED),
+                            )?;
+                            let retry_at = stamp(self.clock.now() + Duration::minutes(15));
+                            self.planner.write_store()?.sync_push_failed(
+                                event_id,
+                                crate::planner::CREATE_REFUSED,
+                                &retry_at,
+                            )?;
+                            return Ok(false);
+                        }
+                        self.planner
+                            .write_store()?
+                            .sync_create_given_up(link.id, &self.at())?;
                         self.log_write(
                             calendar,
                             event_id,
                             (title, time),
                             "push_create",
                             "failed",
-                            Some(
-                                "the calendar refuses this event and has none like it; it stays in Mosaic only",
-                            ),
+                            Some(crate::planner::CREATE_GIVEN_UP),
                         )?;
                         Ok(false)
                     }

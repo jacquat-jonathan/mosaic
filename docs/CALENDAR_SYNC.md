@@ -350,8 +350,11 @@ pub trait SyncProvider: Sync {
   - `ChangesRefused`: the server refused to say what changed since a cursor and did not say
     the cursor is gone. That calendar's pass fails, the cursor is kept, and nothing is listed
     again. See [Changes the server refuses to tell](#changes-the-server-refuses-to-tell).
-  - `CreateRefused`: the server refused a new event and has none with its identity. The event
-    leaves the calendar and stays in Mosaic (logged), like an event the calendar already has.
+  - `CreateRefused`: the server refused a new event and, asked for it by its identity, answered
+    completely that it has none. The event waits and is offered again; after three passes
+    that ended this way it is left out of the queue until it is changed (see
+    [Google's calendars](#googles-calendars)). A provider must not return this when the
+    question could not be asked or was not answered completely: that is an ordinary failure.
   - `Keychain`: the Keychain could not be read or written while a sign-in was renewed. The
     pass stops; the account is **not** marked `needs_credentials`, since nothing says the
     sign-in is bad.
@@ -447,7 +450,10 @@ The colour is Apple's `calendar-color`. An empty answer is an error, not "no cal
 `If-Match: <etag>`; deletes `DELETE` with `If-Match`. After a create, the address is taken from
 `Location`, else confirmed with a `GET`, else found by a UID query. A UID query matches
 substrings on the server, so every candidate's own text is checked for exactly this UID (at
-most 20 candidates). A create the server refuses with 403 or 409 without naming the item it
+most 20 candidates). "The server has no such event" is only concluded from a complete answer:
+another status than 207, an answer that can't be read to the end, a listing marked as cut
+short (507 on the calendar's entry) and more candidates than are looked at are all failures of
+the request. A create the server refuses with 403 or 409 without naming the item it
 collides with is answered by the same UID query, since some servers allow a UID only once per
 calendar. The ETag a `PUT` returns is
 not trusted: the item is always read back, which also gives the text the server really stored.
@@ -780,7 +786,7 @@ within the size limit, never logged) is searched for the values of the fields `r
 | 403 with `supported-report` on a report | Reports are not offered: the calendar is listed by ETags, as for any such server. |
 | Any other 4xx (but 401, 404 and 429) on a report that names a sync position | `ChangesRefused`, see below. |
 | 403 on a create, without the `no-uid-conflict` precondition | `Forbidden`, as above; the event stays queued and waits 15 minutes. |
-| 409 (or the precondition) on a create | The server is asked for the event by its identity. Found: the server's event is read, as for any server. Not found: the event leaves the calendar and stays in Mosaic. |
+| 409 (or the precondition) on a create | The server is asked for the event by its identity. Found: the server's event is read, as for any server. Not found, by a complete answer: the event waits 15 minutes and is offered again; after three such passes it is no longer sent until it is changed. The question failed (any status but 207, an answer cut short or marked incomplete): an ordinary failure, the event stays queued and nothing is counted. |
 
 Reasons are compared without regard to letter case. When several are named, "too many
 requests" wins, since it passes by itself.
@@ -821,12 +827,26 @@ needs no column.
 - **Names with `#` or `@`** (`addressbook#contacts@group.v.calendar.google.com`, the birthdays
   calendar) stay percent-encoded (`%23`, `%40`) in every address Mosaic requests, also when the
   server writes them out in an href. A `#` in an href is never read as the start of a fragment.
-- **An event Google refuses to take back.** Google keeps the identity of an event that was
-  deleted there for some time and may refuse a new event with that UID. Without a rule, such
-  an event would be sent again at every pass for good. When a create is refused and Google
-  has no event with that identity, the event leaves the calendar: it stays in Mosaic as a
-  local event, the log says "the calendar refuses this event and has none like it; it stays
-  in Mosaic only", and nothing is sent again.
+- **An event Google refuses to take back.** Google is believed to keep the identity of an
+  event that was deleted there for some time, and to refuse a new event with that UID. Without
+  a rule, such an event would be sent again at every pass for good. The rule, decided
+  deliberately on the careful side:
+  - A create that is refused with 409 (also without the `no-uid-conflict` precondition) makes
+    Mosaic ask the server for an event with that identity.
+  - **Only a complete answer counts as "it has none"**: a 207 that could be read to the end,
+    whose entry for the calendar itself has no error status, and with no more candidates than
+    Mosaic looks at. Any other answer to the question (500, 502, 504, 400, 404, a 403 without a
+    known reason, XML that stops half way, a listing marked 507) is a failed request like any
+    other: the event stays queued, its place in the calendar is kept, and nothing is counted.
+  - One "refused, and the server has none like it" is not final. The event waits 15 minutes
+    and is offered again (log: "the calendar refused this event and has none like it; it will
+    be offered again").
+  - After **three** passes that ended this way (`SYNC_CREATE_REFUSED_PASSES`, counted from the
+    sync log since the event was last created or given up on), the event is taken out of the
+    queue (log: "the calendar refuses this event and has none like it; it stays in Mosaic
+    only until it is changed"). It **stays in its calendar in Mosaic** (`EventSyncInfo::state`
+    `pending_create`, `pending` false) and is not on the server.
+  - **Changing the event offers it again**, with three passes of its own.
 
 ### Google: what is assumed and not verified
 
@@ -850,7 +870,7 @@ anything not on these lists is: the pass stops, the account waits, nothing is co
 | A missing scope is also told with `WWW-Authenticate: Bearer error="insufficient_scope"`. | As the line above. |
 | `sync-collection` reports work with the tokens Google hands out; a token Google forgot is answered with the `valid-sync-token` precondition or 410. | If Google answers a forgotten token with another 4xx, the calendar shows "cannot read changes" after three passes and the person lists it again by hand. If Google has no `sync-collection` and says so with `supported-report`, the calendar is listed by ETags. |
 | Google accepts `If-Match` with the ETags it lists, and `If-None-Match: *` on a create. | The first edit of each event ends as `conditional_writes_refused` ([Known limits](#known-limits)). Find this out first. |
-| A create with a UID Google holds in its trash is refused with 409 (or 403 with the precondition), and a UID query then finds nothing. | If it is refused with a bare 403, the event is tried again every 15 minutes at the earliest and stops the pass each time; the log shows it. Nothing is lost, but the rule needs the right status. |
+| Google keeps the identity of a deleted event for some time. A create with such a UID is refused with 409 (or 403 with the precondition), and a UID query then finds nothing. | If it is refused with a bare 403, the event is tried again every 15 minutes at the earliest and stops the pass each time; the log shows it. Nothing is lost, but the rule needs the right status. If Google does not refuse such a create at all, the rule is never used. |
 | Google writes a secondary calendar's address as `ORGANIZER`, and only for calendars in `group.calendar.google.com`. | Events of such calendars are read-only in Mosaic ("organised by someone else"), or, if the domain differs, the same. Nothing is lost. |
 | Hrefs come with `@` and `#` percent-encoded, or written out; both are handled. | - |
 | Revoking a refresh token ends the access tokens made from it; revoking one refresh token may end others of the same client and account. | Access remains until the person removes it in their Google account. |
@@ -873,8 +893,9 @@ calendar, and these on top:
 4. Make an event in a **secondary** calendar at Google: it must be editable in Mosaic.
 5. Change an event's title in Mosaic and, before the next sync, delete the same event in
    Google Calendar. Mosaic keeps the event and creates it again, with the identity Google now
-   has in its trash. Read the log: whether Google took it, and if not, whether Mosaic gave up
-   with "it stays in Mosaic only" (as assumed) or keeps trying.
+   has in its trash. Read the log: whether Google took it, and if not, whether Mosaic says
+   "it will be offered again" and, after the third pass, "it stays in Mosaic only until it is
+   changed" (as assumed), or stops the pass each time.
 6. Leave the account alone for more than an hour and sync: the pass must complete without a
    new sign-in (the access token was renewed).
 7. Remove Mosaic's access in your Google account and sync: the account must ask to be signed

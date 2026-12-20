@@ -514,7 +514,9 @@ impl<A: Authorizer> CalDavProvider<A> {
         Ok((items, missing, true))
     }
 
-    /// Where the server keeps the event with this UID, if it has one.
+    /// Where the server keeps the event with this UID. `Ok(None)` says the server was asked,
+    /// answered completely, and has no such event; a query that failed, was cut short or
+    /// couldn't be read to the end is an error, never "nothing found".
     async fn find_by_uid(
         &self,
         calendar: &str,
@@ -523,32 +525,42 @@ impl<A: Authorizer> CalDavProvider<A> {
         let url = self.url(calendar)?;
         let answer = self.report(&url, "1", &xml::uid_query(uid)).await?;
         if answer.status != 207 {
-            return Ok(None);
+            return Err(self.failure(answer.status));
         }
         let parsed = xml::multistatus(&answer.body).map_err(ProviderError::Incomplete)?;
         // The server's text match finds every UID that contains this one: each candidate's own
         // text decides whether it is the event.
-        let candidates = parsed
-            .responses
-            .iter()
-            .filter(|response| {
+        let mut candidates = Vec::new();
+        for response in &parsed.responses {
+            let path = self
+                .path_of(&answer.url, &response.href)
+                .ok_or_else(|| incomplete("an entry points to another server"))?;
+            let fine = response
+                .status
+                .is_none_or(|status| (200..300).contains(&status));
+            if collection_path(&path) == calendar {
+                // A server that answers with part of what matches says so on the calendar's
+                // own entry (507).
+                if !fine {
+                    return Err(incomplete("the search for the event was cut short"));
+                }
+                continue;
+            }
+            if !path.starts_with(calendar) || response.status == Some(404) {
+                continue;
+            }
+            if !fine {
+                return Err(incomplete("an entry has an unexpected status"));
+            }
+            candidates.push((
+                path,
                 response
-                    .status
-                    .is_none_or(|status| (200..300).contains(&status))
-            })
-            .filter_map(|response| {
-                let path = self.path_of(&answer.url, &response.href)?;
-                (path.starts_with(calendar) && collection_path(&path) != calendar).then(|| {
-                    (
-                        path,
-                        response
-                            .prop(CALDAV, "calendar-data")
-                            .map(|prop| prop.text.clone()),
-                    )
-                })
-            })
-            .take(MAX_UID_MATCHES);
-        for (path, data) in candidates {
+                    .prop(CALDAV, "calendar-data")
+                    .map(|prop| prop.text.clone()),
+            ));
+        }
+        let all = candidates.len();
+        for (path, data) in candidates.into_iter().take(MAX_UID_MATCHES) {
             let data = match data {
                 Some(data) => Some(data),
                 None => self.get(&path).await?.map(|item| item.payload),
@@ -556,6 +568,10 @@ impl<A: Authorizer> CalDavProvider<A> {
             if data.is_some_and(|data| ics::has_uid(&data, uid)) {
                 return Ok(Some(path));
             }
+        }
+        if all > MAX_UID_MATCHES {
+            // More candidates than are looked at: the event may be among the others.
+            return Err(incomplete("too many events match the search for the event"));
         }
         Ok(None)
     }

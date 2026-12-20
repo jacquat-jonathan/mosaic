@@ -278,6 +278,8 @@ struct State {
     data: Data,
     quirks: Quirks,
     faults: VecDeque<(Option<String>, Fault)>,
+    /// Faults for the next request of a method whose body contains a text.
+    asked_faults: Vec<(String, String, Fault)>,
     /// A fault for the request that arrives after this many others.
     countdown: Option<(usize, Fault)>,
     requests: Vec<Recorded>,
@@ -1080,7 +1082,14 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
             }
             None => None,
         };
-        let fault = counted.or_else(|| {
+        let asked = state
+            .asked_faults
+            .iter()
+            .position(|(method, text, _)| {
+                *method == request.method && request.body.contains(text.as_str())
+            })
+            .map(|index| state.asked_faults.remove(index).2);
+        let fault = counted.or(asked).or_else(|| {
             state
                 .faults
                 .iter()
@@ -1158,6 +1167,7 @@ impl FakeCalDav {
             data: Data::default(),
             quirks: Quirks::default(),
             faults: VecDeque::new(),
+            asked_faults: Vec::new(),
             countdown: None,
             requests: Vec::new(),
             before: None,
@@ -1296,6 +1306,14 @@ impl FakeCalDav {
         self.state()
             .faults
             .push_back((method.map(str::to_string), fault));
+    }
+
+    /// The next `method` request whose body contains `text` gets `fault` instead of its
+    /// answer: one kind of report among the others of a pass.
+    pub fn fail_asking(&self, method: &str, text: &str, fault: Fault) {
+        self.state()
+            .asked_faults
+            .push((method.to_string(), text.to_string(), fault));
     }
 
     /// The request that arrives after `skip` others gets `fault` instead of its answer.

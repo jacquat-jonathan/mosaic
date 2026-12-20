@@ -693,6 +693,14 @@ const CALENDAR_SELECT: &str = "SELECT c.id, c.account_id, c.remote_id, c.name, c
 /// says so ([`SyncCalendar::cannot_read_changes`]). The number and the message are also in
 /// [`CALENDAR_SELECT`].
 pub const SYNC_CHANGES_REFUSED_PASSES: u32 = 3;
+/// After this many passes in which the server refused to take a new event and had none with
+/// its identity, the event is no longer sent until it is changed again.
+pub const SYNC_CREATE_REFUSED_PASSES: u32 = 3;
+/// What the sync log says each time a new event was refused and the server has none like it.
+pub(crate) const CREATE_REFUSED: &str =
+    "the calendar refused this event and has none like it; it will be offered again";
+/// What the sync log says when such an event is given up on.
+pub(crate) const CREATE_GIVEN_UP: &str = "the calendar refuses this event and has none like it; it stays in Mosaic only until it is changed";
 
 fn json<T: Serialize>(value: &T) -> Result<String> {
     serde_json::to_string(value).map_err(|error| Error::Invalid(error.to_string()))
@@ -2263,13 +2271,10 @@ impl PlannerStore {
     /// earlier, say). Creating it can never succeed: the event leaves the calendar and stays in
     /// Mosaic, instead of being tried at every pass. `false`: nothing here holds that item, so
     /// the create can be tried again.
-    ///
-    /// Without a `remote_id` the server refused the event and has no item for it at all: it
-    /// leaves the calendar the same way.
     pub(crate) fn sync_create_refused(
         &mut self,
         link_id: i64,
-        remote_id: Option<&str>,
+        remote_id: &str,
         at: &str,
     ) -> Result<bool> {
         let tx = write_transaction(&mut self.conn)?;
@@ -2280,17 +2285,14 @@ impl PlannerStore {
         else {
             return Ok(false);
         };
-        let held: bool = match remote_id {
-            Some(remote_id) => tx
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sync_links
-                     WHERE calendar_id = ?1 AND remote_id = ?2 AND id <> ?3)",
-                    params![link.calendar_id, remote_id, link_id],
-                    |row| row.get(0),
-                )
-                .map_err(sql_error)?,
-            None => true,
-        };
+        let held: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sync_links
+                 WHERE calendar_id = ?1 AND remote_id = ?2 AND id <> ?3)",
+                params![link.calendar_id, remote_id, link_id],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
         if !held {
             return Ok(false);
         }
@@ -2302,6 +2304,48 @@ impl PlannerStore {
         bump_store_revision(&tx, at)?;
         tx.commit().map_err(sql_error)?;
         Ok(true)
+    }
+
+    /// How many passes found that the server refuses to take this event and has none with its
+    /// identity, counted from the sync log: since the event was last created on the server or
+    /// last given up on.
+    pub(crate) fn sync_create_refusals(&self, event_id: &str) -> Result<u32> {
+        if !present(&self.conn)? {
+            return Ok(0);
+        }
+        self.conn
+            .query_row(
+                "SELECT COUNT(*) FROM sync_log
+                 WHERE event_id = ?1 AND action = 'push_create' AND detail = ?2
+                   AND id > COALESCE((SELECT MAX(id) FROM sync_log
+                     WHERE event_id = ?1 AND action = 'push_create'
+                       AND (result = 'ok' OR detail = ?3)), 0)",
+                params![event_id, CREATE_REFUSED, CREATE_GIVEN_UP],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)
+    }
+
+    /// The server refused to take the event, pass after pass, and has none with its identity:
+    /// it is no longer sent. It stays in its calendar in Mosaic, not on the server (its link
+    /// stays `pending_create`, out of the queue), so that changing it queues it again and the
+    /// next pass tries once more.
+    pub(crate) fn sync_create_given_up(&mut self, link_id: i64, at: &str) -> Result<()> {
+        let tx = write_transaction(&mut self.conn)?;
+        let event_id: Option<String> = tx
+            .query_row(
+                "SELECT event_id FROM sync_links WHERE id = ?1 AND state = 'pending_create'",
+                [link_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sql_error)?
+            .flatten();
+        if let Some(event_id) = event_id {
+            unqueue(&tx, &event_id)?;
+            bump_store_revision(&tx, at)?;
+        }
+        tx.commit().map_err(sql_error)
     }
 
     /// A remote delete succeeded (or the item was already gone).

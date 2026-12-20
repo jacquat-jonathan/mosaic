@@ -28,3 +28,9 @@ test("style-src stays exactly as it is", () => {
   // through a constructed stylesheet and needs nothing more, so nothing may be added here.
   expect(directives.get("style-src")).toEqual(["'self'", "'unsafe-inline'"]);
 });
+
+test("audio and video come from the vault only", () => {
+  // The one directive added since custom CSS: players (the media viewer, clips embedded in notes)
+  // stream through the asset protocol. No 'self', no data: or blob:, no remote origin.
+  expect(directives.get("media-src")).toEqual(["mosaic-asset:", "http://mosaic-asset.localhost"]);
+});

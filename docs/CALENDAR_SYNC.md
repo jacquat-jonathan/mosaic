@@ -321,6 +321,14 @@ pass returns `vault_copy` and sends nothing, and no account can be connected, un
   become conflict records), or
 - the accounts are removed there, after which new ones can be connected.
 
+A restored vault is a copy even in the folder the original was in, on the same Mac:
+`mosaic backup restore` (the only way to restore; the app has none) never writes over an
+existing folder, so the original must have been moved or deleted first, and the restore always
+writes a new id into the restored vault (`backup::restore` and `backup::restore_encrypted`
+alike). Its sync data still names the original's id, so it sends nothing, deletes nothing and
+connects nothing until the person chooses **Sync from this copy**
+(test `a_vault_restored_to_the_folder_it_was_backed_up_from_is_a_copy_too`).
+
 A moved or renamed vault keeps its id and keeps syncing. A vault that has no id file yet (never
 opened in the app) gets one when the first account is connected, so a copy made afterwards is
 recognised. Sync data that is older than the id file (it can't be made any more) is bound when
@@ -1056,7 +1064,8 @@ done. Listing the calendars of such an account reports the same error and change
 **Backups.** A backup bundle contains the planner database and therefore the accounts (server
 address and user name, or Google address and OAuth client id; no password, no token, no client
 secret), the links with the events' original text, the queue and the log. A restored vault does not sync until told to; see [Copies of a vault](#copies-of-a-vault).
-Restoring an old `planner.sqlite3` *in place* is not detected: the next pass then treats the
+That holds wherever the vault is restored, also to the folder the original was in. Copying an
+old `planner.sqlite3` over the current one by hand (not a restore) is not detected: the next pass then treats the
 vault like a device that was away, which is safe by the conflict rules but can produce many
 conflict records.
 

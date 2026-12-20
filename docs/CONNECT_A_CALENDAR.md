@@ -173,6 +173,13 @@ syncs nothing, so that two copies can't both send their changes. Choose **Sync f
 copy** in Settings › Calendar accounts when this copy is the one to keep in step, and enter
 the password or sign in again if this Mac doesn't have it.
 
+This holds even when you restore a backup to the folder where the vault was, on the same Mac
+(after moving the damaged vault away: a restore never writes over a folder). Until you choose
+**Sync from this copy**, Mosaic sends nothing to your calendars and deletes nothing there. Once
+you do, it catches up: what changed in your calendars since the backup comes in, and a change
+from the backup that your calendar changed again since is kept under **Versions that sync
+replaced** rather than sent.
+
 ## On another Mac, or when the Keychain entry is gone
 
 The vault holds the accounts, their calendars and which events belong to them. It does not

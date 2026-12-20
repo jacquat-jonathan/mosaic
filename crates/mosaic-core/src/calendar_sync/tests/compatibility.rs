@@ -453,6 +453,76 @@ fn a_vault_restored_from_a_backup_keeps_its_calendars_but_syncs_only_when_told_t
     assert!(actions(&bench.sync()).is_empty());
 }
 
+/// `mosaic backup restore` never writes over a folder, so restoring "over" a damaged vault means
+/// moving it out of the way (or to the Trash) and restoring to the path it had. On the same Mac,
+/// with the password still in the Keychain, that restored vault is still a copy.
+#[test]
+fn a_vault_restored_to_the_folder_it_was_backed_up_from_is_a_copy_too() {
+    let (bench, vault, support, alpha) = identified();
+    let original_id = crate::vault_id::identify_with(&vault, Some(support.path()))
+        .unwrap()
+        .id;
+    let out = tempfile::tempdir().unwrap();
+    let bundle = std::fs::canonicalize(out.path()).unwrap().join("bundle");
+    crate::backup::create(
+        &vault,
+        &bundle,
+        support.path(),
+        crate::backup::BackupOptions::default(),
+    )
+    .unwrap();
+    // After the backup: the waiting edit is sent, the event changes again on the phone and a
+    // new one is added there.
+    bench.sync();
+    bench
+        .server
+        .put("work", "a.ics", &on_day("a", "Alpha (newest)", 12));
+    bench.server.put("work", "b.ics", &on_day("b", "Beta", 13));
+    bench.sync();
+    assert_eq!(bench.remote_titles("work"), ["Alpha (newest)", "Beta"]);
+
+    // The vault is moved out of the way and the backup restored where it was.
+    let aside = vault.with_file_name(format!(
+        "{}-damaged",
+        vault.file_name().unwrap().to_string_lossy()
+    ));
+    std::fs::rename(&vault, &aside).unwrap();
+    crate::backup::restore(&bundle, &vault, support.path(), false).unwrap();
+    // The app opens it: it keeps the id the restore gave it, which is not the original's.
+    let opened = crate::vault_id::identify_with(&vault, Some(support.path())).unwrap();
+    assert_ne!(opened.id, original_id);
+    assert_eq!(
+        crate::vault_id::identify_with(&vault, Some(support.path()))
+            .unwrap()
+            .id,
+        opened.id
+    );
+    let restored = mosaic_at(&bench, &vault);
+    assert_eq!(restored.planner.sync_accounts().unwrap().len(), 1);
+    assert_eq!(
+        restored.by_id(&alpha).title,
+        "Alpha (edited before the copy)"
+    );
+    // It sends nothing and deletes nothing on its own, at the same path on the same Mac.
+    assert_does_not_sync(&restored);
+    assert_eq!(bench.remote_titles("work"), ["Alpha (newest)", "Beta"]);
+
+    // Chosen to sync from, it catches up: the newer server version wins, the old edit is kept
+    // as a conflict record, the new event comes in, and nothing is written to the server.
+    restored.planner.sync_adopt_vault().unwrap();
+    restored.server.take_requests();
+    let report = restored.sync();
+    assert!(restored.writes().is_empty(), "{report:?}");
+    assert_eq!(restored.by_id(&alpha).title, "Alpha (newest)");
+    assert_eq!(restored.titles(), ["Alpha (newest)", "Beta"]);
+    let kept = restored.planner.sync_conflicts(false).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].local.master.title, "Alpha (edited before the copy)");
+    assert_eq!(bench.remote_titles("work"), ["Alpha (newest)", "Beta"]);
+    drop(restored);
+    std::fs::remove_dir_all(&aside).unwrap();
+}
+
 #[test]
 fn a_vault_restored_from_an_encrypted_backup_on_another_mac_asks_for_the_password_and_imports_nothing_twice()
  {

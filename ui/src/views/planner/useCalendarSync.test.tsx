@@ -2,7 +2,7 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "../../ipc/api";
-import { calendarSync, type SyncOverview } from "../../ipc/calendarSync";
+import { calendarSync, onCalendarSyncChanged, type SyncOverview } from "../../ipc/calendarSync";
 import { mockCommands, mockInvoke, resetMock } from "../../ipc/mock";
 import type { PlannerEvent } from "../../ipc/types";
 import { useVault } from "../../state/vault";
@@ -17,6 +17,9 @@ const connect = () =>
     password: "app-password-for-the-test",
     timezone: "UTC",
   });
+
+/** Lets what React and the mock have already started finish: no clock is waited for. */
+const settled = () => act(async () => {});
 
 beforeEach(async () => {
   resetMock();
@@ -34,8 +37,10 @@ test("a vault with no account asks once and offers nothing", async () => {
   const { result, rerender } = renderHook(() => useCalendarSync("/mock/vault", () => true));
   await waitFor(() => expect(overview).toHaveBeenCalledTimes(1));
   // Rendering again, with another function for "is this view current", asks nothing new.
+  // A request starts in the effect that `rerender` has run by the time it returns; `settled`
+  // lets one that had started answer.
   rerender();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settled();
   expect(overview).toHaveBeenCalledTimes(1);
   expect(result.current.calendars).toEqual([]);
   expect(result.current.attention).toEqual([]);
@@ -48,7 +53,7 @@ test("without a vault, or once the view is not current, nothing is asked", async
   const overview = vi.spyOn(calendarSync, "overview");
   renderHook(() => useCalendarSync("", () => true));
   renderHook(() => useCalendarSync("/mock/vault", () => false));
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settled();
   expect(overview).not.toHaveBeenCalled();
 });
 
@@ -99,10 +104,16 @@ test("synced calendars and each event's state follow the accounts and the planne
 
   // After the view is gone, an announcement reads nothing.
   unmount();
-  const overview = vi.spyOn(calendarSync, "overview");
+  // A listener of the test's own, added after the view's: once it has heard the announcement,
+  // the view's would have heard it too.
+  const overview = vi.spyOn(calendarSync, "overview"),
+    heard = vi.fn(),
+    stop = await onCalendarSyncChanged(heard);
   await hook("account", { set: {} });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await waitFor(() => expect(heard).toHaveBeenCalled());
+  await settled();
   expect(overview).not.toHaveBeenCalled();
+  stop();
 });
 
 test("accounts that can't be read leave the calendar as it is without them", async () => {

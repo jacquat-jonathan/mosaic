@@ -220,7 +220,8 @@ fn an_outlook_invitation_is_read_only_and_keeps_microsofts_zone_and_properties()
         state.master.description = "New text".into()
     });
     assert!(!described.contains("X-ALT-DESC"));
-    assert!(described.contains("DESCRIPTION:New text\r\n"));
+    // The language Outlook named for the text is still named.
+    assert!(described.contains("DESCRIPTION;LANGUAGE=en-US:New text\r\n"));
 }
 
 fn organized(extra: &str) -> String {
@@ -600,4 +601,290 @@ fn a_time_written_in_utc_is_shown_in_the_accounts_zone_unless_it_repeats() {
     let mut expected = current.clone();
     expected.master.timezone = "Europe/Zurich".into();
     assert_eq!(state_of(&one(&payload)), expected);
+}
+
+/// A new event as Mosaic would send it.
+fn created(change: impl FnOnce(&mut SeriesState)) -> String {
+    let mut current = SeriesState {
+        master: EventState {
+            title: "Planning".into(),
+            start: "2026-04-06T07:00:00.000Z".into(),
+            end: "2026-04-06T08:00:00.000Z".into(),
+            timezone: "Europe/Zurich".into(),
+            ..EventState::default()
+        },
+        ..SeriesState::default()
+    };
+    change(&mut current);
+    encode(
+        &EncodeRequest {
+            uid: "mosaic-new@local",
+            base_payload: None,
+            base: None,
+            current: &current,
+            now: Utc.with_ymd_and_hms(2026, 3, 5, 12, 0, 0).unwrap(),
+        },
+        "Europe/Zurich",
+    )
+    .unwrap()
+}
+
+#[test]
+fn components_nested_without_end_are_refused_instead_of_followed_down() {
+    // One good event, then components opened inside each other half a million deep. On a small
+    // stack, as a worker thread has, walking or freeing such a tree would abort the program.
+    let depth = 500_000;
+    let mut payload = String::from(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:deep\r\nSUMMARY:Deep\r\nDTSTART:20260402T100000Z\r\nDTEND:20260402T110000Z\r\nEND:VEVENT\r\n",
+    );
+    payload.push_str(&"BEGIN:X-A\r\n".repeat(depth));
+    payload.push_str(&"END:X-A\r\n".repeat(depth));
+    payload.push_str("END:VCALENDAR\r\n");
+    let worker = std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            let series = one(&payload);
+            // It is shown as far as it reads, and never rewritten.
+            assert_eq!(series.title, "Deep");
+            assert_eq!(series.read_only, Some(ReadOnlyReason::Malformed));
+            let state = state_of(&series);
+            assert!(
+                encode(
+                    &EncodeRequest {
+                        uid: "deep",
+                        base_payload: Some(&payload),
+                        base: Some(&state),
+                        current: &state,
+                        now: Utc.with_ymd_and_hms(2026, 3, 5, 12, 0, 0).unwrap(),
+                    },
+                    "Europe/Zurich",
+                )
+                .is_err()
+            );
+        })
+        .unwrap();
+    worker.join().expect("the item was handled");
+    // Nesting as deep as real items go is fine.
+    let nested = fixtures::icloud().replace(
+        "END:VALARM",
+        "BEGIN:X-INNER\r\nBEGIN:X-INNERMOST\r\nX-A:1\r\nEND:X-INNERMOST\r\nEND:X-INNER\r\nEND:VALARM",
+    );
+    assert_eq!(one(&nested).read_only, None);
+    assert_eq!(patch(&nested, |_| {}), nested);
+}
+
+/// An item of `count` series with distinct UIDs, each written in UTC and repeating.
+fn many_series(count: usize) -> String {
+    let mut payload = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n");
+    for index in 0..count {
+        payload.push_str(&format!(
+            "BEGIN:VEVENT\r\nUID:u{index}\r\nSUMMARY:S{index}\r\nDTSTART:20260402T100000Z\r\nDTEND:20260402T110000Z\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\nEND:VEVENT\r\n"
+        ));
+    }
+    payload.push_str("END:VCALENDAR\r\n");
+    payload
+}
+
+#[test]
+fn an_item_with_very_many_events_is_read_in_bounded_time_or_not_at_all() {
+    // Below the limit: every series is read, and the whole item is gone over a fixed number of
+    // times however many series it has (once per series took minutes for an item like this).
+    let started = std::time::Instant::now();
+    let decoded = decode(&many_series(4000), &context());
+    assert_eq!(decoded.len(), 4000);
+    assert!(decoded.iter().all(|series| {
+        series.read_only == Some(ReadOnlyReason::MultipleEventsInResource)
+            && series
+                .content
+                .as_ref()
+                .is_some_and(|content| content.master.timezone == "UTC")
+    }));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(60),
+        "reading took {:?}",
+        started.elapsed()
+    );
+    // Above it the item is unreadable as a whole, at once.
+    let started = std::time::Instant::now();
+    let decoded = decode(
+        &many_series(crate::calendar_sync::ics::MAX_EVENTS_PER_ITEM + 1),
+        &context(),
+    );
+    assert_eq!(decoded.len(), 1);
+    assert_eq!(decoded[0].read_only, Some(ReadOnlyReason::Unreadable));
+    assert!(decoded[0].content.is_none());
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+}
+
+#[test]
+fn a_rewritten_text_keeps_the_parameters_that_still_describe_it() {
+    let original = fixtures::icloud()
+        .replace("SUMMARY:", "SUMMARY;LANGUAGE=de-CH;X-CUSTOM=\"a;b\":")
+        .replace(
+            "LOCATION:",
+            "LOCATION;ALTREP=\"cid:part1@example.test\";LANGUAGE=de:",
+        );
+    assert!(original.contains("SUMMARY;LANGUAGE=de-CH"));
+    let patched = patch(&original, |state| {
+        state.master.title = "Zahnarzt, neu".into();
+        state.master.location = "Zimmer 5".into();
+    });
+    assert!(
+        patched.contains("SUMMARY;LANGUAGE=de-CH;X-CUSTOM=\"a;b\":Zahnarzt\\, neu\r\n"),
+        "{patched}"
+    );
+    // A pointer to another form of the old text would now point at the wrong text.
+    assert!(
+        patched.contains("LOCATION;LANGUAGE=de:Zimmer 5\r\n"),
+        "{patched}"
+    );
+    let read = one(&patched);
+    assert_eq!(read.title, "Zahnarzt, neu");
+    assert_eq!(read.content.unwrap().master.location, "Zimmer 5");
+}
+
+#[test]
+fn line_breaks_and_control_characters_in_a_value_never_start_a_new_line() {
+    let hostile = "https://example.test/join\r\nATTENDEE:mailto:victim@example.test\r\nORGANIZER:mailto:someone@example.test";
+    let written = created(|state| {
+        state.master.meeting_url = Some(hostile.into());
+        state.master.title = "Title\r\nATTENDEE:mailto:victim@example.test".into();
+        state.master.location = "Room\nORGANIZER:mailto:someone@example.test".into();
+        state.master.description = "Text\rATTENDEE:mailto:victim@example.test".into();
+    });
+    for line in lines(&written) {
+        assert!(
+            !line.starts_with("ATTENDEE") && !line.starts_with("ORGANIZER"),
+            "{written}"
+        );
+    }
+    let read = one(&written);
+    assert_eq!(read.read_only, None, "no attendee or organizer was added");
+    // Text keeps its line breaks, escaped; the address loses them.
+    let content = read.content.unwrap();
+    assert_eq!(
+        content.master.title,
+        "Title\nATTENDEE:mailto:victim@example.test"
+    );
+    assert_eq!(
+        content.master.meeting_url.as_deref(),
+        Some(
+            "https://example.test/joinATTENDEE:mailto:victim@example.testORGANIZER:mailto:someone@example.test"
+        )
+    );
+    // The same when an existing item is patched.
+    let patched = patch(&fixtures::icloud(), |state| {
+        state.master.meeting_url = Some(hostile.into());
+    });
+    assert_eq!(one(&patched).read_only, None);
+    assert_eq!(values(&patched, "ATTENDEE"), Vec::<String>::new());
+}
+
+/// A weekly series written in UTC (01:30Z, which is 02:30 in Zurich in winter) in a calendar
+/// that names Zurich as its own zone.
+fn utc_series_in_a_zurich_calendar() -> String {
+    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-TIMEZONE:Europe/Zurich\r\nBEGIN:VEVENT\r\nUID:night\r\nSUMMARY:Night shift\r\nDTSTART:20260301T013000Z\r\nDTEND:20260301T023000Z\r\nRRULE:FREQ=WEEKLY;COUNT=30\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n".to_string()
+}
+
+#[test]
+fn an_occurrence_at_a_time_a_clock_change_skips_is_still_cancelled_on_the_server() {
+    let original = utc_series_in_a_zurich_calendar();
+    let series = one(&original);
+    // It repeats on UTC's clock, whatever zone the calendar names for itself: read on Zurich's,
+    // it would be an hour off all summer.
+    assert_eq!(series.content.as_ref().unwrap().master.timezone, "UTC");
+    // 29 March 2026, when 02:30 doesn't exist in Zurich, and a day in summer.
+    let patched = patch(&original, |state| {
+        state.cancelled.insert("2026-03-29".into());
+        state.cancelled.insert("2026-07-05".into());
+    });
+    assert_eq!(
+        values(&patched, "EXDATE"),
+        ["20260329T013000Z", "20260705T013000Z"],
+        "{patched}"
+    );
+    let again = one(&patched);
+    assert_eq!(
+        again.content.unwrap().excluded,
+        ["2026-03-29T01:30:00.000Z", "2026-07-05T01:30:00.000Z"]
+    );
+
+    // A series on Zurich's own clock at 02:30: the skipped occurrence is named as the series
+    // names its occurrences, and reads back as the one the planner shows an hour later.
+    let local = original
+        .replace("X-WR-TIMEZONE:Europe/Zurich\r\n", "")
+        .replace(
+            "DTSTART:20260301T013000Z",
+            "DTSTART;TZID=Europe/Zurich:20260301T023000",
+        )
+        .replace(
+            "DTEND:20260301T023000Z",
+            "DTEND;TZID=Europe/Zurich:20260301T033000",
+        );
+    let patched = patch(&local, |state| {
+        state.cancelled.insert("2026-03-29".into());
+    });
+    assert_eq!(values(&patched, "EXDATE"), ["20260329T023000"]);
+    assert!(patched.contains("EXDATE;TZID=Europe/Zurich:20260329T023000\r\n"));
+    let state = state_of(&one(&patched));
+    assert_eq!(state.cancelled.len(), 1);
+}
+
+#[test]
+fn a_zone_that_is_new_to_an_item_comes_with_its_definition() {
+    // A new event.
+    let written = created(|_| {});
+    assert!(written.contains("DTSTART;TZID=Europe/Zurich:20260406T090000\r\n"));
+    let definition = "BEGIN:VTIMEZONE\r\nTZID:Europe/Zurich\r\nBEGIN:DAYLIGHT\r\nDTSTART:20250330T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nTZNAME:CEST\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\r\nEND:DAYLIGHT\r\nBEGIN:STANDARD\r\nDTSTART:20251026T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nTZNAME:CET\r\nRRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n";
+    assert!(written.contains(definition), "{written}");
+    assert!(
+        written.find("BEGIN:VTIMEZONE").unwrap() < written.find("BEGIN:VEVENT").unwrap(),
+        "definitions come before the events"
+    );
+    // A reader that has never heard of the zone's name places the event by the definition.
+    let renamed = written.replace("Europe/Zurich", "Zone Nobody Knows");
+    let read = crate::planner::sync_vevents(&renamed, "UTC").unwrap().0;
+    assert_eq!(read[0].event.start_value, "2026-04-06T07:00:00.000Z");
+    // Times in UTC and whole days name no zone and get no definition.
+    assert!(!created(|state| state.master.timezone = "UTC".into()).contains("VTIMEZONE"));
+    let all_day = created(|state| {
+        state.master.all_day = true;
+        state.master.start = "2026-04-06".into();
+        state.master.end = "2026-04-07".into();
+    });
+    assert!(!all_day.contains("VTIMEZONE"));
+
+    // An event moved to another zone: the new zone is defined, next to the one already there.
+    let rezoned = patch(&fixtures::icloud(), |state| {
+        state.master.timezone = "America/New_York".into();
+    });
+    assert_eq!(rezoned.matches("BEGIN:VTIMEZONE").count(), 2);
+    assert!(rezoned.contains("TZID:America/New_York\r\nBEGIN:DAYLIGHT\r\nDTSTART:20250309T020000\r\nTZOFFSETFROM:-0500\r\nTZOFFSETTO:-0400\r\n"));
+    assert!(rezoned.contains("DTSTART;TZID=America/New_York:"));
+    // Written again, nothing is added twice.
+    let series = one(&rezoned);
+    let state = state_of(&series);
+    let mut moved = state.clone();
+    moved.master.title = "Again".into();
+    let again = encode(
+        &EncodeRequest {
+            uid: &series.uid,
+            base_payload: Some(&rezoned),
+            base: Some(&state),
+            current: &moved,
+            now: Utc.with_ymd_and_hms(2026, 3, 6, 12, 0, 0).unwrap(),
+        },
+        "Europe/Zurich",
+    )
+    .unwrap();
+    assert_eq!(again.matches("BEGIN:VTIMEZONE").count(), 2);
+
+    // An item that named a zone without defining it is left as its author made it, also when
+    // Mosaic rewrites a time in that zone.
+    let moved = patch(&fixtures::series(), |state| {
+        state.master.start = "2026-03-02T09:00:00.000Z".into();
+        state.master.end = "2026-03-02T09:30:00.000Z".into();
+    });
+    assert!(moved.contains("DTSTART;TZID=Europe/Zurich:20260302T100000\r\n"));
+    assert!(!moved.contains("VTIMEZONE"));
 }

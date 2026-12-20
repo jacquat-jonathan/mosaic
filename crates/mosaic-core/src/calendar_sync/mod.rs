@@ -15,6 +15,7 @@ pub mod engine;
 pub mod ics;
 pub mod model;
 pub mod provider;
+mod vtimezone;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;

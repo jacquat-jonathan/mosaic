@@ -284,12 +284,7 @@ impl World {
 /// The title and day of an event as the server has it, whoever wrote it last.
 fn remote_state(body: &str) -> (String, u32) {
     let title = values(body, "SUMMARY").remove(0);
-    let start = body
-        .lines()
-        .find(|line| line.starts_with("DTSTART"))
-        .and_then(|line| line.rsplit(':').next())
-        .unwrap()
-        .to_string();
+    let start = values(body, "DTSTART").remove(0);
     (title, start[6..8].parse().unwrap())
 }
 

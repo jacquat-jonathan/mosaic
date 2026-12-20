@@ -11,12 +11,20 @@ use super::model::{
 };
 use super::provider::EncodeRequest;
 use crate::planner::{
-    PlannerEvent, SyncVevent, sync_escaped, sync_exported_rule, sync_folded,
+    PlannerEvent, SyncVevent, sync_escaped, sync_exported_rule, sync_folded, sync_local_datetime,
     sync_override_occurrence, sync_vevents,
 };
-use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use chrono_tz::Tz;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// How deep components may be nested in an item. Real items go three deep (an alarm in an event
+/// in a calendar); the tree is walked and freed recursively, so its depth has to be bounded.
+const MAX_DEPTH: usize = 16;
+/// How many `VEVENT`s one item may hold and still be read. A series with an edited occurrence
+/// every day for ten years stays below it; an item above it is unreadable, not a reason to spend
+/// minutes on it at every pass.
+pub(super) const MAX_EVENTS_PER_ITEM: usize = 5000;
 
 /// One content line. `raw` is how it was written (folds included) while it is untouched.
 #[derive(Debug, Clone)]
@@ -170,6 +178,26 @@ impl Component {
         }
     }
 
+    /// Gives a property that occurs once a new value, keeping the parameters it has
+    /// (`SUMMARY;LANGUAGE=de:`), except those that describe the old value itself.
+    fn set_value(&mut self, name: &str, value: &str) {
+        let head = self.properties(name).next().and_then(|line| {
+            let field = parsed(&line.text)?;
+            let mut head = field.name.to_string();
+            for (key, parameter) in &field.parameters {
+                let stale = ["ALTREP", "ENCODING", "CHARSET", "VALUE", "FMTTYPE"]
+                    .iter()
+                    .any(|gone| key.trim().eq_ignore_ascii_case(gone));
+                if !stale {
+                    head.push_str(&format!(";{key}={parameter}"));
+                }
+            }
+            Some(head)
+        });
+        let head = head.unwrap_or_else(|| name.to_string());
+        self.set(name, format!("{head}:{value}"));
+    }
+
     fn write(&self, output: &mut Vec<String>) {
         let emit = |line: &Line, output: &mut Vec<String>| {
             output.push(match &line.raw {
@@ -203,6 +231,9 @@ impl Document {
                 return Err("a line is not a property".into());
             };
             if field.name.eq_ignore_ascii_case("BEGIN") {
+                if stack.len() >= MAX_DEPTH {
+                    return Err("components are nested too deeply".into());
+                }
                 let name = field.value.trim().to_ascii_uppercase();
                 stack.push(Component {
                     name,
@@ -262,24 +293,31 @@ impl Document {
             })
     }
 
-    /// What the events with this UID say about scheduling and about features Mosaic can't edit.
-    fn facts(&self, uid: &str, context: &DecodeContext) -> Facts {
-        let mut facts = Facts::default();
-        let mut organizer: Option<String> = None;
-        let mut attendees = false;
-        let mut masters = 0;
-        let mut recurrence_ids = HashSet::new();
-        for event in self
-            .events()
-            .filter(|event| event.value("UID").as_deref() == Some(uid))
-        {
-            attendees |= event.has("ATTENDEE");
+    /// What the events of each UID say about scheduling and about features Mosaic can't edit,
+    /// from one walk over the document.
+    fn facts(&self, context: &DecodeContext) -> HashMap<String, Facts> {
+        #[derive(Default)]
+        struct Seen {
+            facts: Facts,
+            organizer: Option<String>,
+            attendees: bool,
+            masters: usize,
+            recurrence_ids: HashSet<Option<String>>,
+        }
+        let mut all = HashMap::<String, Seen>::new();
+        for event in self.events() {
+            let Some(uid) = event.value("UID") else {
+                continue;
+            };
+            let seen = all.entry(uid).or_default();
+            let facts = &mut seen.facts;
+            seen.attendees |= event.has("ATTENDEE");
             if let Some(value) = event.value("ORGANIZER") {
-                organizer = Some(address(&value));
+                seen.organizer = Some(address(&value));
             }
             match event.properties("RECURRENCE-ID").next() {
                 None => {
-                    masters += 1;
+                    seen.masters += 1;
                     let rules = event.properties("RRULE").count();
                     facts.has_rule |= rules > 0;
                     facts.repeats_in_utc = rules > 0
@@ -307,21 +345,26 @@ impl Document {
                             .or(Some(ReadOnlyReason::ThisAndFutureOverride));
                     }
                     let value = field.map(|field| field.value.trim().to_string());
-                    facts.duplicates |= !recurrence_ids.insert(value);
+                    facts.duplicates |= !seen.recurrence_ids.insert(value);
                 }
             }
         }
-        facts.found = masters > 0 || !recurrence_ids.is_empty();
-        facts.duplicates |= masters > 1;
-        facts.scheduling = match organizer {
-            Some(organizer) if !context.own_addresses.contains(&organizer) => {
-                Some(ReadOnlyReason::OrganizerIsSomeoneElse)
-            }
-            Some(_) if attendees => Some(ReadOnlyReason::OrganizedWithAttendees),
-            None if attendees => Some(ReadOnlyReason::HasAttendees),
-            _ => None,
-        };
-        facts
+        all.into_iter()
+            .map(|(uid, seen)| {
+                let mut facts = seen.facts;
+                facts.found = seen.masters > 0 || !seen.recurrence_ids.is_empty();
+                facts.duplicates |= seen.masters > 1;
+                facts.scheduling = match seen.organizer {
+                    Some(organizer) if !context.own_addresses.contains(&organizer) => {
+                        Some(ReadOnlyReason::OrganizerIsSomeoneElse)
+                    }
+                    Some(_) if seen.attendees => Some(ReadOnlyReason::OrganizedWithAttendees),
+                    None if seen.attendees => Some(ReadOnlyReason::HasAttendees),
+                    _ => None,
+                };
+                (uid, facts)
+            })
+            .collect()
     }
 }
 
@@ -378,6 +421,26 @@ fn standalone(event: &SyncVevent, reason: ReadOnlyReason) -> RemoteSeries {
     }
 }
 
+/// The events of `payload` by UID, read with UTC as the zone of everything that names none: the
+/// calendar's own default zone (`X-WR-TIMEZONE`) is left out for this reading.
+fn read_in_utc(payload: &str) -> HashMap<String, Vec<SyncVevent>> {
+    let without_default: String = payload
+        .split_inclusive('\n')
+        .filter(|line| {
+            !line
+                .get(..13)
+                .is_some_and(|name| name.eq_ignore_ascii_case("X-WR-TIMEZONE"))
+        })
+        .collect();
+    let mut by_uid = HashMap::<String, Vec<SyncVevent>>::new();
+    if let Ok((events, _)) = sync_vevents(&without_default, "UTC") {
+        for event in events {
+            by_uid.entry(event.uid.clone()).or_default().push(event);
+        }
+    }
+    by_uid
+}
+
 /// Reads an iCalendar item: see [`super::SyncProvider::decode`].
 pub fn decode(payload: &str, context: &DecodeContext) -> Vec<RemoteSeries> {
     let unreadable = || {
@@ -391,7 +454,16 @@ pub fn decode(payload: &str, context: &DecodeContext) -> Vec<RemoteSeries> {
     let Ok((events, warnings)) = sync_vevents(payload, &context.default_timezone) else {
         return unreadable();
     };
+    if events.len() > MAX_EVENTS_PER_ITEM {
+        return unreadable();
+    }
     let document = Document::parse(payload).ok();
+    let mut all_facts = document
+        .as_ref()
+        .map(|document| document.facts(context))
+        .unwrap_or_default();
+    // The item read once more as if its zone were UTC, the first time a series needs it.
+    let mut in_utc: Option<HashMap<String, Vec<SyncVevent>>> = None;
     let unknown_zone = warnings
         .iter()
         .any(|warning| warning.contains("unknown timezone"));
@@ -406,20 +478,19 @@ pub fn decode(payload: &str, context: &DecodeContext) -> Vec<RemoteSeries> {
     let mut result = Vec::new();
     for uid in order {
         let mut group = groups.remove(&uid).unwrap_or_default();
-        let facts = document
-            .as_ref()
-            .map(|document| document.facts(&uid, context))
-            .unwrap_or_default();
+        let facts = all_facts.remove(&uid).unwrap_or_default();
         if facts.repeats_in_utc
-            && context.default_timezone != "UTC"
-            && let Ok((events, _)) = sync_vevents(payload, "UTC")
+            && group
+                .iter()
+                .any(|event| event.recurrence_id.is_empty() && event.event.timezone != "UTC")
         {
-            // Read in the account's zone, a series written in UTC would follow that zone's
-            // clock changes, an hour off for half the year.
-            group = events
-                .into_iter()
-                .filter(|event| event.uid == uid)
-                .collect();
+            // Read in the account's zone (or the one the calendar names for itself), a series
+            // written in UTC would follow that zone's clock changes, an hour off for half the
+            // year.
+            let read = in_utc.get_or_insert_with(|| read_in_utc(payload));
+            if let Some(events) = read.remove(&uid) {
+                group = events;
+            }
         }
         let mut reason = facts.scheduling.or(facts.unsupported);
         if document.is_some() && (!facts.found || facts.duplicates) {
@@ -570,10 +641,11 @@ fn local_line(
         TimeForm::Date => format!("{name};VALUE=DATE:{}", local.format("%Y%m%d")),
         TimeForm::Floating => format!("{name}:{text}"),
         TimeForm::Zoned(id) => format!("{name};TZID={id}:{text}"),
+        // A local time a clock change skips is the instant the planner shows it at.
         TimeForm::Utc => format!(
             "{name}:{}",
-            zone.from_local_datetime(&local)
-                .earliest()?
+            sync_local_datetime(zone, local)
+                .ok()?
                 .with_timezone(&Utc)
                 .format("%Y%m%dT%H%M%SZ")
         ),
@@ -602,27 +674,34 @@ fn time_line(
 }
 
 /// `EXDATE` or `RECURRENCE-ID` for the occurrence `key` of the series `master`, in the form its
-/// start is written in. `None` for a key that names no time.
-fn occurrence_line(name: &str, master: &EventState, form: &TimeForm, key: &str) -> Option<String> {
-    let zone = zone(master).ok()?;
+/// start is written in. An occurrence that can't be named is an error: leaving it out would send
+/// a series that has the occurrence Mosaic cancelled or edited.
+fn occurrence_line(
+    name: &str,
+    master: &EventState,
+    form: &TimeForm,
+    key: &str,
+) -> Result<String, String> {
+    let unnamed = || "an occurrence of the series can't be written".to_string();
+    let zone = zone(master)?;
     if let Ok(date) = NaiveDate::parse_from_str(key, "%Y-%m-%d") {
         if master.all_day {
-            return Some(format!("{name};VALUE=DATE:{}", date.format("%Y%m%d")));
+            return Ok(format!("{name};VALUE=DATE:{}", date.format("%Y%m%d")));
         }
-        let start = instant(&master.start).ok()?.with_timezone(&zone);
-        return local_line(name, form, date.and_time(start.time()), zone);
+        let start = instant(&master.start)?.with_timezone(&zone);
+        return local_line(name, form, date.and_time(start.time()), zone).ok_or_else(unnamed);
     }
-    let at = instant(key).ok()?;
+    let at = instant(key).map_err(|_| unnamed())?;
     if master.all_day {
-        return Some(format!(
+        return Ok(format!(
             "{name};VALUE=DATE:{}",
             at.with_timezone(&zone).format("%Y%m%d")
         ));
     }
     if *form == TimeForm::Utc {
-        return Some(format!("{name}:{}", at.format("%Y%m%dT%H%M%SZ")));
+        return Ok(format!("{name}:{}", at.format("%Y%m%dT%H%M%SZ")));
     }
-    local_line(name, form, at.with_timezone(&zone).naive_local(), zone)
+    local_line(name, form, at.with_timezone(&zone).naive_local(), zone).ok_or_else(unnamed)
 }
 
 pub(super) fn planner_event(state: &EventState) -> PlannerEvent {
@@ -670,20 +749,14 @@ fn write_event(
     let mut touched = Touched::default();
     let differs = |same: bool| base.is_none() || !same;
     if differs(base.is_some_and(|base| base.title == current.title)) {
-        event.set(
-            "SUMMARY",
-            format!("SUMMARY:{}", sync_escaped(&current.title)),
-        );
+        event.set_value("SUMMARY", &sync_escaped(&current.title));
         touched.any = true;
     }
     if differs(base.is_some_and(|base| base.description == current.description)) {
         if current.description.is_empty() {
             event.remove("DESCRIPTION");
         } else {
-            event.set(
-                "DESCRIPTION",
-                format!("DESCRIPTION:{}", sync_escaped(&current.description)),
-            );
+            event.set_value("DESCRIPTION", &sync_escaped(&current.description));
         }
         // Outlook's HTML copy of the description would keep showing the old text.
         event.remove("X-ALT-DESC");
@@ -693,10 +766,7 @@ fn write_event(
         if current.location.is_empty() {
             event.remove("LOCATION");
         } else {
-            event.set(
-                "LOCATION",
-                format!("LOCATION:{}", sync_escaped(&current.location)),
-            );
+            event.set_value("LOCATION", &sync_escaped(&current.location));
         }
         // Apple's structured copy of the place would keep pointing at the old one.
         event.remove("X-APPLE-STRUCTURED-LOCATION");
@@ -704,7 +774,7 @@ fn write_event(
     }
     if differs(base.is_some_and(|base| base.meeting_url == current.meeting_url)) {
         match &current.meeting_url {
-            Some(url) => event.set("URL", format!("URL:{url}")),
+            Some(url) => event.set_value("URL", url),
             None => {
                 event.remove("URL");
                 event.remove("CONFERENCE");
@@ -786,6 +856,88 @@ fn is_event_of(node: &Node, uid: &str) -> bool {
         if component.name == "VEVENT" && component.value("UID").as_deref() == Some(uid))
 }
 
+/// The `TZID`s on the lines of `calendar`'s events: those Mosaic wrote (`written`), or those it
+/// found.
+fn zones_named(calendar: &Component, written: bool) -> Vec<String> {
+    let mut zones = Vec::new();
+    for node in &calendar.nodes {
+        let Node::Component(event) = node else {
+            continue;
+        };
+        if event.name != "VEVENT" {
+            continue;
+        }
+        for node in &event.nodes {
+            let Node::Property(line) = node else {
+                continue;
+            };
+            if line.raw.is_none() != written {
+                continue;
+            }
+            let Some(field) = parsed(&line.text) else {
+                continue;
+            };
+            for (key, value) in field.parameters {
+                let value = value.trim_matches('"').to_string();
+                if key.eq_ignore_ascii_case("TZID") && !zones.contains(&value) {
+                    zones.push(value);
+                }
+            }
+        }
+    }
+    zones
+}
+
+/// Adds a `VTIMEZONE` for every zone Mosaic wrote a time in that is new to the item and that the
+/// item doesn't define, so a server or client that doesn't know the zone by name still places
+/// the event at its hour. `known` are the zones the item named before Mosaic changed it: an item
+/// that used a zone without defining it stays as its author made it.
+fn define_zones(
+    calendar: &mut Component,
+    master: &EventState,
+    known: &[String],
+) -> Result<(), String> {
+    let defined: HashSet<String> = calendar
+        .nodes
+        .iter()
+        .filter_map(|node| match node {
+            Node::Component(zone) if zone.name == "VTIMEZONE" => zone.value("TZID"),
+            _ => None,
+        })
+        .collect();
+    let year = instant(&master.start)
+        .map(|start| start.year())
+        .or_else(|_| NaiveDate::parse_from_str(&master.start, "%Y-%m-%d").map(|date| date.year()))
+        .unwrap_or(1970);
+    let mut definitions = BTreeMap::new();
+    for id in zones_named(calendar, true) {
+        let Ok(zone) = id.parse::<Tz>() else {
+            continue;
+        };
+        if defined.contains(&id) || known.contains(&id) || zone == Tz::UTC {
+            continue;
+        }
+        // From the year before, so the definition has begun when the event does.
+        let lines = super::vtimezone::definition(&id, zone, year - 1);
+        if lines.is_empty() {
+            continue;
+        }
+        let parsed = Document::parse(&lines.join("\r\n"))?;
+        definitions.insert(id, parsed.components);
+    }
+    // Before the first component, where definitions go.
+    let at = calendar
+        .nodes
+        .iter()
+        .position(|node| matches!(node, Node::Component(_)))
+        .unwrap_or(calendar.nodes.len());
+    calendar.nodes.splice(
+        at..at,
+        definitions.into_values().flatten().map(Node::Component),
+    );
+    Ok(())
+}
+
 /// Writes an iCalendar item: see [`super::SyncProvider::encode`].
 pub fn encode(request: &EncodeRequest<'_>, default_timezone: &str) -> Result<String, String> {
     let now = request.now.format("%Y%m%dT%H%M%SZ").to_string();
@@ -820,6 +972,7 @@ pub fn encode(request: &EncodeRequest<'_>, default_timezone: &str) -> Result<Str
         }
     }
     let calendar = document.calendar_mut()?;
+    let known_zones = zones_named(calendar, false);
     let is_master = |node: &Node| {
         is_event_of(node, uid)
             && matches!(node, Node::Component(component) if !component.has("RECURRENCE-ID"))
@@ -840,9 +993,7 @@ pub fn encode(request: &EncodeRequest<'_>, default_timezone: &str) -> Result<Str
     {
         master.remove("EXDATE");
         for key in &current.cancelled {
-            if let Some(line) = occurrence_line("EXDATE", &current.master, &form, key) {
-                master.add(line);
-            }
+            master.add(occurrence_line("EXDATE", &current.master, &form, key)?);
         }
         touched.any = true;
         touched.significant = true;
@@ -878,9 +1029,8 @@ pub fn encode(request: &EncodeRequest<'_>, default_timezone: &str) -> Result<Str
         {
             let before = base.and_then(|base| base.overrides.get(&key));
             let (mut child_touched, _) = write_event(child, before, state, false)?;
-            if master_timing
-                && let Some(line) = occurrence_line("RECURRENCE-ID", &current.master, &form, &key)
-            {
+            if master_timing {
+                let line = occurrence_line("RECURRENCE-ID", &current.master, &form, &key)?;
                 child.set("RECURRENCE-ID", line);
                 child_touched.any = true;
                 child_touched.significant = true;
@@ -910,10 +1060,7 @@ pub fn encode(request: &EncodeRequest<'_>, default_timezone: &str) -> Result<Str
         if written.contains(key) {
             continue;
         }
-        let Some(recurrence_id) = occurrence_line("RECURRENCE-ID", &current.master, &form, key)
-        else {
-            continue;
-        };
+        let recurrence_id = occurrence_line("RECURRENCE-ID", &current.master, &form, key)?;
         let mut child = template.clone();
         for name in ["RRULE", "EXDATE", "RDATE", "EXRULE", "SEQUENCE", "CREATED"] {
             child.remove(name);
@@ -935,5 +1082,6 @@ pub fn encode(request: &EncodeRequest<'_>, default_timezone: &str) -> Result<Str
             touched.significant && request.base_payload.is_some(),
         );
     }
+    define_zones(calendar, &current.master, &known_zones)?;
     Ok(document.serialize())
 }

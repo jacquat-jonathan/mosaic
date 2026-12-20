@@ -21,9 +21,27 @@ pub(super) fn lines(text: &str) -> Vec<String> {
     lines
 }
 
-/// The values of every `name` property (parameters ignored).
-pub(super) fn values(text: &str, name: &str) -> Vec<String> {
+/// The unfolded content lines of an item outside its time zone definitions.
+pub(super) fn event_lines(text: &str) -> Vec<String> {
+    let mut inside = false;
     lines(text)
+        .into_iter()
+        .filter(|line| {
+            if line == "BEGIN:VTIMEZONE" {
+                inside = true;
+            }
+            let keep = !inside;
+            if line == "END:VTIMEZONE" {
+                inside = false;
+            }
+            keep
+        })
+        .collect()
+}
+
+/// The values of every `name` property outside time zone definitions (parameters ignored).
+pub(super) fn values(text: &str, name: &str) -> Vec<String> {
+    event_lines(text)
         .into_iter()
         .filter_map(|line| {
             let (head, value) = line.split_once(':')?;

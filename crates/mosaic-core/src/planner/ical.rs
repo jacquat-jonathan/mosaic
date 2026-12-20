@@ -247,10 +247,10 @@ fn datetime(
     }
     let time = NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S")
         .map_err(|_| Error::Invalid(format!("invalid iCalendar local time {value:?}")))?;
-    let time = tz
-        .from_local_datetime(&time)
-        .earliest()
-        .ok_or_else(|| Error::Invalid(format!("iCalendar time {value:?} does not exist")))?;
+    // A local time a clock change skips is placed where the planner's own occurrences of that
+    // time are: an `EXDATE` or `RECURRENCE-ID` written that way names the occurrence it means.
+    let time = super::recurrence::local_datetime(tz, time)
+        .map_err(|_| Error::Invalid(format!("iCalendar time {value:?} does not exist")))?;
     Ok((false, stored_instant(time.with_timezone(&Utc))?, timezone))
 }
 
@@ -2056,6 +2056,12 @@ pub(crate) fn sync_escaped(value: &str) -> String {
 /// One content line folded at 75 octets.
 pub(crate) fn sync_folded(line: &str) -> String {
     folded(line)
+}
+
+/// A local time in `zone` as the planner places it: the first of two when a clock change
+/// repeats it, moved on by the gap when a clock change skips it.
+pub(crate) fn sync_local_datetime(zone: Tz, local: chrono::NaiveDateTime) -> Result<DateTime<Tz>> {
+    super::recurrence::local_datetime(zone, local)
 }
 
 #[cfg(test)]

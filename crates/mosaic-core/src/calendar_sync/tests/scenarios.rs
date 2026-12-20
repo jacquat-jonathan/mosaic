@@ -296,6 +296,29 @@ pub(super) fn an_edit_made_with_a_move_into_a_calendar_is_saved_with_the_move_or
         .sync_set_calendar(&work, None, Some(false))
         .unwrap();
 
+    // An event in Mosaic's Trash is refused, and the edit with it is not saved either.
+    let binned = bench.planner.create_event(timed(
+        "Binned",
+        "2026-05-06T08:00:00Z",
+        "2026-05-06T09:00:00Z",
+        "Europe/Zurich",
+    ));
+    let binned = binned.unwrap();
+    let binned = bench.trash(&binned.id);
+    let mut edit = update_of(&binned);
+    edit.title = "Binned, renamed".into();
+    let refused = bench
+        .planner
+        .sync_move_event_to_calendar(&binned.id, &work, Some(edit))
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("restore the event from Trash"),
+        "{refused}"
+    );
+    assert_eq!(bench.by_id(&binned.id).title, "Binned");
+    assert_eq!(bench.by_id(&binned.id).revision, binned.revision);
+    assert_eq!(bench.planner.sync_event_info(&binned.id).unwrap(), None);
+
     // An edit made from a stale copy of the event is refused, and nothing is moved.
     let mut stale = renamed(&local);
     stale.expected_revision -= 1;

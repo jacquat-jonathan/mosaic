@@ -463,15 +463,22 @@ describe("the account list", () => {
     const dialog = await screen.findByRole("dialog", { name: "12 events would be deleted" });
     const shown = (await calendarSync.overview()).accounts[0].calendars.find((item) => item.id === personal.id)!
       .needs_confirmation!;
+    // A live region is there, empty, before anything changes: what it says later is read out.
+    const live = within(dialog)
+      .getAllByRole("status")
+      .find((region) => region.getAttribute("aria-atomic") === "true")!;
+    expect(live.textContent).toBe("");
 
     // While the person reads "12 events", a timed pass finds that everything is gone.
     await hook("server_removes", { calendar: "Personal", count: 18 });
     await calendarSync.now();
     // The same dialog now asks about 30, says why, and has the focus on keeping them.
     await within(dialog).findByText(
-      "The deletions waiting changed while you were looking at them. Nothing was deleted. These are the ones waiting now.",
+      "The deletions waiting changed while you were looking at them. Nothing was deleted. These are the ones waiting now: 30 events.",
     );
     expect(dialog.isConnected).toBe(true);
+    expect(live.isConnected).toBe(true);
+    expect(live.textContent).toContain("These are the ones waiting now: 30 events.");
     expect(screen.getByRole("dialog", { name: "30 events would be deleted" })).toBe(dialog);
     const keep = within(dialog).getByRole("button", { name: "Keep the events" });
     await waitFor(() => expect(document.activeElement).toBe(keep));
@@ -543,7 +550,7 @@ describe("the account list", () => {
     // The next pass holds them back again: the same dialog shows them, with focus on keeping.
     await calendarSync.now();
     await within(dialog).findByText(
-      "The deletions waiting changed while you were looking at them. Nothing was deleted. These are the ones waiting now.",
+      "The deletions waiting changed while you were looking at them. Nothing was deleted. These are the ones waiting now: 3 events.",
     );
     expect(screen.getByRole("dialog", { name: "3 events would be deleted" })).toBe(dialog);
     const keep = within(dialog).getByRole("button", { name: "Keep the events" });

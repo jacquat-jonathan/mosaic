@@ -572,13 +572,17 @@ export default function CalendarAccounts() {
           }
         >
           {error && <Notice tone="error">{error}</Notice>}
-          {!error && (replaced || shown.changed !== undefined) && (
-            <Notice tone="warning">
-              {trip
-                ? "The deletions waiting changed while you were looking at them. Nothing was deleted. These are the ones waiting now."
-                : "The deletions you were looking at are no longer waiting. Nothing was deleted."}
-            </Notice>
-          )}
+          {/* There from the start, so that each change of the numbers is announced: focus stays on
+              "Keep the events", and a region that appears with its text may not be read out. */}
+          <div role="status" aria-atomic="true">
+            {!error && (replaced || shown.changed !== undefined) && (
+              <div className="mds-notice mds-notice--warning">
+                {trip
+                  ? `The deletions waiting changed while you were looking at them. Nothing was deleted. These are the ones waiting now: ${trip.deletions} ${trip.deletions === 1 ? "event" : "events"}.`
+                  : "The deletions you were looking at are no longer waiting. Nothing was deleted."}
+              </div>
+            )}
+          </div>
           {trip && (
             <>
               <p>

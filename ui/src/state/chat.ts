@@ -7,6 +7,7 @@ import { appendTranscriptEvent } from "./transcript";
 import { errorMessage, type ChatEvent } from "../ipc/types";
 import { vaultScope } from "./vaultStorage";
 import type { ChatItem } from "./chatTypes";
+import { t } from "../i18n";
 
 export interface Conversation {
   id: string;
@@ -44,7 +45,7 @@ interface ChatState {
   stop(id: string): void;
   apply(run: number, e: ChatEvent): void;
 }
-export const chatTitle = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 72) || "New chat";
+export const chatTitle = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 72) || t("New chat");
 /** The history list's groups, newest first: an id each, never the label shown. */
 export const CHAT_GROUPS = ["today", "week", "older"] as const;
 export type ChatGroup = (typeof CHAT_GROUPS)[number];
@@ -85,13 +86,13 @@ export const useChat = create<ChatState>((set, get) => ({
             c.run !== null
               ? [
                   ...c.items,
-                  { kind: "error", text: "The previous answer was interrupted. Send a message to continue." },
+                  { kind: "error", text: t("The previous answer was interrupted. Send a message to continue.") },
                 ]
               : c.items,
         };
       }
     } catch {
-      storageError = "Saved chats could not be loaded from app storage.";
+      storageError = t("Saved chats could not be loaded from app storage.");
       // Saving now would write an empty list over chats that are still stored.
       blocked = root;
     }
@@ -119,7 +120,7 @@ export const useChat = create<ChatState>((set, get) => ({
         ...s.chats,
         [id]: {
           id,
-          title: "New chat",
+          title: t("New chat"),
           created: now,
           updated: now,
           items: [],
@@ -388,7 +389,7 @@ export function flushChats() {
     // What failed is written again with the next change.
     written.clear();
     writtenDrafts = "";
-    if (!storageError) useChat.setState({ storageError: "Chats could not be saved. App storage may be full." });
+    if (!storageError) useChat.setState({ storageError: t("Chats could not be saved. App storage may be full.") });
   }
 }
 

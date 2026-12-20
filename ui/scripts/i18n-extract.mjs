@@ -69,8 +69,9 @@ export function fragmentProblem(text, hasContext) {
   if (!hasContext && !/^\d/.test(text) && /^\p{Ll}/u.test(first) && !LOWERCASE_ALLOWED.has(text) && !LOWERCASE_NAMES.test(first))
     return 'starts lower-case without a context (a piece of a sentence? use tc() if it is whole)';
   const last = text.replace(/[\s.…:!?,;)]+$/u, '').split(/\s+/).at(-1)?.toLowerCase();
-  // "Move {name} to…" asks for the rest in the control that follows: whole, as a menu item or a title.
-  const continues = /\p{L}…$/u.test(text);
+  // "Move {name} to…" asks for the rest in the control that follows, and "Show it in the menu of:"
+  // introduces the choices after it: whole, as a menu item, a title or a legend.
+  const continues = /\p{L}[…:]$/u.test(text);
   if (last && TRAILING.has(last) && !continues && text.includes(' ') && !TRAILING_ALLOWED.has(text.replace(/[.…:]+$/u, '')))
     return `ends with “${last}” (a sentence cut in two)`;
   return null;

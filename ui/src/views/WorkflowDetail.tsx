@@ -19,6 +19,7 @@ import {
 } from "./workflowPresentation";
 import "./workflowDetail.css";
 import "./workflowStatus.css";
+import { t } from "../i18n";
 
 export function WorkflowDetail({ name }: { name: string }) {
   const root = useVault((state) => state.vault?.root);
@@ -82,22 +83,22 @@ function Context({ name, root }: { name: string; root?: string }) {
     <DesignSystemScope
       className="context-content workflow-context workflow-status-scope"
       role="group"
-      aria-label="Workflow context"
+      aria-label={t("Workflow context")}
     >
       {!agent || !root ? (
-        <Notice>Workflow unavailable.</Notice>
+        <Notice>{t("Workflow unavailable.")}</Notice>
       ) : (
         <>
           <h3>{agent.title}</h3>
           <dl className="mds-metadata">
             {[
-              ["Agent", agent.name],
-              ["Trigger", workflowTrigger(agent)],
-              ["Model", agent.model || "Claude Code default"],
-              ["Allowed folders", allowedFolders(agent).join(", ") || "All changes require review"],
-              ["Board and calendar", canChangePlanner(agent) ? "Can change" : "Can't change"],
-              ["Web", agent.web ? "Can use the web" : "No web access"],
-              ["Shell", agent.shell ? "Can run shell commands" : "No shell commands"],
+              [t("Agent"), agent.name],
+              [t("Trigger"), workflowTrigger(agent)],
+              [t("Model"), agent.model || t("Claude Code default")],
+              [t("Allowed folders"), allowedFolders(agent).join(", ") || t("All changes require review")],
+              [t("Board and calendar"), canChangePlanner(agent) ? t("Can change") : t("Can't change")],
+              [t("Web"), agent.web ? t("Can use the web") : t("No web access")],
+              [t("Shell"), agent.shell ? t("Can run shell commands") : t("No shell commands")],
             ].map(([label, value], index) => (
               <div key={index}>
                 <dt>{label}</dt>
@@ -105,7 +106,7 @@ function Context({ name, root }: { name: string; root?: string }) {
               </div>
             ))}
             <div>
-              <dt>Status</dt>
+              <dt>{t("Status")}</dt>
               <dd>
                 <StatusLabel state={state} />
               </dd>
@@ -123,7 +124,7 @@ function Context({ name, root }: { name: string; root?: string }) {
                 .catch((cause) => setError(errorMessage(cause)));
             }}
           >
-            Edit source
+            {t("Edit source")}
           </Button>
           {error && <Notice tone="error">{error}</Notice>}
         </>

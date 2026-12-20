@@ -11,6 +11,7 @@ import { jumpToPdfSubpath } from "../viewers/pdfJump";
 import { useUi } from "../state/ui";
 
 import "./transcript.css";
+import { t, tc } from "../i18n";
 
 const noteName = (p: string) => (p.split("/").pop() ?? p).replace(/\.md$/i, "");
 
@@ -48,7 +49,7 @@ function TranscriptLine({ item }: { item: ChatItem }) {
           {item.agent && <p className="mds-hint">{item.agent}</p>}
           {(item.selection || item.model) && (
             <p className="mds-hint">
-              {item.selection ? `Selection from ${noteName(item.selection.path)}` : ""}
+              {item.selection ? t("Selection from {noteName}", { noteName: noteName(item.selection.path) }) : ""}
               {item.selection && item.model ? " · " : ""}
               {item.model ?? ""}
             </p>
@@ -74,7 +75,7 @@ function TranscriptLine({ item }: { item: ChatItem }) {
           state={item.error ? "failed" : item.review !== null ? "needs-review" : item.done ? "completed" : "running"}
         >
           {item.path ? (
-            <Button variant="secondary" data-path={item.path} aria-label={`Open ${item.path}`}>
+            <Button variant="secondary" data-path={item.path} aria-label={t("Open {path}", { path: item.path })}>
               {item.path}
             </Button>
           ) : (
@@ -85,9 +86,9 @@ function TranscriptLine({ item }: { item: ChatItem }) {
             <Button
               variant="secondary"
               onClick={() => useUi.getState().setSidebarTab("activity")}
-              title="Waiting for your review in AI activity"
+              title={t("Waiting for your review in AI activity")}
             >
-              proposed — review
+              {tc("tool activity", "proposed — review")}
             </Button>
           )}
         </ToolActivity>

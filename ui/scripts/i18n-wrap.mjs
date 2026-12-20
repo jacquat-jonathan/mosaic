@@ -209,6 +209,45 @@ function passLiterals(code, file, used) {
   return apply(code, edits);
 }
 
+/** Pass for `--lines`: every string or template literal with a letter on the lines named (chosen by
+ *  hand from a review of what the passes above leave), as t() in a function and msg() at module level. */
+function passForced(code, file, used, lines) {
+  const ast = parse(code, file);
+  const edits = [];
+  const skip = (path) =>
+    !lines.has(path.node.loc.start.line) ||
+    isInsideI18n(path) ||
+    path.parentPath.isImportDeclaration() ||
+    path.parentPath.isExportDeclaration() ||
+    (path.parentPath.isObjectProperty() && path.parent.key === path.node) ||
+    path.parentPath.isSwitchCase() ||
+    path.parentPath.isTSLiteralType() ||
+    (path.parentPath.isBinaryExpression() && ['===', '!==', '==', '!=', 'in'].includes(path.parent.operator)) ||
+    path.findParent((p) => p.isTemplateLiteral() && p.node !== path.node);
+  traverse(ast, {
+    StringLiteral(path) {
+      if (skip(path) || !hasLetter(path.node.value)) return;
+      const text = path.node.value;
+      if (path.parentPath.isJSXAttribute()) {
+        used.add('t');
+        edits.push([path.node.start, path.node.end, `{t(${q(text)})}`]);
+      } else if (!path.getFunctionParent()) {
+        used.add('msg');
+        edits.push([path.node.start, path.node.end, `msg(${q(text)})`]);
+      } else {
+        used.add('t');
+        edits.push([path.node.start, path.node.end, `t(${q(text)})`]);
+      }
+    },
+    TemplateLiteral(path) {
+      if (skip(path) || path.parentPath.isTaggedTemplateExpression()) return;
+      const call = templateCall(code, path.node, used);
+      if (call) edits.push([path.node.start, path.node.end, call]);
+    },
+  });
+  return edits.length ? apply(code, edits) : code;
+}
+
 /** Pass 2: JSX text runs. */
 function passText(code, file, used, report) {
   const ast = parse(code, file);
@@ -324,7 +363,8 @@ function addImport(code, file, used) {
     const have = new Set(existing.specifiers.map((s) => s.local.name));
     const add = [...used].filter((n) => !have.has(n));
     if (!add.length) return code;
-    const names = [...have, ...add].sort();
+    const typed = new Set(existing.specifiers.filter((s) => s.importKind === 'type').map((s) => s.local.name));
+    const names = [...have, ...add].sort().map((n) => (typed.has(n) ? `type ${n}` : n));
     return code.slice(0, existing.start) + `import { ${names.join(', ')} } from ${q(spec)};` + code.slice(existing.end);
   }
   const imports = ast.program.body.filter((n) => n.type === 'ImportDeclaration');
@@ -386,11 +426,11 @@ function unshadow(code, file, used, problems) {
   }
   return edits.length ? apply(code, edits) : code;
 }
-export function wrapSource(code, file) {
+export function wrapSource(code, file, lines = null) {
   const used = new Set();
   const report = [];
-  let out = passLiterals(code, file, used);
-  out = passText(out, file, used, report);
+  let out = lines ? passForced(code, file, used, lines) : passLiterals(code, file, used);
+  if (!lines) out = passText(out, file, used, report);
   out = addImport(out, file, used);
   const problems = [];
   out = unshadow(out, file, used, problems);
@@ -398,10 +438,14 @@ export function wrapSource(code, file) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  for (const arg of process.argv.slice(2)) {
-    const file = resolve(arg);
+  // `--lines file:12,40 …` wraps every literal on those lines (see passForced).
+  const forced = process.argv[2] === '--lines';
+  for (const arg of process.argv.slice(forced ? 3 : 2)) {
+    const [name, list] = forced ? arg.split(':') : [arg, null];
+    const file = resolve(name);
     const code = readFileSync(file, 'utf8');
-    const { code: out, report, shadows: problems } = wrapSource(code, file);
+    const lines = list ? new Set(list.split(',').map(Number)) : null;
+    const { code: out, report, shadows: problems } = wrapSource(code, file, lines);
     if (out !== code) writeFileSync(file, out);
     for (const line of report) console.log(`joined: ${line}`);
     for (const line of problems) console.log(`SHADOW: ${line}`);

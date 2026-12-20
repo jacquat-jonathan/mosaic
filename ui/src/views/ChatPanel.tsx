@@ -20,6 +20,7 @@ import { vaultPrefs } from "../state/vaultPreferences";
 import "../design-system/patterns.css";
 import "./workflowStatus.css";
 import "./chatPanel.css";
+import { t, tc, tx } from "../i18n";
 
 const noteName = (path: string) => (path.split("/").pop() ?? path).replace(/\.md$/i, "");
 export function ChatPanel({ id }: { id: string }) {
@@ -27,10 +28,10 @@ export function ChatPanel({ id }: { id: string }) {
   const root = useChat((state) => state.root);
   if (!chat)
     return (
-      <DesignSystemScope className="chat chat-unavailable" role="group" aria-label="Chat">
-        <Notice>This chat is no longer available.</Notice>
+      <DesignSystemScope className="chat chat-unavailable" role="group" aria-label={t("Chat")}>
+        <Notice>{t("This chat is no longer available.")}</Notice>
         <Button variant="secondary" disabled={!root} onClick={() => useUi.getState().showChat()}>
-          New chat
+          {t("New chat")}
         </Button>
       </DesignSystemScope>
     );
@@ -148,7 +149,12 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
         chosen = found.name;
         text = slash[2] ?? "";
       } else if (slash[2] === undefined)
-        return setError(`No agent named “${slash[1]}” in ${vaultPrefs().agents_folder}/.`);
+        return setError(
+          t("No agent named “{value}” in {agents_folder}/.", {
+            value: slash[1],
+            agents_folder: vaultPrefs().agents_folder,
+          }),
+        );
     }
     if (!text && !chosen) return;
     setError(null);
@@ -176,9 +182,9 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
           !hidden(entry.path),
       );
     useUi.getState().openPicker({
-      placeholder: "Attach a note to the chat",
+      placeholder: t("Attach a note to the chat"),
       items: notes.map((note) => ({ id: note.path, label: noteName(note.path), detail: note.path })),
-      hint: "↵ attach · esc cancel",
+      hint: tc("keyboard hint", "↵ attach · esc cancel"),
       onPick: (item) => {
         if (current()) update({ attached: [...new Set([...useChat.getState().chats[id].attached, item.id])] });
       },
@@ -186,12 +192,12 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
   };
   const attachSelection = () => {
     if (candidate && candidate !== skipped && hidden(candidate))
-      return setError("This note is hidden from AI, so the chat can't use it.");
-    if (!activeNote) return setError("Open a note and select some text first.");
+      return setError(t("This note is hidden from AI, so the chat can't use it."));
+    if (!activeNote) return setError(t("Open a note and select some text first."));
     const picked = noteSelection(activeNote);
-    if (!picked) return setError("Select some text in the open note first.");
+    if (!picked) return setError(t("Select some text in the open note first."));
     if (picked.text.length > 20_000)
-      return setError("That selection is too large to attach (maximum 20,000 characters).");
+      return setError(t("That selection is too large to attach (maximum 20,000 characters)."));
     update({ selection: { path: picked.path, text: picked.text } });
     setError(null);
     message.current?.focus();
@@ -225,7 +231,7 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
     if (!current() || renaming) return;
     setRenaming(true);
     try {
-      const title = await useUi.getState().askText({ title: "Rename chat", value: chat.title });
+      const title = await useUi.getState().askText({ title: t("Rename chat"), value: chat.title });
       if (current() && title?.trim()) update({ title: title.trim() });
     } finally {
       setRenaming(false);
@@ -233,14 +239,16 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
     }
   };
   return (
-    <DesignSystemScope className="chat chat-panel workflow-status-scope" role="group" aria-label="Chat">
+    <DesignSystemScope className="chat chat-panel workflow-status-scope" role="group" aria-label={t("Chat")}>
       <header className="chat-panel-heading">
         <div>
           <h1>{chat.title}</h1>
-          <p className="mds-hint">Claude Code · {model || "Default model"}</p>
+          <p className="mds-hint">
+            {t("Claude Code ·")} {model || t("Default model")}
+          </p>
         </div>
         <Button ref={renameButton} disabled={renaming || saving} onClick={() => void rename()}>
-          Rename
+          {t("Rename")}
         </Button>
       </header>
       {storageError && <Notice tone="error">{storageError}</Notice>}
@@ -248,17 +256,19 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
         <Notice tone="error">
           {checkError}
           <Button variant="secondary" onClick={() => setCheckTick((tick) => tick + 1)}>
-            Retry connection check
+            {t("Retry connection check")}
           </Button>
         </Notice>
       ) : !claude ? (
-        <Notice>Checking Claude Code…</Notice>
+        <Notice>{t("Checking Claude Code…")}</Notice>
       ) : !claude.path ? (
         <Notice>
-          Chat uses Claude Code, which isn't installed. Install it from claude.com/claude-code, run <code>claude</code>{" "}
-          once in a terminal to log in, then retry.
+          {tx(
+            "Chat uses Claude Code, which isn't installed. Install it from claude.com/claude-code, run <code>claude</code> once in a terminal to log in, then retry.",
+            { code: (text) => <code>{text}</code> },
+          )}
           <Button variant="secondary" onClick={() => setCheckTick((tick) => tick + 1)}>
-            Retry connection check
+            {t("Retry connection check")}
           </Button>
         </Notice>
       ) : (
@@ -269,7 +279,7 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
             className="chat-list mds-transcript"
             ref={list}
             role="region"
-            aria-label="Chat transcript"
+            aria-label={t("Chat transcript")}
             // biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline
             tabIndex={0}
             onScroll={() => {
@@ -284,8 +294,9 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
               <div className="chat-empty">
                 <Bot size={22} aria-hidden="true" />
                 <p>
-                  Ask Claude about your notes, or to change them. Changes appear in AI activity, with Undo; in folders
-                  you review, they wait for you.
+                  {t(
+                    "Ask Claude about your notes, or to change them. Changes appear in AI activity, with Undo; in folders you review, they wait for you.",
+                  )}
                 </p>
                 {!!agents.length && (
                   <div className="chat-starters">
@@ -311,14 +322,15 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
             ))}
             {run !== null && (
               <p className="mds-hint" role="status">
-                Working…
+                {t("Working…")}
               </p>
             )}
           </div>
           {noMosaic && (
             <Notice tone="warning">
-              Mosaic's tools weren't connected for that answer: Claude could read files but not change them through
-              Mosaic.
+              {t(
+                "Mosaic's tools weren't connected for that answer: Claude could read files but not change them through Mosaic.",
+              )}
             </Notice>
           )}
           {error && <Notice tone="error">{error}</Notice>}
@@ -331,39 +343,39 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
             }}
             busy={run !== null}
             canSend={!!input.trim() || !!agent}
-            messageLabel="Message to Claude"
+            messageLabel={t("Message to Claude")}
             textareaProps={{
               ref: message,
               disabled: false,
               onKeyDown: onKey,
               placeholder: agent
-                ? "Anything to add for this agent? (↵ to run)"
+                ? t("Anything to add for this agent? (↵ to run)")
                 : agents.length
-                  ? "Ask Claude… (↵ to send, /agent to run one)"
-                  : "Ask Claude… (↵ to send)",
+                  ? t("Ask Claude… (↵ to send, /agent to run one)")
+                  : t("Ask Claude… (↵ to send)"),
             }}
             model={model}
             onModelChange={(value) => update({ model: value })}
             modelOptions={[
-              { value: "", label: "Default model" },
-              { value: "sonnet", label: "Sonnet" },
-              { value: "opus", label: "Opus" },
-              { value: "haiku", label: "Haiku" },
+              { value: "", label: t("Default model") },
+              { value: "sonnet", label: t("Sonnet") },
+              { value: "opus", label: t("Opus") },
+              { value: "haiku", label: t("Haiku") },
             ]}
             sendVariant="secondary"
             stopVariant="secondary"
-            annotation={cost > 0 ? <Badge title="What this chat has cost so far">${cost.toFixed(2)}</Badge> : null}
+            annotation={cost > 0 ? <Badge title={t("What this chat has cost so far")}>${cost.toFixed(2)}</Badge> : null}
             footerStart={
               <>
                 <IconButton
-                  label="New chat"
+                  label={t("New chat")}
                   disabled={!items.length || saving}
                   onClick={() => useUi.getState().showChat()}
                 >
                   <Plus aria-hidden="true" />
                 </IconButton>
                 <IconButton
-                  label="Save as note"
+                  label={t("Save as note")}
                   disabled={!items.length || run !== null || saving}
                   onClick={(event) => void save(event.currentTarget)}
                 >
@@ -378,7 +390,7 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
                     <Bot size={14} aria-hidden="true" />
                     {agents.find((entry) => entry.name === agent)?.title ?? agent}
                     <IconButton
-                      label="Don't use this agent"
+                      label={t("Don't use this agent")}
                       onClick={() => {
                         update({ agent: null });
                         message.current?.focus();
@@ -392,7 +404,7 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
                   <span className="mds-attachment" key={path} title={path}>
                     {noteName(path)}
                     <IconButton
-                      label={`Detach ${noteName(path)}`}
+                      label={t("Detach {noteName}", { noteName: noteName(path) })}
                       onClick={() => {
                         if (path === activeNote) setSkipped(path);
                         update({ attached: attached.filter((entry) => entry !== path) });
@@ -406,9 +418,9 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
                 {selection && (
                   <span className="mds-attachment" title={selection.text}>
                     <TextSelect size={14} aria-hidden="true" />
-                    Selection from {noteName(selection.path)}
+                    {t("Selection from {noteName}", { noteName: noteName(selection.path) })}
                     <IconButton
-                      label="Detach selected text"
+                      label={t("Detach selected text")}
                       onClick={() => {
                         update({ selection: null });
                         message.current?.focus();
@@ -418,10 +430,10 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
                     </IconButton>
                   </span>
                 )}
-                <IconButton label="Attach selected text from the open note" onClick={attachSelection}>
+                <IconButton label={t("Attach selected text from the open note")} onClick={attachSelection}>
                   <TextSelect aria-hidden="true" />
                 </IconButton>
-                <IconButton label="Attach a note" onClick={(event) => attach(event.currentTarget)}>
+                <IconButton label={t("Attach a note")} onClick={(event) => attach(event.currentTarget)}>
                   <Paperclip aria-hidden="true" />
                 </IconButton>
               </>

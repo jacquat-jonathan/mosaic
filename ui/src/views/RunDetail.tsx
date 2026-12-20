@@ -21,6 +21,8 @@ import { pendingForRun, runResult, workflowRunState } from "./workflowPresentati
 import "../design-system/patterns.css";
 import "./workflowStatus.css";
 import "./runDetail.css";
+import { t, tc, tn } from "../i18n";
+import { dateTime } from "../i18n/format";
 
 /**
  * A run's transcript, fetched for this run alone: again when its state changes and when the backend
@@ -107,10 +109,10 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
     <DesignSystemScope
       className={`${compact ? "context-content" : "workspace-page"} run-detail workflow-status-scope`}
       role="group"
-      aria-label="Workflow run"
+      aria-label={t("Workflow run")}
     >
       {!run ? (
-        <Notice>This run is unavailable.</Notice>
+        <Notice>{t("This run is unavailable.")}</Notice>
       ) : (
         <RunPanel
           title={run.title}
@@ -119,25 +121,25 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
           metadata={
             <>
               <time dateTime={new Date(run.started * 1000).toISOString()}>
-                {new Date(run.started * 1000).toLocaleString(undefined, {
+                {dateTime(new Date(run.started * 1000), {
                   month: "short",
                   day: "numeric",
                   hour: "2-digit",
                   minute: "2-digit",
                 })}
               </time>
-              <span>{run.trigger || "Manual run"}</span>
-              <span>{run.model || "Default model"}</span>
-              {run.late && <span>Started late</span>}
+              <span>{run.trigger || t("Manual run")}</span>
+              <span>{run.model || t("Default model")}</span>
+              {run.late && <span>{t("Started late")}</span>}
             </>
           }
           details={
             <details className="run-details">
-              <summary>Run details</summary>
+              <summary>{t("Run details")}</summary>
               <dl className="mds-metadata">
                 {run.subject && (
                   <div>
-                    <dt>Subject</dt>
+                    <dt>{t("Subject")}</dt>
                     <dd>
                       <Button variant="secondary" onClick={() => openSubject(run.subject!)}>
                         {run.subject.title}
@@ -147,18 +149,25 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
                 )}
                 {typeof run.reply === "string" && (
                   <div>
-                    <dt>Answer</dt>
-                    <dd>{run.reply || "Left blank"}</dd>
+                    <dt>{t("Answer")}</dt>
+                    <dd>{run.reply || t("Left blank")}</dd>
                   </div>
                 )}
                 {[
-                  ["Trigger", run.trigger || "Manual"],
-                  ["Model", run.model || "Claude Code default"],
-                  [neverStarted ? "Added" : "Started", new Date(run.started * 1000).toLocaleString()],
-                  ...(run.finished ? [["Finished", new Date(run.finished * 1000).toLocaleString()]] : []),
-                  ["Attempts", String(run.attempts ?? 1)],
-                  ...(run.chain_id ? [["Workflow chain", `Depth ${run.chain_depth ?? 0} · ${run.chain_id}`]] : []),
-                  ...(warnings ? [["Tool calls", `${warnings} failed ${warnings === 1 ? "call" : "calls"}`]] : []),
+                  [t("Trigger"), run.trigger || tc("run trigger", "Manual")],
+                  [t("Model"), run.model || t("Claude Code default")],
+                  [neverStarted ? t("Added") : t("Started"), dateTime(new Date(run.started * 1000))],
+                  ...(run.finished ? [[t("Finished"), dateTime(new Date(run.finished * 1000))]] : []),
+                  [t("Attempts"), String(run.attempts ?? 1)],
+                  ...(run.chain_id
+                    ? [
+                        [
+                          t("Workflow chain"),
+                          t("Depth {value} · {chain_id}", { value: run.chain_depth ?? 0, chain_id: run.chain_id }),
+                        ],
+                      ]
+                    : []),
+                  ...(warnings ? [[t("Tool calls"), tn(warnings, "{count} failed call", "{count} failed calls")]] : []),
                 ].map(([label, value], index) => (
                   <div key={index}>
                     <dt>{label}</dt>
@@ -168,10 +177,10 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
               </dl>
             </details>
           }
-          logTitle={items.length ? "Run log" : "Result"}
+          logTitle={items.length ? t("Run log") : t("Result")}
           transcriptProps={{
             className: "run-transcript",
-            "aria-label": "Run log",
+            "aria-label": t("Run log"),
             role: "region",
             tabIndex: 0,
             ref: log,
@@ -188,14 +197,18 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
               {!!warnings && (
                 <span className="run-warning">
                   <TriangleAlert size={15} aria-hidden="true" />
-                  {warnings} tool {warnings === 1 ? "warning" : "warnings"}
+                  {tn(warnings, "{count} tool warning", "{count} tool warnings")}
                 </span>
               )}
-              <span>{run.changed_paths?.length ?? 0} files changed</span>
-              <span>{proposals.length ? `${proposals.length} pending reviews` : "No pending reviews"}</span>
+              <span>{tn(run.changed_paths?.length ?? 0, "{count} files changed", "{count} files changed")}</span>
+              <span>
+                {proposals.length
+                  ? tn(proposals.length, "{count} pending reviews", "{count} pending reviews")
+                  : t("No pending reviews")}
+              </span>
               {!!run.changed_paths?.length && (
                 <details className="run-details run-files">
-                  <summary>Changed files</summary>
+                  <summary>{t("Changed files")}</summary>
                   <div>
                     {run.changed_paths.map((path) => (
                       <Button variant="secondary" key={path} onClick={() => openFile(path)}>
@@ -207,7 +220,7 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
               )}
               {!!run.changes?.length && !events?.length && (
                 <details className="run-details run-files">
-                  <summary>Tool activity</summary>
+                  <summary>{t("Tool activity")}</summary>
                   <ul>
                     {run.changes.map((change, index) => (
                       <li key={index}>{change}</li>
@@ -223,26 +236,26 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
                   if (useVault.getState().vault?.root === root) useUi.getState().openView("activity");
                 }}
               >
-                Open activity and reviews
+                {t("Open activity and reviews")}
               </Button>
               {error && <Notice tone="error">{error}</Notice>}
             </>
           }
         >
-          {transcript?.truncated && <Notice>Only the latest activity is shown; this log was shortened.</Notice>}
+          {transcript?.truncated && <Notice>{t("Only the latest activity is shown; this log was shortened.")}</Notice>}
           {items.length ? (
             items.map((item, index) => <TranscriptItem key={index} item={item} />)
           ) : (
             <TranscriptItem
               item={{
                 kind: run.error ? "error" : "text",
-                text: runResult(run, "No output recorded."),
+                text: runResult(run, t("No output recorded.")),
               }}
             />
           )}
           {run.status === "running" && items.length > 0 && (
             <p className="mds-hint" role="status">
-              Working…
+              {t("Working…")}
             </p>
           )}
         </RunPanel>

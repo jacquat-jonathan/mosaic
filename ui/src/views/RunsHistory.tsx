@@ -7,6 +7,7 @@ import { DesignSystemScope } from "./DesignSystemScope";
 import { RunsLedger } from "./RunsLedger";
 import { RunResults } from "./RunResults";
 import "./runsHistory.css";
+import { t } from "../i18n";
 
 export function RunsHistory({ name }: { name?: string }) {
   const { status, agents, error } = useAttention();
@@ -38,23 +39,25 @@ export function RunsHistory({ name }: { name?: string }) {
     <DesignSystemScope
       className="workspace-page runs-history workflow-status-scope"
       role="group"
-      aria-label="Runs ledger"
+      aria-label={t("Runs ledger")}
     >
       <header className="runs-history-heading">
-        <h1>{selected?.title ?? "Runs"}</h1>
+        <h1>{selected?.title ?? t("Runs")}</h1>
         <p className="mds-hint">
-          {name ? "Workflow history, newest first." : "Workflow results and history, newest first."}
+          {name ? t("Workflow history, newest first.") : t("Workflow results and history, newest first.")}
         </p>
       </header>
       {error && <Notice tone="error">{error}</Notice>}
       {status?.paused && (
-        <Notice tone="warning">All automatic workflows are paused. Manual runs and test triggers are available.</Notice>
+        <Notice tone="warning">
+          {t("All automatic workflows are paused. Manual runs and test triggers are available.")}
+        </Notice>
       )}
       {!name && status && <RunResults runs={runs} pending={pending} />}
-      {!name && status && <h2 className="runs-history-ledger-heading">Every run</h2>}
-      <section aria-label="Run history" aria-busy={!status && !error}>
+      {!name && status && <h2 className="runs-history-ledger-heading">{t("Every run")}</h2>}
+      <section aria-label={t("Run history")} aria-busy={!status && !error}>
         {!status ? (
-          <Notice>{error ? "Run history could not be loaded." : "Loading runs…"}</Notice>
+          <Notice>{error ? t("Run history could not be loaded.") : t("Loading runs…")}</Notice>
         ) : (
           <RunsLedger runs={runs} pending={pending} newFailures={highlighted} />
         )}

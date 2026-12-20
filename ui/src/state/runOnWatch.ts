@@ -5,6 +5,7 @@ import type { AgentRun } from "../ipc/types";
 import { useAttention } from "./attention";
 import { type StatusMessage, useUi } from "./ui";
 import { vaultOperation } from "./vaultSession";
+import { msg, t, tn, type MessageKey } from "../i18n";
 
 /** How far a run has come. A refresh that arrives late never takes it back. */
 const STAGE = { unknown: 0, waiting: 1, running: 2, ended: 3 };
@@ -29,30 +30,43 @@ const stageOf = ({ status }: AgentRun) =>
 /** The message for a run on `label`, or null when there is nothing to say (it was cancelled). */
 function messageFor(run: AgentRun, label: string): StatusMessage | null {
   const title = run.title || run.agent;
-  const open = (name: string, view: string, id?: string) => ({
-    label: name,
+  const open = (name: MessageKey, view: string, id?: string) => ({
+    label: t(name),
     run: () => useUi.getState().openView(view, id),
   });
-  const viewRun = open("View run", "run", String(run.id));
+  const viewRun = open(msg("View run"), "run", String(run.id));
   switch (run.status) {
     case "queued":
-      return { text: `${title} is waiting: it is already running`, tone: "info", action: open("View runs", "runs") };
+      return {
+        text: t("{title} is waiting: it is already running", { title }),
+        tone: "info",
+        action: open(msg("View runs"), "runs"),
+      };
     case "running":
-      return { text: `${title} is running on ${label}`, tone: "info", action: viewRun };
+      return { text: t("{title} is running on {label}", { title, label }), tone: "info", action: viewRun };
     case "done": {
       const changes = run.proposal_ids?.length ?? 0;
-      if (!changes) return { text: `${title} finished on ${label}`, tone: "info", action: viewRun };
+      if (!changes) return { text: t("{title} finished on {label}", { title, label }), tone: "info", action: viewRun };
       return {
-        text: `${title} finished · ${changes} ${changes === 1 ? "change" : "changes"} to review`,
+        text: tn(
+          changes,
+          "{title} finished · {count} change to review",
+          "{title} finished · {count} changes to review",
+          {
+            title,
+          },
+        ),
         tone: "info",
-        action: open("Review", "activity"),
+        action: open(msg("Review"), "activity"),
       };
     }
     case "failed":
-      return { text: `${title} failed on ${label}`, tone: "error", action: viewRun };
+      return { text: t("{title} failed on {label}", { title, label }), tone: "error", action: viewRun };
     case "skipped":
       return {
-        text: `${title} didn't run on ${label}${run.error ? `: ${run.error}` : ""}`,
+        text: run.error
+          ? t("{title} didn't run on {label}: {error}", { title, label, error: run.error })
+          : t("{title} didn't run on {label}", { title, label }),
         tone: "error",
         action: viewRun,
       };
@@ -109,6 +123,8 @@ export function watchRunOn(id: number, label: string, waiting: boolean): void {
     .then(() => {
       const { error } = useAttention.getState();
       if (!error || entry.stage !== STAGE.unknown || !entry.current()) return;
-      useUi.getState().showMessage({ text: `Mosaic can't show the state of this run: ${error}`, tone: "error" });
+      useUi
+        .getState()
+        .showMessage({ text: t("Mosaic can't show the state of this run: {error}", { error }), tone: "error" });
     });
 }

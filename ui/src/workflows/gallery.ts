@@ -4,6 +4,7 @@
 // shell commands: the dev-server one says it needs them, and the person switches them on.
 
 import type { SubjectKind } from "../ipc/types";
+import { msg, t, type MessageKey } from "../i18n";
 import { PLANNER_SCOPE } from "../views/workflowPresentation";
 
 /** In `mayChange`: the vault's daily-notes folder (Settings › Editor & files), filled in when picked. */
@@ -11,8 +12,11 @@ export const DAILY_FOLDER = "{daily notes folder}";
 
 export interface WorkflowTemplate {
   id: string;
+  /** Written as the new workflow's name. A built-in one's is English (vault content) and a message
+   *  key too: `templateLabel` shows it in the interface's language. */
   title: string;
-  /** One line, shown in the picker and written as the workflow's `description`. */
+  /** One line, shown in the picker and written as the workflow's `description` (English for a
+   *  built-in one, shown through `templateSummary`). */
   description: string;
   instructions: string;
   /** As the form writes it: `weekdays 08:30`, `fri 16:00`. */
@@ -28,7 +32,7 @@ export interface WorkflowTemplate {
   /** Always off: the person turns shell commands on in the form when `needsShell` says so. */
   shell: false;
   /** Shown in the form: what the person has to do before saving, for it to work. */
-  needsShell?: string;
+  needsShell?: MessageKey;
   /** The person's own templates ("Yours"): the model and web access of the workflow it was saved from. */
   model?: string;
   web?: boolean;
@@ -45,8 +49,10 @@ const DAILY =
 export const WORKFLOW_GALLERY: readonly WorkflowTemplate[] = [
   {
     id: "morning-plan",
-    title: "Morning plan",
-    description: "Weekday mornings, adds a “Today” section to today's daily note: events, tasks due, blocked tasks.",
+    title: msg("Morning plan"),
+    description: msg(
+      "Weekday mornings, adds a “Today” section to today's daily note: events, tasks due, blocked tasks.",
+    ),
     schedule: "weekdays 08:30",
     mayChange: [DAILY_FOLDER],
     review: false,
@@ -67,8 +73,10 @@ Change nothing else in the note and nothing on the Board.`,
   },
   {
     id: "end-of-day",
-    title: "End of day",
-    description: "Weekday evenings, lists in the daily note what changed today: notes, finished tasks, AI changes.",
+    title: msg("End of day"),
+    description: msg(
+      "Weekday evenings, lists in the daily note what changed today: notes, finished tasks, AI changes.",
+    ),
     schedule: "weekdays 18:00",
     mayChange: [DAILY_FOLDER],
     review: false,
@@ -84,9 +92,10 @@ Change nothing else.`,
   },
   {
     id: "weekly-review",
-    title: "Weekly review",
-    description:
+    title: msg("Weekly review"),
+    description: msg(
       "Friday afternoons, writes Reviews/<year>-W<week>.md: done, still open, overdue, next week, questions.",
+    ),
     schedule: "fri 16:00",
     mayChange: ["Reviews"],
     review: false,
@@ -102,9 +111,10 @@ Link tasks' related notes as [[Note name]]. Write only in Reviews/.`,
   },
   {
     id: "inbox-triage",
-    title: "Inbox triage",
-    description:
+    title: msg("Inbox triage"),
+    description: msg(
       "When a note lands in Inbox/, adds tags and links to related notes and suggests a folder for it. Every change is reviewed.",
+    ),
     on: ["created in Inbox/"],
     mayChange: [],
     review: true,
@@ -121,9 +131,10 @@ Don't rewrite the note's text. Every change you make is proposed to me for revie
   },
   {
     id: "meeting-tasks",
-    title: "Meeting notes → tasks",
-    description:
+    title: msg("Meeting notes → tasks"),
+    description: msg(
       "Run on a meeting note: turns its action items into Board tasks that link back, and lists them in the note.",
+    ),
     runOn: ["note"],
     mayChange: [PLANNER_SCOPE],
     review: true,
@@ -138,8 +149,8 @@ If there are no action items, change nothing and say so.`,
   },
   {
     id: "break-down-task",
-    title: "Break down a task",
-    description: "Run on a Board task: splits it into sub-tasks with time estimates.",
+    title: msg("Break down a task"),
+    description: msg("Run on a Board task: splits it into sub-tasks with time estimates."),
     runOn: ["task"],
     mayChange: [PLANNER_SCOPE],
     review: true,
@@ -153,9 +164,10 @@ If there are no action items, change nothing and say so.`,
   },
   {
     id: "stale-tasks",
-    title: "Stale tasks",
-    description:
+    title: msg("Stale tasks"),
+    description: msg(
       "Monday mornings, a report in Reviews/ of tasks stuck in progress, overdue, or blocked with no reason.",
+    ),
     schedule: "mon 09:00",
     mayChange: ["Reviews"],
     review: false,
@@ -170,8 +182,8 @@ For each task give its title, its epic (named by list_planner_epics) and dates, 
   },
   {
     id: "link-note",
-    title: "Link this note",
-    description: "Run on a note: adds [[links]] to existing notes and tags, never rewrites its text.",
+    title: msg("Link this note"),
+    description: msg("Run on a note: adds [[links]] to existing notes and tags, never rewrites its text."),
     runOn: ["note"],
     mayChange: [],
     review: true,
@@ -188,8 +200,8 @@ Never rewrite, reorder or remove the note's text; only add links and tags. Every
   },
   {
     id: "note-mind-map",
-    title: "Note → mind map",
-    description: "Run on a note: draws a mind-map canvas of its headings and lists next to it.",
+    title: msg("Note → mind map"),
+    description: msg("Run on a note: draws a mind-map canvas of its headings and lists next to it."),
     runOn: ["note"],
     mayChange: [],
     review: true,
@@ -203,8 +215,8 @@ Don't change the note itself. The canvas is proposed to me for review.`,
   },
   {
     id: "rewrite-selection",
-    title: "Rewrite selection",
-    description: "Run on selected text: rewrites it shorter, clearer or more formal, in its note.",
+    title: msg("Rewrite selection"),
+    description: msg("Run on selected text: rewrites it shorter, clearer or more formal, in its note."),
     runOn: ["selection"],
     ask: "Shorter, clearer or more formal?",
     mayChange: [],
@@ -219,15 +231,17 @@ If the text isn't in the note any more, change nothing and say so. The change is
   },
   {
     id: "dev-server",
-    title: "Start a dev server",
-    description:
+    title: msg("Start a dev server"),
+    description: msg(
       "Run now: starts a project's development server in the background. Needs Shell commands, which you turn on before saving.",
+    ),
     ask: "Which project folder (full path) and start command?",
     mayChange: [],
     review: true,
     shell: false,
-    needsShell:
+    needsShell: msg(
       "This workflow needs Shell commands: turn them on below before you save it. Shell commands run as you, outside the vault too. Once a run has ended, Mosaic never stops the server it started: stop it yourself with the command the run reports.",
+    ),
     instructions: `Start the development server I named when I started this run (a project folder given as a full path, and a start command such as \`npm run dev\`).
 
 1. If I didn't give an absolute folder path and a command, ask for them in your reply and stop.
@@ -238,6 +252,13 @@ If the text isn't in the note any more, change nothing and say so. The change is
 Never change files in the vault or the project.`,
   },
 ];
+
+/** A template's name as the interface shows it: built-in ones are translated, the person's own are not. */
+export const templateLabel = (template: WorkflowTemplate) =>
+  template.path === undefined ? t(template.title as MessageKey) : template.title;
+/** A template's one line as the interface shows it. */
+export const templateSummary = (template: WorkflowTemplate) =>
+  template.path === undefined ? t(template.description as MessageKey) : template.description;
 
 export const galleryWorkflow = (id: string) => WORKFLOW_GALLERY.find((t) => t.id === id);
 

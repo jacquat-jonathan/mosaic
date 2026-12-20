@@ -5,6 +5,7 @@ import { type AgentRun, errorMessage } from "../ipc/types";
 import { useAttention } from "../state/attention";
 import { useUi } from "../state/ui";
 import { vaultOperation } from "../state/vaultSession";
+import { t, tc } from "../i18n";
 
 /** Stops a run in progress: its process ends and its record says it was stopped. */
 export function StopRun({ run }: { run: AgentRun }) {
@@ -26,10 +27,10 @@ export function StopRun({ run }: { run: AgentRun }) {
   return (
     <Button
       variant="secondary"
-      aria-label={`Stop ${run.title}: ${run.trigger || "Manual"}`}
+      aria-label={t("Stop {title}: {value}", { title: run.title, value: run.trigger || tc("run trigger", "Manual") })}
       onClick={() => void stop()}
     >
-      Stop
+      {t("Stop")}
     </Button>
   );
 }

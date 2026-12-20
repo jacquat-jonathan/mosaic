@@ -5,6 +5,7 @@
 // workflow that ran them is stored with them off and `needs-shell: true`, and the form says so.
 
 import { isMap, isScalar, parse, parseDocument, type YAMLMap } from "yaml";
+import { msg, t } from "../i18n";
 import { api } from "../ipc/api";
 import type { SubjectKind } from "../ipc/types";
 import { useVault } from "../state/vault";
@@ -20,8 +21,9 @@ export const USER_TEMPLATE_PREFIX = "yours:";
 
 const FRONTMATTER_RE = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
 
-export const NEEDS_SHELL =
-  "The workflow this was saved from ran shell commands. They are off here: turn them on below before you save, and only if you trust these instructions. Shell commands run as you, outside the vault too.";
+export const NEEDS_SHELL = msg(
+  "The workflow this was saved from ran shell commands. They are off here: turn them on below before you save, and only if you trust these instructions. Shell commands run as you, outside the vault too.",
+);
 
 /** The vault folder the person's templates live in. */
 export function userTemplatesFolder(agentsFolder = vaultPrefs().agents_folder): string {
@@ -90,7 +92,7 @@ export function templateContent(source: string, shell: boolean): string {
   const doc = parseDocument(fm?.[1] ?? "");
   const empty = !doc.contents || (isScalar(doc.contents) && doc.contents.value === null);
   if (doc.errors.length || (!empty && !isMap(doc.contents)))
-    throw new Error("Fix the workflow's YAML in its source before saving it as a ready-made workflow.");
+    throw new Error(t("Fix the workflow's YAML in its source before saving it as a ready-made workflow."));
   if (empty) {
     const map = doc.createNode({}) as YAMLMap.Parsed;
     map.flow = false;
@@ -134,7 +136,7 @@ export async function listUserTemplates(): Promise<WorkflowTemplate[]> {
 export async function saveUserTemplate(agentPath: string, shell: boolean, name: string): Promise<string> {
   const title = name.trim();
   if (!title || /[\\/:*?"<>|]/.test(title) || title.startsWith("."))
-    throw new Error("Enter a name without file path characters.");
+    throw new Error(t("Enter a name without file path characters."));
   const source = (await api.read(agentPath)).content ?? "";
   const content = templateContent(source, shell);
   const path = uniquePath(

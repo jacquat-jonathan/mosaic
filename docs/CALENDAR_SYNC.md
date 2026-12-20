@@ -999,9 +999,10 @@ calendar, and these on top:
 2. Look at the stored account (`sync_accounts`): `principal_source` should be `reported` and
    `address` your address.
 3. Disable the CalDAV API in the Cloud project for a minute and sync, then the same with the
-   Google Calendar API: note which of the two stops sync (it is not known). The account must
-   say "Enable the CalDAV API and the Google Calendar API in your Google Cloud project", and
-   recover by itself after you enable it again. If it says "the calendar server refused the request" instead, the reason
+   Google Calendar API: note which of the two stops sync (it is not known; disabling the other
+   may change nothing). For the one that stops sync, the account must say "Enable the CalDAV
+   API and the Google Calendar API in your Google Cloud project", and recover by itself after
+   you enable it again. If it says "the calendar server refused the request" instead, the reason
    names are wrong; note what Google sent (with a network tool, not from Mosaic's log, which
    never holds it).
 4. Make an event in a **secondary** calendar at Google: it must be editable in Mosaic.
@@ -1341,8 +1342,8 @@ connecting a calendar that matters, in Settings › Calendar accounts.
     trashing every event of a calendar that has 3 or more always asks first.
 12. **Interrupt**: quit Mosaic (or cut the network) in the middle of a sync, start again, and
     check that nothing is doubled on either side.
-13. **Password**: revoke the app-specific password. Mosaic must pause the account and ask for
-    a new one, without losing an edit made meanwhile.
+13. **Password**: revoke the app-specific password. Mosaic must stop sending and ask for a
+    new one (the account shows "Needs your password"), without losing an edit made meanwhile.
 14. Only then switch on a real calendar, **read-only in Mosaic first** for a few days.
 15. **The Mac's part** (once, on a Mac): the Keychain, a note window beside the Calendar,
     quitting during a sync and a locked Keychain left alone, steps 17 to 20 of

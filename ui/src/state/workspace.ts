@@ -116,6 +116,9 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     }, ms);
   };
 
+  /** Note window: the one file it shows for its whole life (its only tab). */
+  const ownNote = () => get().panes[0]?.tabs[0];
+
   /**
    * Note window: its file is missing under `path`. Another window renames and moves files, so only
    * the host knows whether this is a rename or move the app is carrying out: the watcher's report and
@@ -123,6 +126,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
    * `moving`: on its way, the event follows. `to`: the host followed it there already. Null: gone.
    */
   const whereItWent = async (path: string): Promise<{ moving: true } | { moving: false; to: string } | null> => {
+    // The host speaks of this window's one note only: any other file that is missing is just gone.
+    if (ownNote() !== path) return null;
     const host = await api.noteWindowFile().catch(() => null);
     if (host?.moving) return { moving: true };
     return host?.path && host.path !== path ? { moving: false, to: host.path } : null;
@@ -273,7 +278,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       if (isNoteWindow()) {
         // A note window shows one file for its whole life: anything else opens in the main window,
         // or comes to the front in the window it has.
-        const own = get().panes[0]?.tabs[0];
+        const own = ownNote();
         if (own !== undefined && own !== path) {
           await api.showNote(path).catch((e) => {
             if (current()) useVault.getState().setError(errorMessage(e));
@@ -540,8 +545,9 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       }
       if (!current() || underRename(path)) return;
       if (!disk && isNoteWindow()) {
-        // Missing, in a note window: a rename is not a deletion, whichever of the watcher's report
-        // and the move's own event comes first. The buffer follows the file; nothing closes.
+        // Missing, and it is the note window's own note: a rename is not a deletion, whichever of the
+        // watcher's report and the move's own event comes first. The buffer follows the file;
+        // nothing closes.
         const move = await whereItWent(path);
         if (!current()) return;
         if (move?.moving) return;

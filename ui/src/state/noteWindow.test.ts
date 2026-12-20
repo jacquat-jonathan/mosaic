@@ -259,6 +259,46 @@ describe("a note in a window of its own", () => {
     expect(ws().buffers["Notes/Plan.md"]).toMatchObject({ deleted: true, dirty: true, content: "mine" });
   });
 
+  // The host answers for the window's one note. A buffer for any other file (none is made today)
+  // must not be told that it went where the window's note is.
+  const besides = (other: Buffer) => useWorkspace.setState((s) => ({ buffers: { ...s.buffers, [other.path]: other } }));
+
+  /** A write that finds the file missing. A save loop that retries without a pause never lets a
+   *  timer run, so the test would hang rather than fail: after a few tries it gets another error. */
+  const missingUnlessSpinning = () => {
+    let writes = 0;
+    return async (): Promise<Written> => {
+      if (++writes > 5) throw new Error("the save loop is spinning");
+      throw gone;
+    };
+  };
+
+  test("another file that is missing is a deleted file, not this window's note under an old name", async () => {
+    show(note("Notes/Plan.md"));
+    besides(note("Notes/Other.md", { content: "mine", dirty: true }));
+    vi.mocked(api.read).mockImplementation(async (path) => {
+      if (path === "Notes/Other.md") throw gone;
+      return onDisk(path, "saved");
+    });
+    const host = vi.spyOn(api, "noteWindowFile").mockResolvedValue({ path: "Notes/Plan.md", moving: false });
+    await ws().externalChange("Notes/Other.md");
+    expect(host).not.toHaveBeenCalled();
+    expect(ws().buffers["Notes/Other.md"]).toMatchObject({ deleted: true, dirty: true, content: "mine" });
+    expect(ws().buffers["Notes/Plan.md"]).toMatchObject({ deleted: false, content: "saved" });
+    expect(closed).toEqual([]);
+  });
+
+  test("a save of another file that is missing flags it deleted and is not tried again", async () => {
+    show(note("Notes/Plan.md"));
+    besides(note("Notes/Other.md", { content: "mine", dirty: true }));
+    const write = vi.spyOn(api, "write").mockImplementation(missingUnlessSpinning());
+    const host = vi.spyOn(api, "noteWindowFile").mockResolvedValue({ path: "Notes/Plan.md", moving: false });
+    await ws().save("Notes/Other.md");
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(host).not.toHaveBeenCalled();
+    expect(ws().buffers["Notes/Other.md"]).toMatchObject({ deleted: true, dirty: true, content: "mine" });
+  });
+
   test("never opens, switches or reconnects a vault itself", async () => {
     const open = vi.spyOn(api, "openVault");
     await useVault.getState().openVault("/b");

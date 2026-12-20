@@ -1824,6 +1824,60 @@ fn refusals_in_one_calendar_are_not_counted_against_the_event_in_another() {
 }
 
 #[test]
+fn an_event_that_was_given_up_on_and_then_appears_on_the_server_is_one_event() {
+    let bench = events(2);
+    bench.sync();
+    let (event, pending) = refused_event(&bench, "Given up, then there after all");
+    for _ in 0..3 {
+        refuse_once(&bench);
+        bench.clock.advance(Duration::minutes(16));
+    }
+    assert_eq!(
+        bench.planner.sync_event_info(&event.id).unwrap(),
+        Some(EventSyncInfo {
+            pending: false,
+            ..pending
+        })
+    );
+    // The server now has an item with the event's own identity (the earlier create did get
+    // through after all, or the person restored it from the server's trash).
+    let uid = format!("mosaic-{}@local", event.id);
+    bench.server.put(
+        "work",
+        "restored.ics",
+        &on_day(&uid, "As the server has it", 9),
+    );
+    bench.server.take_requests();
+    bench.sync();
+    bench.sync();
+    // The item is taken for the event that was waiting, not for a new one: there is one event
+    // with that identity, the same one as before, now as the server has it.
+    assert_eq!(
+        bench.titles(),
+        ["As the server has it", "Event 00", "Event 01"]
+    );
+    assert_eq!(bench.by_id(&event.id).title, "As the server has it");
+    let info = bench.planner.sync_event_info(&event.id).unwrap().unwrap();
+    assert_eq!((info.state, info.pending), (SyncLinkState::Synced, false));
+    // Nothing was sent or deleted for it, and nothing is left to decide.
+    assert!(bench.writes().is_empty());
+    assert_eq!(
+        bench.remote_titles("work"),
+        ["As the server has it", "Event 00", "Event 01"]
+    );
+    assert!(bench.planner.sync_conflicts(false).unwrap().is_empty());
+    // From here on it is an ordinary synced event: a change made in Mosaic is sent.
+    bench.retitle(&event.id, "Changed in Mosaic");
+    bench.sync();
+    assert!(
+        bench
+            .remote_titles("work")
+            .contains(&"Changed in Mosaic".to_string())
+    );
+    assert_eq!(bench.events().len(), 3);
+}
+
+#[test]
 fn a_search_for_a_refused_event_that_fails_is_not_read_as_the_server_having_none() {
     let bench = events(2);
     bench.sync();

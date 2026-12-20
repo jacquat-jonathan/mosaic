@@ -16,7 +16,17 @@ import { FUNCTIONS, I18N_MACHINERY } from "../../scripts/i18n-extract.mjs";
 import * as i18n from "./index";
 
 type Finding = { file: string; line: number; what: string; text: string };
-const { scan, scanAll, NOT_INTERFACE, TEXT_PROPS, TEXT_CALLEES, TEXT_KEYS, DOM_TEXT, DOM_ATTRIBUTES } = gate as {
+const {
+  scan,
+  scanAll,
+  NOT_INTERFACE,
+  TEXT_PROPS,
+  TEXT_CALLEES,
+  TEXT_KEYS,
+  DOM_TEXT,
+  DOM_ATTRIBUTES,
+  NON_TEXT_PROPERTIES,
+} = gate as {
   scan: (
     code: string,
     file: string,
@@ -28,6 +38,7 @@ const { scan, scanAll, NOT_INTERFACE, TEXT_PROPS, TEXT_CALLEES, TEXT_KEYS, DOM_T
   TEXT_KEYS: Set<string>;
   DOM_TEXT: Set<string>;
   DOM_ATTRIBUTES: Set<string>;
+  NON_TEXT_PROPERTIES: readonly string[];
 };
 
 /**
@@ -160,6 +171,8 @@ test("what the gate reads as text is exactly the listed props, callees, keys and
     "alt",
     "data-tooltip",
   ]);
+  // Rule 9 takes a read that ends on one of these for a non-label, unless the table plainly holds one there.
+  expect(NON_TEXT_PROPERTIES).toEqual(["length", "icon", "id"]);
 });
 
 test("the gate knows exactly the functions that mark interface text", () => {
@@ -227,7 +240,7 @@ test("the gate finds each kind of text the plan names", () => {
   expect(whats(`const WARNING = msg("Careful"); const A = () => <p>{WARNING} {t(WARNING)}</p>;`)).toEqual([
     "label from WARNING without t() (JSX child)",
   ]);
-  // Only what reads a label: another field of the table, or an array's length, is not one.
+  // Only what reads a label: a field proven not to be one, or an array's length, is not one.
   expect(
     whats(`
       const STEPS = [{ label: msg("First"), icon: First, id: "first" }];
@@ -268,6 +281,37 @@ test("the gate finds each kind of text the plan names", () => {
       `const BUILT = Object.fromEntries(KINDS.map((k) => [k, msg("First")])); const A = ({ k }) => <p>{BUILT[k].x} {BUILT.length}</p>;`,
     ),
   ).toEqual(["label from BUILT without t() (JSX child)"]);
+  // Fails closed: what the gate can't prove is not a label is reported, a conditional, a logical
+  // value, a template and another table's field included; a number, a literal or an object without
+  // labels is proven, and a non-text property holding a label is still reported.
+  expect(
+    whats(`
+      const W = msg("First");
+      const X = msg("Second");
+      const L = { save: msg("Save") };
+      const T = { a: flag ? W : X, o: W || X, s: \`\${W}!\`, l: L.save, icon: msg("Third"), n: 3, off: false, none: null, meta: { size: 2, tags: ["x"] }, word: "Plain" };
+      const A = () => (
+        <p>
+          {T.a} {T.o} {T.s} {T.l} {T.icon}
+          {T.n} {T.off} {T.none} {T.meta} {T.meta.size} {T.word} {t(T.a)}
+        </p>
+      );
+    `),
+  ).toEqual([
+    // The template in the table is itself a label shown without t().
+    "label from W without t() (template)",
+    "label from T without t() (JSX child)",
+    "label from T without t() (JSX child)",
+    "label from T without t() (JSX child)",
+    "label from T without t() (JSX child)",
+    "label from T without t() (JSX child)",
+  ]);
+  // Tables that name each other: the walk ends, and both reads are reported.
+  expect(
+    whats(
+      `const A = { x: B, m: msg("First") }; const B = { y: A, n: msg("Second") }; const C = () => <p>{A.x.y.m} {A.x}</p>;`,
+    ),
+  ).toEqual(["label from A without t() (JSX child)", "label from A without t() (JSX child)"]);
   // 8. Quotation marks put around a value, outside the sentence.
   expect(whats(`const names = paths.map((p) => \`“\${p}”\`); const s = \`«\${n}»\`;`)).toEqual([
     "quoted value",

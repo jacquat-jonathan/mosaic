@@ -17,9 +17,10 @@
 //      with a canvas's fillText or strokeText;
 //   8. a value put in typographic quotation marks by a template (`“${name}”`), anywhere: the
 //      marks belong in the sentence ("Moved “{name}” to the Trash."), so a translation can use its own;
-//   9. a module-level label table (a const whose value holds msg()/msgc() calls) rendered as a JSX
-//      child or in a template without t(): `{LABELS[kind]}` shows the key, not its translation (and
-//      a msgc key shows its context). Only names declared in the same file are known.
+//   9. a module-level label table (a const whose value mentions a msg()/msgc() call or another
+//      table) rendered as a JSX child or in a template without t(): `{LABELS[kind]}` shows the key,
+//      not its translation (and a msgc key shows its context). A read is reported unless it is
+//      proven not to be a label. Only names declared in the same file are known.
 // A finding is allowed when the line before it, or its own line, carries `i18n-ignore: <reason>`.
 import { readFileSync } from 'node:fs';
 import { relative } from 'node:path';
@@ -67,13 +68,6 @@ const hasLetter = (s) => /\p{L}/u.test(s) && !/^#[0-9a-f]{3,8}$/i.test(s.trim())
 const isI18nCall = (node) => node?.type === 'CallExpression' && node.callee.type === 'Identifier' && FUNCTIONS.includes(node.callee.name);
 
 const isMsgCall = (node) => node?.type === 'CallExpression' && node.callee.type === 'Identifier' && (node.callee.name === 'msg' || node.callee.name === 'msgc');
-/** Whether an expression holds a msg()/msgc() call, itself included. */
-function holdsMsg(node) {
-  if (isMsgCall(node)) return true;
-  let holds = false;
-  traverse(node, { noScope: true, CallExpression(p) { if (isMsgCall(p.node)) holds = true; } });
-  return holds;
-}
 const unwrap = (node) => {
   let n = node;
   while (n?.type === 'TSAsExpression' || n?.type === 'TSSatisfiesExpression' || n?.type === 'ParenthesizedExpression' || n?.type === 'TSNonNullExpression') n = n.expression;
@@ -81,6 +75,34 @@ const unwrap = (node) => {
   if (n?.type === 'CallExpression' && n.callee.type === 'MemberExpression' && n.callee.object.name === 'Object' && n.callee.property.name === 'freeze') return unwrap(n.arguments[0]);
   return n;
 };
+/** Whether an identifier is a name in use, not a property name or a type. */
+const isReference = (path) => {
+  const { parent, key } = path;
+  if ((parent.type === 'ObjectProperty' || parent.type === 'ObjectMethod') && key === 'key' && !parent.computed) return false;
+  if ((parent.type === 'MemberExpression' || parent.type === 'OptionalMemberExpression') && key === 'property' && !parent.computed) return false;
+  return !parent.type.startsWith('TS') || parent.type === 'TSAsExpression' || parent.type === 'TSSatisfiesExpression' || parent.type === 'TSNonNullExpression';
+};
+/** Whether an expression holds, at any depth, a msg()/msgc() call or the name of one of `tables`. */
+function mentionsLabel(node, tables) {
+  if (!node) return false;
+  if (isMsgCall(node) || (node.type === 'Identifier' && tables.has(node.name))) return true;
+  let found = false;
+  traverse(node, {
+    noScope: true,
+    CallExpression(p) {
+      if (isMsgCall(p.node)) found = true;
+    },
+    Identifier(p) {
+      if (tables.has(p.node.name) && isReference(p)) found = true;
+    },
+  });
+  return found;
+}
+/**
+ * Properties that never hold text, whatever the table: a read that ends on one is not a label unless
+ * the table's value there plainly mentions one. hardcoded.test.ts pins the list.
+ */
+export const NON_TEXT_PROPERTIES = Object.freeze(['length', 'icon', 'id']);
 /** A member access as a step: its property name, a literal index as a string, or null for any. */
 const stepOf = (member) => {
   if (!member.computed) return member.property.name;
@@ -88,21 +110,20 @@ const stepOf = (member) => {
   return p.type === 'StringLiteral' || p.type === 'NumericLiteral' ? String(p.value) : null;
 };
 /**
- * The values a chain of steps reads from a table's value, or null where its shape can't be followed
- * (a call, a spread, a getter or method that the step may read). A field that names another label
- * table of the file is followed into it.
+ * The values a chain of steps reads from a table's value, or null where its shape can't be followed:
+ * anything but a plain object or array on the way (a name, a call, a conditional), a spread, a
+ * computed key, or a getter or method the step may read.
  */
-function reach(value, steps, tables) {
+function reach(value, steps) {
   let nodes = [value];
   for (const step of steps) {
     const next = [];
     for (const raw of nodes) {
-      const n = follow(raw, tables);
+      const n = unwrap(raw);
       if (n?.type === 'ObjectExpression') {
         for (const p of n.properties) {
-          if (p.type === 'SpreadElement') return null;
-          const key = p.computed ? null : (p.key.name ?? String(p.key.value));
-          if (step !== null && key !== null && key !== step) continue;
+          if (p.type === 'SpreadElement' || p.computed) return null;
+          if (step !== null && (p.key.name ?? String(p.key.value)) !== step) continue;
           if (p.type !== 'ObjectProperty') return null;
           next.push(p.value);
         }
@@ -119,32 +140,29 @@ function reach(value, steps, tables) {
   }
   return nodes;
 }
-/** A value, with a name of another label table of the file replaced by that table's value. */
-function follow(node, tables, seen = new Set()) {
-  const n = unwrap(node);
-  if (n?.type !== 'Identifier' || !tables.has(n.name) || seen.has(n.name)) return n;
-  seen.add(n.name);
-  return follow(tables.get(n.name), tables, seen);
-}
 /**
- * Whether a value a table holds is shown as a label: a msg()/msgc() call, the name of another label
- * table, an array of labels, or a value other than an object or array that holds a msg() call.
+ * Whether a value is proven not to be a label: a number, boolean, null or undefined; a string (the
+ * other rules read those); or an object or array that mentions no label at any depth. Anything else
+ * (a name, a call, a conditional, a template with values, a member chain) is not proven.
  */
-function isLabel(node, tables) {
+function notLabel(node, tables) {
   const n = unwrap(node);
-  if (n?.type === 'Identifier') return tables.has(n.name);
-  if (n?.type === 'ArrayExpression') return n.elements.some((e) => e && e.type !== 'SpreadElement' && isLabel(e, tables));
-  if (n?.type === 'ObjectExpression') return false;
-  return holdsMsg(n);
-}
-/** Whether a value names a label table directly: itself, a field, an element or a branch. */
-function namesTable(node, tables) {
-  const n = unwrap(node);
-  if (n?.type === 'Identifier') return tables.has(n.name);
-  if (n?.type === 'ObjectExpression') return n.properties.some((p) => p.type === 'ObjectProperty' && namesTable(p.value, tables));
-  if (n?.type === 'ArrayExpression') return n.elements.some((e) => e && namesTable(e, tables));
-  if (n?.type === 'ConditionalExpression') return namesTable(n.consequent, tables) || namesTable(n.alternate, tables);
-  return false;
+  switch (n?.type) {
+    case 'NumericLiteral':
+    case 'BooleanLiteral':
+    case 'NullLiteral':
+    case 'StringLiteral':
+      return true;
+    case 'Identifier':
+      return n.name === 'undefined';
+    case 'TemplateLiteral':
+      return n.expressions.length === 0;
+    case 'ObjectExpression':
+    case 'ArrayExpression':
+      return !mentionsLabel(n, tables);
+    default:
+      return false;
+  }
 }
 
 /** Findings and markers of one file's code. */
@@ -206,8 +224,8 @@ export function scan(code, file) {
     }
   };
   const ast = parse(code, file);
-  // 9. Module-level consts whose value holds a msg()/msgc() call: label tables, shown with t().
-  // A const that names another table (`const T = { a: W }`, W a msg()) is one too: repeat until none is added.
+  // 9. Label tables: module-level consts whose value mentions a msg()/msgc() call, or another label
+  // table, anywhere (`const T = { a: W }`, W a msg()); repeated until none is added. Shown with t().
   const labelTables = new Map();
   const declarators = [];
   for (const statement of ast.program.body) {
@@ -218,16 +236,16 @@ export function scan(code, file) {
   for (let added = true; added; ) {
     added = false;
     for (const d of declarators)
-      if (!labelTables.has(d.id.name) && (holdsMsg(d.init) || namesTable(d.init, labelTables))) {
+      if (!labelTables.has(d.id.name) && mentionsLabel(d.init, labelTables)) {
         labelTables.set(d.id.name, d.init);
         added = true;
       }
   }
   /**
-   * The table a member chain (`LABELS[kind].label`, `STEPS[0]`) or a name reads from, when what it
-   * reads is a label: a chain that ends on another field of the table (`LABELS[k].icon`) or on an
-   * array's `.length` is not one. Where the table's shape can't be followed, any chain but `.length`
-   * counts.
+   * The table a member chain (`LABELS[kind].label`, `STEPS[0]`) or a name reads from, unless what it
+   * reads is proven not to be a label (fails closed): every value it reaches is a `notLabel`, or it
+   * ends on one of NON_TEXT_PROPERTIES (`STEPS.length`, `LABELS[k].icon`) where no value it reaches
+   * mentions a label.
    */
   const tableOf = (node) => {
     const steps = [];
@@ -237,9 +255,11 @@ export function scan(code, file) {
       n = n.object ?? n.expression;
     }
     if (n?.type !== 'Identifier' || !labelTables.has(n.name)) return null;
-    const reached = reach(labelTables.get(n.name), steps, labelTables);
-    if (reached === null) return steps.at(-1) === 'length' ? null : n.name;
-    return reached.some((value) => isLabel(value, labelTables)) ? n.name : null;
+    const reached = reach(labelTables.get(n.name), steps);
+    if (reached?.every((value) => notLabel(value, labelTables))) return null;
+    const last = steps.at(-1);
+    if (NON_TEXT_PROPERTIES.includes(last) && !reached?.some((value) => mentionsLabel(value, labelTables))) return null;
+    return n.name;
   };
   const rawLabel = (node, where) => {
     if (!node || isI18nCall(node)) return;

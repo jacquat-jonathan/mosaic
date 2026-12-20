@@ -357,7 +357,10 @@ function WorkflowCatalog({
                   metadata={[
                     { label: t("Agent"), value: agent.name },
                     { label: t("Model"), value: agent.model || t("Claude Code default") },
-                    { label: t("May change without review"), value: allowedFolders(agent).join(", ") || t("None") },
+                    {
+                      label: t("May change without review"),
+                      value: allowedFolders(agent).join(", ") || tc("no folders", "None"),
+                    },
                     {
                       label: t("Board and calendar"),
                       value: canChangePlanner(agent) ? t("Can change") : t("Can't change"),

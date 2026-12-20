@@ -796,7 +796,7 @@ function AvailableBoardView() {
             >
               <option value="active">{t("Active")}</option>
               <option value="archived">{tc("board filter: archived tasks", "Archive")}</option>
-              <option value="trash">{t("Deleted")}</option>
+              <option value="trash">{tc("board filter: deleted tasks", "Deleted")}</option>
             </Select>
             {currentView ? (
               <Badge className="board-current-view" title={t("The filters match this saved view")}>
@@ -1471,7 +1471,11 @@ function TaskCard({
             {progress.total > 0 && (
               <span>{t("{done}/{total} subtasks", { done: progress.done, total: progress.total })}</span>
             )}
-            {task.trashed_at ? <span>{t("Deleted")}</span> : historical && <span>{t("Archived")}</span>}
+            {task.trashed_at ? (
+              <span>{tc("task state", "Deleted")}</span>
+            ) : (
+              historical && <span>{tc("task state", "Archived")}</span>
+            )}
           </div>
         ) : undefined
       }

@@ -9,7 +9,7 @@ import { openBoardTask } from "../../state/boardTask";
 import { statusTitle } from "../../views/planner/plannerModel";
 import { useBoardTasks, taskView, watchBoardTasks } from "./taskCards";
 import type { CanvasNode } from "./jsonCanvas";
-import { t, tn } from "../../i18n";
+import { t, tc, tn } from "../../i18n";
 import { date as formatDate } from "../../i18n/format";
 
 /** Shows the tasks of the open vault while mounted (see `watchBoardTasks`). */
@@ -49,8 +49,8 @@ export function TaskCard({
         ? t("Board unavailable")
         : view.kind === "task" && view.lifecycle !== "active"
           ? view.lifecycle === "trash"
-            ? t("Deleted")
-            : t("Archived")
+            ? tc("task state", "Deleted")
+            : tc("task state", "Archived")
           : null;
   return (
     <>

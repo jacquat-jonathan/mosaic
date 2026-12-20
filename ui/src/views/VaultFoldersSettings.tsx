@@ -28,7 +28,7 @@ import {
 import { BackupSettings } from "./BackupSettings";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./vaultFoldersSettings.css";
-import { type MessageKey, msg, msgc, t, tx } from "../i18n";
+import { type MessageKey, msg, msgc, t, tc, tx } from "../i18n";
 
 const FOLDER_KEYS = [
   "agents_folder",
@@ -197,7 +197,7 @@ function FolderField({
                     ...(!note && name !== "agents_folder"
                       ? [{ id: "", label: t("Vault root") }]
                       : note
-                        ? [{ id: "", label: t("None") }]
+                        ? [{ id: "", label: tc("no note chosen", "None") }]
                         : []),
                     ...entries
                       .filter((entry) => (note ? !entry.is_dir && entry.path.endsWith(".md") : entry.is_dir))
@@ -207,7 +207,7 @@ function FolderField({
                 })
               }
             >
-              {path || (note ? t("None") : t("Vault root"))}…
+              {path || (note ? tc("no note chosen", "None") : t("Vault root"))}…
             </Button>
             {!note && (
               <Button

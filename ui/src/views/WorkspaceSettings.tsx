@@ -12,7 +12,7 @@ import { loadVaultPreferences, saveVaultPreferences, useVaultPreferences } from 
 import { DesignSystemScope } from "./DesignSystemScope";
 import { AppPreference, SectionReset } from "./PreferenceControls";
 import "./preferenceSettings.css";
-import { t, tx } from "../i18n";
+import { t, tc, tx } from "../i18n";
 
 function StartupNote({ root }: { root: string | null }) {
   const { value, error: loadError } = useVaultPreferences();
@@ -76,7 +76,7 @@ function StartupNote({ root }: { root: string | null }) {
             useUi.getState().openPicker({
               placeholder: t("Choose startup note"),
               items: [
-                { id: "", label: t("None") },
+                { id: "", label: tc("no note chosen", "None") },
                 ...entries
                   .filter((entry) => !entry.is_dir && entry.path.endsWith(".md"))
                   .map((entry) => ({ id: entry.path, label: entry.path })),
@@ -85,7 +85,7 @@ function StartupNote({ root }: { root: string | null }) {
             });
           }}
         >
-          {path || t("None")}…
+          {path || tc("no note chosen", "None")}…
         </Button>
         <IconButton
           label={t("Reset Startup note")}

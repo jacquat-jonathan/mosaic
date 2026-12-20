@@ -21,26 +21,26 @@ export function latestRun(runs: AgentRun[], agent: string): AgentRun | undefined
 export function runState(run: AgentRun, needsReview = false) {
   switch (run.status) {
     case "queued":
-      return t("Waiting");
+      return tc("workflow run status", "Waiting");
     case "running":
-      return t("Running");
+      return tc("workflow run status", "Running");
     case "failed":
-      return t("Failed");
+      return tc("workflow run status", "Failed");
     case "skipped":
-      return t("Skipped");
+      return tc("workflow run status", "Skipped");
     case "cancelled":
-      return t("Cancelled");
+      return tc("workflow run status", "Cancelled");
     case "stopped":
-      return t("Stopped");
+      return tc("workflow run status", "Stopped");
     case "interrupted":
-      return t("Interrupted");
+      return tc("workflow run status", "Interrupted");
     default:
-      return needsReview ? t("Needs review") : t("Completed");
+      return needsReview ? t("Needs review") : tc("workflow run status", "Completed");
   }
 }
 export function runDuration(run: AgentRun) {
   if (run.status === "running") return t("In progress");
-  if (run.status === "queued") return t("Waiting");
+  if (run.status === "queued") return tc("workflow run status", "Waiting");
   // A cancelled run never ran: its times only tell how long it waited.
   if (run.status === "cancelled" || run.finished === null) return "—";
   const seconds = Math.max(0, Math.round(run.finished - run.started));

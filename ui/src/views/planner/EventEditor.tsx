@@ -527,7 +527,7 @@ export function EventEditor({
       <fieldset className="planner-editor-fields" disabled={busy || !!lockedBecause} aria-label={t("Event details")}>
         {recurring && (
           <fieldset className="event-scope">
-            <legend>{t("Edit")}</legend>
+            <legend>{tc("which occurrences of a repeating event to change", "Edit")}</legend>
             <label>
               <input
                 name={scopeName}

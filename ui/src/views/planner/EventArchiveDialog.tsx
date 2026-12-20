@@ -6,7 +6,7 @@ import { useVault } from "../../state/vault";
 import { DesignSystemScope } from "../DesignSystemScope";
 import "./calendarDialogs.css";
 import { sessionGeneration } from "../../state/vaultSession";
-import { t } from "../../i18n";
+import { t, tc } from "../../i18n";
 import { dateTime } from "../../i18n/format";
 
 export function EventArchiveDialog({
@@ -113,8 +113,8 @@ export function EventArchiveDialog({
             value={view}
             disabled={busy}
             options={[
-              { value: "archive", label: t("Archive") },
-              { value: "trash", label: t("Deleted") },
+              { value: "archive", label: tc("event archive view", "Archive") },
+              { value: "trash", label: tc("event archive view", "Deleted") },
             ]}
             onChange={setView}
           />

@@ -16,10 +16,10 @@ import {
 import { deleteCustomTheme, duplicateTheme, setCustomThemeColor, updateCustomTheme } from "../state/customThemes";
 import { useSettings } from "../state/settings";
 import { useUi } from "../state/ui";
-import { msg, t, tn, type MessageKey } from "../i18n";
+import { msg, msgc, t, tn, type MessageKey } from "../i18n";
 
 export const COLOR_LABELS: Record<keyof ThemeColors, { label: MessageKey; hint: MessageKey }> = {
-  bg: { label: msg("Page"), hint: msg("Background of notes and dialogs") },
+  bg: { label: msgc("theme color", "Page"), hint: msg("Background of notes and dialogs") },
   side: { label: msg("Sidebar"), hint: msg("Navigation and panels") },
   text: { label: msg("Text"), hint: msg("Body text and headings") },
   muted: { label: msg("Secondary text"), hint: msg("Hints, labels and metadata") },

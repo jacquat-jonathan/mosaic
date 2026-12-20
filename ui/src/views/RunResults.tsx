@@ -7,7 +7,7 @@ import { useWorkspace } from "../state/workspace";
 import { dayAndTime } from "../time";
 import { pendingForRun, runResult, workflowRunState } from "./workflowPresentation";
 import "./runResults.css";
-import { t, tn } from "../i18n";
+import { t, tc, tn } from "../i18n";
 
 /** How many results the list shows; the ledger below has every run. */
 export const RESULTS_SHOWN = 30;
@@ -65,7 +65,12 @@ export function RunResults({ runs, pending }: { runs: AgentRun[]; pending: Propo
                 >
                   <header className="run-result-header">
                     {isUnread && (
-                      <span className="run-result-dot" role="img" aria-label={t("Unread")} title={t("Unread")} />
+                      <span
+                        className="run-result-dot"
+                        role="img"
+                        aria-label={tc("an unread run result", "Unread")}
+                        title={tc("an unread run result", "Unread")}
+                      />
                     )}
                     <h3>{run.title}</h3>
                     <StatusLabel state={workflowRunState(run, reviews.length > 0)} />

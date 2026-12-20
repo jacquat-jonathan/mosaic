@@ -7,7 +7,7 @@ import { editorScope } from "./designSystemDom";
 import { useVault } from "../state/vault";
 import "./queryControls.css";
 import { errorMessage, type QueryResult, type QueryRow } from "../ipc/types";
-import { t } from "../i18n";
+import { t, tc } from "../i18n";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -112,8 +112,8 @@ export function queryTable(
   if (!r.rows.length)
     return `<div class="query-empty" role="status">${esc(tasks ? t("No matching tasks.") : t("No matching notes."))}</div>`;
   const head = tasks
-    ? `<tr>${sortHead(t("Task"), "text", sort)}${sortHead(t("Note"), "title", sort)}${r.columns.map((c) => sortHead(c, c, sort)).join("")}</tr>`
-    : `<tr>${sortHead(t("Note"), "title", sort)}${r.columns.map((c) => sortHead(c, c, sort)).join("")}</tr>`;
+    ? `<tr>${sortHead(t("Task"), "text", sort)}${sortHead(tc("query table column", "Note"), "title", sort)}${r.columns.map((c) => sortHead(c, c, sort)).join("")}</tr>`
+    : `<tr>${sortHead(tc("query table column", "Note"), "title", sort)}${r.columns.map((c) => sortHead(c, c, sort)).join("")}</tr>`;
   const body = r.rows
     .map((row) => {
       const cols = r.columns.map((c) => `<td>${esc(cell(row, c))}</td>`).join("");

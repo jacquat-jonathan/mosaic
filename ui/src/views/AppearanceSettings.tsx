@@ -18,7 +18,7 @@ import { CustomCssSettings } from "./CustomCssSettings";
 import { CustomThemeEditor } from "./CustomThemeEditor";
 import { ThemeBuilder } from "./ThemeBuilder";
 import "./appearanceSettings.css";
-import { t, tx } from "../i18n";
+import { t, tc, tx } from "../i18n";
 
 const APPEARANCE_KEYS = [
   "theme",
@@ -303,9 +303,9 @@ export function AppearanceSettings() {
               onChange={(value) => s.set("noteWidth", value)}
               options={[
                 { value: "narrow", label: t("Narrow") },
-                { value: "medium", label: t("Medium") },
+                { value: "medium", label: tc("note width", "Medium") },
                 { value: "wide", label: t("Wide") },
-                { value: "full", label: t("Full") },
+                { value: "full", label: tc("note width", "Full") },
               ]}
             />
           )}

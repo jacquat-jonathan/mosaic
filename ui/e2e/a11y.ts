@@ -28,9 +28,11 @@ async function settle(page: Page) {
  * (`axe.allowed`), which must match on the element and in number. The layout rules run in light and
  * dark and are compared with ui/e2e/a11y-layout.recorded.json; differences are attached, not failed.
  */
-export async function checkA11y(page: Page, info: TestInfo, state: string) {
+export async function checkA11y(page: Page, info: TestInfo, state: string, scope?: string) {
   await settle(page);
-  const gate = await new AxeBuilder({ page }).withTags(TAGS).disableRules(LAYOUT_RULES).analyze();
+  // A scope that selects nothing would scan nothing and pass.
+  if (scope) await expect(page.locator(scope)).not.toHaveCount(0);
+  const gate = await builder(page, scope).withTags(TAGS).disableRules(LAYOUT_RULES).analyze();
   const expected = allowed[state] ?? {};
   const problems: string[] = [];
   for (const violation of gate.violations) {
@@ -61,7 +63,18 @@ export async function checkA11y(page: Page, info: TestInfo, state: string) {
   // Recording (A11Y_RECORD=1) lists the problems instead of failing, so every state gets measured.
   if (process.env.A11Y_RECORD) console.log(`[a11y] ${state}: ${problems.length ? problems.join("\n") : "clean"}`);
   else expect(problems, `accessibility problems in ${state}`).toEqual([]);
-  await reportLayout(page, info, state);
+  await reportLayout(page, info, state, scope);
+}
+
+/**
+ * axe on the whole page, or on the part `scope` selects. A state that only adds a part to a screen
+ * another state scans whole (a notice in the event editor, a line on an account card) scans that
+ * part: the rest of the screen is that other state's, with its allowed entries, and is not counted
+ * twice under a new name.
+ */
+function builder(page: Page, scope?: string) {
+  const axe = new AxeBuilder({ page });
+  return scope ? axe.include(scope) : axe;
 }
 
 /**
@@ -72,13 +85,13 @@ export function stableTarget(target: string) {
   return target.replace(/#_r_[\w-]*/g, "#useId").replace(/\[datetime="[^"]*"\]/g, "[datetime]");
 }
 
-async function reportLayout(page: Page, info: TestInfo, state: string) {
+async function reportLayout(page: Page, info: TestInfo, state: string, scope?: string) {
   const recorded = JSON.parse(readFileSync(layoutFile, "utf8")) as Layout;
   const current: Record<string, Record<string, string[]>> = {};
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
     await settle(page);
-    const result = await new AxeBuilder({ page }).withRules(LAYOUT_RULES).analyze();
+    const result = await builder(page, scope).withRules(LAYOUT_RULES).analyze();
     current[scheme] = Object.fromEntries(
       LAYOUT_RULES.map((rule) => [
         rule,

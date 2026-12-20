@@ -15,6 +15,9 @@
 //!   starts doubles each time, up to [`INTERVAL`]. "Sync now" and the timer are not held back.
 //! - A pass that was the first one of a calendar only brought its events in; one more follows
 //!   at once, to send what was put into the calendar in Mosaic meanwhile.
+//! - A dry run, a new password, a sign-in and a removal hold the account like a pass, and are
+//!   refused while one runs. A hold is not a pass: it does not push the timer's next pass
+//!   back, and a pass asked for during it is owed when it ends, also when it failed.
 //! - "Sync now" is a person asking: the pass it starts (or the one it queues behind a running
 //!   one) does not wait for the time Mosaic set itself after a failed pass. The engine still
 //!   keeps a wait the server asked for. The timer and a change never skip either.
@@ -64,6 +67,8 @@ pub(crate) enum Asked {
 #[derive(Debug, Default)]
 pub(crate) struct Scheduler {
     slots: HashMap<String, Slot>,
+    /// See [`Scheduler::take_owed`].
+    owed: Vec<String>,
 }
 
 impl Scheduler {
@@ -111,16 +116,32 @@ impl Scheduler {
         more
     }
 
-    /// Ends a hold on `account` that was not a pass (a dry run, a sign-in): the account is
-    /// free. `true`: a pass was asked for meanwhile, and the caller asks for it again.
-    pub(crate) fn free(&mut self, account: &str) -> bool {
+    /// Takes `account` for something that is not a pass and must not overlap one (a dry run,
+    /// a new password, a sign-in, a removal). `false`: a pass or another hold has it. It is not
+    /// a pass start: the timer's next pass of the account is not pushed back by it.
+    pub(crate) fn hold(&mut self, account: &str) -> bool {
+        let slot = self.slots.entry(account.to_string()).or_default();
+        !std::mem::replace(&mut slot.running, true)
+    }
+
+    /// Ends whatever has `account` without a pass having ended: a hold, a pass that could not
+    /// start, a pass that panicked. The account is free. A pass that was asked for meanwhile
+    /// is not lost with it, whatever became of what held the account: it is owed
+    /// ([`Scheduler::take_owed`]).
+    pub(crate) fn free(&mut self, account: &str) {
         let Some(slot) = self.slots.get_mut(account) else {
-            return false;
+            return;
         };
-        let owed = slot.again;
-        slot.again = false;
         slot.running = false;
-        owed
+        if std::mem::take(&mut slot.again) && !self.owed.iter().any(|id| id == account) {
+            self.owed.push(account.to_string());
+        }
+    }
+
+    /// The accounts a pass was asked for while something else held them. Whoever takes them
+    /// asks for those passes.
+    pub(crate) fn take_owed(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.owed)
     }
 
     pub(crate) fn running(&self, account: &str) -> bool {
@@ -131,6 +152,7 @@ impl Scheduler {
     pub(crate) fn forget(&mut self, account: &str) {
         if !self.running(account) {
             self.slots.remove(account);
+            self.owed.retain(|id| id != account);
         }
     }
 

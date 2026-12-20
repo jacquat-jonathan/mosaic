@@ -1313,7 +1313,10 @@ host's tests pins it.
 - **One pass per account at a time.** A request while one runs starts nothing; the running
   pass is followed by exactly one more, however many requests came. A dry run, a new
   password, a sign-in and a removal hold the account the same way, and are refused with
-  "this account is syncing right now; try again in a moment" while a pass runs. A pass or a
+  "this account is syncing right now; try again in a moment" while a pass runs. Such a hold is
+  not a pass: it does not push the timer's next pass back, and a pass that is asked for during
+  it is owed when it ends, whether the command worked or failed (the command starts it, and
+  the timer does if the command could not). A pass or a
   held command that panics gives the account back as it unwinds (drop guards in
   `calendar_sync/service.rs`), so no account stays "syncing" until the app restarts; after a
   pass that ended that way the card says "The last sync of this account stopped unexpectedly;

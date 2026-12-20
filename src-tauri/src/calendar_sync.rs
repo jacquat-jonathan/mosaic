@@ -191,6 +191,21 @@ fn start(
     requested
 }
 
+/// Asks for a pass of each account in `also`, and of each account a pass was asked for while a
+/// command held it. Called after every such command, whether it worked or not, and by the
+/// timer: a request made during a hold is never dropped with the hold.
+fn start_owed(app: &AppHandle, workspace: &Arc<Workspace>, also: Vec<String>) {
+    let mut accounts = also;
+    for account in service::owed_accounts(&workspace.planner, &shared(app)) {
+        if !accounts.contains(&account) {
+            accounts.push(account);
+        }
+    }
+    if !accounts.is_empty() {
+        start(app, workspace, accounts, AskedBy::Schedule);
+    }
+}
+
 /// Starts the timer, once: a first look shortly after launch, then one every half minute for
 /// accounts that are due. It does nothing while no vault is open or the vault has no account.
 pub(crate) fn start_timer(app: &AppHandle) {
@@ -206,9 +221,7 @@ pub(crate) fn start_timer(app: &AppHandle) {
             loop {
                 if let Ok(workspace) = app.state::<AppState>().get() {
                     let due = service::due_accounts(&workspace.planner, &shared(&app));
-                    if !due.is_empty() {
-                        start(&app, &workspace, due, AskedBy::Schedule);
-                    }
+                    start_owed(&app, &workspace, due);
                 }
                 std::thread::sleep(scheduler::TICK);
             }
@@ -345,10 +358,15 @@ pub(crate) async fn calendar_sync_update_password(
     let account = blocking(move || {
         service::update_password(&planner.planner, &backend()?, &shared, &id, &password)
     })
-    .await?;
-    start(&app, &workspace, vec![account_id], AskedBy::Schedule);
+    .await;
+    // With the new password the account syncs again; a refused one starts nothing new.
+    start_owed(
+        &app,
+        &workspace,
+        account.iter().map(|_| account_id.clone()).collect(),
+    );
     announce(&app, &workspace);
-    Ok(account)
+    account
 }
 
 #[tauri::command]
@@ -451,9 +469,11 @@ pub(crate) async fn calendar_sync_reauthorize(
         service::reauthorize(&planner.planner, &backend()?, &shared, &browser, &id)
     })
     .await;
-    if account.is_ok() {
-        start(&app, &workspace, vec![account_id], AskedBy::Schedule);
-    }
+    start_owed(
+        &app,
+        &workspace,
+        account.iter().map(|_| account_id.clone()).collect(),
+    );
     announce(&app, &workspace);
     account
 }
@@ -471,14 +491,12 @@ pub(crate) async fn calendar_sync_preview(
     let workspace = state.get_for(&generation)?;
     let shared = shared(&app);
     let (planner, id) = (workspace.clone(), account_id.clone());
-    let (report, owed) = blocking(move || {
+    let report = blocking(move || {
         service::preview(&planner.planner, &backend()?, &shared, &id, &calendar_ids)
     })
-    .await?;
-    if owed {
-        start(&app, &workspace, vec![account_id], AskedBy::Schedule);
-    }
-    Ok(report)
+    .await;
+    start_owed(&app, &workspace, Vec::new());
+    report
 }
 
 #[tauri::command(async)]
@@ -616,7 +634,10 @@ pub(crate) async fn calendar_sync_remove_account(
             trash_events,
         )
     })
-    .await?;
+    .await;
+    // A removal that failed leaves the account, and the pass that was asked for meanwhile.
+    start_owed(&app, &workspace, Vec::new());
+    let removed = removed?;
     crate::planner::changed(&app, &workspace, Vec::new())?;
     announce(&app, &workspace);
     Ok(removed)

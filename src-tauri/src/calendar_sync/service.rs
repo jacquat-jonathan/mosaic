@@ -157,11 +157,9 @@ impl SyncShared {
 
     /// Takes the account for something that must not overlap a pass. `None`: one is running.
     fn hold<'a>(&'a self, account: &'a str) -> Option<Held<'a>> {
-        let mut scheduler = lock(&self.scheduler);
-        if scheduler.running(account) {
-            return None;
-        }
-        (scheduler.request(account, Utc::now()) == Asked::Start).then_some(Held {
+        // The lock is given back before the guard exists: dropping a guard takes it again.
+        let taken = lock(&self.scheduler).hold(account);
+        taken.then(|| Held {
             shared: self,
             account,
         })
@@ -171,18 +169,11 @@ impl SyncShared {
 /// An account taken for something that is not a pass and must not overlap one. Dropping it
 /// gives the account back, also when what held it panicked: without that the account would
 /// stay "syncing", with "Sync now" only queueing and removal refused, until the app restarts.
+/// A pass that was asked for meanwhile is then owed ([`owed_accounts`]), whether what held the
+/// account worked or not.
 struct Held<'a> {
     shared: &'a SyncShared,
     account: &'a str,
-}
-
-impl Held<'_> {
-    /// Gives the account back. `true`: a pass was asked for meanwhile; the caller asks again.
-    fn release(self) -> bool {
-        let owed = lock(&self.shared.scheduler).free(self.account);
-        std::mem::forget(self);
-        owed
-    }
 }
 
 impl Drop for Held<'_> {
@@ -429,6 +420,20 @@ pub(crate) fn due_accounts(planner: &PlannerService, shared: &SyncShared) -> Vec
         .collect()
 }
 
+/// The accounts of this vault that a pass was asked for while a command held them (a dry run,
+/// a new password, a sign-in, a removal that failed). The caller asks for those passes: after
+/// every such command, whatever became of it, and on the timer.
+pub(crate) fn owed_accounts(planner: &PlannerService, shared: &SyncShared) -> Vec<String> {
+    let owed = lock(&shared.scheduler).take_owed();
+    if owed.is_empty() {
+        return owed;
+    }
+    let known = planner.sync_accounts().unwrap_or_default();
+    owed.into_iter()
+        .filter(|id| known.iter().any(|account| &account.id == id))
+        .collect()
+}
+
 /// The accounts a change made in Mosaic starts a pass for now: those that have something to
 /// send, may run, and are not held back after passes that left the same work behind.
 pub(crate) fn outbound_accounts(planner: &PlannerService, shared: &SyncShared) -> Vec<String> {
@@ -497,15 +502,14 @@ pub(crate) fn accounts_to_sync(
 }
 
 /// What a first pass of `calendar_ids` would bring in, without changing anything in Mosaic or
-/// on the server. `true` in the second place: a pass was asked for meanwhile, and the caller
-/// asks for it again.
+/// on the server.
 pub(crate) fn preview<S: SecretStore>(
     planner: &PlannerService,
     backend: &Backend<S>,
     shared: &SyncShared,
     account_id: &str,
     calendar_ids: &[String],
-) -> CmdResult<(SyncReport, bool)> {
+) -> CmdResult<SyncReport> {
     let account = account(planner, account_id)?;
     let known = planner.sync_calendars(Some(account_id))?;
     if let Some(unknown) = calendar_ids
@@ -517,9 +521,8 @@ pub(crate) fn preview<S: SecretStore>(
     let Some(held) = shared.hold(account_id) else {
         return Err(invalid(BUSY));
     };
-    let report = run(planner, backend, &account, &Run::Preview(calendar_ids));
-    let owed = held.release();
-    Ok((report?, owed))
+    let _held = held;
+    run(planner, backend, &account, &Run::Preview(calendar_ids))
 }
 
 /// Connects a CalDAV account with a password. Nothing is imported: its calendars come switched
@@ -571,8 +574,7 @@ pub(crate) fn update_password<S: SecretStore>(
         account_id,
         password,
     ));
-    // A pass asked for meanwhile is not owed: the caller starts one for the new password.
-    held.release();
+    drop(held);
     lock(&shared.errors).remove(account_id);
     view(planner, backend, shared, updated?)
 }
@@ -711,7 +713,7 @@ pub(crate) fn reauthorize<S: SecretStore>(
     let done = signed_in(backend, shared, browser, &client_id, |google, sign_in| {
         wait(google.reauthorize(planner, sign_in, account_id))
     });
-    held.release();
+    drop(held);
     let account = done?;
     lock(&shared.errors).remove(account_id);
     view(planner, backend, shared, account)
@@ -793,7 +795,7 @@ pub(crate) fn remove_account<S: SecretStore>(
         _ => engine::remove_account(planner, &backend.secrets, account_id, trash_events)
             .map(|()| None),
     };
-    held.release();
+    drop(held);
     let notice = removed?;
     lock(&shared.errors).remove(account_id);
     lock(&shared.scheduler).forget(account_id);

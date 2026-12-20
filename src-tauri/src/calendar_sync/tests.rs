@@ -338,13 +338,15 @@ fn requests_while_a_pass_runs_become_one_more_pass_not_one_each() {
     // A pass nobody asked for again is followed by one more only when it says so itself.
     assert!(scheduler.finished("a", true, now));
     assert!(!scheduler.finished("a", false, now));
-    // A hold that was not a pass says whether a pass is owed, and frees the account.
+    // A pass that could not start frees the account; the pass asked for behind it is owed.
     assert_eq!(scheduler.request("a", now), Asked::Start);
     assert_eq!(scheduler.request("a", now), Asked::Queued);
-    assert!(scheduler.free("a"));
+    scheduler.free("a");
     assert!(!scheduler.running("a"));
-    assert!(!scheduler.free("a"));
-    assert!(!scheduler.free("nobody"));
+    assert_eq!(scheduler.take_owed(), ["a"]);
+    scheduler.free("a");
+    scheduler.free("nobody");
+    assert!(scheduler.take_owed().is_empty());
     assert!(!scheduler.finished("nobody", true, now));
     // A removed account is forgotten, but not while something of it still runs.
     assert_eq!(scheduler.request("b", now), Asked::Queued);
@@ -352,7 +354,36 @@ fn requests_while_a_pass_runs_become_one_more_pass_not_one_each() {
     assert!(scheduler.running("b"));
     scheduler.free("b");
     scheduler.forget("b");
+    assert!(scheduler.take_owed().is_empty(), "nothing is owed to it");
     assert_eq!(scheduler.request("b", now), Asked::Start);
+}
+
+#[test]
+fn a_hold_is_not_a_pass_and_what_was_asked_for_during_it_is_owed_however_it_ends() {
+    let start = Utc::now();
+    let account = stored_account(SyncAccountStatus::Active, None);
+    let mut scheduler = Scheduler::default();
+    assert_eq!(scheduler.request("a", start), Asked::Start);
+    scheduler.finished("a", false, start);
+    // A quarter of an hour later the account is due. A dry run or a sign-in holds it then.
+    let now = start + INTERVAL;
+    assert!(scheduler.due(&account, now));
+    assert!(scheduler.hold("a"));
+    assert!(!scheduler.hold("a"), "one thing at a time");
+    assert!(scheduler.running("a") && !scheduler.due(&account, now));
+    // Two requests meanwhile start nothing.
+    assert_eq!(scheduler.request("a", now), Asked::Queued);
+    assert_eq!(scheduler.request_by_person("a", now), Asked::Queued);
+    scheduler.free("a");
+    // The hold did not count as a pass start: the timer's pass is not pushed back by it.
+    assert!(scheduler.due(&account, now));
+    // And the request is owed, once, as the person's.
+    assert_eq!(scheduler.take_owed(), ["a"]);
+    assert!(scheduler.take_owed().is_empty());
+    assert_eq!(scheduler.request("a", now), Asked::Start);
+    assert!(scheduler.take_person("a"));
+    // A pass holds the account against a hold too.
+    assert!(!scheduler.hold("a"));
 }
 
 #[test]
@@ -774,7 +805,7 @@ fn connecting_a_password_account_imports_nothing_and_shows_what_a_first_pass_wou
     // The preview: what switching the calendar on would bring in. Nothing is written, here
     // or there, and the calendar is still off.
     bench.server.take_requests();
-    let (report, owed) = service::preview(
+    let report = service::preview(
         bench.planner(),
         &bench.backend,
         &bench.shared,
@@ -782,7 +813,8 @@ fn connecting_a_password_account_imports_nothing_and_shows_what_a_first_pass_wou
         std::slice::from_ref(&account.calendars[0].id),
     )
     .unwrap();
-    assert!(report.dry_run && !owed);
+    assert!(report.dry_run);
+    assert!(service::owed_accounts(bench.planner(), &bench.shared).is_empty());
     assert_eq!(report.outcome, SyncOutcome::Completed);
     assert_eq!(report.calendars[0].changes.len(), 3);
     assert!(bench.titles().is_empty());
@@ -927,7 +959,7 @@ fn a_vault_whose_keychain_is_empty_asks_for_the_password_again_and_imports_nothi
     assert_eq!((stored.failures, stored.backoff_until), (0, None));
     assert!(service::due_accounts(bench.planner(), &bench.shared).is_empty());
     // Looking at what a pass would do asks nothing either.
-    let (dry, _) = service::preview(
+    let dry = service::preview(
         bench.planner(),
         &bench.backend,
         &bench.shared,
@@ -984,20 +1016,30 @@ fn a_dry_run_is_refused_for_what_it_cannot_look_at() {
     assert_eq!(message(preview(&account.id, &[])), service::BUSY);
     bench.shared.abandon(&account.id);
     // A pass asked for during a dry run is owed after it.
-    let (shared, id, once) = (
-        bench.shared.clone(),
-        account.id.clone(),
-        AtomicUsize::new(0),
-    );
+    let asked = Arc::new(AtomicUsize::new(0));
+    let (shared, id, once) = (bench.shared.clone(), account.id.clone(), asked.clone());
     bench.server.before(move |_, _| {
         if once.fetch_add(1, Ordering::SeqCst) == 0 {
             assert_eq!(shared.request(&id), Asked::Queued);
         }
     });
-    let (report, owed) = preview(&account.id, &[]).unwrap();
-    bench.server.clear_before();
-    assert!(report.dry_run && owed);
+    let report = preview(&account.id, &[]).unwrap();
+    assert!(report.dry_run);
     assert!(!bench.shared.running(&account.id));
+    let owed = || service::owed_accounts(bench.planner(), &bench.shared);
+    assert_eq!(owed(), std::slice::from_ref(&account.id));
+    // The same when the dry run fails: the request is not dropped with it.
+    asked.store(0, Ordering::SeqCst);
+    bench.server.fail_next(None, Fault::Drop);
+    let failed = preview(&account.id, &[]);
+    assert!(
+        failed.is_ok_and(|report| matches!(report.outcome, SyncOutcome::Failed { .. })),
+        "the dry run fails"
+    );
+    bench.server.clear_before();
+    assert!(!bench.shared.running(&account.id));
+    assert_eq!(owed(), std::slice::from_ref(&account.id));
+    assert!(owed().is_empty());
 }
 
 // The deletion guard, listing again, conflicts.
@@ -1611,6 +1653,57 @@ fn a_google_sign_in_is_refused_cancelled_or_fails_with_a_sentence_and_leaves_not
     // And after all that, a sign-in works.
     let account = bench.sign_in_as(&bench.browser(Person::Agrees)).unwrap();
     assert_eq!(account.kind, "google");
+}
+
+/// A browser that can't be opened; while the sign-in that asked for it holds the account, the
+/// person chooses "Sync now".
+struct AsksMeanwhile<'a>(&'a SyncShared, &'a str);
+
+impl Browser for AsksMeanwhile<'_> {
+    fn open(&self, _: &str) -> bool {
+        assert_eq!(self.0.request_by_person(self.1), Asked::Queued);
+        false
+    }
+}
+
+#[test]
+fn a_sign_in_again_that_fails_keeps_the_pass_that_was_asked_for_meanwhile() {
+    let bench = Bench::google(2);
+    let account = bench.sign_in();
+    let browser = AsksMeanwhile(&bench.shared, &account.id);
+    let failed = service::reauthorize(
+        bench.planner(),
+        &bench.backend,
+        &bench.shared,
+        &browser,
+        &account.id,
+    );
+    assert!(failed.is_err());
+    assert!(!bench.shared.running(&account.id) && !bench.shared.signing_in());
+    // The pass that was asked for is not gone with the sign-in: it is owed, once, and the
+    // command (or the timer) starts it.
+    assert_eq!(
+        service::owed_accounts(bench.planner(), &bench.shared),
+        std::slice::from_ref(&account.id)
+    );
+    assert!(service::owed_accounts(bench.planner(), &bench.shared).is_empty());
+    let ends = bench.passes(&account.id, bench.shared.request(&account.id));
+    assert_eq!(outcome(&ends[0]), &SyncOutcome::Completed, "{ends:?}");
+
+    // An account that was removed meanwhile is owed nothing.
+    let browser = AsksMeanwhile(&bench.shared, &account.id);
+    let _ = service::reauthorize(
+        bench.planner(),
+        &bench.backend,
+        &bench.shared,
+        &browser,
+        &account.id,
+    );
+    bench
+        .planner()
+        .sync_remove_account(&account.id, false)
+        .unwrap();
+    assert!(service::owed_accounts(bench.planner(), &bench.shared).is_empty());
 }
 
 #[test]

@@ -164,11 +164,12 @@ and nothing you change in Mosaic is sent. Leave it on until these checks have pa
 throwaway calendar that you switch writable for the purpose (they are step 8 of
 [Outlook: first run additions](CALENDAR_SYNC.md#outlook-first-run-additions)):
 
-1. After a sync, **Recent sync activity** shows no "Outlook answered in a way Mosaic doesn't
-   recognise" for any calendar.
+1. After a sync, no calendar of the account says "Last sync failed: … Outlook answered in a way
+   Mosaic doesn't recognise" under its name, and **Recent sync activity** (**Show recent
+   activity**) lists no failed **Calendar** entry with that sentence.
 2. Delete an event in Outlook and sync: it is in Mosaic's Trash.
-3. Move an event to another synced calendar in Outlook and sync: it is in one calendar only in
-   Mosaic.
+3. Move an event, and then a repeating event, to another synced calendar in Outlook and sync:
+   each is in one calendar only in Mosaic.
 4. Delete an event in Outlook, then, before syncing, edit it in Mosaic and sync: it is created
    again in the calendar, not changed in **Deleted Items**.
 5. Look at **Deleted Items** in Outlook: Mosaic wrote nothing there.

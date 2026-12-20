@@ -441,7 +441,8 @@ test("add account: Google client set-up", async ({ page }, info) => {
   await checkA11y(page, info, "add-account-google-client");
 });
 
-test("add account: Google sign-in", async ({ page }, info) => {
+/** The Google sign-in form, with a client saved. */
+async function googleForm(page: Page) {
   const kinds = await addAccount(page, () =>
     page.evaluate(() =>
       window.__mosaic.mockInvoke("calendar_sync_save_google_client", {
@@ -454,7 +455,23 @@ test("add account: Google sign-in", async ({ page }, info) => {
   await kinds.getByRole("button", { name: /^Google/ }).click();
   const signIn = page.getByRole("dialog", { name: "Sign in with Google", exact: true });
   await expect(signIn.getByLabel("Google address", { exact: true })).toBeFocused();
+  return signIn;
+}
+
+test("add account: Google sign-in", async ({ page }, info) => {
+  await googleForm(page);
   await checkA11y(page, info, "add-account-google");
+});
+
+test("add account: waiting for Google's page", async ({ page }, info) => {
+  const signIn = await googleForm(page);
+  await signIn.getByLabel("Google address", { exact: true }).fill("ada@example.com");
+  await page.evaluate(() => window.__mosaic.mockInvoke("mock_calendar_sync", { op: "hold_sign_in" }));
+  await signIn.getByRole("button", { name: "Sign in with Google", exact: true }).click();
+  const waiting = page.getByRole("dialog", { name: "Waiting for your browser", exact: true });
+  await expect(waiting.getByText(/blocked or not allowed/)).toBeVisible();
+  await expect(waiting.getByRole("button", { name: "Cancel sign-in", exact: true })).toBeFocused();
+  await checkA11y(page, info, "add-account-google-waiting");
 });
 
 /** The Outlook registration form, with Settings' registration filled in when `saved`. */
@@ -487,7 +504,7 @@ test("add account: waiting for Microsoft's page", async ({ page }, info) => {
   await form.getByRole("button", { name: "Sign in with Microsoft", exact: true }).click();
   const waiting = page.getByRole("dialog", { name: "Waiting for your browser", exact: true });
   await expect(waiting.getByText(/If Microsoft says “Need admin approval”/)).toBeVisible();
-  await expect(waiting.getByRole("button", { name: "Cancel sign-in", exact: true })).toBeVisible();
+  await expect(waiting.getByRole("button", { name: "Cancel sign-in", exact: true })).toBeFocused();
   await checkA11y(page, info, "add-account-microsoft-waiting");
 });
 

@@ -78,6 +78,8 @@ describe("adding an Outlook account", () => {
     await hook("hold_sign_in");
     await user.click(signIn);
     const waiting = await screen.findByRole("dialog", { name: "Waiting for your browser" });
+    // The focus is on the one button there, not lost with the one that was pressed.
+    expect(document.activeElement).toBe(within(waiting).getByRole("button", { name: "Cancel sign-in" }));
     const status = within(waiting).getByRole("status").textContent;
     expect(status).toMatch(/as soon as Microsoft sends you back/);
     expect(status).toMatch(

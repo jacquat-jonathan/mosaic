@@ -35,6 +35,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// The sentence for a request that would overlap a running pass of the same account.
 pub(crate) const BUSY: &str = "this account is syncing right now; try again in a moment";
 /// The sentence for a second sign-in while one waits for the browser.
+/// Said when an account that signs in with a password, or of a kind this Mosaic doesn't know,
+/// is to be signed in again in the browser.
+pub(crate) const NOT_IN_THE_BROWSER: &str = "this account doesn't sign in in the browser";
 pub(crate) const SIGN_IN_WAITING: &str =
     "a sign-in is already waiting in the browser; finish it or cancel it first";
 pub(crate) const BROWSER_FAILED: &str = "Mosaic couldn't open your browser for the sign-in";
@@ -879,10 +882,11 @@ pub(crate) fn reauthorize<S: SecretStore>(
                 .unwrap_or((config.client_id, config.tenant));
             Service::Microsoft(id, tenant)
         }
-        _ => {
+        google::PROVIDER => {
             let config = google::GoogleConfig::of(&account)?;
             Service::Google(backend.google_client_id().unwrap_or(config.client_id))
         }
+        _ => return Err(invalid(NOT_IN_THE_BROWSER)),
     };
     if planner.sync_vault_is_copy()? {
         return Err(invalid(VAULT_COPY));

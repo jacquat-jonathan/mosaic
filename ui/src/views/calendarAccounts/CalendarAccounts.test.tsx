@@ -294,6 +294,8 @@ describe("adding an account", () => {
     await user.click(within(signIn).getByRole("button", { name: "Sign in with Google" }));
 
     const waiting = await screen.findByRole("dialog", { name: "Waiting for your browser" });
+    // The focus is on the one button there, not lost with the one that was pressed.
+    expect(document.activeElement).toBe(within(waiting).getByRole("button", { name: "Cancel sign-in" }));
     expect(within(waiting).getByRole("status").textContent).toMatch(/waits up to five minutes/);
     expect(within(waiting).getByRole("status").textContent).toMatch(/blocked or not allowed/);
     // Only Cancel is offered, and Escape does not close a wait.

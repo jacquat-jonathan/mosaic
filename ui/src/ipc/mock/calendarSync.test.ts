@@ -183,7 +183,7 @@ describe("accounts", () => {
       status: "active",
       status_detail: null,
     });
-    await refuses(calendarSync.reauthorize(account.id), "invalid", /not a Google account/);
+    await refuses(calendarSync.reauthorize(account.id), "invalid", /doesn't sign in in the browser/);
   });
 
   test("pausing stops the passes and resuming runs one", async () => {

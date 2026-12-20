@@ -203,7 +203,8 @@ export const calendarSyncCommands = {
   calendarSyncReauthorize: async (accountId, generation) => {
     checkGeneration(generation);
     const account = syncAccount(accountId);
-    if (account.kind !== "google" && account.kind !== "microsoft") throw err("invalid", "this is not a Google account");
+    if (account.kind !== "google" && account.kind !== "microsoft")
+      throw err("invalid", "this account doesn't sign in in the browser");
     if (M.sync.vaultCopy) throw err("invalid", VAULT_COPY);
     mockSyncFree(account);
     // A sign-in can't start without the client: the browser is not opened.

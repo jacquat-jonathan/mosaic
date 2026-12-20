@@ -1844,10 +1844,12 @@ Each names the assumptions it checks.
    account: refused. Sign in as the right one: everything is as before (A3, A5, A19, A26).
 8. **The located check** (the gate: Outlook calendars stay read-only in Mosaic until this step
    passes). On a test calendar switched writable for the purpose:
-   - after a pass, the sync log shows no "Outlook answered in a way Mosaic doesn't recognise"
-     for any calendar (the anchors passed: A23, A31);
+   - after a pass, no calendar's line says "Last sync failed" with "Outlook answered in a way
+     Mosaic doesn't recognise", and the sync log (Recent sync activity) has no failed
+     `calendar` entry with it (the anchors passed: A23, A31);
    - delete an event in Outlook: it arrives as deleted in Mosaic;
-   - move an event to another synced calendar in Outlook: it is in one calendar only in Mosaic;
+   - move an event, and a repeating event, to another synced calendar in Outlook: each is in
+     one calendar only in Mosaic;
    - edit in Mosaic an event you just deleted in Outlook: it is created again, not changed in
      Deleted Items;
    - look at Deleted Items in Outlook to confirm nothing was written there (A15, A18, A23).

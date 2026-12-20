@@ -2074,7 +2074,7 @@ fn a_password_account_is_not_signed_in_again_in_the_browser() {
             &browser,
             &account.id,
         )),
-        "this is not a Google account"
+        service::NOT_IN_THE_BROWSER
     );
     assert!(browser.opened.lock().unwrap().is_empty());
     assert!(!bench.shared.running(&account.id));
@@ -2708,15 +2708,15 @@ fn an_account_of_a_kind_this_mosaic_does_not_know_cant_be_signed_in_again_and_go
         "this version of Mosaic can't sync that kind of calendar account"
     );
     assert!(outlook.graph.requests().is_empty());
-    assert!(
-        service::reauthorize(
+    assert_eq!(
+        message(service::reauthorize(
             &outlook.planner,
             &outlook.backend,
             &outlook.shared,
             &outlook.browser(None),
             &account.id,
-        )
-        .is_err()
+        )),
+        service::NOT_IN_THE_BROWSER
     );
     // What the Keychain holds for it goes with it.
     let secret = mosaic_core::calendar_sync::secret_id(&account.id);

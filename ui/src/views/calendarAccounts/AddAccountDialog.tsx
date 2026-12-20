@@ -522,7 +522,9 @@ export function AddAccountDialog({
       </div>
     );
     actions = (
-      <Button variant="secondary" autoFocus onClick={() => void calendarSync.cancelSignIn()}>
+      // Keyed: unkeyed, React would reuse the previous step's first button, and `autoFocus`
+      // wouldn't move the focus off the one that was pressed and is gone.
+      <Button key="cancel-sign-in" variant="secondary" autoFocus onClick={() => void calendarSync.cancelSignIn()}>
         {t("Cancel sign-in")}
       </Button>
     );
@@ -540,7 +542,9 @@ export function AddAccountDialog({
       </div>
     );
     actions = (
-      <Button variant="secondary" autoFocus onClick={() => void calendarSync.cancelSignIn()}>
+      // Keyed: unkeyed, React would reuse the previous step's first button, and `autoFocus`
+      // wouldn't move the focus off the one that was pressed and is gone.
+      <Button key="cancel-sign-in" variant="secondary" autoFocus onClick={() => void calendarSync.cancelSignIn()}>
         {t("Cancel sign-in")}
       </Button>
     );

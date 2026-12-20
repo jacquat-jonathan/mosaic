@@ -36,6 +36,8 @@ export const indexCommands = {
     const a: Record<string, unknown> = { path };
     M.opened = true;
     M.mockGeneration++;
+    // A place chosen in the backup's save dialog was chosen for the vault that was open then.
+    M.backupDestination = null;
     switchVault(String(a.path ?? DEFAULT_ROOT));
     return { root: M.mockRoot, name: vaultName(), session: mockSession() };
   },
@@ -128,8 +130,11 @@ export const indexCommands = {
       return write(p, lines.join("\n"));
     }
   },
-  search: async (query, limit) => {
+  search: async (query, limit, offset) => {
     const a: Record<string, unknown> = { query, limit };
+    // Like the core's `search_page`: `limit` hits (50 when unsaid) after skipping `offset`, at most 10,000.
+    const skip = offset ?? 0;
+    if (skip > 10_000) throw err("invalid", "offset is limited to 10000: narrow the search instead");
     {
       const terms = String(a.query ?? "")
         .toLowerCase()
@@ -177,7 +182,7 @@ export const indexCommands = {
           pdf,
         });
       }
-      return hits;
+      return hits.slice(skip, skip + (limit ?? 50));
     }
   },
   similarNotes: async (path, limit) => {

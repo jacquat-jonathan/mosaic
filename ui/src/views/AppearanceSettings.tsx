@@ -6,6 +6,7 @@ import { useUi } from "../state/ui";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { COLOR_THEMES, type ColorTheme, findPalette, MAX_CUSTOM_THEMES, type PaletteDefinition } from "../colorThemes";
 import { duplicateTheme } from "../state/customThemes";
+import { CustomCssSettings } from "./CustomCssSettings";
 import { CustomThemeEditor } from "./CustomThemeEditor";
 import { ThemeBuilder } from "./ThemeBuilder";
 import "./appearanceSettings.css";
@@ -328,6 +329,7 @@ export function AppearanceSettings() {
           )}
         </AppearanceRow>
       </SettingsGroup>
+      <CustomCssSettings />
       <div className="appearance-preview" role="group" aria-label="Appearance preview">
         <h1>A clearer workspace</h1>
         <h2>Meeting notes</h2>

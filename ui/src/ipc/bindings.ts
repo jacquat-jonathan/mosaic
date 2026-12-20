@@ -16,6 +16,10 @@ export const commands = {
 	days: (from: string, to: string, today: string) => __TAURI_INVOKE<Days>("days", { from, to, today }),
 	carryOver: (day: string, path: string | null, newNote: string | null, generation: string) => __TAURI_INVOKE<CarryOver>("carry_over", { day, path, newNote, generation }),
 	plannerSummary: (generation: string) => __TAURI_INVOKE<PlannerSummary>("planner_summary", { generation }),
+	/**  The Board's columns with their card counts and work-in-progress limits. */
+	plannerBoardColumns: (generation: string) => __TAURI_INVOKE<BoardColumn[]>("planner_board_columns", { generation }),
+	/**  Sets a Board column's limit, or removes it with `limit: null`. */
+	plannerSetColumnLimit: (status: TaskStatus, limit: number | null, generation: string) => __TAURI_INVOKE<BoardColumn[]>("planner_set_column_limit", { status, limit, generation }),
 	plannerActivity: (entityKind: string, entityId: string, generation: string) => __TAURI_INVOKE<ActivityEntry[]>("planner_activity", { entityKind, entityId, generation }),
 	plannerEpics: (includeArchived: boolean, includeTrashed: boolean, generation: string) => __TAURI_INVOKE<Epic[]>("planner_epics", { includeArchived, includeTrashed, generation }),
 	plannerTasks: (includeArchived: boolean, includeTrashed: boolean, generation: string) => __TAURI_INVOKE<PlannerTask[]>("planner_tasks", { includeArchived, includeTrashed, generation }),
@@ -87,6 +91,20 @@ export const commands = {
 	plannerExport: (format: string, generation: string) => __TAURI_INVOKE<string>("planner_export", { format, generation }),
 	plannerExportFile: (format: string, path: string, generation: string) => __TAURI_INVOKE<string>("planner_export_file", { format, path, generation }),
 	plannerRestoreBackup: (path: string, generation: string) => __TAURI_INVOKE<string>("planner_restore_backup", { path, generation }),
+	/**
+	 *  Shows the save dialog for a new backup on the window that asked, and remembers what the person
+	 *  chose. `None` when they cancelled. Nothing is written here.
+	 */
+	backupChooseDestination: (name: string, encrypted: boolean) => __TAURI_INVOKE<{
+	token: string,
+	path: string,
+} | null>("backup_choose_destination", { name, encrypted }),
+	/**
+	 *  Backs up the open vault to the place chosen under `token` in [`backup_choose_destination`],
+	 *  which must not exist yet. With a `passphrase` the bundle is one encrypted file; without, an
+	 *  unencrypted folder. The token is spent whether or not the backup is made.
+	 */
+	backupCreate: (token: string, includePrivateState: boolean, passphrase: string | null, generation: string) => __TAURI_INVOKE<BackupCreated>("backup_create", { token, includePrivateState, passphrase, generation }),
 	calendarSubscriptions: () => __TAURI_INVOKE<SubscriptionView[]>("calendar_subscriptions"),
 	addCalendarSubscription: (name: string, url: string, color: string, refreshMinutes: number) => __TAURI_INVOKE<SubscriptionView>("add_calendar_subscription", { name, url, color, refreshMinutes }),
 	updateCalendarSubscription: (id: string, name: string, color: string, visible: boolean, refreshMinutes: number, url: string | null) => __TAURI_INVOKE<SubscriptionView>("update_calendar_subscription", { id, name, color, visible, refreshMinutes, url }),
@@ -208,8 +226,9 @@ export const commands = {
 	getBookmarks: () => __TAURI_INVOKE<string[]>("get_bookmarks"),
 	setBookmarks: (paths: string[], generation: string) => __TAURI_INVOKE<null>("set_bookmarks", { paths, generation }),
 	/**
-	 *  The files open in the window's tabs changed: `active` is the one in front, when that tab
-	 *  holds a file. Stored for `get_open_notes`.
+	 *  The files open in the main window's tabs changed: `active` is the one in front, when that tab
+	 *  holds a file. Stored for `get_open_notes`, together with the notes in windows of their own
+	 *  (`note_windows.rs`), where the note in a note window in front is the active one.
 	 */
 	reportOpenNotes: (active: string | null, open: string[], generation: string) => __TAURI_INVOKE<null>("report_open_notes", { active, open, generation }),
 	/**
@@ -253,8 +272,11 @@ export const commands = {
 	appendFile: (path: string, content: string, generation: string) => __TAURI_INVOKE<Written_Serialize>("append_file", { path, content, generation }),
 	makeDir: (path: string, generation: string) => __TAURI_INVOKE<null>("make_dir", { path, generation }),
 	renamePath: (from: string, to: string, generation: string) => __TAURI_INVOKE<Renamed_Serialize>("rename_path", { from, to, generation }),
-	deletePath: (path: string, generation: string) => __TAURI_INVOKE<null>("delete_path", { path, generation }),
-	fileHistory: (path: string) => __TAURI_INVOKE<Version[]>("file_history", { path }),
+	/**  Moves a file or folder to the Trash; `Trashed::operation` undoes it (`undo_operation`). */
+	deletePath: (path: string, generation: string) => __TAURI_INVOKE<Trashed>("delete_path", { path, generation }),
+	/**  Moves several files and folders to the Trash as one deletion, undone at once. */
+	deletePaths: (paths: string[], generation: string) => __TAURI_INVOKE<Trashed>("delete_paths", { paths, generation }),
+	fileHistory: (path: string) => __TAURI_INVOKE<Version_Serialize[]>("file_history", { path }),
 	unlinkedMentions: (path: string) => __TAURI_INVOKE<Mention[]>("unlinked_mentions", { path }),
 	similarNotes: (path: string, limit: number | null) => __TAURI_INVOKE<SimilarNote[]>("similar_notes", { path, limit }),
 	/**
@@ -267,8 +289,10 @@ export const commands = {
 	setAgentRules: (rules: AgentRule[], generation: string) => __TAURI_INVOKE<null>("set_agent_rules", { rules, generation }),
 	versionContent: (id: number) => __TAURI_INVOKE<string>("version_content", { id }),
 	restoreVersion: (path: string, id: number, expectedHash: string | null, generation: string) => __TAURI_INVOKE<Written_Serialize>("restore_version", { path, id, expectedHash, generation }),
-	aiActivity: (limit: number | null) => __TAURI_INVOKE<Version[]>("ai_activity", { limit }),
+	aiActivity: (limit: number | null) => __TAURI_INVOKE<Version_Serialize[]>("ai_activity", { limit }),
 	undoChange: (id: number, generation: string) => __TAURI_INVOKE<string>("undo_change", { id, generation }),
+	/**  Undoes every change of one operation (a tag rename, a replace, a move to the Trash) together. */
+	undoOperation: (id: number, generation: string) => __TAURI_INVOKE<OperationUndone>("undo_operation", { id, generation }),
 	absolutePath: (path: string) => __TAURI_INVOKE<string>("absolute_path", { path }),
 	assetPath: (path: string, generation: string) => __TAURI_INVOKE<string>("asset_path", { path, generation }),
 	/**
@@ -302,10 +326,24 @@ export const commands = {
 	 *  token that reads only the page's folder and the `resources` it references, served with `csp`.
 	 */
 	htmlPreviewDocument: (html: string, page: string, resources: string[], csp: string, generation: string) => __TAURI_INVOKE<string>("html_preview_document", { html, page, resources, csp, generation }),
-	search: (query: string, limit: number | null) => __TAURI_INVOKE<SearchHit[]>("search", { query, limit }),
+	search: (query: string, limit: number | null, offset: number | null) => __TAURI_INVOKE<SearchHit[]>("search", { query, limit, offset }),
 	backlinks: (path: string) => __TAURI_INVOKE<Backlink[]>("backlinks", { path }),
 	linkGraph: () => __TAURI_INVOKE<LinkGraph>("link_graph"),
 	tags: () => __TAURI_INVOKE<TagCount[]>("tags"),
+	/**  What renaming the tag `from` to `to` would change (see `FileService::preview_tag_rename`). */
+	previewTagRename: (from: string, to: string) => __TAURI_INVOKE<TagRenamePreview>("preview_tag_rename", { from, to }),
+	/**  Renames a tag in every note. `files` are the preview's: a note that changed since is skipped. */
+	renameTag: (from: string, to: string, files: TagFile[], generation: string) => __TAURI_INVOKE<TagRenamed>("rename_tag", { from, to, files, generation }),
+	/**
+	 *  What a find and replace would change in the next batch of files after `after` (see
+	 *  `FileService::preview_replace`). `found` is how many changes earlier batches listed.
+	 */
+	previewReplace: (query: ReplaceQuery, after: string | null, found: number) => __TAURI_INVOKE<ReplacePreview>("preview_replace", { query, after, found }),
+	/**
+	 *  Makes the chosen changes of a preview in a batch of files. A file that changed since the
+	 *  preview is skipped. `operation` is what an earlier batch of the same replace returned.
+	 */
+	replaceInFiles: (query: ReplaceQuery, files: ReplaceSelection[], operation: number | null, generation: string) => __TAURI_INVOKE<Replaced>("replace_in_files", { query, files, operation, generation }),
 	aliases: () => __TAURI_INVOKE<([string, string])[]>("aliases"),
 	outline: (path: string) => __TAURI_INVOKE<Outline>("outline", { path }),
 	cliInfo: () => __TAURI_INVOKE<CliInfo>("cli_info"),
@@ -346,13 +384,13 @@ export const commands = {
 	/**  Hides the last failed install's message ("Dismiss" in Settings › About). */
 	dismissInstallError: () => __TAURI_INVOKE<null>("dismiss_install_error"),
 	/**
-	 *  Updates the menu's command items: their shortcuts (from Settings › Shortcuts) and whether they
-	 *  can run. Ids that aren't menu items are skipped; does nothing where there's no menu bar.
+	 *  The calling window's command items: their shortcuts (from Settings › Shortcuts) and whether
+	 *  they can run there. The menu bar shows them while that window is the one in front.
 	 */
 	syncMenu: (items: MenuItemSync[]) => __TAURI_INVOKE<void>("sync_menu", { items }),
-	/**  The main window heard a quit or close request and is saving its notes. */
+	/**  The calling window heard a quit or close request and is saving its notes. */
 	holdQuit: () => __TAURI_INVOKE<void>("hold_quit"),
-	/**  The main window's answer to a quit or close request: go ahead, or stay open. */
+	/**  The calling window's answer to a quit or close request: go ahead, or stay open. */
 	finishQuit: (proceed: boolean) => __TAURI_INVOKE<void>("finish_quit", { proceed }),
 	/**  Makes `accelerator` the global quick capture shortcut (none: no global shortcut). */
 	setCaptureShortcut: (accelerator: string | null) => __TAURI_INVOKE<null>("set_capture_shortcut", { accelerator }),
@@ -360,10 +398,68 @@ export const commands = {
 	showCapture: () => __TAURI_INVOKE<void>("show_capture"),
 	/**  Dismisses the quick capture window (Esc, or after saving). */
 	hideCapture: () => __TAURI_INVOKE<void>("hide_capture"),
+	/**
+	 *  Opens `path` in a window of its own, or brings the window it has to the front. Returns the
+	 *  files that have a window now.
+	 */
+	openNoteWindow: (path: string, generation: string) => __TAURI_INVOKE<string[]>("open_note_window", { path, generation }),
+	/**
+	 *  The file the calling note window shows, and whether the app is moving it right now. A note
+	 *  window asks when it opens, and again when its file is missing on disk, to tell a rename from
+	 *  a deletion.
+	 */
+	noteWindowPath: () => __TAURI_INVOKE<NoteWindowFile>("note_window_path"),
+	/**
+	 *  Shows `path` where it belongs when that isn't the calling window: in the window of its own if
+	 *  it has one, or, asked by a note window, in the main window (a note window shows one file).
+	 *  False: the caller shows it itself.
+	 */
+	showNote: (path: string, generation: string) => __TAURI_INVOKE<boolean>("show_note", { path, generation }),
+	/**
+	 *  Runs a command of the UI's registry in the main window and brings it to the front: what a note
+	 *  window does with the commands that need the whole workspace (`ui/src/noteWindowCommands.ts`).
+	 *  Only a note window asks, and only for those commands ([`RUN_IN_MAIN`]): the main window runs
+	 *  whatever id reaches it as a chosen menu item, so nothing else is passed on.
+	 */
+	runInMainWindow: (command: string) => __TAURI_INVOKE<null>("run_in_main_window", { command }),
+	/**
+	 *  Closes the calling note window, which has saved its note (⌘W, or its file was deleted: the
+	 *  main window then says so, since the window that could have is gone, and offers the Undo of a
+	 *  deletion the window made itself).
+	 */
+	closeNoteWindow: (deleted: boolean) => __TAURI_INVOKE<void>("close_note_window", { deleted }),
+	/**
+	 *  Asks every note window to save and close, before the main window switches vaults. Called with
+	 *  `start`, then again without until no window is open or one is kept (see
+	 *  [`Registry::close_all`]).
+	 */
+	closeNoteWindows: (start: boolean) => __TAURI_INVOKE<NoteWindowsClosing>("close_note_windows", { start }),
+	/**
+	 *  Brings the calling window to the front: it has a question about unsaved changes that the
+	 *  person must see before the app quits or the vault changes.
+	 */
+	raiseWindow: () => __TAURI_INVOKE<void>("raise_window"),
+	/**  The languages the spell checker offers, preferred ones first. Empty outside macOS. */
+	spellcheckLanguages: () => __TAURI_INVOKE<string[]>("spellcheck_languages"),
+	/**
+	 *  Makes the spell checker use `choice`. A language the Mac doesn't offer is refused and the spell
+	 *  checker goes back to Automatic.
+	 */
+	setSpellcheckLanguage: (choice: SpellcheckLanguage) => __TAURI_INVOKE<null>("set_spellcheck_language", { choice }),
 };
 
 /* Constants */
-export const MENU_COMMANDS = ["settings","check-updates","new-note","new-folder","daily-note","quick-capture","switcher","open-vault","create-vault","save","export-html","export-pdf","export-confluence","close-tab","search","destination-notes","destination-find","destination-ai","open-board","open-todo","calendar","graph","chat","palette","toggle-left","toggle-right","split-right","split-down","zoom-in","zoom-out","zoom-reset","feedback","shortcuts"] as const;
+export const MAIN_WINDOW_COMMANDS = ["open_vault","create_vault","forget_vault","open_note_window","close_note_windows","report_open_notes","rebuild_index","backup_choose_destination","backup_create","delete_paths","fix_links","link_mention","rename_tag","replace_in_files","undo_change","undo_operation","set_agent_rules","accept_proposal","reject_proposal","chat_send","chat_stop","tessera_run","tessera_run_on","tessera_cancel_waiting","tessera_stop","tessera_set_max_run_minutes","tessera_dismiss_notice","tessera_test_event","tessera_pause_all","tessera_pause_agent","tessera_set_max_chain_depth","set_vault_preferences","set_template_config","set_capture_shortcut","set_spellcheck_language","install_cli","write_claude_desktop_config","remove_claude_desktop_entry","test_mcp_connection","install_skill","remove_skill","check_updates","start_update","cancel_update","finish_update","dismiss_install_error","planner_restore_backup","planner_ical_import","planner_ical_export_file","planner_export_file","planner_set_column_limit","add_calendar_subscription","update_calendar_subscription","remove_calendar_subscription","refresh_calendar_subscriptions"] as const;
+
+export const MENU_COMMANDS = ["settings","check-updates","new-note","new-folder","daily-note","quick-capture","switcher","open-vault","create-vault","save","export-html","export-pdf","export-confluence","open-in-new-window","close-tab","search","destination-notes","destination-find","destination-ai","open-board","open-todo","calendar","graph","chat","palette","toggle-left","toggle-right","split-right","split-down","zoom-in","zoom-out","zoom-reset","turn-off-custom-css","feedback","shortcuts"] as const;
+
+export const NOTE_WINDOW_MAIN_COMMANDS = ["switcher","search","replace-in-vault","new-note","new-folder","calendar","graph","chat","daily-note","epic-canvas","create-workflow","workflow-gallery","show-files","show-bookmarks","show-tags","rename-tag","open-vault","create-vault","settings","feature-tour","feedback","check-updates","release-notes","shortcuts","connect-ai"] as const;
+
+export const NOTE_WINDOW_MAIN_EXCEPT = ["open-in-new-window"] as const;
+
+export const NOTE_WINDOW_MAIN_FAMILIES = ["new-","destination-","open-"] as const;
+
+export const OWN_NOTE_COMMANDS = {"delete_path":"path","rename_path":"from","restore_version":"path","tessera_approve":"items[].path","write_file":"path"} as const;
 
 /* Types */
 /**  What agents may do in a folder (and everything inside it). */
@@ -524,6 +620,38 @@ export type Backlink = {
 	/**  The source line containing the link. */
 	context: string,
 	embed: boolean,
+};
+
+/**  What the backup made, for the confirmation the person reads. */
+export type BackupCreated = {
+	/**  Where the bundle is: a folder, or one `.mosaic-backup.age` file when encrypted. */
+	path: string,
+	encrypted: boolean,
+	files: number,
+	private_state: boolean,
+	warnings: string[],
+};
+
+/**  What the save dialog returned: the token [`backup_create`] takes, and the path to show. */
+export type BackupDestination = {
+	token: string,
+	path: string,
+};
+
+/**  One Board column: how many cards it holds and its work-in-progress limit. */
+export type BoardColumn = {
+	status: TaskStatus,
+	/**
+	 *  The cards in this column on the active Board, in every epic and whatever the app's search or
+	 *  filters show: top-level tasks that aren't archived or in Trash, nor in an archived or
+	 *  trashed epic. Subtasks are shown inside their task's card and don't count.
+	 */
+	tasks: number,
+	/**
+	 *  At most this many cards are meant to be in the column; `None`: no limit. Never enforced:
+	 *  moving a task into a full column works and the Board shows it as over its limit.
+	 */
+	limit: number | null,
 };
 
 export type CalendarRange = {
@@ -827,7 +955,7 @@ export type FileContent_Serialize = {
  *  What a file is, decided by extension. Front ends pick a viewer from this; AI tools use it to know
  *  how to read and write the file.
  */
-export type FileKind = "markdown" | "canvas" | "excalidraw" | "html" | "image" | "pdf" | "csv" | "json" | "yaml" | "graphviz" | "code" | "text" | "other";
+export type FileKind = "markdown" | "canvas" | "excalidraw" | "html" | "image" | "pdf" | "audio" | "video" | "csv" | "json" | "yaml" | "graphviz" | "code" | "text" | "other";
 
 export type FutureSessionPolicy = "cancel" | "keep";
 
@@ -969,11 +1097,55 @@ export type MoveTask = {
 
 export type NewNoteLocation = "current" | "root" | "folder";
 
+/**  The file the calling note window shows (`note_window_path`). */
+export type NoteWindowFile = {
+	/**  None when the caller isn't a note window, or its file left the registry while it loaded. */
+	path: string | null,
+	/**
+	 *  The app is renaming or moving the file right now: it is missing under `path` and the
+	 *  window will be told where it went. A window never takes a moving file for deleted.
+	 */
+	moving: boolean,
+};
+
+/**  How far closing every note window got (`close_note_windows`). */
+export type NoteWindowsClosing = {
+	/**  Note windows still open. */
+	open: number,
+	/**  One of them stays open: the person kept its unsaved changes. */
+	kept: boolean,
+};
+
 /**
  *  How much of a recurring series a change to one of its occurrences covers: that `occurrence`
  *  only, or it and every later one (`following`, "This and following events").
  */
 export type OccurrenceScope = "occurrence" | "following";
+
+/**  Several changes made together, undone together (see `Version::operation`). */
+export type Operation = {
+	id: number,
+	/**  What it did, for a list of changes: "Renamed #old to #new". */
+	summary: string,
+	/**  How many changes it made (the activity log lists it once, by its newest). */
+	changes: number,
+};
+
+/**  What undoing an operation did. */
+export type OperationUndone = {
+	/**  What was undone ("Renamed #old to #new"). */
+	summary: string,
+	/**  The notes put back as they were before the operation. */
+	restored: string[],
+	/**  Notes left as they are, and why (changed again since, or gone). */
+	skipped: FailedLink[],
+	/**  Notes whose undo waits for the person's review. */
+	proposed: ProposedLink[],
+	/**  Bookmarks put back. */
+	bookmarks: number,
+	/**  The undo is an operation too: undoing it does the rename again. */
+	operation: number | null,
+};
 
 export type OutLink = {
 	target: string,
@@ -1340,6 +1512,103 @@ export type Renamed_Serialize = {
 	review?: number | null,
 };
 
+/**  A file a replace changes: its hash when the preview read it, and the changes in it. */
+export type ReplaceFile = {
+	path: string,
+	hash: string,
+	matches: ReplaceMatch[],
+};
+
+/**  One replacement, as a preview shows it: the line it is on and what changes there. */
+export type ReplaceMatch = {
+	/**  Which of the file's replacements this is, from 0: what `ReplaceSelection::matches` names. */
+	index: number,
+	/**  The line the match starts on, from 1. */
+	line: number,
+	/**  The line's text before the match (cut with `…` when long). */
+	before: string,
+	/**  The text that goes. */
+	matched: string,
+	/**  The text that comes in its place. */
+	replacement: string,
+	/**  The line's text after the match. */
+	after: string,
+};
+
+/**  What a replace would do in a batch of files, before anything is written. */
+export type ReplacePreview = {
+	/**  The files it changes, by path, each with its changes. */
+	files: ReplaceFile[],
+	/**
+	 *  Files with matches that would be left as they are, and why (read-only for the agent, or
+	 *  the result wouldn't be a valid file).
+	 */
+	skipped: FailedLink[],
+	/**  How many files this batch looked at. */
+	searched: number,
+	/**  How many files the whole search covers. Only on the first batch. */
+	total: number | null,
+	/**
+	 *  Files not looked into: over 2 MB (too large to keep a version of, so a change couldn't be
+	 *  undone) or not readable as text.
+	 */
+	unsearched: number,
+	/**  More files remain: ask again with this as `after`. */
+	next: string | null,
+	/**
+	 *  The run's limit (`replace::MATCH_CAP` changes) is reached and there are more. Only what
+	 *  was previewed can be replaced; running it again takes the next ones.
+	 */
+	capped: boolean,
+};
+
+/**  What to find, what to put in its place, and where. */
+export type ReplaceQuery = {
+	/**  The text to find, or the pattern when `regex` is on. */
+	find: string,
+	/**  What each match becomes. Empty: matches are deleted. */
+	replace: string,
+	/**  Upper and lower case must match as typed. */
+	match_case?: boolean,
+	/**  A match must not touch a letter, digit or underscore on either side. */
+	whole_word?: boolean,
+	/**  `find` is a regular expression, and `replace` may name its groups. */
+	regex?: boolean,
+	/**  Only files in this folder (or this one file), as `path:` in a search. */
+	path?: string | null,
+	/**  Only notes carrying this tag or one nested under it, as `tag:` in a search. */
+	tag?: string | null,
+};
+
+/**  The changes of a preview to make in one file: `matches` are their indexes. */
+export type ReplaceSelection = {
+	path: string,
+	/**  The file's hash in the preview: changed since, it is skipped. */
+	hash: string,
+	matches: number[],
+};
+
+/**  What a replace did. */
+export type Replaced = {
+	/**  The files that were changed. */
+	changed: string[],
+	/**  How many replacements were made in them. */
+	replacements: number,
+	/**
+	 *  Files left as they were, and why: changed since the preview, read-only for the agent, or
+	 *  the result wouldn't be a valid file.
+	 */
+	skipped: FailedLink[],
+	/**  Files whose change waits for the person's review (an agent's, in a folder under review). */
+	proposed: ProposedLink[],
+	/**  The id that undoes all of it (`FileService::undo_operation`), when it changed anything. */
+	operation: number | null,
+	/**  Files not looked into (see `ReplacePreview::unsearched`). Set by a whole run. */
+	unsearched: number,
+	/**  The run stopped at its limit and there are more matches. Set by a whole run. */
+	capped: boolean,
+};
+
 export type RunOnStarted = {
 	id: number,
 	/**  The workflow is busy: this run starts when it is free. */
@@ -1437,6 +1706,12 @@ export type SkippedEvent = {
 	title: string,
 	reason: string,
 };
+
+/**
+ *  What the spell checker checks against: the language it guesses from the text (macOS's own
+ *  default), or one language the Mac's spell checker offers (`en`, `en_GB`, `de_CH`…).
+ */
+export type SpellcheckLanguage = { kind: "automatic" } | { kind: "language"; code: string };
 
 /**  What a person can start a workflow on: a note, text selected in one, or a Board task. */
 export type SubjectKind = "note" | "selection" | "task";
@@ -1762,6 +2037,65 @@ export type TagCount = {
 	count: number,
 };
 
+/**
+ *  A note a tag rename changes: its hash when the preview read it, and how many tags in it take
+ *  the new name.
+ */
+export type TagFile = {
+	path: string,
+	hash: string,
+	occurrences?: number,
+};
+
+/**  What renaming a tag would do, before anything is written. */
+export type TagRenamePreview = {
+	/**  The tag as the vault spells it. */
+	from: string,
+	/**  The name its occurrences get: as typed, or as the vault already spells the tag it joins. */
+	to: string,
+	/**  Nothing to do: every note already spells the tag that way. */
+	unchanged: boolean,
+	/**  `to` is already in use: the two become one tag. */
+	merge: boolean,
+	/**  Notes that carry `to` (or a tag nested under it) before the rename. */
+	notes_with_target: number,
+	/**  Tags nested under `from`, renamed with it (`project/alpha` when `project` is renamed). */
+	nested: string[],
+	/**  The notes it changes. */
+	files: TagFile[],
+	/**  Notes that carry the tag but would be left as they are, and why. */
+	skipped: FailedLink[],
+	/**  Saved searches and queries among the bookmarks that name the tag and would follow. */
+	bookmarks: number,
+};
+
+/**  What a tag rename did. */
+export type TagRenamed = {
+	from: string,
+	to: string,
+	unchanged: boolean,
+	merge: boolean,
+	nested: string[],
+	/**  The notes that were changed. */
+	changed: string[],
+	/**  How many tags took the new name in them. */
+	occurrences: number,
+	/**
+	 *  Notes left as they were, and why: changed since the preview, read-only for the agent, or
+	 *  tags written in a way that can't be rewritten safely.
+	 */
+	skipped: FailedLink[],
+	/**  Notes whose rename waits for the person's review (an agent's, in a folder under review). */
+	proposed: ProposedLink[],
+	/**  Saved searches and queries among the bookmarks that were updated. */
+	bookmarks: number,
+	/**
+	 *  The id that undoes the whole rename (`FileService::undo_operation`), when it changed
+	 *  anything.
+	 */
+	operation: number | null,
+};
+
 /**  A task row's own fields. */
 export type TaskRow = {
 	workflow: string,
@@ -1898,6 +2232,25 @@ export type Toolset =
 "calendar" |
 /**  Agents and workflow runs. */
 "workflows";
+
+/**  What a move to the Trash did. */
+export type Trashed = {
+	/**  What was moved to the Trash, as the vault spells it. */
+	deleted: string[],
+	/**  Deletions proposed instead, waiting for the person's review. */
+	proposed: ProposedLink[],
+	/**
+	 *  The operation that undoes it (`undo_operation`). `None` when not everything could be kept
+	 *  to bring it back (too many or too large files, hidden files in a folder): it is only in the
+	 *  Trash.
+	 */
+	operation: number | null,
+	/**
+	 *  The item the move stopped at, and why, when something before it was moved or proposed:
+	 *  it and what was asked after it are where they were, and `operation` undoes what went.
+	 */
+	failed: FailedLink | null,
+};
 
 /**
  *  A move whose link rewrites didn't all finish (some failed, or Mosaic stopped half-way). Its
@@ -2073,7 +2426,10 @@ export type VaultSession = {
 };
 
 /**  One version of a file (its content is fetched separately with [`History::content`]). */
-export type Version = {
+export type Version = Version_Serialize | Version_Deserialize;
+
+/**  One version of a file (its content is fetched separately with [`History::content`]). */
+export type Version_Deserialize = {
 	id: number,
 	path: string,
 	/**  Milliseconds since the Unix epoch. */
@@ -2087,6 +2443,33 @@ export type Version = {
 	size: number,
 	/**  For renames: where the file came from. */
 	from_path: string | null,
+	/**
+	 *  The operation the change is part of, when it was one of several made together (a tag
+	 *  renamed across the vault): `FileService::undo_operation` undoes them as one.
+	 */
+	operation: Operation | null,
+};
+
+/**  One version of a file (its content is fetched separately with [`History::content`]). */
+export type Version_Serialize = {
+	id: number,
+	path: string,
+	/**  Milliseconds since the Unix epoch. */
+	time: number,
+	source: string,
+	/**  The agent or client name (e.g. "claude-code"), when known. */
+	actor: string | null,
+	action: string,
+	/**  Content hash (empty for renames). */
+	hash: string,
+	size: number,
+	/**  For renames: where the file came from. */
+	from_path: string | null,
+	/**
+	 *  The operation the change is part of, when it was one of several made together (a tag
+	 *  renamed across the vault): `FileService::undo_operation` undoes them as one.
+	 */
+	operation?: Operation | null,
 };
 
 export type WorkSession = {

@@ -9,6 +9,7 @@ import type {
   TemplatePreview,
 } from "./types";
 import { finishMockRun, mockCommands, mockInvoke, mockPropose } from "./mock";
+import { M } from "./mock/state";
 
 // Seed the mock's relative daily notes before import so fixed-format fixtures stay deterministic.
 const fixtureTime = vi.hoisted(() => {
@@ -81,6 +82,18 @@ describe("browser mock file and query behavior", () => {
     });
     await rejects("read_raw", { path: "Coverage/no.raw" }, "not_found");
     await rejects("unknown_command", {}, "invalid");
+
+    // Like core: a binary file's history has no text to show or restore, kept bytes or not; its
+    // move to the Trash is undone from the deletion's operation.
+    const trashed = await invoke<{ operation: number }>("delete_path", { path: "Coverage/pixel.png" });
+    const [deleted] = await invoke<{ id: number; action: string }[]>("file_history", { path: "Coverage/pixel.png" });
+    expect(deleted.action).toBe("deleted");
+    await rejects("version_content", { id: deleted.id }, "not_found");
+    await rejects("restore_version", { path: "Coverage/pixel.png", id: deleted.id, expectedHash: null }, "not_found");
+    await invoke("undo_operation", { id: trashed.operation });
+    const [restored] = await invoke<{ id: number; action: string }[]>("file_history", { path: "Coverage/pixel.png" });
+    expect(restored.action).toBe("restored");
+    await rejects("restore_version", { path: "Coverage/pixel.png", id: restored.id, expectedHash: null }, "not_found");
 
     await invoke("delete_path", { path: "Coverage/Nested" });
     await rejects("delete_path", { path: "Coverage/Nested" }, "not_found");
@@ -960,6 +973,125 @@ describe("browser mock planner behavior", () => {
       "/tmp/out.json",
     );
     expect(await invoke<string>("planner_restore_backup", { path: "/tmp/backup" })).toContain("planner.sqlite3");
+  });
+
+  it("backs up plain or encrypted with the core's refusals, and keeps no passphrase", async () => {
+    type Made = { path: string; encrypted: boolean; files: number; private_state: boolean; warnings: string[] };
+    const passphrase = "correct horse battery staple";
+    type Chosen = { token: string; path: string };
+    // The save dialog, answered with `name`; an encrypted bundle's name ends in the extension.
+    const choose = (name: string) =>
+      invoke<Chosen>("backup_choose_destination", { name, encrypted: name.endsWith(".age") });
+    const create = async (name: string, secret: string | null, includePrivateState = false) =>
+      invoke<Made>("backup_create", { token: (await choose(name)).token, includePrivateState, passphrase: secret });
+    const refused = async (name: string, secret: string | null, message: string) =>
+      expect(create(name, secret)).rejects.toMatchObject({
+        code: "invalid",
+        message: expect.stringContaining(message),
+      });
+
+    const plain = await create("Plain", null, true);
+    expect(plain).toMatchObject({ path: "/Backups/Plain", encrypted: false, private_state: true });
+    expect(plain.warnings[0]).toMatch(/^Unencrypted/);
+    const sealed = await create("Vault.mosaic-backup.age", passphrase);
+    expect(sealed).toMatchObject({ path: "/Backups/Vault.mosaic-backup.age", encrypted: true, private_state: false });
+    expect(sealed.warnings.join(" ")).not.toContain("Unencrypted");
+
+    await refused("Plain", null, "already exists");
+    await refused("Vault.mosaic-backup.age", passphrase, "already exists");
+    await refused("Short.mosaic-backup.age", "elevenchars", "at least 12 characters");
+    // Counted in characters, as the core does.
+    await refused("Short.mosaic-backup.age", "ééééééééééé", "at least 12 characters");
+    // A passphrase for a place that was chosen as a folder.
+    await refused("Folder", passphrase, ".mosaic-backup.age");
+    await rejects(
+      "backup_create",
+      { token: (await choose("Stale")).token, passphrase: null, generation: "999" },
+      "stale_session",
+    );
+    // Nothing the mock keeps or returned holds the passphrase.
+    expect(JSON.stringify([plain, sealed, [...M.backups]])).not.toContain(passphrase);
+  });
+
+  it("never backs one vault up to the place chosen while another was open", async () => {
+    type Chosen = { token: string; path: string };
+    const choose = () => invoke<Chosen>("backup_choose_destination", { name: "Work", encrypted: false });
+    const create = (token: string, generation?: string) =>
+      invoke<{ path: string }>("backup_create", { token, includePrivateState: false, passphrase: null, generation });
+    const refused = (attempt: Promise<unknown>) =>
+      expect(attempt).rejects.toMatchObject({ code: "invalid", message: expect.stringContaining("save dialog") });
+    const before = [...M.backups.keys()];
+
+    // The dialog is answered, then another vault is opened before the backup is asked for.
+    const chosen = await choose();
+    const then = String(M.mockGeneration);
+    await mockCommands.openVault("/mock/vault");
+    expect(String(M.mockGeneration)).not.toBe(then);
+    expect(M.backupDestination).toBeNull();
+    await refused(create(chosen.token));
+
+    // A token that outlived the switch (the dialog was still open as the vault changed) is for the
+    // vault it was shown for, and is spent by the attempt.
+    const late = await choose();
+    M.mockGeneration++;
+    await refused(create(late.token));
+    M.mockGeneration--;
+    await refused(create(late.token));
+    // A page that still speaks for the vault before is told so, and its token is spent too.
+    const stale = await choose();
+    await expect(create(stale.token, then)).rejects.toMatchObject({ code: "stale_session" });
+    await refused(create(stale.token));
+    expect([...M.backups.keys()]).toEqual(before);
+
+    // The same vault from dialog to backup: made.
+    const kept = await choose();
+    expect((await create(kept.token)).path).toBe("/Backups/Work");
+  });
+
+  it("backs up only where its save dialog was answered, once per answer", async () => {
+    type Chosen = { token: string; path: string };
+    const choose = (name: string, encrypted = false) =>
+      invoke<Chosen>("backup_choose_destination", { name, encrypted });
+    const create = (token: string) =>
+      invoke<{ path: string }>("backup_create", { token, includePrivateState: false, passphrase: null });
+    const refused = (token: string) =>
+      expect(create(token)).rejects.toMatchObject({ code: "invalid", message: expect.stringContaining("save dialog") });
+
+    // A path is not a token, in the vault or out of it, and neither is a guess.
+    const before = [...M.backups.keys()];
+    for (const token of ["/Backups/Anywhere", "/mock/vault/Inside", "relative", "", "backup-destination-1"])
+      await refused(token);
+    expect([...M.backups.keys()]).toEqual(before);
+
+    const first = await choose("First");
+    expect(first.path).toBe("/Backups/First");
+    // A wrong token leaves the right one usable; the right one works once.
+    await refused(first.path);
+    expect((await create(first.token)).path).toBe("/Backups/First");
+    await refused(first.token);
+
+    // Choosing again forgets the answer before.
+    const old = await choose("Old");
+    const next = await choose("New");
+    await refused(old.token);
+    expect((await create(next.token)).path).toBe("/Backups/New");
+    expect([...M.backups.keys()]).toEqual([...before, "/Backups/First", "/Backups/New"]);
+
+    // The dialog opens with one file name, whatever was suggested (`suggested` in backup.rs).
+    for (const [name, encrypted, path] of [
+      ["../../Library/LaunchAgents/x", false, "/Backups/-..-Library-LaunchAgents-x"],
+      ["/etc/passwd", true, "/Backups/-etc-passwd.mosaic-backup.age"],
+      ["C:\\Users\\x", false, "/Backups/C--Users-x"],
+      [".hidden", false, "/Backups/hidden"],
+      ["a\nb\u0000c", false, "/Backups/a b c"],
+      ["Vault", true, "/Backups/Vault.mosaic-backup.age"],
+      ["Vault.mosaic-backup.age", true, "/Backups/Vault.mosaic-backup.age"],
+      ["Vault.mosaic-backup.age", false, "/Backups/Vault"],
+      ["...", false, "/Backups/Mosaic backup"],
+      ["", true, "/Backups/Mosaic backup.mosaic-backup.age"],
+    ] as const)
+      expect((await choose(name, encrypted)).path, name).toBe(path);
+    expect([...(await choose("é".repeat(500), true)).path].length).toBe("/Backups/".length + 120 + 18);
   });
 });
 

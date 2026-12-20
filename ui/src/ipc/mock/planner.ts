@@ -43,7 +43,7 @@ export function plannerChanged(ids: string[]) {
   emit("planner-changed", { root: M.mockRoot, revision: M.plannerRevision, affected_ids: ids });
 }
 export function plannerRecord(
-  entity_kind: "epic" | "task" | "event",
+  entity_kind: "epic" | "task" | "event" | "board_column",
   entity_id: string,
   action: string,
   summary: string,
@@ -384,37 +384,45 @@ export function mockCut(event: PlannerEvent, key: string) {
   };
 }
 
-/** Moves the cancelled and edited occurrences after the cut to `continued`, each to the occurrence
- *  as far from its start as it was from the chosen one; one with no such occurrence there, and any
- *  edit of the chosen occurrence itself, is dropped. */
+/** Like core's carry_exceptions: gives `continued` the cancelled and edited occurrences `series`
+ *  (as it was before the change) had after the cut, each at the occurrence as far from its start as
+ *  it was from the chosen one. `continued` is the new series, or the series itself once rewritten
+ *  whole. One with no such occurrence there, and any edit of the chosen occurrence itself, is
+ *  dropped; so is every earlier one when the series was rewritten whole. */
 export function mockCarryExceptions(
-  event: PlannerEvent,
+  series: PlannerEvent,
   cut: ReturnType<typeof mockCut>,
   continued: PlannerEvent,
   at: string,
 ) {
+  const whole = continued.id === series.id,
+    carried: [string, (typeof cut.exceptions)[number]][] = [];
   for (const exception of cut.exceptions) {
-    if (exception.day < cut.day) continue;
+    if (exception.day < cut.day && !whole) continue;
     M.plannerEventExceptions.delete(exception.id);
     const target = plusDays(isoDay(continued.start_value), daysBetween(cut.day, exception.day));
     if (
-      exception.day === cut.day ||
-      !mockSeriesOccurrences(event, exception.day, exception.day).length ||
-      !continued.recurrence_rule ||
-      !mockSeriesOccurrences(continued, target, target).some((item) => item.occurrence_key === target)
+      exception.day > cut.day &&
+      mockSeriesOccurrences(series, exception.day, exception.day).length &&
+      continued.recurrence_rule &&
+      mockSeriesOccurrences(continued, target, target).some((item) => item.occurrence_key === target)
     )
-      continue;
+      carried.push([target, exception]);
+  }
+  // Every old key is gone before a new one is written: within one series, an exception moved by
+  // a day would otherwise meet its neighbour's that has not moved yet.
+  for (const [target, exception] of carried) {
     M.plannerEventExceptions.set(`${continued.id}:${target}`, {
       action: exception.action,
       replacement: exception.replacement,
     });
     const replacement = M.plannerEvents.find(
-      (item) => item.id === exception.replacement && item.series_id === event.id,
+      (item) => item.id === exception.replacement && item.series_id === series.id,
     );
-    if (replacement)
+    if (replacement && !whole)
       Object.assign(replacement, { series_id: continued.id, revision: replacement.revision + 1, updated_at: at });
   }
-  mockRetireReplacements(event.id, at);
+  mockRetireReplacements(series.id, at);
 }
 
 // The occurrences an event's own dates and rule give in the range, before any exception.

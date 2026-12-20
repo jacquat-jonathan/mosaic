@@ -29,7 +29,20 @@ import type {
   Toolset,
 } from "../bindings";
 
-export type MockVersion = Version & { content: string | null };
+/** `bytes`: like core's `versions.bytes`, a binary file's content kept when it was moved to the
+ *  Trash (history keeps no text of a binary file: its `content` is null). */
+export type MockVersion = Version & { content: string | null; bytes?: string };
+
+/** Changes made together: what they did, the bookmarks they replaced, for a replace the query a
+ *  later batch must bring to join them and how many changes its batches asked for so far, and for a
+ *  move to the Trash what it deleted (and its folders) or, for the undo of one, what that brought back. */
+export interface MockOperation {
+  summary: string;
+  bookmarks: [string, string][];
+  replace?: { query: string; made: number };
+  trash?: { paths: string[]; folders: string[] };
+  untrash?: string[];
+}
 
 /** The vault the mock starts with, holding the sample notes; any other root starts empty. */
 export const DEFAULT_ROOT = "/mock/vault";
@@ -128,6 +141,8 @@ class MockState {
   readonly plannerTasks: PlannerTask[] = [];
   readonly plannerTodos: PlannerTodo[] = [];
   readonly plannerTodoSections: PlannerTodoSection[] = [];
+  /** The Board's work-in-progress limits by status, like core's `board_columns` table. */
+  readonly plannerColumnLimits = new Map<string, number>();
   readonly importedIcal = new Set<string>();
   readonly mockCalendarSubscriptions: CalendarSubscription[] = [
     {
@@ -157,6 +172,12 @@ class MockState {
   syncHoldPass = false;
   readonly versions: MockVersion[] = [];
   nextVersion = 1;
+  /** Changes made together (a tag rename, a replace, an undo of either), by id: what they did, the
+   *  bookmarks they replaced, and whether a later batch of a replace may join them. */
+  readonly operations = new Map<number, MockOperation>();
+  nextOperation = 1;
+  /** The operation being made: the versions tracked meanwhile belong to it (like the core's `within_operation`). */
+  operation: { id: number; summary: string } | null = null;
   chatRuns = 0;
   /**
    * Hidden (dot-prefixed) files, kept apart from `files` so every other mock command treats them as
@@ -170,6 +191,11 @@ class MockState {
   mockDesktopTools: Toolset[] = [];
   mockSkillState: SkillStatus["state"] = "missing";
   commandTable: Map<string, [keyof typeof commands, string[]]> | null = null;
+  /** Backup bundles made so far, by destination: a second one at the same place is refused. The
+   *  passphrase of an encrypted one is checked and dropped, never kept. */
+  readonly backups = new Map<string, { encrypted: boolean }>();
+  /** What the mock's save dialog last answered for a backup, until a backup uses it. */
+  backupDestination: { token: string; path: string; generation: string } | null = null;
 }
 /** The mock's state, shared by every mock module. */
 export const M = new MockState();

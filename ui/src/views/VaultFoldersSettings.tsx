@@ -25,6 +25,7 @@ import {
   useVaultPreferences,
   type VaultPreferences,
 } from "../state/vaultPreferences";
+import { BackupSettings } from "./BackupSettings";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./vaultFoldersSettings.css";
 
@@ -661,6 +662,7 @@ function VaultFolderContents({ root }: { root: string | null }) {
         </SettingRow>
       </SettingsGroup>
       <FolderColors actions={actions} />
+      <BackupSettings vaultName={vault?.name ?? "Vault"} disabled={!root} />
       <Button
         variant="secondary"
         className="vault-section-reset"

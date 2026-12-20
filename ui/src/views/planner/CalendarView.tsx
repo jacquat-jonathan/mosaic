@@ -38,6 +38,9 @@ import { useCalendarSync } from "./useCalendarSync";
 import { useUi } from "../../state/ui";
 import { useResizeQueue } from "./useResizeQueue";
 import { viewerZone } from "./zonedTime";
+import { taskSessionInput, unschedulable } from "./calendarKeys";
+import { announce } from "./plannerAnnouncer";
+import { ScheduleTaskDialog } from "./ScheduleTaskDialog";
 import {
   addDays,
   atNoon,
@@ -50,8 +53,6 @@ import {
   type ResizeEdge,
   type CalendarMode,
   visibleDays,
-  CALENDAR_END_HOUR,
-  sessionHours,
   withResizes,
 } from "./calendarModel";
 
@@ -96,6 +97,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
     [overlayDetails, setOverlayDetails] = useState<CalendarOverlayOccurrence | null>(null),
     [importing, setImporting] = useState<{ preview: IcalImportPreview; fileName: string } | null>(null),
     [sourcesOpen, setSourcesOpen] = useState(false),
+    [scheduling, setScheduling] = useState<PlannerTask | null>(null),
     [archivesOpen, setArchivesOpen] = useState(false),
     [error, setError] = useState<string | null>(null),
     /** A failed move, resize or scheduling: a reload doesn't clear it, the person or the next action does. */
@@ -254,6 +256,8 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
         ? new Date(current.getFullYear(), current.getMonth() + amount, 1, 12)
         : addDays(current, amount * (mode === "week" ? 7 : 1)),
     );
+  /** Shows the days around `day`, for the keyboard: the focus or a moved item went there. */
+  const showDay = (day: string) => setAnchor(atNoon(new Date(`${day}T12:00:00`)));
   const title =
     mode === "month"
       ? anchor.toLocaleDateString(undefined, { month: "long", year: "numeric" })
@@ -323,16 +327,19 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
         },
     );
   };
+  /** Writes, shows what was written and reloads. False when the write failed or the vault changed. */
   const sessionAction = async <T,>(action: () => Promise<T>, apply?: (written: T) => void) => {
-    if (!current()) return;
+    if (!current()) return false;
     setActionError(null);
     try {
       const written = await action();
-      if (!current()) return;
+      if (!current()) return false;
       apply?.(written);
       await load();
+      return true;
     } catch (reason) {
       if (current()) setActionError(errorMessage(reason));
+      return false;
     }
   };
   /** The newest revision of each event series this view wrote. */
@@ -341,24 +348,8 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
   latestEvents.current = events;
   // Resizes shown before the reload, written one at a time; a reload that shows the last write ends one.
   const { resizing, queueResize } = useResizeQueue({ data, events, current, load, setActionError });
-  const scheduleTask = (task: PlannerTask, day: string, hour: number | null) => {
-    return sessionAction(() =>
-      api.createPlannerWorkSession({
-        task_id: task.id,
-        all_day: hour === null,
-        start_value: hour === null ? day : localInstant(day, hour),
-        // As long as the task's estimate, ending by the last hour the calendar shows.
-        end_value:
-          hour === null
-            ? plusIsoDays(day, 1)
-            : localInstant(
-                day,
-                Math.max(hour + 0.25, Math.min(hour + sessionHours(task.estimate_minutes), CALENDAR_END_HOUR)),
-              ),
-        timezone,
-      }),
-    );
-  };
+  const scheduleTask = (task: PlannerTask, day: string, hour: number | null) =>
+    sessionAction(() => api.createPlannerWorkSession(taskSessionInput(task, day, hour, timezone)));
   /** A task dropped from Open tasks or from a Board card (in another pane): a work session as long
    *  as its estimate, or all day when dropped on a day without an hour. */
   const dropTask = async (taskId: string, day: string, hour: number | null) => {
@@ -372,11 +363,12 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
     }
     task ??= data?.unscheduled_tasks.find((item) => item.id === taskId);
     if (!current()) return;
-    if (!task) return setActionError("This task is archived or deleted, so it can't be scheduled.");
-    if (task.status === "done") return setActionError(`“${task.title}” is done, so it can't be scheduled.`);
+    const refusal = unschedulable(task);
+    if (!task || refusal) return setActionError(refusal);
     await scheduleTask(task, day, hour);
   };
-  const moveSession = (session: PlannerWorkSession, day: string, hour: number | null) => {
+  /** Moves a work session, as a drop does. False when nothing was written. */
+  const moveSession = (session: PlannerWorkSession, day: string, hour: number | null): Promise<boolean> => {
     if (hour === null) {
       const duration = session.all_day
         ? Math.max(
@@ -387,8 +379,8 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
             ),
           )
         : 1;
-      if (session.all_day && session.start_value === day) return;
-      void sessionAction(
+      if (session.all_day && session.start_value === day) return Promise.resolve(false);
+      return sessionAction(
         () =>
           api.updatePlannerWorkSession(session.id, {
             expected_revision: session.revision,
@@ -399,7 +391,6 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
           }),
         applyWorkSession,
       );
-      return;
     }
     // The grid shows a session at the viewer's wall-clock time, so place it there too.
     const duration = session.all_day
@@ -412,8 +403,8 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       Date.parse(start) === Date.parse(session.start_value) &&
       Date.parse(end) === Date.parse(session.end_value)
     )
-      return;
-    void sessionAction(
+      return Promise.resolve(false);
+    return sessionAction(
       () =>
         api.updatePlannerWorkSession(session.id, {
           expected_revision: session.revision,
@@ -482,12 +473,13 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       ? api.replacePlannerEventOccurrence(series.id, revision, next.occurrence_key, input)
       : api.updatePlannerEvent(series.id, { ...input, expected_revision: revision });
   };
+  /** Moves an event, as a drop does. False when nothing was written. */
   const moveEvent = async (occurrence: EventOccurrence, day: string, hour?: number | null) => {
-    if (!current()) return;
+    if (!current()) return false;
     const series = events.find((item) => item.id === occurrence.series_id);
-    if (!series) return;
+    if (!series) return false;
     setActionError(null);
-    if (refusedAsReadOnly(occurrence)) return;
+    if (refusedAsReadOnly(occurrence)) return false;
     let start: string, end: string;
     if (occurrence.all_day) {
       const duration = Math.max(
@@ -523,27 +515,29 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       const written = occurrence.recurring
         ? await api.replacePlannerEventOccurrence(series.id, series.revision, occurrence.occurrence_key, input)
         : await api.updatePlannerEvent(series.id, { ...input, expected_revision: series.revision });
-      if (!current()) return;
+      if (!current()) return false;
       applyEvent(written, occurrence);
       // A move made in the grid doesn't throw away edits typed in the editor.
       if (!editorDraft.current?.dirty()) setEditor(null);
       await load();
+      return true;
     } catch (reason) {
       if (current()) setActionError(errorMessage(reason));
+      return false;
     }
   };
   const deleteEvent = (occurrence: EventOccurrence) => {
     const series = events.find((item) => item.id === occurrence.series_id);
-    if (!series) return;
+    if (!series) return false;
     setActionError(null);
-    void (async () => {
+    return (async () => {
       // Asked before anything is written: archiving is allowed for a read-only event, so the
       // planner would archive it and only then refuse the Trash, leaving it hidden. Right after
       // the view opens, what sync knows is read first.
       const info = await sync.infoNow(occurrence.series_id);
-      if (!current() || refusedAsReadOnly(occurrence, info)) return;
+      if (!current() || refusedAsReadOnly(occurrence, info)) return false;
       if (!editorDraft.current?.dirty()) setEditor(null);
-      await sessionAction(async () => {
+      return sessionAction(async () => {
         if (occurrence.recurring) {
           await api.cancelPlannerEventOccurrence(series.id, series.revision, occurrence.occurrence_key);
           return;
@@ -659,8 +653,11 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
           if (target) editorReturn.current = target;
         }}
         onKeyDownCapture={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            const target = (event.target as HTMLElement).closest<HTMLElement>('button,[role="button"]');
+          // Also N and Enter on a cell of the grid, which start a new event there.
+          if (event.key === "Enter" || event.key === " " || event.key === "n" || event.key === "N") {
+            const target = (event.target as HTMLElement).closest<HTMLElement>(
+              'button,[role="button"],[role="gridcell"][tabindex]',
+            );
             if (target) editorReturn.current = target;
           }
         }}
@@ -850,6 +847,8 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                 setAnchor(atNoon(new Date(`${day}T12:00:00`)));
                 setMode("day");
               }}
+              onCreate={(day) => void newEvent(day)}
+              onNavigate={showDay}
               onEvent={(id, key) => void openEvent(id, key)}
               onSession={(session) => void selectSession(session)}
               onOverlay={(item) => {
@@ -857,12 +856,12 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                 setSelectedSessionId(null);
                 setOverlayDetails(item);
               }}
-              onEventMove={(event, day) => void moveEvent(event, day)}
+              onEventMove={(event, day) => moveEvent(event, day)}
               onSessionMove={moveSessionToDay}
               onTaskDrop={(taskId, day) => void dropTask(taskId, day, null)}
               onEventDelete={deleteEvent}
               onSessionDelete={(session) =>
-                void sessionAction(() => api.cancelPlannerWorkSession(session.id, session.revision))
+                sessionAction(() => api.cancelPlannerWorkSession(session.id, session.revision))
               }
             />
           ) : (
@@ -875,6 +874,8 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                 show={show}
                 selectedRange={selectedRange}
                 taskDragPreview={taskDragPreview}
+                weekdaysOnly={mode === "week"}
+                onNavigate={showDay}
                 onEvent={(id, key) => void openEvent(id, key)}
                 onSession={(session) => void selectSession(session)}
                 onOverlay={(item) => {
@@ -882,18 +883,18 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                   setSelectedSessionId(null);
                   setOverlayDetails(item);
                 }}
-                onEmptyRange={(day, start, end) => {
-                  setSelectedRange({ day, startHour: start, endHour: end });
-                  void newEvent(day, start, end);
+                onEmptyRange={(day, start, end, allDay) => {
+                  setSelectedRange(allDay ? null : { day, startHour: start, endHour: end });
+                  void newEvent(day, start, end, allDay);
                 }}
                 onTaskDrop={(taskId, day, hour) => void dropTask(taskId, day, hour)}
                 onSessionMove={moveSession}
-                onEventMove={(event, day, hour) => void moveEvent(event, day, hour)}
+                onEventMove={(event, day, hour) => moveEvent(event, day, hour)}
                 onEventResize={(event, minutes, edge) => void resizeEvent(event, minutes, edge)}
                 onSessionResize={resizeSession}
                 onEventDelete={deleteEvent}
                 onSessionCancel={(session) =>
-                  void sessionAction(() => api.cancelPlannerWorkSession(session.id, session.revision))
+                  sessionAction(() => api.cancelPlannerWorkSession(session.id, session.revision))
                 }
               />
               <UnscheduledTray
@@ -908,6 +909,10 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                     9,
                   )
                 }
+                onChooseTime={(task, from) => {
+                  editorReturn.current = from;
+                  setScheduling(task);
+                }}
                 onDragPreview={setTaskDragPreview}
               />
             </>
@@ -1001,6 +1006,21 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
           onClose={() => setSourcesOpen(false)}
           onChange={async () => {
             await refreshSubscriptions(false);
+          }}
+        />
+      )}
+      {scheduling && (
+        <ScheduleTaskDialog
+          key={scheduling.id}
+          task={scheduling}
+          initialDay={days.some((date) => isoDay(date) === isoDay(anchor)) ? isoDay(anchor) : isoDay(days[0])}
+          returnFocusRef={editorReturn}
+          onClose={() => setScheduling(null)}
+          onScheduled={(when) => {
+            const said = `Scheduled “${scheduling.title}” for ${when}.`;
+            setScheduling(null);
+            // Said once the dialog has closed: while it is open, the rest of the page is silent.
+            void load().then(() => announce(said));
           }}
         />
       )}

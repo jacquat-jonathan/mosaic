@@ -36,6 +36,11 @@ roxmltree = "0.21.1"
 # The operating system's random numbers for OAuth state and PKCE verifiers (MIT OR Apache-2.0;
 # already in the tree through uuid and tempfile).
 getrandom = "0.4"
+# Optional passphrase encryption of backup bundles: the age file format (scrypt recipient), so a
+# bundle can also be opened with the stock `age` tool. No ssh, plugin, armor or CLI features.
+age = { version = "0.13.0", default-features = false }
+# The directory bundle as one stream inside the age file (`age -d … | tar -x` recovers it).
+tar = { version = "0.4.47", default-features = false }
 
 [features]
 # TypeScript types for the app's IPC bindings (src-tauri exports ui/src/ipc/bindings.ts).

@@ -90,7 +90,7 @@ impl AssetState {
             .ok_or_else(|| {
                 match self.1.lock().expect("asset lock poisoned").as_ref() {
                     Some((failed, reason)) if failed == generation => Error::Invalid(format!(
-                        "Images, PDFs and HTML previews can't be shown in this vault because Mosaic couldn't open its folder: {reason}"
+                        "Images, PDFs, audio, video and HTML previews can't be shown in this vault because Mosaic couldn't open its folder: {reason}"
                     )),
                     _ => Error::Invalid("Asset session is no longer active".into()),
                 }
@@ -406,7 +406,12 @@ fn prepare(active: &ActiveAssets, request: &Request<Vec<u8>>) -> Result<Prepared
     let mut magic = vec![0; len.min(8192) as usize];
     file.read_exact(&mut magic)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let mime = tauri::utils::mime_type::MimeType::parse(&magic, path);
+    // Audio and video by Mosaic's own table: WebKit's player refuses a type it doesn't know (the
+    // generic detection names an .m4a `audio/m4a`, and a file it can't detect `text/html`).
+    let mime = mosaic_core::kind::media_type(path).map_or_else(
+        || tauri::utils::mime_type::MimeType::parse(&magic, path),
+        str::to_owned,
+    );
     let mut range_headers = request.headers().get_all("range").iter();
     let range = range_headers.next().map(|h| {
         // Repeated headers represent multiple ranges just like a comma-separated value.
@@ -665,6 +670,136 @@ mod tests {
                 .preview_path("<p>x</p>", "page.html", &[], "a\r\nSet-Cookie: x", "1")
                 .is_err()
         );
+    }
+
+    /// A WAV file of `samples` silent 8-bit mono samples at 8 kHz.
+    fn wav(samples: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + samples).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        for field in [16u32, 1 | (1 << 16), 8000, 8000, 1 | (8 << 16)] {
+            out.extend_from_slice(&field.to_le_bytes());
+        }
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&samples.to_le_bytes());
+        out.resize(out.len() + samples as usize, 128);
+        out
+    }
+
+    #[test]
+    fn media_is_served_in_ranges_with_the_type_webkit_plays() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AssetState::default();
+        // Every type Mosaic plays, whatever the bytes say (these say nothing).
+        for (ext, ..) in mosaic_core::kind::MEDIA {
+            fs::write(dir.path().join(format!("clip.{ext}")), b"\0\0\0\0").unwrap();
+        }
+        fs::write(dir.path().join("voice memo.wav"), wav(3 * 1024 * 1024)).unwrap();
+        let len = 44 + 3 * 1024 * 1024;
+        state.activate(&dir.path().canonicalize().unwrap(), "1");
+        for (ext, _, mime) in mosaic_core::kind::MEDIA {
+            let path = state.file_path(&format!("clip.{ext}"), "1").unwrap();
+            let out = state.respond(request(&path, Some("bytes=0-1")));
+            assert_eq!(out.status(), 206, "{ext}");
+            assert_eq!(out.headers()["Content-Type"], *mime, "{ext}");
+        }
+        let path = state
+            .file_path("voice memo.wav", "1")
+            .unwrap()
+            .replace(' ', "%20");
+        // WebKit's first request: two bytes, to learn the length and that ranges work.
+        let probe = state.respond(request(&path, Some("bytes=0-1")));
+        assert_eq!(probe.status(), 206);
+        assert_eq!(probe.body(), b"RI");
+        assert_eq!(probe.headers()["Accept-Ranges"], "bytes");
+        assert_eq!(probe.headers()["Content-Length"], "2");
+        assert_eq!(probe.headers()["Content-Range"], format!("bytes 0-1/{len}"));
+        // An open-ended range gets at most 1 MiB, and says so: the player asks for the rest.
+        let open = state.respond(request(&path, Some("bytes=44-")));
+        assert_eq!(open.status(), 206);
+        assert_eq!(open.body().len(), 1024 * 1024);
+        assert_eq!(
+            open.headers()["Content-Range"],
+            format!("bytes 44-{}/{len}", 44 + 1024 * 1024 - 1)
+        );
+        // The end of the file (a suffix range), as a player seeking to the end reads it.
+        let tail = state.respond(request(&path, Some("bytes=-10")));
+        assert_eq!(tail.status(), 206);
+        assert_eq!(tail.body(), &[128; 10]);
+        assert_eq!(
+            tail.headers()["Content-Range"],
+            format!("bytes {}-{}/{len}", len - 10, len - 1)
+        );
+        let past = state.respond(request(&path, Some(&format!("bytes={len}-"))));
+        assert_eq!(past.status(), 416);
+        assert_eq!(past.headers()["Content-Range"], format!("bytes */{len}"));
+        // No range: the whole (small enough) file, still saying ranges work.
+        let whole = state.respond(request(&path, None));
+        assert_eq!(whole.status(), 200);
+        assert_eq!(whole.body().len(), len);
+        assert_eq!(whole.headers()["Content-Type"], "audio/wav");
+    }
+
+    #[test]
+    fn the_window_plays_media_from_the_asset_protocol_only() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = conf["app"]["security"]["csp"].as_str().unwrap();
+        let media: Vec<&str> = csp
+            .split(';')
+            .map(str::trim)
+            .filter_map(|d| d.strip_prefix("media-src "))
+            .collect();
+        // Vault files through the revocable protocol; no remote origin, no blob: or data: media.
+        assert_eq!(media, ["mosaic-asset: http://mosaic-asset.localhost"]);
+    }
+
+    #[test]
+    fn media_outside_what_images_may_read_is_not_served() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret.mp4"), b"x").unwrap();
+        fs::create_dir(dir.path().join(".hidden")).unwrap();
+        fs::write(dir.path().join(".hidden/clip.mp4"), b"x").unwrap();
+        fs::create_dir(dir.path().join("Page")).unwrap();
+        fs::write(dir.path().join("elsewhere.mp3"), b"x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            outside.path().join("secret.mp4"),
+            dir.path().join("linked.mp4"),
+        )
+        .unwrap();
+        let state = AssetState::default();
+        state.activate(&dir.path().canonicalize().unwrap(), "1");
+        assert!(state.file_path(".hidden/clip.mp4", "1").is_err());
+        assert!(state.file_path("linked.mp4", "1").is_err());
+        let capability = state.file_path("elsewhere.mp3", "1").unwrap();
+        let capability = capability.split('/').next().unwrap();
+        for path in [
+            "vault/.hidden/clip.mp4",
+            "vault/linked.mp4",
+            "vault/../secret.mp4",
+        ] {
+            let out = state.respond(request(&format!("{capability}/{path}"), Some("bytes=0-0")));
+            assert_eq!(out.status(), 403, "{path}");
+        }
+        // An HTML preview's grant reads its own folder, not a clip elsewhere in the vault.
+        let preview = state
+            .preview_path(
+                "<p>x</p>",
+                "Page/index.html",
+                &[],
+                "default-src 'none'",
+                "1",
+            )
+            .unwrap();
+        let token = preview.split('/').next().unwrap();
+        let out = state.respond(request(
+            &format!("{token}/elsewhere.mp3"),
+            Some("bytes=0-0"),
+        ));
+        assert_eq!(out.status(), 403);
     }
 
     #[test]

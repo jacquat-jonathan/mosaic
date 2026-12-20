@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { COLOR_THEMES, paletteVariables } from "../src/colorThemes";
+import { narrowTo } from "./viewport";
 
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
 async function openAppearance(page: Page) {
@@ -84,7 +85,7 @@ test("palette keyboard selection persists, follows system changes and preserves 
   await palettes.getByRole("radio", { name: "Dusk", exact: true }).check();
   await appearance.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   for (const width of [920, 720, 650]) {
-    await page.setViewportSize({ width, height: 1000 });
+    await narrowTo(page, width, 1000);
     await expect
       .poll(() => page.locator(".color-theme-options").evaluate((el) => el.scrollWidth - el.clientWidth))
       .toBeLessThanOrEqual(1);

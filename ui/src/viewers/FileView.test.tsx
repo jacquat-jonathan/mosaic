@@ -10,6 +10,9 @@ vi.mock("./canvas/CanvasEditor", () => ({
     return <div>canvas shown</div>;
   },
 }));
+vi.mock("./MediaViewer", () => ({
+  MediaViewer: ({ path, kind }: { path: string; kind: string }) => <div>{`${kind} player for ${path}`}</div>,
+}));
 vi.mock("./CodeEditor", () => ({ CodeEditor: ({ buffer }: { buffer: Buffer }) => <pre>{buffer.content}</pre> }));
 vi.mock("../views/ConflictBar", () => ({ ConflictBar: () => null }));
 import { FileView } from "./FileView";
@@ -86,4 +89,17 @@ test("a tab whose file is gone says so and offers to close it", () => {
   expect(screen.queryByText(/no viewer/i)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Close tab" }));
   expect(useWorkspace.getState().panes[0].tabs).toEqual([]);
+});
+
+test("audio and video open in the media viewer, fetched when first needed", async () => {
+  useWorkspace.setState({
+    panes: [{ id: "p", tabs: ["memo.m4a"], active: "memo.m4a", size: 1 }],
+    buffers: { "memo.m4a": { ...buffer(""), path: "memo.m4a", kind: "audio", content: null } },
+  });
+  render(<FileView path="memo.m4a" paneId="p" />);
+  expect(await screen.findByText("audio player for memo.m4a")).toBeTruthy();
+  cleanup();
+  useWorkspace.setState({ buffers: { "clip.mov": { ...buffer(""), path: "clip.mov", kind: "video", content: null } } });
+  render(<FileView path="clip.mov" paneId="p" />);
+  expect(await screen.findByText("video player for clip.mov")).toBeTruthy();
 });

@@ -8,6 +8,7 @@ import { createElement } from "react";
 import { Bot } from "lucide-react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AI_NOTE_LINE_RE, aiNoteLine, aiNoteText, applyAiNotesDraft, parseAiNotes } from "../aiNotes";
+import { isNoteWindow } from "../noteWindow";
 import { useChat } from "../state/chat";
 import { type MenuItem, useUi } from "../state/ui";
 import { useWorkspace } from "../state/workspace";
@@ -212,11 +213,17 @@ export function aiNotesMenu(view: EditorView, path: string): MenuItem[] {
       action: () => showNote(view, n.from, n.to),
     })),
     { label: "", separator: true },
-    {
-      label: "Ask AI to apply them…",
-      icon: createElement(Bot, { size: 14 }),
-      action: () => void askAiToApplyNotes(path, view.state.doc.toString()),
-    },
+    // Chats are the main window's (its store holds them, and only it may send): a note in a window
+    // of its own lists and removes its notes, and the AI is asked from the main window.
+    ...(isNoteWindow()
+      ? []
+      : [
+          {
+            label: "Ask AI to apply them…",
+            icon: createElement(Bot, { size: 14 }),
+            action: () => void askAiToApplyNotes(path, view.state.doc.toString()),
+          },
+        ]),
     {
       label: "Remove all notes for AI",
       danger: true,

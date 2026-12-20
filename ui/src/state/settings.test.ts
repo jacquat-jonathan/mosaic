@@ -28,6 +28,14 @@ describe("settings", () => {
     expect(sanitize({ chatModel: "unknown" }).chatModel).toBe("");
   });
 
+  it("keeps a spell checker language that looks like one, else Automatic", () => {
+    expect(DEFAULT_PREFS.spellcheckLanguage).toBe("");
+    for (const code of ["en", "en_GB", "de_CH", "pt-BR", "zh_Hans", "haw"])
+      expect(sanitize({ spellcheckLanguage: code }).spellcheckLanguage).toBe(code);
+    for (const code of [3, null, "e", "english language", "en_GB;x", "x".repeat(40), "fr_<b>"])
+      expect(sanitize({ spellcheckLanguage: code }).spellcheckLanguage).toBe("");
+  });
+
   it("keeps the canvas minimap and grid choices, on and off by default", () => {
     expect(DEFAULT_PREFS).toMatchObject({ canvasMinimap: true, canvasSnapToGrid: false });
     expect(sanitize({ canvasMinimap: false, canvasSnapToGrid: true })).toMatchObject({

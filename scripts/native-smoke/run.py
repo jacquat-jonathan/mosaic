@@ -34,6 +34,10 @@ with tempfile.TemporaryDirectory(prefix='mosaic-native-smoke-') as tmp:
         offsets.append(len(pdf));pdf+=f'{i} 0 obj\n'.encode()+obj+b'\nendobj\n'
     xref=len(pdf);pdf+=b'xref\n0 5\n0000000000 65535 f \n'+b''.join(f'{x:010} 00000 n \n'.encode() for x in offsets[1:])+f'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n'.encode()
     (root/'Vault/fixture.pdf').write_bytes(pdf)
+    # Half a second of silent 8-bit mono WAV at 8 kHz: the media viewer must load its details
+    # through ranged asset requests (nativeSmoke.ts checks its duration).
+    samples=4000
+    (root/'Vault/chime.wav').write_bytes(b'RIFF'+struct.pack('<I',36+samples)+b'WAVEfmt '+struct.pack('<IHHIIHH',16,1,1,8000,8000,1,8)+b'data'+struct.pack('<I',samples)+b'\x80'*samples)
     env={**os.environ,'MOSAIC_SMOKE_ROOT':str(root),'MOSAIC_SETTINGS_DIR':str(root/'settings'),'MOSAIC_CACHE_DIR':str(root/'cache')}
     env.pop('MOSAIC_VAULT',None)
     exe=bundle/'Contents/MacOS/mosaic-app'

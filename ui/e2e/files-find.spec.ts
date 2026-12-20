@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { narrowTo } from "./viewport";
 
 test("search preserves results, bookmarks, empty queries and maximum-scale layout", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -36,7 +37,7 @@ test("search preserves results, bookmarks, empty queries and maximum-scale layou
   }
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await page.getByRole("tab", { name: "Find", exact: true }).click();
   await expect(input).toBeInViewport();
   await expect(panel.getByRole("listitem").first()).toBeVisible();
@@ -55,7 +56,11 @@ test("tags retain keyboard search and wrap within themed narrow panels", async (
   const nav = page.getByRole("navigation", { name: "Find views", exact: true });
   await nav.getByRole("button", { name: "Tags", exact: true }).click();
   const panel = page.getByRole("group", { name: "Tags", exact: true });
-  const tag = panel.getByRole("listitem").first().getByRole("button");
+  // The row's first button searches the tag; the second renames it.
+  const tag = panel
+    .getByRole("listitem")
+    .first()
+    .getByRole("button", { name: /^Search #/ });
   await expect(tag).toBeVisible();
   const label = await tag.locator(".tag-name").textContent();
   await tag.press("Enter");
@@ -73,7 +78,7 @@ test("tags retain keyboard search and wrap within themed narrow panels", async (
   }
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await page.getByRole("tab", { name: "Find", exact: true }).click();
   await expect(tag).toBeInViewport();
   await expect
@@ -132,7 +137,7 @@ test("bookmarks support keyboard opening, saved queries, reordering and menu foc
   }
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await page.getByRole("tab", { name: "Find", exact: true }).click();
   await expect(actions).toBeInViewport();
   await expect
@@ -192,7 +197,7 @@ test("file tree preserves creation, rename cancellation, keyboard selection and 
   await page.getByRole("separator", { name: "Resize sidebar", exact: true }).press("Home");
   await expect(toolbar.getByRole("button", { name: "Collapse all folders", exact: true })).toBeInViewport();
   await expect.poll(() => tree.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await page.getByRole("tab", { name: "Files", exact: true }).click();
   await expect(toolbar.getByRole("button", { name: "New note", exact: true })).toBeInViewport();
   await page.screenshot({ path: testInfo.outputPath("file-tree-narrow.png") });

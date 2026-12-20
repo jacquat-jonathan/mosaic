@@ -307,6 +307,55 @@ impl Cut {
             .map(|(key, _, _)| key.clone())
     }
 
+    /// Gives `continued` the series' cancelled and edited occurrences after the chosen one, each
+    /// at the occurrence as far from its start as it was from the chosen one. `continued` is the
+    /// new series, or this series itself once it was rewritten whole to start at the chosen
+    /// occurrence. An exception of the chosen occurrence itself, and one whose place `continued`'s
+    /// rule doesn't have, is removed; so is every earlier one when the series was rewritten whole,
+    /// where nothing before its new start is left to cancel or replace. The replacements that
+    /// leaves without an exception are for the caller to retire.
+    fn carry_exceptions(
+        &self,
+        tx: &Transaction<'_>,
+        continued: &PlannerEvent,
+        at: &str,
+    ) -> Result<()> {
+        let series_id = self.series.id.as_str();
+        let whole = continued.id == series_id;
+        let mut carried = Vec::new();
+        for (key, (action, replacement)) in &self.exceptions {
+            let to = match self.slot(key) {
+                Slot::Earlier | Slot::Stale if !whole => continue,
+                Slot::Earlier | Slot::Stale | Slot::Dropped => None,
+                Slot::Later { start } => self.carried_key(continued, &start),
+            };
+            delete_exception(tx, series_id, key)?;
+            if let Some(to) = to {
+                carried.push((to, action, replacement));
+            }
+        }
+        // Every old key is gone before a new one is written: within one series, an exception
+        // moved by a day would otherwise meet its neighbour's that has not moved yet.
+        for (to, action, replacement) in carried {
+            let moved = tx
+                .execute(
+                    "INSERT OR IGNORE INTO event_exceptions(series_id, occurrence_key, action,
+                       replacement_event_id) VALUES (?1, ?2, ?3, ?4)",
+                    params![continued.id, to, action, replacement],
+                )
+                .map_err(sql_error)?;
+            if let (1, Some(replacement), false) = (moved, replacement, whole) {
+                tx.execute(
+                    "UPDATE events SET series_id = ?2, revision = revision + 1, updated_at = ?3
+                     WHERE id = ?1 AND series_id = ?4",
+                    params![replacement, continued.id, at, series_id],
+                )
+                .map_err(sql_error)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Ends the original at its last occurrence before the chosen one and returns it as stored.
     fn truncate(&self, tx: &Transaction<'_>, at: &str) -> Result<PlannerEvent> {
         retire_replacements(tx, &self.series.id, at)?;
@@ -339,7 +388,8 @@ impl PlannerStore {
     /// chosen one (an edited occurrence keeps its own details and times); one whose place the new
     /// rule doesn't have is dropped, as is an earlier edit of the chosen occurrence itself. When
     /// nothing of the series shows before the chosen occurrence, the whole series is updated in
-    /// place instead and returned.
+    /// place instead and returned: it starts at the chosen occurrence, and its cancelled and edited
+    /// occurrences move or are dropped by the same rule.
     pub fn replace_event_following(
         &mut self,
         series_id: &str,
@@ -372,12 +422,10 @@ impl PlannerStore {
                 },
                 &at,
             )?;
-            // Cancellations from before the series' new start have nothing left to cancel.
-            for key in cut.exceptions.keys() {
-                if matches!(cut.slot(key), Slot::Earlier) {
-                    delete_exception(&tx, series_id, key)?;
-                }
-            }
+            // The series now starts at the chosen occurrence: its exceptions follow the same rule
+            // as when a new series does.
+            cut.carry_exceptions(&tx, &after, &at)?;
+            retire_replacements(&tx, series_id, &at)?;
             record_activity(
                 &tx,
                 ("event", series_id),
@@ -394,30 +442,7 @@ impl PlannerStore {
         let continued = insert_event(&tx, input, None, &at)?;
         // In a synced calendar the new series is created there too, next to the shortened one.
         super::sync_store::inherit_calendar(&tx, series_id, &continued, &at)?;
-        for (key, (action, replacement)) in &cut.exceptions {
-            let carried = match cut.slot(key) {
-                Slot::Earlier | Slot::Stale => continue,
-                Slot::Dropped => None,
-                Slot::Later { start } => cut.carried_key(&continued, &start),
-            };
-            delete_exception(&tx, series_id, key)?;
-            let Some(carried) = carried else { continue };
-            let moved = tx
-                .execute(
-                    "INSERT OR IGNORE INTO event_exceptions(series_id, occurrence_key, action,
-                       replacement_event_id) VALUES (?1, ?2, ?3, ?4)",
-                    params![continued.id, carried, action, replacement],
-                )
-                .map_err(sql_error)?;
-            if let (1, Some(replacement)) = (moved, replacement) {
-                tx.execute(
-                    "UPDATE events SET series_id = ?2, revision = revision + 1, updated_at = ?3
-                     WHERE id = ?1 AND series_id = ?4",
-                    params![replacement, continued.id, at, series_id],
-                )
-                .map_err(sql_error)?;
-            }
-        }
+        cut.carry_exceptions(&tx, &continued, &at)?;
         tx.execute(
             "INSERT OR IGNORE INTO note_links(owner_kind, owner_id, path, heading, block_id)
              SELECT owner_kind, ?2, path, heading, block_id FROM note_links

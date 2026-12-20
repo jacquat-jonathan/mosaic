@@ -22,3 +22,13 @@ strip = true
 
 [profile.dev]
 debug = "line-tables-only"
+
+# Debug builds and tests run the backup encryption at a usable speed: unoptimized, one scrypt key
+# derivation takes over ten seconds. Release builds are unaffected.
+[profile.dev.package]
+age.opt-level = 3
+chacha20.opt-level = 3
+chacha20poly1305.opt-level = 3
+poly1305.opt-level = 3
+salsa20.opt-level = 3
+scrypt.opt-level = 3

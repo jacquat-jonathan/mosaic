@@ -257,7 +257,11 @@ a series split in the RFC 5545 shape, done in one transaction (`planner/split.rs
 - **Deleting** only ends the original: later cancelled and edited occurrences are removed and no new
   event is made.
 - **From the first occurrence** (or when every earlier one is already cancelled) there is nothing
-  to keep, so the edit changes the entire series in place and the delete archives it.
+  to keep, so the edit changes the entire series in place and the delete archives it. The edited
+  series starts at the chosen occurrence and its cancelled and edited occurrences follow the rule
+  above: later ones move with their occurrences, an earlier edit of the chosen occurrence and
+  anything before it is dropped. An archived series keeps its edited occurrences, which return if
+  it is restored.
 - Colour, epic, description, location, meeting link, participants and time zone travel with the
   edit; note links are copied. The original's history gets one entry naming the new event.
   Planner changes have no undo; the entry keeps the series as it was before and after.

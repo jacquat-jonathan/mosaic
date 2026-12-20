@@ -70,6 +70,13 @@ pub struct Parsed {
     /// Body text without frontmatter (for full-text search).
     #[serde(skip)]
     pub body: String,
+    /// Byte range of the YAML between the `---` fences, when the note has frontmatter.
+    #[serde(skip)]
+    pub frontmatter_range: Option<(usize, usize)>,
+    /// Byte range of every inline `#tag` in the body, without its `#` (each occurrence, so a tag
+    /// can be rewritten in place: see `crate::tags`). Frontmatter tags are not in it.
+    #[serde(skip)]
+    pub tag_ranges: Vec<(usize, usize)>,
 }
 
 static FRONTMATTER: LazyLock<Regex> = LazyLock::new(|| {
@@ -204,7 +211,7 @@ fn blank_inline_code(line: &str) -> String {
 /// string (`tags: a, b`), as Obsidian reads it. Items of a YAML list are kept whole, commas
 /// included. With `strip_hash`, a leading `#` is dropped (tags may be written `#tag`); aliases
 /// keep theirs, since `#1` or `#hashtag` is a valid alias.
-fn yaml_strings(v: &serde_norway::Value, strip_hash: bool) -> Vec<String> {
+pub(crate) fn yaml_strings(v: &serde_norway::Value, strip_hash: bool) -> Vec<String> {
     let clean = |s: &str| {
         let s = s.trim();
         if strip_hash {
@@ -231,11 +238,15 @@ fn yaml_strings(v: &serde_norway::Value, strip_hash: bool) -> Vec<String> {
 }
 
 pub fn frontmatter_span(text: &str) -> Option<(usize, String)> {
+    frontmatter_ranges(text).map(|(end, (from, to))| (end, text[from..to].to_string()))
+}
+
+/// Where the frontmatter block ends, and the byte range of the YAML between its fences (empty
+/// for an empty block).
+fn frontmatter_ranges(text: &str) -> Option<(usize, (usize, usize))> {
     FRONTMATTER.captures(text).map(|c| {
-        (
-            c.get(0).unwrap().end(),
-            c.get(1).map_or(String::new(), |m| m.as_str().to_string()),
-        )
+        let end = c.get(0).unwrap().end();
+        (end, c.get(1).map_or((end, end), |m| (m.start(), m.end())))
     })
 }
 
@@ -270,7 +281,9 @@ pub fn parse(text: &str) -> Parsed {
     let mut p = Parsed::default();
     // A UTF-8 byte order mark is not part of the note; offsets still count it.
     let mut body_start = if text.starts_with('\u{feff}') { 3 } else { 0 };
-    if let Some((end, yaml)) = frontmatter_span(&text[body_start..]) {
+    if let Some((end, (from, to))) = frontmatter_ranges(&text[body_start..]) {
+        let yaml = text[body_start + from..body_start + to].to_string();
+        p.frontmatter_range = Some((body_start + from, body_start + to));
         body_start += end;
         if let Ok(serde_norway::Value::Mapping(map)) =
             serde_norway::from_str::<serde_norway::Value>(&yaml)
@@ -422,6 +435,8 @@ pub fn parse(text: &str) -> Parsed {
             let m = c.get(1).unwrap();
             if !taken.iter().any(|(s, e)| m.start() < *e && m.end() > *s) {
                 p.tags.push(m.as_str().to_string());
+                p.tag_ranges
+                    .push((line_start + m.start(), line_start + m.end()));
             }
         }
     }

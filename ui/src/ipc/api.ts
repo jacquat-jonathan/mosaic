@@ -2,7 +2,18 @@
 // (the dev server, Playwright, Vitest) use the in-memory mock vault when run in a plain browser; a
 // production build has no mock at all and, outside Tauri, shows an error (see `noBackend`).
 
-import type { IndexProgress, UpdateDone, Written, AgentRule, ChatEvent, RunSubject, Toolset } from "./types";
+import type {
+  IndexProgress,
+  UpdateDone,
+  Written,
+  AgentRule,
+  ChatEvent,
+  RunSubject,
+  TagFile,
+  Toolset,
+  ReplaceQuery,
+  ReplaceSelection,
+} from "./types";
 import { errorMessage, isCoreError } from "./types";
 import {
   assetGeneration,
@@ -11,7 +22,7 @@ import {
   sessionGeneration,
   type VaultSession,
 } from "../state/vaultSession";
-import { commands, type MenuItemSync, type WorkflowApproval } from "./bindings";
+import { commands, type MenuItemSync, type SpellcheckLanguage, type Trashed, type WorkflowApproval } from "./bindings";
 import type { VaultPreferences } from "../state/vaultPreferences";
 import type { TemplateConfig, TemplateRequest } from "./types";
 import type {
@@ -25,6 +36,7 @@ import type {
   IcalImportPreview,
   MovePlannerTask,
   PlannerChanged,
+  PlannerTaskStatus,
   UpdatePlannerEpic,
   UpdatePlannerEvent,
   UpdatePlannerTask,
@@ -148,12 +160,15 @@ export const api = {
   /** Rewrites the links an unfinished move left pointing at the old name. */
   fixLinks: (id: number, generation = sessionGeneration()) => cmd.fixLinks(id, generation),
   remove: (path: string, generation = sessionGeneration()) => cmd.deletePath(path, generation),
+  /** Moves several items to the Trash as one deletion (one Undo). */
+  removeAll: (paths: string[], generation = sessionGeneration()) => cmd.deletePaths(paths, generation),
   absolutePath: (path: string) => cmd.absolutePath(path),
   /** Drag-out to Finder (dragOut.ts): adds, restores and forgets the tree drag's files. */
   dragOutAttach: (paths: string[]) => cmd.dragOutAttach(paths),
   dragOutDetach: () => cmd.dragOutDetach(),
   dragOutEnd: () => cmd.dragOutEnd(),
-  search: (query: string, limit = 50) => cmd.search(query, limit),
+  /** `limit` hits after the first `offset` (at most `SEARCH_OFFSET_MAX`), best first. */
+  search: (query: string, limit = 50, offset = 0) => cmd.search(query, limit, offset),
   /** Notes matching a structured query (crates/mosaic-core/src/query.rs). */
   query: (query: string) => cmd.queryNotes(query),
   /** Whether Claude Code is installed (and where). */
@@ -216,6 +231,9 @@ export const api = {
     generation = sessionGeneration(),
   ) => cmd.setTaskWorkflow(path, line, text, expectedState, next, generation),
   plannerSummary: (generation = sessionGeneration()) => cmd.plannerSummary(generation),
+  plannerBoardColumns: (generation = sessionGeneration()) => cmd.plannerBoardColumns(generation),
+  plannerSetColumnLimit: (status: PlannerTaskStatus, limit: number | null, generation = sessionGeneration()) =>
+    cmd.plannerSetColumnLimit(status, limit, generation),
   plannerActivity: (entityKind: "epic" | "task" | "event", entityId: string, generation = sessionGeneration()) =>
     cmd.plannerActivity(entityKind, entityId, generation),
   plannerEpics: (includeArchived = false, includeTrashed = false, generation = sessionGeneration()) =>
@@ -361,6 +379,19 @@ export const api = {
   exportPlannerFile: (format: "json" | "csv", path: string, generation = sessionGeneration()) =>
     cmd.plannerExportFile(format, path, generation),
   restorePlannerBackup: (path: string, generation = sessionGeneration()) => cmd.plannerRestoreBackup(path, generation),
+  /** The system's save dialog for a new backup, shown by the host on this window. Null when the
+   *  person cancelled; otherwise the place they chose, and the token `createBackup` takes for it.
+   *  This page never names the place itself. */
+  chooseBackupDestination: (name: string, encrypted: boolean) => cmd.backupChooseDestination(name, encrypted),
+  /** Backs up the open vault to the place chosen under `token`: a new folder, or with a passphrase
+   *  one new encrypted file. The token works once. The passphrase goes to the backend as this one
+   *  argument and is kept nowhere on the way. */
+  createBackup: (
+    token: string,
+    includePrivateState: boolean,
+    passphrase: string | null,
+    generation = sessionGeneration(),
+  ) => cmd.backupCreate(token, includePrivateState, passphrase, generation),
   calendarSubscriptions: () => cmd.calendarSubscriptions(),
   addCalendarSubscription: (name: string, url: string, color: string, refreshMinutes: number) =>
     cmd.addCalendarSubscription(name, url, color, refreshMinutes),
@@ -399,6 +430,23 @@ export const api = {
   /** Every note and the links between notes, for the graph view. */
   linkGraph: () => cmd.linkGraph(),
   tags: () => cmd.tags(),
+  /** What renaming the tag `from` to `to` would change; nothing is written. */
+  previewTagRename: (from: string, to: string) => cmd.previewTagRename(from, to),
+  /** Renames a tag in every note. `files` are the preview's: a note that changed since is skipped. */
+  renameTag: (from: string, to: string, files: TagFile[], generation = sessionGeneration()) =>
+    cmd.renameTag(from, to, files, generation),
+  /** What a find and replace would change in the next batch of files after `after`; nothing is
+   *  written. `found` is how many changes the earlier batches listed. */
+  previewReplace: (query: ReplaceQuery, after: string | null = null, found = 0) =>
+    cmd.previewReplace(query, after, found),
+  /** Makes the chosen changes of a preview in a batch of files; one that changed since is skipped.
+   *  `operation` is what an earlier batch of the same replace returned. */
+  replaceInFiles: (
+    query: ReplaceQuery,
+    files: ReplaceSelection[],
+    operation: number | null = null,
+    generation = sessionGeneration(),
+  ) => cmd.replaceInFiles(query, files, operation, generation),
   aliases: () => cmd.aliases(),
   cliInfo: () => cmd.cliInfo(),
   installCli: () => cmd.installCli(),
@@ -419,6 +467,9 @@ export const api = {
   setCaptureShortcut: (accelerator: string | null) => cmd.setCaptureShortcut(accelerator),
   showCapture: () => cmd.showCapture(),
   hideCapture: () => cmd.hideCapture(),
+  /** The languages the Mac's spell checker offers (NSSpellChecker identifiers), preferred first. */
+  spellcheckLanguages: () => cmd.spellcheckLanguages(),
+  setSpellcheckLanguage: (choice: SpellcheckLanguage) => cmd.setSpellcheckLanguage(choice),
   unlinkedMentions: (path: string) => cmd.unlinkedMentions(path),
   /** Notes related to `path` (links, co-citation, tags, folder, shared words), best first. */
   similarNotes: (path: string, limit = 10) => cmd.similarNotes(path, limit),
@@ -430,13 +481,33 @@ export const api = {
     cmd.restoreVersion(path, id, expectedHash, generation),
   aiActivity: () => cmd.aiActivity(null),
   undoChange: (id: number, generation = sessionGeneration()) => cmd.undoChange(id, generation),
+  /** Undoes every change of one operation (a tag rename, a replace) together. */
+  undoOperation: (id: number, generation = sessionGeneration()) => cmd.undoOperation(id, generation),
   startUpdate: () => cmd.startUpdate(),
   cancelUpdate: () => cmd.cancelUpdate(),
   finishUpdate: () => cmd.finishUpdate(),
   dismissInstallError: () => cmd.dismissInstallError(),
   /** Answers a quit or close request (`onQuitRequested`): heard it, then go ahead or stay open. */
-  holdQuit: () => (inTauri ? cmd.holdQuit() : Promise.resolve()),
-  finishQuit: (proceed: boolean) => (inTauri ? cmd.finishQuit(proceed) : Promise.resolve()),
+  holdQuit: () => cmd.holdQuit(),
+  finishQuit: (proceed: boolean) => cmd.finishQuit(proceed),
+  /** Opens `path` in a window of its own, or brings the window it has to the front; the files that
+   *  have a window now (src-tauri/src/note_windows.rs). */
+  openNoteWindow: (path: string, generation = sessionGeneration()) => cmd.openNoteWindow(path, generation),
+  /** The file this note window shows (none in any other window), and whether the app is renaming or
+   *  moving it right now: asked again when the file is missing, to tell a rename from a deletion. */
+  noteWindowFile: () => cmd.noteWindowPath(),
+  /** Shows `path` where it belongs when that isn't this window: in the window of its own if it has
+   *  one, or, asked by a note window, in the main window. False: this window shows it itself. */
+  showNote: (path: string, generation = sessionGeneration()) => cmd.showNote(path, generation),
+  /** Runs a registry command in the main window and brings it to the front. */
+  runInMainWindow: (command: string) => cmd.runInMainWindow(command),
+  /** Closes this note window, which has saved its note. `deleted`: because its file is gone. */
+  closeNoteWindow: (deleted: boolean) => cmd.closeNoteWindow(deleted),
+  /** Asks every note window to save and close: called with `start`, then again until none is open
+   *  or one is kept. */
+  closeNoteWindows: (start: boolean) => cmd.closeNoteWindows(start),
+  /** Brings this window to the front, for a question the person must see. */
+  raiseWindow: () => cmd.raiseWindow(),
 };
 
 /** Asks the user for a folder with the native dialog (or a prompt-free mock in the browser). */
@@ -606,9 +677,46 @@ export async function listenTo<T>(name: string, cb: (payload: T) => void): Promi
   return listen<T>(name, (e) => cb(e.payload));
 }
 
-/** A native menu item was chosen; the payload is the command id (see src-tauri/src/menu.rs). */
-export const onMenuCommand = (cb: (id: string) => void) => listenTo<string>("menu-command", cb);
-/** ⌘Q, or closing the main window: save what can be saved, then answer with `api.finishQuit`. */
-export const onQuitRequested = (cb: () => void) => listenTo<void>("quit-requested", cb);
+/**
+ * Subscribes to the events the host sends to this window (and to those it sends to every window).
+ * `listenTo` hears what is sent to any window, which is wrong for a chosen menu item or a request to
+ * save and close: only the window it was sent to must act on it.
+ */
+async function listenHere<T>(name: string, cb: (payload: T) => void): Promise<() => void> {
+  if (!inTauri) return listenTo(name, cb);
+  const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+  return getCurrentWebviewWindow().listen<T>(name, (e) => cb(e.payload));
+}
+
+/** A native menu item was chosen in this window; the payload is the command id (see src-tauri/src/menu.rs). */
+export const onMenuCommand = (cb: (id: string) => void) => listenHere<string>("menu-command", cb);
+/**
+ * This window is asked to save what can be saved, then answer with `api.finishQuit`: "quit" when the
+ * app is quitting (⌘Q, or the main window closing), "window" when only this note window is closing.
+ */
+export const onQuitRequested = (cb: (scope: "quit" | "window") => void) =>
+  listenHere<"quit" | "window" | null>("quit-requested", (scope) => cb(scope === "window" ? "window" : "quit"));
+/** Main window: the files that have a window of their own changed. */
+export const onNoteWindowsChanged = (cb: (paths: string[]) => void) =>
+  listenHere<{ session?: VaultSession; paths: string[] }>("note-windows-changed", (now) => {
+    if (isCurrentSession(now.session)) cb(now.paths);
+  });
+/** Main window: a note window asks it to show a note or a view. */
+export const onOpenInMain = (cb: (path: string) => void) =>
+  listenHere<{ session?: VaultSession; path: string }>("open-in-main", (asked) => {
+    if (isCurrentSession(asked.session)) cb(asked.path);
+  });
+/** Main window: a note window closed because its file was deleted. `trashed`: the window deleted
+ *  it itself, and this is what the host recorded of that deletion (with the operation that undoes
+ *  it); null when the file went some other way. */
+export const onNoteWindowClosed = (cb: (path: string, trashed: Trashed | null) => void) =>
+  listenHere<{ session?: VaultSession; path: string; trashed?: Trashed | null }>("note-window-closed", (closed) => {
+    if (isCurrentSession(closed.session)) cb(closed.path, closed.trashed ?? null);
+  });
+/** Note window: its file was renamed or moved (a file, or a folder above it). */
+export const onNoteWindowMoved = (cb: (from: string, to: string) => void) =>
+  listenHere<[string, string]>("note-window-moved", ([from, to]) => cb(from, to));
+/** Note window: its vault was opened again (reconnected), so it has a new activation. */
+export const onVaultReactivated = (cb: () => void) => listenHere<void>("vault-reactivated", cb);
 export const onUpdateLog = (cb: (line: string) => void) => listenTo<string>("update-log", cb);
 export const onUpdateDone = (cb: (d: UpdateDone) => void) => listenTo<UpdateDone>("update-done", cb);

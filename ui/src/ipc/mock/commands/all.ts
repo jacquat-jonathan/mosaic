@@ -8,6 +8,8 @@ import { agentsCommands } from "./agents";
 import { filesCommands } from "./files";
 import { appCommands } from "./app";
 import { calendarSyncCommands } from "./calendarSync";
+import { tagsCommands } from "./tags";
+import { replaceCommands } from "./replace";
 
 export {
   indexCommands,
@@ -18,6 +20,8 @@ export {
   filesCommands,
   appCommands,
   calendarSyncCommands,
+  tagsCommands,
+  replaceCommands,
 };
 
 /** Every area's commands, in the order the mock spreads them. */
@@ -30,4 +34,6 @@ export const commandAreas = [
   filesCommands,
   appCommands,
   calendarSyncCommands,
+  tagsCommands,
+  replaceCommands,
 ];

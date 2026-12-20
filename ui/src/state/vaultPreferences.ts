@@ -4,6 +4,7 @@ import { api } from "../ipc/api";
 import { prefs } from "./settings";
 import type * as B from "../ipc/bindings";
 import { errorMessage } from "../ipc/types";
+import { isNoteWindow } from "../noteWindow";
 
 /** As the core sends them: every field is present (`#[serde(default)]` only applies when it reads
  * them), and the choice fields are the values `VaultPreferences::validate` accepts. */
@@ -47,7 +48,9 @@ export async function loadVaultPreferences(root: string) {
   try {
     let value = await api.vaultPreferences();
     if (ticket !== generation || !current()) return;
-    if (!value.legacy_migrated) {
+    // Settings of the vault are the main window's to write (the host refuses them from any other):
+    // it moved the old ones over when it opened the vault, before a note window existed.
+    if (!value.legacy_migrated && !isNoteWindow()) {
       const legacy = prefs();
       await api.setVaultPreferences(
         {

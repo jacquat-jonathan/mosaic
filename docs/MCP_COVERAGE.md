@@ -29,7 +29,8 @@ Objects the app owns in its planner database carry a `planner_` infix (`list_pla
 keeps them apart from Markdown tools: `tasks_by_day` and `carry_over` work on Markdown checkboxes,
 `*_planner_task` on Board tasks. Calendar tools follow the same pattern (`list_planner_events`,
 `create_planner_event`). Older names that break these rules (`rename`, `delete_file` moving to the
-Trash, `restore_version`) stay as they are; renaming a tool breaks every agent that uses it.
+Trash, `restore_version`) stay as they are; renaming a tool breaks every agent that uses it. The two
+tools that change many files at once say so in their name: `rename_tag`, `replace_in_files`.
 
 **Granularity.** One tool per user-level action, matching a core function, not one per UI button and
 never a generic "call any command" tool. A tool does one lifecycle step (`archive_` and `trash_` are
@@ -65,7 +66,7 @@ per write:
 | Class | Tools | Without `--may-change` | With `--may-change` |
 |---|---|---|---|
 | Read | `list_*`, `get_*` (including `get_tessera_status`), `preview_ical_import`, `export_ical`, `export_planner`, `read_file`, `read_files`, `read_version`, `outline`, `search`, `query`, `similar_notes`, `tasks_by_day`, `render`, `render_template`, `file_history`, `planner_task_history`, `vault_guide` | Allowed, minus hidden folders | Same |
-| Vault file write | `create_file`, `create_note`, `edit_file`, `patch_file`, `append_to_file`, `rename`, `move_files`, `copy_file`, `delete_file`, `import_file`, `restore_version`, `carry_over`, `set_task`, `set_task_workflow`, `link_mention`, `fix_links`, `undo_change` | Direct, unless the folder is read-only (refused) or in review (becomes a proposal) | Direct only inside the listed paths; elsewhere a proposal |
+| Vault file write | `create_file`, `create_note`, `edit_file`, `patch_file`, `append_to_file`, `rename`, `move_files`, `copy_file`, `delete_file`, `import_file`, `restore_version`, `carry_over`, `set_task`, `set_task_workflow`, `link_mention`, `fix_links`, `undo_change`, `rename_tag`, `replace_in_files`, `undo_operation` | Direct, unless the folder is read-only (refused) or in review (becomes a proposal) | Direct only inside the listed paths; elsewhere a proposal |
 | Empty folder | `create_folder` (and the destination `move_files` makes) | Direct, unless the folder is read-only or in review: **refused**, since an empty folder can't be proposed (a proposed file brings its folder when accepted) | Direct only inside the listed paths; elsewhere **refused** |
 | Derived index | `rebuild_index` | Direct | Direct (no scope) |
 | App-state write, scope `planner:` | `*_planner_task`, `*_planner_task_dependency`, `*_planner_event`, `*_planner_event_occurrence`, `*_planner_work_session`, `*_planner_epic`, `import_ical` | Direct | **Refused** (`denied`) unless `planner:` is listed; then direct |
@@ -80,6 +81,43 @@ files, not notes and not data the person owns. The server already writes the sam
 index-backed tool syncs it, so a rebuild needs no scope and is allowed under `--may-change`. It rebuilds
 in batches and keeps the last consistent index while it runs, so the app's searches never see it empty.
 It re-reads every file, so it is slow in a large vault, but it changes nothing the person sees.
+
+**A tag rename is many writes.** `rename_tag` rewrites each note that carries the tag through the
+normal write path, one note at a time: a note in a read-only folder is left as it is and listed under
+`skipped` with the reason, a note in a reviewed folder (or outside `--may-change`) becomes a proposal
+listed under `proposed`, and a note hidden from the agent is neither changed nor named. The saved
+searches among the bookmarks that name the tag follow only when the agent may change bookmarks (the
+`bookmarks:` scope under `--may-change`). The notes changed together are one operation in the
+history; `undo_operation` puts each back through the same path, so the same rules apply to the undo.
+With `dry_run`, `rename_tag` writes nothing.
+
+**A replace is many writes too.** `replace_in_files` reads each text file the agent can see and
+rewrites those with a match through the same write path, one file at a time, with the hash it read:
+a file in a read-only folder is left alone and listed under `skipped` with the reason, a file in a
+reviewed folder (or outside `--may-change`) becomes a proposal listed under `proposed`, and a file
+hidden from the agent is neither searched nor named. It reads the text an agent would edit, so a
+pending proposal of its own is replaced in, not the file under it. Canvases, drawings and binary
+files are never searched; a file over 2 MB, or one that is not UTF-8, is counted in `unsearched`. A
+JSON file the replace would leave invalid is skipped, and so is a file the replace would make
+larger than 2 MB: the size is checked while the replacement is built, so a pattern that copies its
+match many times is refused without the text ever being made. Both are judged on every match in
+the file, also when the call's limit would stop partway through it, so no file is left half
+replaced because a later call refuses the rest. A skipped file takes none of the limit. One call makes at most 5,000 replacements and says `capped` when more are left. The files changed together are one operation, undone with
+`undo_operation`. With `dry_run` it writes nothing and returns each change with its line.
+
+**A move to the Trash can be undone.** Before `delete_file` moves a file or folder to the Trash,
+the core keeps what it needs to put it back (a note's text, an attachment's bytes, the folder's
+subfolders) as one operation, returned as `operation` and undone with `undo_operation`, which
+writes each file back through the normal path: the same folder rules apply to the undo, and a
+deletion holding something hidden from the agent reads as not found. Nothing is kept past 500
+files, 50 MB, a file over 2 MB, or hidden files in a folder (`operation` is null). A file deleted
+by another program has nothing kept and nothing to undo. The undo brings back all of a deletion or
+nothing: a name taken again, or a kept file that is no longer in the history, refuses it and names
+the file. Undoing the undo moves the files to the Trash again, but leaves any that changed since
+they came back (and any file added to a folder since), listed under `skipped`. The folder rules
+apply to this too: an undo that brought back something hidden from the agent reads as not found,
+and a folder holding anything the agent can't see or change stays, with the answer `delete_file`
+gives for it and no name from inside it.
 
 **Undo and link repair are writes.** `undo_change` restores, deletes or renames through the same
 core calls as `restore_version`, `delete_file` and `rename`, so an agent's undo outside its allowlist
@@ -157,6 +195,12 @@ for an agent must do the same.
 - `tessera_approve`: allowing a workflow definition to run on its own on this Mac is the person's
   consent; an agent could otherwise approve a definition it wrote. Core refuses it for non-app
   sources.
+- `backup_create`, and anything else that would take a backup passphrase: secrets never pass
+  through AI tools. A passphrase handed to a tool would sit in the model's context, the client's
+  logs and the conversation history. No tool makes, opens or restores a backup bundle, encrypted or
+  not; `no_tool_makes_or_opens_a_backup_or_takes_a_passphrase` fails if one appears or if any tool
+  grows a passphrase, password or secret argument. Backups are the person's own action: Settings ›
+  Vault folders › Backup, or `mosaic backup` in a terminal (see [Command line](#command-line)).
 
 **Other exclusions**, by reason:
 
@@ -176,7 +220,8 @@ for an agent must do the same.
   with the reason. See [CALENDAR_SYNC.md](CALENDAR_SYNC.md#the-app).
 - *The person's review screen*: `proposal_content`, `proposal_base`.
 - *App or window plumbing*: printing, opening in another app, host paths, asset URLs, HTML preview,
-  updates, the CLI installer, setting up and testing AI clients (Connections).
+  updates, the CLI installer, setting up and testing AI clients (Connections), the spell checker's
+  language (a personal app preference, like the other app-wide settings in the UI's storage).
 - *Chat*: the in-app chat is itself an AI client; an agent talking to it over MCP has no use.
 - *Agent skill mirror*: `mirror_agents` rewrites the `.claude/skills` an agent is loaded with; the app
   runs it.
@@ -302,6 +347,8 @@ names in Notes are proposals for the slice, not commitments.
 | `days` | `tasks_by_day` | |
 | `carry_over` | `carry_over` | |
 | `planner_summary` | `get_planner_summary` | |
+| `planner_board_columns` | `get_planner_summary` | its `columns`: each Board column's cards and work-in-progress limit |
+| `planner_set_column_limit` | `set_planner_column_limit` | null `limit` removes it |
 | `planner_activity` | `list_planner_activity` | also the planner-wide feed, newest first and paged; one task's whole history is `planner_task_history` |
 | `planner_epics` | `list_planner_epics` | |
 | `planner_tasks` | `list_planner_tasks`, `get_planner_task` | |
@@ -354,6 +401,8 @@ names in Notes are proposals for the slice, not commitments.
 | `planner_export` | `export_planner` | returns the JSON or CSV content, in pages with a cursor when large |
 | `planner_export_file` | excluded (writes a host file chosen in a save dialog; `export_planner` returns the content) | |
 | `planner_restore_backup` | excluded (replaces the whole planner database; not undoable) | |
+| `backup_choose_destination` | excluded (shows the save dialog on the main window and keeps the person's answer in the app; there is no dialog for an agent to answer, and the CLI takes the destination as an argument) | CLI `mosaic backup create <destination>` |
+| `backup_create` | excluded (hard: carries the backup passphrase, and secrets never pass through AI tools; a bundle is written outside the vault, only where the person chose in the app's own save dialog) | CLI `mosaic backup create`, terminal only |
 | `calendar_subscriptions` | `list_calendar_subscriptions` | no URL in any output |
 | `add_calendar_subscription` | `add_calendar_subscription` | scope `subscriptions:` |
 | `update_calendar_subscription` | `update_calendar_subscription` | partial update; scope `subscriptions:` |
@@ -413,7 +462,7 @@ names in Notes are proposals for the slice, not commitments.
 | `get_bookmarks` | `list_bookmarks` | |
 | `set_bookmarks` | `add_bookmark`, `remove_bookmark` | no reorder tool yet |
 | `toggle_bookmarks` | `add_bookmark`, `remove_bookmark` | |
-| `report_open_notes` | `get_open_notes` | the window reports the files in its tabs; an agent reads the report, without the notes in folders hidden from it, and only while the app is running |
+| `report_open_notes` | `get_open_notes` | the main window reports the files in its tabs, and the app adds the notes in windows of their own (`in_own_window`); an agent reads the report, without the notes in folders hidden from it, and only while the app is running |
 | `copy_path` | `copy_file` | |
 | `current_vault` | excluded (vault scope: the server is bound to one vault) | |
 | `last_vault` | excluded (vault scope: the server is bound to one vault) | |
@@ -433,7 +482,8 @@ names in Notes are proposals for the slice, not commitments.
 | `append_file` | `append_to_file` | quick capture's daily note and inbox |
 | `make_dir` | `create_folder` | |
 | `rename_path` | `rename`, `move_files` | |
-| `delete_path` | `delete_file` | |
+| `delete_path` | `delete_file` | returns the operation that undoes it (`undo_operation`) |
+| `delete_paths` | `delete_file` | one path per call: an agent's deletions are one operation each |
 | `file_history` | `file_history` | |
 | `unlinked_mentions` | `list_unlinked_mentions` | |
 | `similar_notes` | `similar_notes` | |
@@ -445,6 +495,7 @@ names in Notes are proposals for the slice, not commitments.
 | `restore_version` | `restore_version` | |
 | `ai_activity` | `list_ai_activity` | |
 | `undo_change` | `undo_change` | through review, like any vault write |
+| `undo_operation` | `undo_operation` | each note through review, like any vault write |
 | `absolute_path` | excluded (host paths; MCP uses vault-relative paths) | |
 | `asset_path` | excluded (UI asset URLs) | |
 | `open_in_default_app` | excluded (opens an app on the person's desktop) | |
@@ -459,6 +510,10 @@ names in Notes are proposals for the slice, not commitments.
 | `backlinks` | `get_backlinks` | |
 | `link_graph` | excluded (UI drawing data: the whole vault's link graph for the graph view; agents use `get_backlinks` and `outline` per note) | |
 | `tags` | `list_tags` | |
+| `preview_tag_rename` | `rename_tag` | with `dry_run`; without the hashes: an agent's rename reads each note afresh |
+| `rename_tag` | `rename_tag` | each note through the normal write path; long lists of notes are cut to 100 and counted |
+| `preview_replace` | `replace_in_files` | with `dry_run`; the app pages through the vault and keeps each file's hash, an agent's dry run lists the first 50 files with 5 lines each and counts the rest |
+| `replace_in_files` | `replace_in_files` | one call for the whole vault (the app sends the previewed files in batches); each file through the normal write path; long lists are cut to 100 and counted |
 | `aliases` | `list_aliases` | |
 | `outline` | `outline` | |
 | `cli_info` | excluded (CLI installer) | |
@@ -482,6 +537,15 @@ names in Notes are proposals for the slice, not commitments.
 | `set_capture_shortcut` | excluded (window: the app's global shortcut) | |
 | `show_capture` | excluded (window: quick capture window) | |
 | `hide_capture` | excluded (window: quick capture window) | |
+| `open_note_window` | excluded (window: a note in a window of its own) | |
+| `note_window_path` | excluded (window: a note in a window of its own; also says whether the app is moving its file right now) | |
+| `show_note` | excluded (window: a note in a window of its own) | |
+| `run_in_main_window` | excluded (window: a note in a window of its own) | |
+| `close_note_window` | excluded (window: a note in a window of its own) | |
+| `close_note_windows` | excluded (window: a note in a window of its own) | |
+| `raise_window` | excluded (window: a note in a window of its own) | |
+| `spellcheck_languages` | excluded (app plumbing: the Mac's spell checker languages, a personal app preference) | |
+| `set_spellcheck_language` | excluded (app plumbing: the Mac's spell checker language, a personal app preference) | |
 | `import_file` | `import_file` | raw route in the app |
 | `smoke_context` | excluded (native-smoke test harness) | |
 | `smoke_external` | excluded (native-smoke test harness) | |
@@ -497,8 +561,9 @@ file):
 - `planner_task_history`: one task's activity; the app reads it through `planner_activity`.
 - `withdraw_proposal`: an agent takes back its own proposal.
 - `render`: a PNG of a canvas or SVG, so an agent can check what it drew.
-- `open_in_app`: asks the running app to show a note in a tab. The app opens its own tabs without a
-  command; it takes these requests in its poll, from a file in the vault's state folder.
+- `open_in_app`: asks the running app to show a note in a tab, or to bring the window the note has
+  to the front. The app opens its own tabs without a command; it takes these requests in its poll,
+  from a file in the vault's state folder.
 <!-- mcp-only:end -->
 
 ## Command line
@@ -515,6 +580,13 @@ a tool or a command that doesn't exist, or when a `mosaic call` row gives no rea
 Commands that take an id (`board show`, `todo done`, …) accept the start of it. A start that fits
 several ids is refused as `invalid` (exit 1) and names them; one that fits none is `not_found`
 (exit 2).
+
+Exit codes: 0 when the command did what was asked, 1 for an error, 2 for not found, 3 for a
+conflict (the file changed since it was read). `mosaic replace`, `mosaic tags rename`,
+`mosaic tags undo` and `mosaic undo --operation` also exit with 3 when they left any file as it
+was: they print what they changed and each skipped file with the reason first (with `--json`, the
+result on stdout and `{"code":"conflict",…}` on stderr), so a script that reads only the exit code
+doesn't take a partial run for a whole one. A dry run only reports and exits with 0.
 
 <!-- cli:start -->
 | MCP tool | Command line |
@@ -601,10 +673,12 @@ several ids is refused as `invalid` (exit 1) and names them; one that fits none 
 | `remove_planner_task_dependency` | `mosaic call` (task details are edited on the Board) |
 | `remove_planner_todo` | `mosaic todo remove` |
 | `rename` | `mosaic rename` |
+| `rename_tag` | `mosaic tags rename` |
 | `render` | `mosaic render` |
 | `render_template` | `mosaic template render` |
 | `reopen_planner_task` | `mosaic board reopen` |
 | `reopen_planner_todo` | `mosaic todo reopen` |
+| `replace_in_files` | `mosaic replace` |
 | `replace_planner_event_occurrence` | `mosaic call` (events are edited on the Calendar) |
 | `restore_planner_epic` | `mosaic call` (epics are edited on the Board) |
 | `restore_planner_event` | `mosaic call` (events are edited on the Calendar) |
@@ -614,6 +688,7 @@ several ids is refused as `invalid` (exit 1) and names them; one that fits none 
 | `resume_agents` | `mosaic call` (workflows are run and paused from the app) |
 | `run_agent` | `mosaic call` (workflows are run and paused from the app) |
 | `search` | `mosaic search` |
+| `set_planner_column_limit` | `mosaic board limit` |
 | `set_planner_task_reminder` | `mosaic call` (reminders are set in the app) |
 | `set_planner_todo_reminder` | `mosaic call` (reminders are set in the app) |
 | `set_task` | `mosaic call` (needs the path, line and text of a `mosaic query` row) |
@@ -626,6 +701,7 @@ several ids is refused as `invalid` (exit 1) and names them; one that fits none 
 | `trash_planner_event` | `mosaic call` (events are edited on the Calendar) |
 | `trash_planner_task` | `mosaic call` (task details are edited on the Board) |
 | `undo_change` | `mosaic undo` |
+| `undo_operation` | `mosaic undo` with `--operation` (also `mosaic tags undo`) |
 | `update_calendar_subscription` | `mosaic call` (calendar subscriptions are set up in the app) |
 | `update_planner_epic` | `mosaic call` (epics are edited on the Board) |
 | `update_planner_event` | `mosaic call` (events are edited on the Calendar) |
@@ -636,6 +712,13 @@ several ids is refused as `invalid` (exit 1) and names them; one that fits none 
 | `withdraw_proposal` | `mosaic withdraw` |
 <!-- cli:end -->
 
+`mosaic backup create` and `mosaic backup restore` have no MCP tool, so they are not in the table:
+they are **terminal only**. A recovery bundle is written outside the vault, restoring one makes a new
+vault, and an encrypted bundle needs its passphrase, which is typed on the terminal (not shown) or
+read from `--passphrase-file` or `--passphrase-stdin` (a pipe, never a terminal). It is never an
+argument, an environment variable or a `mosaic call` argument, and `mosaic backup` refuses to run
+for a restricted workflow (`--may-change`). See [RECOVERY.md](RECOVERY.md).
+
 Known differences between the surfaces: the app toggles bookmarks through the core like the CLI and
 MCP, but still saves the whole list to reorder it or follow a rename; the 20 MB import limit belongs
 to the MCP tool only, because it bounds one JSON-RPC message (the app imports larger attachments as
@@ -643,7 +726,7 @@ raw bytes). "No vault open" is `no_vault` on every surface.
 
 ## Open questions
 
-- **Themes.** Color themes and other app-wide appearance settings live only in the UI's
+- **Themes.** Color themes, custom CSS and other app-wide appearance settings live only in the UI's
   `localStorage` (`mosaic:settings`). No Tauri command or core code sees them, so MCP cannot reach
   them. Covering them means moving them into app settings first. Undecided whether that is worth it.
 - **Bookmark order.** `set_bookmarks` can reorder; MCP can only add and remove.

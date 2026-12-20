@@ -82,9 +82,10 @@ write shows up in the app within a second.
 - **Bookmarks** are the human's shortlist in the app's sidebar (`list_bookmarks`, `add_bookmark`,
   `remove_bookmark`). Bookmark something only when asked or when it is clearly the place to look
   next (e.g. a report you just wrote). They follow renames.
-- **What the person is looking at.** `get_open_notes` lists the notes open in Mosaic's tabs and the
-  one in front: use it when they say "this note". `open_in_app` shows a note in a tab; use it when
-  they ask to see or open something, not after every edit. Both need Mosaic open on the vault and
+- **What the person is looking at.** `get_open_notes` lists the notes open in Mosaic's tabs and
+  windows (`in_own_window`: those in a window of their own) and the one in front: use it when they
+  say "this note". `open_in_app` shows a note in a tab, or brings the window it has to the front;
+  use it when they ask to see or open something, not after every edit. Both need Mosaic open on the vault and
   change no file; notes in folders hidden from you are never listed. (CLI: `mosaic open`.)
 - Keep files human-readable: short paragraphs, headings, lists. Don't reformat content you didn't change.
 
@@ -351,6 +352,28 @@ write the annotation by hand.
   `fix_links` again. A workflow limited by `may-change` that renames or moves a note gets the same
   result: links in notes outside its folders are proposed, not changed, and listed in
   `proposed_links_in`; the move itself happens.
+- `rename_tag` renames a tag in every note, frontmatter `tags` and inline `#tags` alike, with the tags
+  nested under it (`project/alpha` follows `project`). When the new name is a tag already in use the two
+  merge (`merge` is true) and a note keeps it once. Tags in code, URLs and link targets are not tags and
+  stay. Call it with `dry_run` first: it lists the notes and how many tags change in each, without
+  writing. Don't patch notes one by one for this. Notes you may not change are in `skipped` with the
+  reason; notes in folders the person reviews are in `proposed`. `operation` in the result undoes the
+  whole rename with `undo_operation`.
+- `replace_in_files` finds and replaces text in every Markdown and plain-text file (`.txt`, `.log`,
+  CSV, JSON, YAML, HTML, Graphviz and code files; never canvases, drawings or binary files), or only
+  under `path` (a folder or one file) or in notes with `tag`. It is a text tool: frontmatter, code
+  and link targets are text and change too, and links to a note are not rewritten when you replace
+  its name in other notes' text. `find` is plain text in any case unless `match_case`; `whole_word`
+  keeps it from matching inside a longer word. With `regex`, `find` is a Rust regex (no look-around,
+  no back-references; `^` and `$` are line ends) and `replace` may use `$1`, `${name}`, `\n` and `\t`
+  (`$$` for a dollar sign). Always call it with `dry_run` first and read the lines it lists (`line:
+  before[-old-]{+new+}after`): narrow `find` or the scope until only what you mean changes, because
+  the real call takes no list of exceptions. For one file, or when some matches must stay, use
+  `patch_file`. An empty `replace` deletes each match. `skipped` lists files left alone with the
+  reason (one the replace would make larger than 2 MB, or a JSON file it would break, is among them),
+  `proposed` those waiting for review, `unsearched` counts files too large to search (over
+  2 MB), and `capped` says a call stopped at 5,000 replacements: call it again. `operation` undoes the
+  whole replace with `undo_operation`.
 
 ## History and undo
 
@@ -360,7 +383,15 @@ agents and the command line, newest first; with `since` (a date like `2026-10-04
 local time, or an RFC 3339 time), only those made at or after it. `undo_change` reverses one of them (an edit, a new file, a
 deletion or a move). Undoing is a change like any other: in a folder the person reviews, or outside the
 folders you may change, it becomes a proposal. It is refused with `conflict` when the file changed
-again since.
+again since. A tag rename or a replace is one entry there, with `operation` (`id`, `summary`, how many `changes`):
+`undo_operation` with that id puts every note it changed back in one call, skipping (and listing) those
+that changed again since; its own `operation` redoes it. `delete_file` moves a file or folder to the Trash and returns
+an `operation` too: `undo_operation` brings back everything it moved (text and attachments, empty
+folders included), or nothing with `already_exists` when something has one of those names again.
+Redoing that undo moves them to the Trash again, except files edited since they came back, which stay
+and are listed in `skipped`.
+`operation` is null when there was too much to keep (over 500 files or 50 MB, a file over 2 MB, or
+hidden files in the folder): it is then only in the person's Trash.
 
 ## Search index
 
@@ -507,6 +538,14 @@ Epics group Board tasks. `create_planner_epic` takes a title, an optional descri
 epic's `expected_revision`. `archive_planner_epic`, `restore_planner_epic` and `trash_planner_epic`
 are lifecycle steps like the task ones: archive before trashing, and archiving an epic leaves its
 tasks as they are.
+
+Each Board column (`new`, `blocked`, `in-progress`, `in-qa`, `done`) can have a work-in-progress
+limit, the same for everyone who opens the vault. `get_planner_summary` lists the `columns` with
+their `tasks` (the cards on the active Board: top-level tasks outside the archive and Trash, in every
+epic; subtasks are part of their task's card) and `limit` (`null`: none).
+`set_planner_column_limit` sets one (1 to 999) or removes it (`limit: null`). A limit never blocks:
+moving or creating a task in a full column works, and the Board shows the column over its limit.
+Mention it to the person when a move you make takes a column over.
 
 `get_planner_summary` returns the planner's `revision`, which rises with every change, and counts of
 epics, tasks, work sessions and events: compare revisions to see whether anything changed since you

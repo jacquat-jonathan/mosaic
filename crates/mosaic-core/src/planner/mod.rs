@@ -1,6 +1,8 @@
 //! Independent per-vault planning data. Markdown checkboxes remain note content; this module owns
 //! epics, tasks, work sessions and their activity history in `<vault>/.mosaic/planner.sqlite3`.
 
+mod board;
+pub use board::{BoardColumn, MAX_COLUMN_LIMIT, status_title};
 mod calendar;
 mod epics;
 mod export;
@@ -633,6 +635,16 @@ impl PlannerStore {
     pub fn open(vault_root: &Path) -> Result<Self> {
         let (conn, path) = schema::open(vault_root)?;
         sync_store::restore_triggers(&conn)?;
+        Ok(Self {
+            conn,
+            path: Some(path),
+        })
+    }
+
+    /// [`PlannerStore::open`] of a vault whose `.mosaic` folder is already there, making no
+    /// folder above it: a restore's staging that a stopped process removed stays removed.
+    pub(crate) fn open_existing(vault_root: &Path) -> Result<Self> {
+        let (conn, path) = schema::open_existing(vault_root)?;
         Ok(Self {
             conn,
             path: Some(path),

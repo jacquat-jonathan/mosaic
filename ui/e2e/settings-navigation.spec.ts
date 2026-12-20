@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { narrowTo } from "./viewport";
 
 async function openSettings(page: Page) {
   await page.goto("/");
@@ -75,7 +76,7 @@ test("settings chrome follows themes and fits narrow panes at maximum scale", as
   await expect(navigation).toHaveAttribute("data-density", "compact");
   await appearance.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   for (const width of [920, 720, 650]) {
-    await page.setViewportSize({ width, height: 900 });
+    await narrowTo(page, width, 900);
     for (const selector of [".settings", ".settings-nav", ".settings-scroll"]) {
       await expect
         .poll(() => page.locator(selector).evaluate((element) => element.scrollWidth - element.clientWidth))

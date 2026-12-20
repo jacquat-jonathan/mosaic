@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openMockVault } from "./mock-vault";
+import { narrowTo } from "./viewport";
 
 async function unsupported(page: Page) {
   await page.evaluate(async () => {
@@ -27,7 +28,7 @@ test("unsupported file controls share themes and fit scaled narrow panes", async
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await unsupported(page);
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   const region = page.getByRole("region", { name: "File preview unavailable", exact: true });
   await expect(region.getByRole("button", { name: "Open in default app", exact: true })).toBeInViewport();
   await expect.poll(() => region.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);

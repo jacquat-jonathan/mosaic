@@ -37,6 +37,29 @@ pub(super) struct SearchArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct ReplaceArgs {
+    /// Text to find (any case unless match_case). With regex: a Rust regex; ^ and $ are line ends.
+    find: String,
+    /// What each match becomes; empty deletes it. With regex: $1, ${name}, \n, \t.
+    replace: String,
+    regex: Option<bool>,
+    match_case: Option<bool>,
+    /// Matches must not touch a letter, digit or underscore.
+    whole_word: Option<bool>,
+    /// Only files in this folder (or this file).
+    path: Option<String>,
+    /// Only notes with this tag.
+    tag: Option<String>,
+    /// List the changes, change nothing.
+    dry_run: Option<bool>,
+}
+
+/// The most files a replace's dry run lists, and the most changes it shows in each.
+const REPLACE_FILES_LISTED: usize = 50;
+const REPLACE_LINES_LISTED: usize = 5;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct QueryArgs {
     /// The query, e.g. `tag:project status=active due<today+7 sort:due limit:20`. See the tool description.
     query: String,
@@ -442,6 +465,73 @@ impl MosaicMcp {
     }
 
     #[tool(
+        description = "Find and replace text in every Markdown and plain-text file (not canvases, drawings or binary files), or only under path or with tag. Frontmatter, code and links are text and change too. Call it with dry_run first: it lists each change as `line: before[-old-]{+new+}after` and writes nothing. At most 5000 replacements a call (capped: call again). Folder permissions and review apply per file: skipped lists files left alone and why, proposed those waiting for review. Returns operation, the id undo_operation takes.",
+        annotations(
+            title = "Replace in files",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn replace_in_files(&self, Parameters(a): Parameters<ReplaceArgs>) -> ToolResult {
+        self.fresh();
+        let ws = self.ws();
+        let query = mosaic_core::replace::ReplaceQuery {
+            find: a.find,
+            replace: a.replace,
+            match_case: a.match_case.unwrap_or(false),
+            whole_word: a.whole_word.unwrap_or(false),
+            regex: a.regex.unwrap_or(false),
+            path: a.path,
+            tag: a.tag,
+        };
+        let mut v = if a.dry_run.unwrap_or(false) {
+            let preview = ws.files.preview_replace_everywhere(&query).map_err(err)?;
+            // Counts for everything, lines for the first files: a vault-wide preview is long.
+            let changes: Vec<_> = preview
+                .files
+                .iter()
+                .take(REPLACE_FILES_LISTED)
+                .map(|f| {
+                    serde_json::json!({
+                        "path": f.path,
+                        "count": f.matches.len(),
+                        "lines": f
+                            .matches
+                            .iter()
+                            .take(REPLACE_LINES_LISTED)
+                            .map(|m| m.diff_line())
+                            .collect::<Vec<_>>(),
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "dry_run": true,
+                "replacements": preview.files.iter().map(|f| f.matches.len()).sum::<usize>(),
+                "files": preview.files.len(),
+                "changes": changes,
+                "changes_more": preview.files.len().saturating_sub(REPLACE_FILES_LISTED),
+                "skipped": preview.skipped,
+                "unsearched": preview.unsearched,
+                "capped": preview.capped,
+            })
+        } else {
+            let replaced = ws.files.replace_everywhere(&query).map_err(err)?;
+            let mut v = serde_json::to_value(&replaced).map_err(|e| e.to_string())?;
+            v["files"] = replaced.changed.len().into();
+            links::cut_list(&mut v, "changed");
+            links::cut_list(&mut v, "proposed");
+            if !replaced.proposed.is_empty() {
+                v["note"] = REVIEW_NOTE.into();
+            }
+            v
+        };
+        links::cut_list(&mut v, "skipped");
+        ok(v)
+    }
+
+    #[tool(
         description = "Structured query over the vault's notes: by tag, folder, frontmatter field, date and links. More precise than search. Filters (prefix - to negate): tag:project (nested tags match; tag:a|b for either), folder:Projects, kind:markdown|canvas, links-to:Note (notes linking to it), linked-from:Note (notes it links to), has:field. Comparisons on frontmatter fields and on title, name, folder, tags, modified: status=active, status!=done, priority>2, due<=today+7, title~draft (contains); a|b matches either; list fields match if any item does; dates as 2026-10-02, today, today-7. Uppercase OR separates alternative AND groups, e.g. `tag:work status=active OR tag:idea priority>2`. Also sort:due or sort:-modified (descending), limit:N (default 100), show:a,b (columns), and plain words for full-text search. Quote values with spaces: status=\"in progress\". Returns matching notes with title, modified time, tags and frontmatter, the columns worth showing, and the total before limit. Tasks: task:open (or done, moved, cancelled, all; task:open|moved) returns Markdown checkbox tasks (`- [ ] text`) instead of notes, not the app-only planner's tasks. Each row has a `task` (line, status, mark, text, workflow, depth, parent line, due). Filters then apply per task: its own text, status, due (from 📅 2026-10-05 on its line, else the note's due) and line, then its note's fields; tag: matches #tags in the task or the note's frontmatter tags; plain words must appear in the task text. E.g. task:open folder:Daily, task:open due<=today sort:due. Tick one with set_task; move it between workflow states (task.workflow) with set_task_workflow.",
         annotations(
             title = "Query notes",
@@ -833,11 +923,17 @@ impl MosaicMcp {
         )
     )]
     async fn delete_file(&self, Parameters(a): Parameters<PathArg>) -> ToolResult {
-        match self.ws().files.delete(&a.path).map_err(err)? {
-            Some(id) => {
-                ok(serde_json::json!({ "path": a.path, "review": id, "note": REVIEW_NOTE }))
+        let t = self
+            .ws()
+            .files
+            .trash(std::slice::from_ref(&a.path))
+            .map_err(err)?;
+        match t.proposed.first() {
+            Some(p) => {
+                ok(serde_json::json!({ "path": a.path, "review": p.review, "note": REVIEW_NOTE }))
             }
-            None => ok(serde_json::json!({ "deleted": a.path })),
+            // The operation puts it back (`undo_operation`); none when it was too large to keep.
+            None => ok(serde_json::json!({ "deleted": a.path, "operation": t.operation })),
         }
     }
 

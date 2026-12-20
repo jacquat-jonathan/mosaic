@@ -4,7 +4,7 @@
 import { openDismissLayer } from "../design-system/dismiss";
 import { api, fileUrl } from "../ipc/api";
 import { errorMessage } from "../ipc/types";
-import { kindOf } from "../ipc/kinds";
+import { isMediaKind, kindOf } from "../ipc/kinds";
 import { resolveLink, parseWikiLink } from "../links";
 import { handleRenderedLinkClick, renderMarkdown } from "../markdown";
 import { offerIfAmbiguous } from "../linkChoices";
@@ -174,6 +174,15 @@ function freezeControls(root: HTMLElement) {
   }
 }
 
+/** A relative URL from note `from` to vault file `to`, as an exported page beside the note links it. */
+function hrefFrom(from: string, to: string): string {
+  const dir = from.split("/").slice(0, -1);
+  const target = to.split("/");
+  let same = 0;
+  while (same < dir.length && same < target.length - 1 && dir[same] === target[same]) same++;
+  return [...dir.slice(same).map(() => ".."), ...target.slice(same)].map(encodeURIComponent).join("/");
+}
+
 /** The note's body as standalone HTML (no <html> wrapper). `depth` stops embedded notes recursing. */
 async function noteBody(path: string, text: string, depth = 0): Promise<string> {
   const fm = splitFrontmatter(text);
@@ -200,7 +209,10 @@ async function noteBody(path: string, text: string, depth = 0): Promise<string> 
         continue;
       }
       const kind = kindOf(resolved);
-      if (kind === "image") {
+      if (isMediaKind(kind)) {
+        // A page can't carry a clip: a link to the file beside the note, under its name.
+        span.outerHTML = `<a class="md-media-link" href="${escapeHtml(hrefFrom(path, resolved))}">${escapeHtml(resolved.split("/").pop() ?? target)}</a>`;
+      } else if (kind === "image") {
         const data = await asDataUrl(resolved);
         const width = widthOf(span.dataset.alias);
         span.outerHTML = data

@@ -697,7 +697,10 @@ statuses and one workspace scroller. Calendar patterns remain available for futu
   Gallery cards change status through drag/drop, with Alt+Left/Right on a focused card title
   as the keyboard equivalent. Cards have no status dropdown. Card drags use a separate payload
   and stop propagation so they cannot reorder the containing epic; dropping into another epic
-  also updates the sample task's epic assignment.
+  also updates the sample task's epic assignment. A column's `countBadge` replaces its count badge
+  (the Board shows a count against a work-in-progress limit there).
+- `MenuButton` takes an optional `ariaLabel` for a short visible label, such as a column's **More**
+  named "More for Launch: In progress"; it starts with the visible label.
 - `EpicLane`, `EpicHeader`: the full epic is a drag surface, with controls excluded from drag
   initiation. Headers provide controlled collapse, epic color, task count, an explicit `+ Task`
   action, keyboard reorder actions and an action slot. The gallery supports native drag

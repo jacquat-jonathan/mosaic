@@ -16,6 +16,7 @@ import { StatusMessage } from "./views/StatusMessage";
 import { revealInTree } from "./actions";
 import { useShortcuts } from "./shortcuts";
 import { startCaptureShortcut } from "./captureShortcut";
+import { startSpellcheckLanguage } from "./spellcheckLanguage";
 import { startMenu } from "./menu";
 import { startQuitGuard } from "./state/unsaved";
 import { startUnsavedJournal } from "./state/journal";
@@ -23,11 +24,12 @@ import { RIGHT_DEFAULT, SIDEBAR_DEFAULT, useUi } from "./state/ui";
 import { RightPanel } from "./views/RightPanel";
 import { QuickSwitcher } from "./views/QuickSwitcher";
 import { startBookmarkSync, startVaultSync } from "./sync";
-import { startOpenNotesSync } from "./openNotes";
+import { startNoteWindowSync, startOpenNotesSync } from "./openNotes";
 import { startAutomaticUpdates, startUpdateListeners } from "./state/updates";
 import "./state/settings";
 import { Picker } from "./views/Picker";
 import { NewNoteDialog } from "./views/NewNoteDialog";
+import { TagRenameDialog } from "./views/TagRenameDialog";
 import { Resizer } from "./views/Resizer";
 import { HistoryModal } from "./views/HistoryModal";
 import { ReleaseHistory } from "./views/ReleaseHistory";
@@ -103,10 +105,12 @@ export function App() {
     keep(startVaultSync());
     keep(startBookmarkSync());
     keep(startOpenNotesSync());
+    keep(startNoteWindowSync());
     keep(startMenu());
     keep(startQuitGuard());
     keep(Promise.resolve(startUnsavedJournal()));
     keep(Promise.resolve(startCaptureShortcut()));
+    keep(Promise.resolve(startSpellcheckLanguage()));
     keep(
       startUpdateListeners().then((off) => {
         if (cancelled) return off;
@@ -133,6 +137,7 @@ export function App() {
       <QuickSwitcher />
       <Picker />
       <NewNoteDialog />
+      <TagRenameDialog />
       <HistoryModal />
       <FeatureTour />
       <UpdatePrompt />

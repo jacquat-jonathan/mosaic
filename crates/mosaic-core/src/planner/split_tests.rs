@@ -933,6 +933,337 @@ fn a_series_with_nothing_left_to_show_before_the_cut_is_changed_whole() {
     assert!(archived.archived_at.is_some());
 }
 
+/// Edits one occurrence of `series` alone, giving it `title` and the times `start` to `end`.
+fn edit_alone(store: &mut PlannerStore, series: &str, key: &str, title: &str, times: (&str, &str)) {
+    let mut input = event(times.0, times.1, "Europe/Zurich", None);
+    input.title = title.into();
+    let revision = stored(store, series).revision;
+    store
+        .replace_event_occurrence(series, revision, key, input)
+        .unwrap();
+}
+
+fn cancel_alone(store: &mut PlannerStore, series: &str, key: &str) {
+    let revision = stored(store, series).revision;
+    store
+        .cancel_event_occurrence(series, revision, key)
+        .unwrap();
+}
+
+fn daily(store: &mut PlannerStore) -> PlannerEvent {
+    store
+        .create_event(event(
+            "2026-04-06T07:00:00Z",
+            "2026-04-06T07:30:00Z",
+            "Europe/Zurich",
+            Some("FREQ=DAILY"),
+        ))
+        .unwrap()
+}
+
+fn is_trashed(store: &PlannerStore, title: &str) -> bool {
+    store
+        .conn
+        .query_row(
+            "SELECT trashed_at IS NOT NULL FROM events WHERE title = ?1",
+            [title],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+/// The series' exceptions as (key, action, the replacement's title).
+fn exceptions_by_title(store: &PlannerStore, series_id: &str) -> Vec<(String, String, String)> {
+    exceptions(store, series_id)
+        .into_iter()
+        .map(|(key, action, replacement)| {
+            let title = replacement.map(|id| stored(store, &id).title);
+            (key, action, title.unwrap_or_default())
+        })
+        .collect()
+}
+
+fn following(
+    store: &mut PlannerStore,
+    series: &str,
+    key: &str,
+    input: CreateEvent,
+) -> PlannerEvent {
+    let revision = stored(store, series).revision;
+    store
+        .replace_event_following(series, revision, key, input)
+        .unwrap()
+}
+
+fn later(start: &str, end: &str, rule: &str) -> CreateEvent {
+    let mut input = event(start, end, "Europe/Zurich", Some(rule));
+    input.title = "Later".into();
+    input
+}
+
+fn owned(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+    rows.iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
+}
+
+fn owned3(rows: &[(&str, &str, &str)]) -> Vec<(String, String, String)> {
+    rows.iter()
+        .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()))
+        .collect()
+}
+
+#[test]
+fn an_earlier_edit_of_the_first_occurrence_gives_way_to_a_change_from_it_on() {
+    let mut store = PlannerStore::in_memory().unwrap();
+    let series = standup(&mut store);
+    edit_alone(
+        &mut store,
+        &series.id,
+        "2026-03-02",
+        "Once",
+        ("2026-03-02T10:00:00Z", "2026-03-02T10:30:00Z"),
+    );
+    let updated = following(
+        &mut store,
+        &series.id,
+        "2026-03-02",
+        later(
+            "2026-03-02T09:00:00Z",
+            "2026-03-02T09:30:00Z",
+            "FREQ=WEEKLY",
+        ),
+    );
+    assert_eq!(updated.id, series.id, "the entire series, in place");
+    // The day that was chosen shows the change like every later one, not its older edit.
+    assert_eq!(
+        titles_by_day(&store, "2026-03-01", "2026-03-17"),
+        owned(&[
+            ("2026-03-02T09:00", "Later"),
+            ("2026-03-09T09:00", "Later"),
+            ("2026-03-16T09:00", "Later"),
+        ])
+    );
+    assert_eq!(exceptions(&store, &series.id), []);
+    assert!(is_trashed(&store, "Once"), "the older edit goes to Trash");
+    assert_eq!(store.list_events(false, false).unwrap().len(), 1);
+}
+
+#[test]
+fn later_exceptions_follow_a_change_of_day_from_the_first_occurrence() {
+    // A day later, at the same pace: every exception moves a day with its occurrence, and none
+    // lands on its neighbour's.
+    let mut store = PlannerStore::in_memory().unwrap();
+    let series = daily(&mut store);
+    cancel_alone(&mut store, &series.id, "2026-04-08");
+    edit_alone(
+        &mut store,
+        &series.id,
+        "2026-04-09",
+        "First edit",
+        ("2026-04-09T07:00:00Z", "2026-04-09T07:30:00Z"),
+    );
+    edit_alone(
+        &mut store,
+        &series.id,
+        "2026-04-10",
+        "Second edit",
+        ("2026-04-10T13:00:00Z", "2026-04-10T13:30:00Z"),
+    );
+    let updated = following(
+        &mut store,
+        &series.id,
+        "2026-04-06",
+        later("2026-04-07T08:00:00Z", "2026-04-07T08:30:00Z", "FREQ=DAILY"),
+    );
+    assert_eq!(updated.id, series.id);
+    assert_eq!(
+        exceptions_by_title(&store, &series.id),
+        owned3(&[
+            ("2026-04-09", "cancelled", ""),
+            ("2026-04-10", "replaced", "First edit"),
+            ("2026-04-11", "replaced", "Second edit"),
+        ])
+    );
+    // An edited occurrence keeps the times it was given.
+    assert_eq!(
+        titles_by_day(&store, "2026-04-01", "2026-04-12"),
+        owned(&[
+            ("2026-04-07T08:00", "Later"),
+            ("2026-04-08T08:00", "Later"),
+            ("2026-04-09T07:00", "First edit"),
+            ("2026-04-10T13:00", "Second edit"),
+            ("2026-04-12T08:00", "Later"),
+        ])
+    );
+
+    // A day later and every second day: an exception whose place the new rule doesn't have is
+    // dropped, as from any other occurrence.
+    let mut store = PlannerStore::in_memory().unwrap();
+    let series = daily(&mut store);
+    cancel_alone(&mut store, &series.id, "2026-04-08");
+    edit_alone(
+        &mut store,
+        &series.id,
+        "2026-04-10",
+        "Kept",
+        ("2026-04-10T13:00:00Z", "2026-04-10T13:30:00Z"),
+    );
+    edit_alone(
+        &mut store,
+        &series.id,
+        "2026-04-11",
+        "No place",
+        ("2026-04-11T07:00:00Z", "2026-04-11T07:30:00Z"),
+    );
+    following(
+        &mut store,
+        &series.id,
+        "2026-04-06",
+        later(
+            "2026-04-07T08:00:00Z",
+            "2026-04-07T08:30:00Z",
+            "FREQ=DAILY;INTERVAL=2",
+        ),
+    );
+    assert_eq!(
+        exceptions_by_title(&store, &series.id),
+        owned3(&[
+            ("2026-04-09", "cancelled", ""),
+            ("2026-04-11", "replaced", "Kept"),
+        ])
+    );
+    assert!(is_trashed(&store, "No place"));
+    assert!(!is_trashed(&store, "Kept"));
+    assert_eq!(
+        titles_by_day(&store, "2026-04-01", "2026-04-15"),
+        owned(&[
+            ("2026-04-07T08:00", "Later"),
+            ("2026-04-10T13:00", "Kept"),
+            ("2026-04-13T08:00", "Later"),
+            ("2026-04-15T08:00", "Later"),
+        ])
+    );
+}
+
+#[test]
+fn a_series_changed_whole_after_its_cancelled_start_drops_and_moves_its_exceptions_too() {
+    let mut store = PlannerStore::in_memory().unwrap();
+    let series = daily(&mut store);
+    cancel_alone(&mut store, &series.id, "2026-04-06");
+    cancel_alone(&mut store, &series.id, "2026-04-07");
+    edit_alone(
+        &mut store,
+        &series.id,
+        "2026-04-08",
+        "Once",
+        ("2026-04-08T10:00:00Z", "2026-04-08T10:30:00Z"),
+    );
+    // The same day: the chosen occurrence's older edit gives way.
+    let updated = following(
+        &mut store,
+        &series.id,
+        "2026-04-08",
+        later("2026-04-08T08:00:00Z", "2026-04-08T08:30:00Z", "FREQ=DAILY"),
+    );
+    assert_eq!(updated.id, series.id);
+    assert_eq!(updated.start_value, "2026-04-08T08:00:00.000Z");
+    assert_eq!(exceptions(&store, &series.id), []);
+    assert!(is_trashed(&store, "Once"));
+    assert_eq!(
+        titles_by_day(&store, "2026-04-01", "2026-04-09"),
+        owned(&[("2026-04-08T08:00", "Later"), ("2026-04-09T08:00", "Later")])
+    );
+
+    // Another day: later exceptions move with their occurrences.
+    let mut store = PlannerStore::in_memory().unwrap();
+    let series = daily(&mut store);
+    cancel_alone(&mut store, &series.id, "2026-04-06");
+    cancel_alone(&mut store, &series.id, "2026-04-07");
+    edit_alone(
+        &mut store,
+        &series.id,
+        "2026-04-08",
+        "Once",
+        ("2026-04-08T10:00:00Z", "2026-04-08T10:30:00Z"),
+    );
+    cancel_alone(&mut store, &series.id, "2026-04-10");
+    edit_alone(
+        &mut store,
+        &series.id,
+        "2026-04-11",
+        "Retitled",
+        ("2026-04-11T07:00:00Z", "2026-04-11T07:30:00Z"),
+    );
+    let updated = following(
+        &mut store,
+        &series.id,
+        "2026-04-08",
+        later("2026-04-09T08:00:00Z", "2026-04-09T08:30:00Z", "FREQ=DAILY"),
+    );
+    assert_eq!(updated.id, series.id);
+    assert_eq!(
+        exceptions_by_title(&store, &series.id),
+        owned3(&[
+            ("2026-04-11", "cancelled", ""),
+            ("2026-04-12", "replaced", "Retitled"),
+        ])
+    );
+    assert!(is_trashed(&store, "Once"));
+    assert_eq!(
+        titles_by_day(&store, "2026-04-01", "2026-04-13"),
+        owned(&[
+            ("2026-04-09T08:00", "Later"),
+            ("2026-04-10T08:00", "Later"),
+            ("2026-04-11T07:00", "Retitled"),
+            ("2026-04-13T08:00", "Later"),
+        ])
+    );
+}
+
+#[test]
+fn deleting_from_the_first_occurrence_archives_the_series_with_its_edits_as_entire_series_does() {
+    for cancelled_start in [false, true] {
+        let mut store = PlannerStore::in_memory().unwrap();
+        let series = daily(&mut store);
+        let first = if cancelled_start {
+            cancel_alone(&mut store, &series.id, "2026-04-06");
+            "2026-04-07"
+        } else {
+            "2026-04-06"
+        };
+        edit_alone(
+            &mut store,
+            &series.id,
+            first,
+            "Once",
+            (&format!("{first}T10:00:00Z"), &format!("{first}T10:30:00Z")),
+        );
+        edit_alone(
+            &mut store,
+            &series.id,
+            "2026-04-09",
+            "Other",
+            ("2026-04-09T10:00:00Z", "2026-04-09T10:30:00Z"),
+        );
+        let before = titles_by_day(&store, "2026-04-01", "2026-04-12");
+        let kept = exceptions(&store, &series.id);
+        let revision = stored(&store, &series.id).revision;
+        let archived = store
+            .cancel_event_following(&series.id, revision, first)
+            .unwrap();
+        assert!(archived.archived_at.is_some());
+        // Nothing of the series shows, its edited occurrences included, and nothing is listed.
+        assert_eq!(shown(&store, "2026-04-01", "2026-04-30"), []);
+        assert_eq!(store.list_events(false, false).unwrap(), []);
+        // As for "Entire series": the edits stay with the archived series and return with it.
+        assert_eq!(exceptions(&store, &series.id), kept);
+        assert!(!is_trashed(&store, "Once") && !is_trashed(&store, "Other"));
+        store.restore_event(&series.id, archived.revision).unwrap();
+        assert_eq!(titles_by_day(&store, "2026-04-01", "2026-04-12"), before);
+    }
+}
+
 #[test]
 fn an_original_left_with_one_occurrence_is_a_series_of_one_that_round_trips() {
     let mut store = PlannerStore::in_memory().unwrap();

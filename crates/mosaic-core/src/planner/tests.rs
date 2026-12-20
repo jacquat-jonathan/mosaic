@@ -2697,6 +2697,7 @@ fn every_planner_write_goes_through_write_store() {
         "sync_event_infos",
         "sync_log",
         "sync_conflicts",
+        "board_columns",
     ];
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/planner");
     let mut checked = 0;

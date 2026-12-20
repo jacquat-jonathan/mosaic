@@ -349,10 +349,11 @@ export const eventsCommands = {
         const fields = { ...eventFields(structuredClone(input)), title, recurrence_rule },
           at = plannerNow();
         if (cut.whole) {
+          // The series now starts at the chosen occurrence: its exceptions follow the same rule
+          // as when a new series does.
+          const before = structuredClone(event);
           Object.assign(event, fields, { revision: event.revision + 1, updated_at: at });
-          for (const exception of cut.exceptions)
-            if (exception.day < cut.day || !recurrence_rule) M.plannerEventExceptions.delete(exception.id);
-          if (!recurrence_rule) mockRetireReplacements(event.id, at);
+          mockCarryExceptions(before, cut, event, at);
           plannerRecord("event", event.id, "updated", "Updated event");
           mockSyncEdited(event.id);
           plannerChanged([event.id]);

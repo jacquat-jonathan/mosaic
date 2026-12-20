@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { openMockVault } from "./mock-vault";
+import { narrowTo } from "./viewport";
 async function openView(page: Page, kind: string, id?: string) {
   await page.evaluate(
     async ({ kind, id }) => {
@@ -45,7 +46,7 @@ test("Tasks follow themes and fit narrow scaled panes", async ({ page }, testInf
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await page.getByRole("tab", { name: "Tasks Close tab", exact: true }).click();
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await expect.poll(() => view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   await page.screenshot({ path: testInfo.outputPath("tasks-narrow.png") });
 });
@@ -97,7 +98,7 @@ for (const [kind, title] of [
       .getByRole("tab", { name: `${kind === "planning" ? "Planning view · mine" : title} Close tab`, exact: true })
       .click();
     await expect(view).toHaveCSS("background-color", "rgb(255, 255, 255)");
-    await page.setViewportSize({ width: 320, height: 900 });
+    await narrowTo(page, 320, 900);
     await expect.poll(() => view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await page.screenshot({ path: testInfo.outputPath(`${kind}-narrow.png`) });
     await view.getByRole("checkbox", { name: taskName }).press("Space");

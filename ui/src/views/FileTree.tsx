@@ -10,6 +10,8 @@ import {
   File,
   FileCode,
   FileImage,
+  FileMusic,
+  FileVideoCamera,
   FileJson,
   FileSpreadsheet,
   FileText,
@@ -34,6 +36,7 @@ import {
   importDropped,
   isFinderDrag,
   moveAllInto,
+  moveToNewWindow,
   NEW_KINDS,
   canvasFromFiles,
   newNote,
@@ -48,7 +51,7 @@ import {
 } from "../actions";
 import { api, openInDefaultApp, revealInFinder } from "../ipc/api";
 import { shortcutOf } from "../commands";
-import { kindOf } from "../ipc/kinds";
+import { displayName, kindOf } from "../ipc/kinds";
 import { copyNoteForConfluence, exportNoteForConfluence } from "../export/confluenceNote";
 import { endTreeDrag, startTreeDrag, treeDragActive } from "../dragOut";
 import { saveVaultPreferences, useVaultPreferences } from "../state/vaultPreferences";
@@ -56,6 +59,7 @@ import { isQuietAttachment } from "../attachments";
 import { isHiddenPath } from "../hidden";
 import { treeAutoScrollStep } from "./treeAutoScroll";
 import { markOnce } from "../perfMarks";
+import { undoLastTrash } from "../trashUndo";
 
 import { FOLDER_COLOR_OPTIONS, IconButton } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
@@ -76,6 +80,10 @@ export function kindIcon(kind: FileKind | null, size = 15) {
       return <Globe {...p} />;
     case "image":
       return <FileImage {...p} />;
+    case "audio":
+      return <FileMusic {...p} />;
+    case "video":
+      return <FileVideoCamera {...p} />;
     case "csv":
       return <FileSpreadsheet {...p} />;
     case "json":
@@ -90,10 +98,7 @@ export function kindIcon(kind: FileKind | null, size = 15) {
   }
 }
 
-/** Display name: Markdown notes are shown without their extension, like Obsidian. */
-export function displayName(e: { name: string; kind: FileKind | null }) {
-  return e.kind === "markdown" ? e.name.replace(/\.(md|markdown)$/i, "") : e.name;
-}
+export { displayName };
 
 /** A drag from the tree, even one whose own data is hidden by the files it carries back from outside. */
 const isTreeDrag = (dt: DataTransfer) => dt.types.includes(DRAG_TYPE) || treeDragActive();
@@ -323,7 +328,10 @@ export function FileTree() {
     const sel = [...vault.selected];
     if (ev.key === "Escape") vault.clearSelection();
     else if (ev.key === "Backspace" && ev.metaKey && changeable(sel).length) void deletePaths(changeable(sel));
-    else if (ev.key === "Enter" && sel.length === 1 && changeable(sel).length) vault.setRenaming(sel[0]);
+    // ⌘Z here undoes the last move to the Trash (nothing else in the tree is undoable).
+    else if (ev.key.toLowerCase() === "z" && (ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey) {
+      if (!undoLastTrash()) return;
+    } else if (ev.key === "Enter" && sel.length === 1 && changeable(sel).length) vault.setRenaming(sel[0]);
     else if (ev.key === "a" && ev.metaKey) vault.setSelection(order);
     else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
       // ⇧ extends the selection from the anchor; plain arrows move a single selection.
@@ -527,6 +535,7 @@ async function singleMenu(entry: Entry): Promise<MenuItem[]> {
       : [
           { label: "Open in new tab", shortcut: "⌥-click", action: () => void ws.open(entry.path, { newTab: true }) },
           { label: "Open to the right", action: () => void openToTheRight(entry.path) },
+          { label: "Open in New Window", action: () => void moveToNewWindow(entry.path) },
           { label: "Open in default app", action: () => void openInDefaultApp(entry.path) },
           { label: "File history…", action: () => useUi.getState().openHistory(entry.path) },
           ...(markdown

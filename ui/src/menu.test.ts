@@ -81,6 +81,30 @@ describe("choosing a menu item", () => {
   });
 });
 
+describe("Turn Off Custom CSS", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+    useSettings.getState().set("customCss", "");
+    useSettings.getState().set("customCssEnabled", true);
+  });
+
+  it("is dimmed until there is custom CSS to turn off", () => {
+    expect(item("turn-off-custom-css").enabled).toBe(false);
+    useSettings.getState().set("customCss", "body { display: none; }");
+    expect(item("turn-off-custom-css").enabled).toBe(true);
+  });
+
+  it("works without a vault and under a dialog, and keeps the text", () => {
+    useSettings.getState().set("customCss", "body { display: none; }");
+    document.body.innerHTML = '<div aria-modal="true"></div>';
+    runMenuCommand("feedback");
+    expect(useFeedback.getState().open).toBe(false);
+    runMenuCommand("turn-off-custom-css");
+    expect(prefs()).toMatchObject({ customCssEnabled: false, customCss: "body { display: none; }" });
+    expect(item("turn-off-custom-css").enabled).toBe(false);
+  });
+});
+
 describe("zoom", () => {
   it("steps in whole notches and stops at the interface-scale bounds", () => {
     for (let i = 0; i < 12; i++) zoom(1);

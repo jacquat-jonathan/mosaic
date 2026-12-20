@@ -1,12 +1,16 @@
 // Calls a mock command by its Tauri name: the dev handle, raw-bytes import and agent fixtures.
 
-import { kindOf } from "../kinds";
+import { isTextKind, kindOf, mediaType } from "../kinds";
 import { cmds, mockCommandTable } from "./registry";
+import { refuse } from "./surface";
 import { files, err, norm, exists, write, checkGeneration } from "./files";
 import { mockCalendarSync } from "./calendarSync";
 
 /** Calls a mock command by its Tauri name with named arguments (dev handle, raw-bytes import). */
 export async function mockInvoke(cmd: string, a: Record<string, unknown>): Promise<unknown> {
+  // As any request of the page: checked against the window it comes from.
+  const refused = refuse(cmd, a);
+  if (refused) throw refused;
   const typed = mockCommandTable().get(cmd);
   if (typed) {
     const [name, params] = typed;
@@ -19,8 +23,9 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown>): Promi
       const p = norm(a.path);
       const bytes = new Uint8Array(a.bytes as ArrayLike<number>);
       const kind = kindOf(p);
-      const content = ["image", "pdf", "other"].includes(kind)
-        ? `data:${kind === "pdf" ? "application/pdf" : `image/${p.split(".").pop()}`};base64,${btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""))}`
+      const type = kind === "pdf" ? "application/pdf" : (mediaType(p) ?? `image/${p.split(".").pop()}`);
+      const content = !isTextKind(kind)
+        ? `data:${type};base64,${btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""))}`
         : new TextDecoder().decode(bytes);
       const dot = p.lastIndexOf(".") > p.lastIndexOf("/") + 1 ? p.lastIndexOf(".") : p.length;
       let target = p;

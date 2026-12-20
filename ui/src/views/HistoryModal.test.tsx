@@ -170,3 +170,18 @@ test("locks a pending restore and closes history when its vault changes", async 
   await act(async () => finish());
   expect(api.restoreVersion).toHaveBeenCalledTimes(1);
 });
+
+test("a binary file's version offers no restore and no error", async () => {
+  useUi.setState({ history: { path: "logo.png", focus: 7 } });
+  const deleted: Version = { ...versions[0], id: 7, path: "logo.png", action: "deleted", source: "user", actor: null };
+  vi.spyOn(api, "fileHistory").mockResolvedValue([deleted]);
+  vi.spyOn(api, "read").mockRejectedValue({ code: "not_found", message: "missing" });
+  vi.spyOn(api, "versionContent").mockRejectedValue({ code: "not_found", message: "version 7" });
+  const restore = vi.spyOn(api, "restoreVersion");
+  render(<HistoryModal />);
+  expect(await screen.findByText("This version has no text content to compare or restore.")).toBeTruthy();
+  expect(screen.queryByText("version 7")).toBeNull();
+  expect(screen.queryByText(/Restore brings this version back/)).toBeNull();
+  expect(screen.getByRole("button", { name: /Restore this version/ })).toHaveProperty("disabled", true);
+  expect(restore).not.toHaveBeenCalled();
+});

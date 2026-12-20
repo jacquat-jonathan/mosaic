@@ -1241,12 +1241,26 @@ fn a_sign_in_that_is_not_in_the_keychain_is_asked_for_again_with_no_request_and_
         crate::calendar_sync::oauth::SignInError::MissingClient.to_string()
     );
 
-    // The client set up again: now it is the sign-in that is missing.
+    // The client set up again: now it is the sign-in that is missing, and the account's next
+    // pass says so, once, with no log line and no request.
     bench.google().save_client(&test_client()).unwrap();
     assert_eq!(
         bench.google().missing(&account(&bench)).unwrap(),
         Some(SIGN_IN_MISSING)
     );
+    let log_lines = || bench.planner.sync_log(None, 1000).unwrap().len();
+    let lines = log_lines();
+    assert_eq!(pass().outcome, SyncOutcome::NeedsCredentials);
+    let waiting = account(&bench);
+    assert_eq!(waiting.status, SyncAccountStatus::NeedsCredentials);
+    assert_eq!(waiting.status_detail.as_deref(), Some(SIGN_IN_MISSING));
+    assert_eq!(log_lines(), lines);
+    // Every later pass on the timer changes nothing at all.
+    assert_eq!(pass().outcome, SyncOutcome::NeedsCredentials);
+    assert_eq!(account(&bench), waiting);
+    assert_eq!(log_lines(), lines);
+    assert!(bench.server.requests().is_empty());
+    assert_eq!(oauth.requests().len(), asked);
     // Signed in again: the same account with the same events, none of them twice.
     block_on(
         bench

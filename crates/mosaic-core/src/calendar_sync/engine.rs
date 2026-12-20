@@ -221,6 +221,20 @@ fn credentials_missing(
 ) -> Result<()> {
     let mut store = planner.write_store()?;
     let account = store.sync_account(account_id)?;
+    if waits_for_missing_secret(&account) {
+        // Already waiting for a secret that is not in the Keychain: it says what is missing now
+        // (a Google client set up again leaves the sign-in to do), and nothing more. A pass of
+        // such an account runs at every interval: no log line, and no write when nothing changed.
+        if account.status_detail.as_deref() != Some(detail) && SECRET_MISSING.contains(&detail) {
+            store.sync_set_account_status(
+                account_id,
+                SyncAccountStatus::NeedsCredentials,
+                Some(detail),
+                at,
+            )?;
+        }
+        return Ok(());
+    }
     if !matches!(
         account.status,
         SyncAccountStatus::Active | SyncAccountStatus::NeedsSetup
@@ -289,6 +303,13 @@ impl NoSecret {
 }
 
 impl SyncProvider for NoSecret {
+    fn missing_secret(&self) -> Option<&'static str> {
+        match self {
+            NoSecret::Missing(detail) => Some(detail),
+            NoSecret::Unreadable => None,
+        }
+    }
+
     async fn calendars(&self) -> std::result::Result<Vec<RemoteCalendar>, ProviderError> {
         Err(self.error())
     }
@@ -578,6 +599,16 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                 return Ok(report);
             }
             SyncAccountStatus::NeedsCredentials => {
+                // Still missing, perhaps another secret than before (a Google client set up
+                // again leaves the sign-in): the account says what is missing now.
+                if let Some(detail) = self.provider.missing_secret()
+                    && !dry_run
+                    && waits_for_missing_secret(&account)
+                    && !self.planner.sync_vault_is_copy()?
+                    && self.planner.sync_in_home_vault()?
+                {
+                    credentials_missing(self.planner, &account.id, detail, &self.at())?;
+                }
                 report.outcome = SyncOutcome::NeedsCredentials;
                 return Ok(report);
             }

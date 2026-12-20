@@ -127,6 +127,12 @@ pub struct EncodeRequest<'a> {
 /// One account at one calendar service. Calendars are named by [`RemoteCalendar::remote_id`],
 /// items by [`RemoteItem::remote_id`]; both are the provider's own and opaque to the engine.
 pub trait SyncProvider: Sync {
+    /// The sentence of the secret this provider stands in for because it is not in this Mac's
+    /// Keychain ([`super::NoSecret::Missing`]); `None` for a provider that can ask its server.
+    fn missing_secret(&self) -> Option<&'static str> {
+        None
+    }
+
     /// The account's calendars that hold events.
     fn calendars(&self) -> impl Future<Output = Result<Vec<RemoteCalendar>, ProviderError>> + Send;
 

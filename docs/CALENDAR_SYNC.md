@@ -1095,7 +1095,10 @@ nothing:
   comes first, since signing in again needs it). No request is made, no failure is counted, no
   wait is set, and one line goes to the sync log. `update_password` and `reauthorize` bring
   the account back as it is: same id, calendars, links and cursors, so nothing is imported
-  twice.
+  twice. A later pass of an account that already waits this way (the timer's, every
+  interval) writes nothing and logs nothing, except that when another secret is missing now
+  its sentence takes the old one's place (a Google client set up again, with the sign-in still
+  to do, says "sign in again"; `SyncProvider::missing_secret`).
 - **Couldn't be read** (`NoSecret::Unreadable`): the pass fails as `ProviderError::Keychain`,
   with a failure counted and the usual wait, and the account's state is left as it is. The
   app's next pass reads the Keychain again: the timer's, at least [`INTERVAL`](#when-a-pass-runs)

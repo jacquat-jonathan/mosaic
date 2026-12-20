@@ -163,7 +163,7 @@ function RunView({ id, compact, root }: { id: string; compact: boolean; root?: s
                     ? [
                         [
                           t("Workflow chain"),
-                          t("Depth {value} · {chain_id}", { value: run.chain_depth ?? 0, chain_id: run.chain_id }),
+                          t("Depth {depth} · {chain}", { depth: run.chain_depth ?? 0, chain: run.chain_id }),
                         ],
                       ]
                     : []),

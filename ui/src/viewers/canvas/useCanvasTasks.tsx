@@ -6,7 +6,7 @@ import { useUi, type MenuItem } from "../../state/ui";
 import { api } from "../../ipc/api";
 import { errorMessage, type PlannerEpic, type PlannerTask } from "../../ipc/types";
 import { vaultOperation } from "../../state/vaultSession";
-import { PLANNER_STATUSES } from "../../views/planner/plannerModel";
+import { statusTitle } from "../../views/planner/plannerModel";
 import { takeEpicCanvasRequest, useEpicCanvasRequests } from "../../state/epicCanvas";
 import { newId, type CanvasEdge, type CanvasNode } from "./jsonCanvas";
 import { loadBoardTasks, useBoardTasks } from "./taskCards";
@@ -196,7 +196,7 @@ export function useCanvasTasks(
       useUi.getState().showMessage({ text: "There are no tasks on the Board yet.", tone: "info" });
       return;
     }
-    const status = (t: PlannerTask) => PLANNER_STATUSES.find((s) => s.id === t.status)?.title ?? t.status;
+    const status = (t: PlannerTask) => statusTitle(t.status);
     const byId = new Map(tasks.map((t) => [t.id, t]));
     useUi.getState().openPicker({
       title: "Add a Board task",

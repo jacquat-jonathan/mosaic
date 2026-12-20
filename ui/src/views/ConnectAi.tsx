@@ -850,7 +850,9 @@ function WorkflowTimeLimit({ root }: { root: string }) {
         >
           {choices.map((value) => (
             <option key={value} value={value}>
-              {value < 60 ? t("{value} minutes", { value }) : `${value / 60} ${value === 60 ? "hour" : "hours"}`}
+              {value < 60
+                ? tn(value, "{count} minutes", "{count} minutes")
+                : tn(value / 60, "{count} hour", "{count} hours")}
             </option>
           ))}
         </select>

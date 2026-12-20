@@ -1,6 +1,7 @@
 import type { PlannerWorkSession, UpdatePlannerWorkSession } from "../../ipc/types";
 import { addDays, isoDay } from "./calendarModel";
 import { fromZoned, toZoned, viewerZone } from "./zonedTime";
+import { t } from "../../i18n";
 
 export type WorkSessionDraft = {
   day: string;
@@ -20,14 +21,14 @@ export function workSessionDraft(session: PlannerWorkSession, zone: string = vie
 }
 
 export function workSessionError(draft: WorkSessionDraft, timezone: string): string | null {
-  if (!draft.day) return "Choose a day.";
+  if (!draft.day) return t("Choose a day.");
   if (draft.allDay) return null;
-  if (!draft.startTime || !draft.endTime) return "Enter a start and end time.";
+  if (!draft.startTime || !draft.endTime) return t("Enter a start and end time.");
   if (
     Date.parse(fromZoned(draft.day, draft.endTime, timezone)) <=
     Date.parse(fromZoned(draft.day, draft.startTime, timezone))
   )
-    return "End time must be after start time.";
+    return t("End time must be after start time.");
   return null;
 }
 

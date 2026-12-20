@@ -36,7 +36,10 @@ export function CancelRun({
   return (
     <Button
       variant="secondary"
-      aria-label={t("Cancel {title}: {value}", { title: run.title, value: run.trigger || tc("run trigger", "Manual") })}
+      aria-label={t("Cancel {title}: {trigger}", {
+        title: run.title,
+        trigger: run.trigger || tc("run trigger", "Manual"),
+      })}
       onClick={(event) => void cancel(event.currentTarget)}
     >
       {t("Cancel")}

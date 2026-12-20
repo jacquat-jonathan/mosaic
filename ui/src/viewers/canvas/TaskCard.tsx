@@ -6,7 +6,7 @@ import { NodeResizer } from "@xyflow/react";
 import { KanbanSquare, Lock } from "lucide-react";
 import { useVault } from "../../state/vault";
 import { openBoardTask } from "../../state/boardTask";
-import { PLANNER_STATUSES } from "../../views/planner/plannerModel";
+import { statusTitle } from "../../views/planner/plannerModel";
 import { useBoardTasks, taskView, watchBoardTasks } from "./taskCards";
 import type { CanvasNode } from "./jsonCanvas";
 
@@ -85,7 +85,7 @@ export function TaskCard({
           ) : view.kind === "task" ? (
             <>
               <span className="task-card-status" data-status={view.task.status}>
-                {PLANNER_STATUSES.find((s) => s.id === view.task.status)?.title ?? view.task.status}
+                {statusTitle(view.task.status)}
               </span>
               {view.task.due_date && <span className="task-card-due">Due {dueLabel(view.task.due_date)}</span>}
               {view.subtasks.total > 0 && (

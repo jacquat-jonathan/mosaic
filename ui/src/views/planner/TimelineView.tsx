@@ -9,7 +9,7 @@ import { errorMessage, type PlannerEpic, type PlannerTask, type PlannerTaskSpan 
 import type { BoardFilters } from "../../state/boardViews";
 import { vaultStorageKey } from "../../state/vaultStorage";
 import { isoDay } from "./calendarModel";
-import { PLANNER_STATUSES } from "./plannerModel";
+import { statusTitle } from "./plannerModel";
 import {
   DAY_WIDTH,
   daysBetween,
@@ -24,6 +24,7 @@ import {
   type TimelineZoom,
 } from "./timelineModel";
 import "./timelineView.css";
+import { t } from "../../i18n";
 
 const ROW = 34,
   SECTION = 30,
@@ -219,42 +220,43 @@ export function TimelineView({
     else bars.current.delete(id);
   };
   const epicColor = new Map(epics.map((epic) => [epic.id, epic.color]));
-  const statusTitle = (id: string) => PLANNER_STATUSES.find((status) => status.id === id)?.title ?? id;
 
   return (
-    <section className="board-timeline" aria-label="Timeline" ref={region}>
-      <div className="board-timeline-tools" role="group" aria-label="Timeline options">
+    <section className="board-timeline" aria-label={t("Timeline")} ref={region}>
+      <div className="board-timeline-tools" role="group" aria-label={t("Timeline options")}>
         <SegmentedControl<TimelineZoom>
-          label="Timeline zoom"
+          label={t("Timeline zoom")}
           value={zoom}
           onChange={(value) => change({ zoom: value })}
           options={[
-            { value: "day", label: "Day" },
-            { value: "week", label: "Week" },
-            { value: "month", label: "Month" },
+            { value: "day", label: t("Day") },
+            { value: "week", label: t("Week") },
+            { value: "month", label: t("Month") },
           ]}
         />
         <Select
-          label="Group timeline by"
+          label={t("Group timeline by")}
           value={group}
           onChange={(event) => change({ group: event.target.value as TimelineGroup })}
         >
-          <option value="epic">Epic</option>
-          <option value="status">Status</option>
+          <option value="epic">{t("Epic")}</option>
+          <option value="status">{t("Status")}</option>
         </Select>
         <p className="board-timeline-legend">
-          Bars run from the first planned work session (or the day the task was created) to the due date.
+          {t("Bars run from the first planned work session (or the day the task was created) to the due date.")}
         </p>
       </div>
-      {error && <p className="board-timeline-error">Couldn't read the planned work sessions: {error}</p>}
+      {error && (
+        <p className="board-timeline-error">{t("Couldn't read the planned work sessions: {error}", { error })}</p>
+      )}
       {rows.length === 0 ? (
-        <p className="planner-empty">No tasks with a due date or planned work sessions match.</p>
+        <p className="planner-empty">{t("No tasks with a due date or planned work sessions match.")}</p>
       ) : (
         <div className="board-timeline-scroll" ref={scroller}>
           <div className="board-timeline-canvas" style={{ width: LABEL + width }}>
             <div className="board-timeline-axis" aria-hidden="true">
               <div className="board-timeline-corner" style={{ width: LABEL }}>
-                Task
+                {t("Task")}
               </div>
               <div className="board-timeline-ticks" style={{ width }}>
                 {ticks.map((tick) => (
@@ -407,8 +409,8 @@ export function TimelineView({
       )}
       {undated.length > 0 && (
         <section className="board-timeline-undated" aria-labelledby="board-timeline-undated">
-          <h3 id="board-timeline-undated">No dates ({undated.length})</h3>
-          <p className="panel-meta">These tasks have no due date and no planned work session yet.</p>
+          <h3 id="board-timeline-undated">{t("No dates ({count})", { count: undated.length })}</h3>
+          <p className="panel-meta">{t("These tasks have no due date and no planned work session yet.")}</p>
           <ul>
             {undated.map((task) => (
               <li key={task.id}>

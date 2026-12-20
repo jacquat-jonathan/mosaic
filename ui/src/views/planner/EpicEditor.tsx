@@ -7,6 +7,7 @@ import { DesignSystemScope } from "../DesignSystemScope";
 import { ActivityTimeline } from "./ActivityTimeline";
 import "./epicEditor.css";
 import { sessionGeneration } from "../../state/vaultSession";
+import { t } from "../../i18n";
 
 export function EpicEditor({
   epic,
@@ -64,7 +65,7 @@ export function EpicEditor({
     <DesignSystemScope className="epic-editor-scope">
       <Dialog
         open
-        title={epic ? "Edit epic" : "New epic"}
+        title={epic ? t("Edit epic") : t("New epic")}
         onClose={onClose}
         dismissible={!busy}
         initialFocusRef={titleInput}
@@ -72,10 +73,10 @@ export function EpicEditor({
         actions={
           <>
             <Button disabled={busy} onClick={onClose}>
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button variant="secondary" type="submit" form={form} disabled={busy || !title.trim()}>
-              {busy ? "Saving…" : "Save epic"}
+              {busy ? t("Saving…") : t("Save epic")}
             </Button>
           </>
         }
@@ -91,14 +92,14 @@ export function EpicEditor({
         >
           <TextField
             ref={titleInput}
-            label="Title"
+            label={t("Title")}
             value={title}
             disabled={busy}
             onChange={(event) => setTitle(event.target.value)}
-            placeholder="Epic title"
+            placeholder={t("Epic title")}
           />
           <TextField
-            label="Color"
+            label={t("Color")}
             type="color"
             value={color}
             disabled={busy}
@@ -124,12 +125,12 @@ export function EpicHistoryDialog({
     <DesignSystemScope className="epic-editor-scope">
       <Dialog
         open
-        title={`${epic.title} history`}
+        title={t("{title} history", { title: epic.title })}
         onClose={onClose}
         returnFocusRef={returnFocusRef}
         actions={
-          <Button variant="secondary" aria-label="Close epic history" onClick={onClose}>
-            Close
+          <Button variant="secondary" aria-label={t("Close epic history")} onClick={onClose}>
+            {t("Close")}
           </Button>
         }
       >

@@ -10,6 +10,7 @@ import {
   storedReminder,
 } from "../../notifications/reminders";
 import "./reminderPicker.css";
+import { t, tx } from "../../i18n";
 
 /** The small bell and time shown on a to-do or a Board card that has a reminder. */
 export function ReminderChip({ remindAt, now = new Date() }: { remindAt: string | null; now?: Date }) {
@@ -20,11 +21,14 @@ export function ReminderChip({ remindAt, now = new Date() }: { remindAt: string 
     <span
       className="reminder-chip"
       data-due={due || undefined}
-      title={due ? `Reminder was due ${text}` : `Reminder ${text}`}
+      title={due ? t("Reminder was due {text}", { text }) : t("Reminder {text}", { text })}
     >
       <Bell size={12} aria-hidden="true" />
-      <span className="reminder-sr-only">Reminder </span>
-      {text}
+      {tx(
+        "<span>Reminder </span>{text}",
+        { span: (text) => <span className="reminder-sr-only">{text}</span> },
+        { text },
+      )}
     </span>
   );
 }
@@ -98,7 +102,11 @@ export function ReminderPicker({
         <IconButton
           ref={trigger}
           label={label}
-          title={remindAt ? `Reminder ${formatReminder(remindAt)}` : "Set a reminder"}
+          title={
+            remindAt
+              ? t("Reminder {formatReminder}", { formatReminder: formatReminder(remindAt) })
+              : t("Set a reminder")
+          }
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? id : undefined}
@@ -113,7 +121,11 @@ export function ReminderPicker({
           ref={trigger}
           variant="secondary"
           className="reminder-field"
-          aria-label={remindAt ? `Reminder: ${formatReminder(remindAt)}. Change it` : `Add reminder for ${title}`}
+          aria-label={
+            remindAt
+              ? t("Reminder: {formatReminder}. Change it", { formatReminder: formatReminder(remindAt) })
+              : t("Add reminder for {title}", { title })
+          }
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? id : undefined}
@@ -122,7 +134,7 @@ export function ReminderPicker({
           onClick={() => (open ? close(false) : show())}
         >
           {remindAt ? <Bell size={15} aria-hidden="true" /> : <BellPlus size={15} aria-hidden="true" />}
-          <span>{remindAt ? formatReminder(remindAt) : "Add reminder"}</span>
+          <span>{remindAt ? formatReminder(remindAt) : t("Add reminder")}</span>
         </Button>
       )}
       {open && (
@@ -132,12 +144,12 @@ export function ReminderPicker({
             ref={panel}
             id={id}
             role="dialog"
-            aria-label={`Reminder for ${title}`}
+            aria-label={t("Reminder for {title}", { title })}
             className="reminder-popover"
             data-align={align}
             onKeyDown={navigate}
           >
-            <p className="reminder-heading">Remind me</p>
+            <p className="reminder-heading">{t("Remind me")}</p>
             <div className="reminder-options">
               {reminderPresets(now).map((preset) => (
                 <button
@@ -158,7 +170,7 @@ export function ReminderPicker({
                 if (customValue) choose(customValue);
               }}
             >
-              <label htmlFor={`${id}-custom`}>Pick a date and time</label>
+              <label htmlFor={`${id}-custom`}>{t("Pick a date and time")}</label>
               <div>
                 <input
                   id={`${id}-custom`}
@@ -168,14 +180,14 @@ export function ReminderPicker({
                   onChange={(event) => setCustom(event.target.value)}
                 />
                 <Button type="submit" variant="primary" disabled={!customValue}>
-                  Set
+                  {t("Set")}
                 </Button>
               </div>
             </form>
             {remindAt && (
               <button type="button" className="reminder-option reminder-remove" onClick={() => choose(null)}>
                 <BellOff size={14} aria-hidden="true" />
-                <span>Remove reminder</span>
+                <span>{t("Remove reminder")}</span>
               </button>
             )}
           </div>

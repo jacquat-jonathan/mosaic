@@ -25,12 +25,14 @@ import {
   taskLifecycles,
   taskPath,
   tasksWaitingOn,
+  statusTitle,
 } from "./plannerModel";
 import { repeatChoices } from "./taskRepeat";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { isoDay } from "./calendarModel";
 import { ReminderPicker } from "./ReminderPicker";
 import { sessionGeneration } from "../../state/vaultSession";
+import { t, tn } from "../../i18n";
 
 /** The editor's unsaved edits, while it has some. */
 export interface TaskDraft {
@@ -272,9 +274,9 @@ export function TaskEditor({
     asking.current = useUi
       .getState()
       .ask({
-        title: "Discard task changes?",
-        body: `Your changes to "${known.current.title}" have not been saved.`,
-        confirmLabel: "Discard changes",
+        title: t("Discard task changes?"),
+        body: t('Your changes to "{title}" have not been saved.', { title: known.current.title }),
+        confirmLabel: t("Discard changes"),
         danger: true,
       })
       .then((ok) => {
@@ -346,18 +348,22 @@ export function TaskEditor({
     if (!future.length) return "cancel" as const;
     if (
       await useUi.getState().ask({
-        title: "Cancel future work sessions?",
-        body: `${future.length} future session${future.length === 1 ? "" : "s"} can be cancelled now.`,
-        confirmLabel: "Cancel sessions",
+        title: t("Cancel future work sessions?"),
+        body: tn(
+          future.length,
+          "{count} future session can be cancelled now.",
+          "{count} future sessions can be cancelled now.",
+        ),
+        confirmLabel: t("Cancel sessions"),
       })
     )
       return "cancel" as const;
     if (!current()) return null;
     if (
       await useUi.getState().ask({
-        title: "Keep future work sessions?",
-        body: "They will remain visible after this task is completed.",
-        confirmLabel: "Keep sessions",
+        title: t("Keep future work sessions?"),
+        body: t("They will remain visible after this task is completed."),
+        confirmLabel: t("Keep sessions"),
       })
     )
       return "keep" as const;
@@ -370,9 +376,9 @@ export function TaskEditor({
       if (
         open &&
         !(await useUi.getState().ask({
-          title: "Complete task with unfinished subtasks?",
-          body: "The subtasks will remain incomplete.",
-          confirmLabel: "Complete task",
+          title: t("Complete task with unfinished subtasks?"),
+          body: t("The subtasks will remain incomplete."),
+          confirmLabel: t("Complete task"),
         }))
       )
         return;
@@ -483,13 +489,13 @@ export function TaskEditor({
         !item.trashed_at,
     );
     useUi.getState().openPicker({
-      title: `${task.title} waits on`,
-      placeholder: "Find a task…",
-      hint: "This task waits until the one you pick is done.",
+      title: t("{title} waits on", { title: task.title }),
+      placeholder: t("Find a task…"),
+      hint: t("This task waits until the one you pick is done."),
       items: candidates.map((item) => ({
         id: item.id,
         label: taskPath(item, tasks),
-        detail: PLANNER_STATUSES.find((status) => status.id === item.status)?.title,
+        detail: statusTitle(item.status),
       })),
       onPick: (item) => void run(() => api.plannerAddTaskDependency(task.id, item.id, generation)),
     });
@@ -500,9 +506,9 @@ export function TaskEditor({
     if (parent && epicId !== task.epic_id) {
       if (
         !(await useUi.getState().ask({
-          title: "Promote this subtask?",
-          body: "Moving it to another epic makes it a top-level task.",
-          confirmLabel: "Promote and move",
+          title: t("Promote this subtask?"),
+          body: t("Moving it to another epic makes it a top-level task."),
+          confirmLabel: t("Promote and move"),
         }))
       )
         return;
@@ -523,15 +529,16 @@ export function TaskEditor({
     );
   };
   const archive = async () => {
-    if (!(await useUi.getState().ask({ title: "Archive task?", body: task.title, confirmLabel: "Archive" }))) return;
+    if (!(await useUi.getState().ask({ title: t("Archive task?"), body: task.title, confirmLabel: t("Archive") })))
+      return;
     await run(() => api.archivePlannerTask(task.id, task.revision, generation), true);
   };
   const trash = async () => {
     if (
       !(await useUi.getState().ask({
-        title: "Delete task?",
-        body: "It will move to Deleted and remain recoverable.",
-        confirmLabel: "Delete",
+        title: t("Delete task?"),
+        body: t("It will move to Deleted and remain recoverable."),
+        confirmLabel: t("Delete"),
       }))
     )
       return;
@@ -540,7 +547,7 @@ export function TaskEditor({
   const addSubtask = async () => {
     const title = await useUi
       .getState()
-      .askText({ title: "New subtask", value: "", placeholder: `Part of ${task.title}` });
+      .askText({ title: t("New subtask"), value: "", placeholder: t("Part of {title}", { title: task.title }) });
     if (!title?.trim()) return;
     await run(async () => {
       await api.createPlannerTask(
@@ -563,9 +570,9 @@ export function TaskEditor({
     if (
       !task.parent_id ||
       !(await useUi.getState().ask({
-        title: "Promote subtask?",
-        body: "It will become a top-level task in the same epic.",
-        confirmLabel: "Promote",
+        title: t("Promote subtask?"),
+        body: t("It will become a top-level task in the same epic."),
+        confirmLabel: t("Promote"),
       }))
     )
       return;
@@ -641,7 +648,7 @@ export function TaskEditor({
     const children = hierarchy.get(parentId) ?? [];
     if (!children.length) return null;
     return (
-      <ul className="task-editor-subtask-list" aria-label={`Subtasks of ${parentTitle}`}>
+      <ul className="task-editor-subtask-list" aria-label={t("Subtasks of {parentTitle}", { parentTitle })}>
         {children.map((child, index) => (
           <li key={child.id}>
             {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
@@ -680,7 +687,7 @@ export function TaskEditor({
             >
               {!readOnly && (
                 <IconButton
-                  label={`Drag ${child.title} to reorder`}
+                  label={t("Drag {title} to reorder", { title: child.title })}
                   disabled={disabled}
                   draggable={!disabled}
                   onDragStart={(event) => {
@@ -700,7 +707,7 @@ export function TaskEditor({
               <Button
                 className="task-editor-subtask-title"
                 aria-label={child.title}
-                title={child.status === "done" ? "Completed" : undefined}
+                title={child.status === "done" ? t("Completed") : undefined}
                 disabled={disabled || !onSelect}
                 onClick={() => onSelect?.(child.id)}
               >
@@ -710,14 +717,14 @@ export function TaskEditor({
               {!readOnly && (
                 <span className="task-editor-subtask-order">
                   <IconButton
-                    label={`Move ${child.title} earlier`}
+                    label={t("Move {title} earlier", { title: child.title })}
                     disabled={disabled || index === 0}
                     onClick={() => orderSubtask(child, children[index - 1].id)}
                   >
                     <ArrowUp size={14} />
                   </IconButton>
                   <IconButton
-                    label={`Move ${child.title} later`}
+                    label={t("Move {title} later", { title: child.title })}
                     disabled={disabled || index === children.length - 1}
                     onClick={() => orderSubtask(child, children[index + 2]?.id ?? null)}
                   >
@@ -739,14 +746,14 @@ export function TaskEditor({
     <DesignSystemScope
       as="aside"
       className="planner-editor task-editor planner-editor-design"
-      aria-label={`Edit ${task.title}`}
+      aria-label={t("Edit {title}", { title: task.title })}
       aria-busy={disabled}
     >
       <header>
-        <h2>Task</h2>
+        <h2>{t("Task")}</h2>
         <IconButton
           ref={closeButton}
-          label="Close task editor"
+          label={t("Close task editor")}
           onClick={() =>
             void leave().then((ok) => {
               if (ok && live.current) onClose();
@@ -758,7 +765,7 @@ export function TaskEditor({
       </header>
       {conflict && (
         <Notice tone="warning">
-          This task changed elsewhere.{" "}
+          {t("This task changed elsewhere.")}{" "}
           <Button
             disabled={disabled}
             onClick={() =>
@@ -776,7 +783,7 @@ export function TaskEditor({
               })
             }
           >
-            Reload
+            {t("Reload")}
           </Button>
         </Notice>
       )}
@@ -784,46 +791,62 @@ export function TaskEditor({
       {hiddenParent ? (
         <Notice>
           {hiddenParent.id === task.parent_id
-            ? `Its parent task “${hiddenParent.title}” is`
-            : `“${hiddenParent.title}”, a task it sits under, is`}{" "}
-          {hiddenParent.trashed_at ? "deleted" : "archived"}. Restore the parent task to edit this subtask.
+            ? hiddenParent.trashed_at
+              ? t("Its parent task “{title}” is deleted. Restore the parent task to edit this subtask.", {
+                  title: hiddenParent.title,
+                })
+              : t("Its parent task “{title}” is archived. Restore the parent task to edit this subtask.", {
+                  title: hiddenParent.title,
+                })
+            : hiddenParent.trashed_at
+              ? t("“{title}”, a task it sits under, is deleted. Restore the parent task to edit this subtask.", {
+                  title: hiddenParent.title,
+                })
+              : t("“{title}”, a task it sits under, is archived. Restore the parent task to edit this subtask.", {
+                  title: hiddenParent.title,
+                })}
         </Notice>
       ) : (
-        readOnly && <Notice>{task.trashed_at ? "Deleted task" : "Archived task"}. Restore it to edit.</Notice>
+        readOnly && (
+          <Notice>
+            {task.trashed_at ? t("Deleted task") : t("Archived task")}
+            {t(". Restore it to edit.")}
+          </Notice>
+        )
       )}
       <TextField
         ref={titleInput}
-        label="Title"
+        label={t("Title")}
         value={title}
         disabled={disabled || readOnly}
         onChange={(event) => setTitle(event.target.value)}
       />
       <TextArea
-        label="Description"
+        label={t("Description")}
         rows={5}
         value={description}
         disabled={disabled || readOnly}
         onChange={(event) => setDescription(event.target.value)}
       />
       <Select
-        label="Status"
+        label={t("Status")}
         value={task.status}
         disabled={disabled || readOnly}
         onChange={(event) => void decide(() => status(event.target.value as PlannerTaskStatus))}
       >
         {PLANNER_STATUSES.map((item) => (
           <option key={item.id} value={item.id}>
-            {item.title}
+            {t(item.title)}
           </option>
         ))}
       </Select>
       <Select
-        label="Epic"
+        label={t("Epic")}
         value={task.epic_id ?? ""}
         disabled={disabled || readOnly}
         onChange={(event) => void decide(() => moveEpic(event.target.value || null))}
       >
-        <option value="">Unassigned</option>
+        <option value="">{t("Unassigned")}</option>
         {epics
           .filter((epic) => !epic.archived_at && !epic.trashed_at)
           .map((epic) => (
@@ -834,14 +857,14 @@ export function TaskEditor({
       </Select>
       <div className="planner-editor-row">
         <TextField
-          label="Due date"
+          label={t("Due date")}
           type="date"
           value={due}
           disabled={disabled || readOnly}
           onChange={(event) => setDue(event.target.value)}
         />
         <TextField
-          label="Estimate (minutes)"
+          label={t("Estimate (minutes)")}
           type="number"
           min="0"
           value={estimate}
@@ -850,7 +873,7 @@ export function TaskEditor({
         />
       </div>
       <div className="mds-field task-editor-reminder">
-        <span className="mds-label">Reminder</span>
+        <span className="mds-label">{t("Reminder")}</span>
         <ReminderPicker
           variant="field"
           align="start"
@@ -859,12 +882,14 @@ export function TaskEditor({
           disabled={disabled || readOnly}
           onChange={(value) => void decide(() => remind(value))}
         />
-        {latest.remind_at && task.status === "done" && <span className="mds-hint">Done tasks don't remind you.</span>}
+        {latest.remind_at && task.status === "done" && (
+          <span className="mds-hint">{t("Done tasks don't remind you.")}</span>
+        )}
       </div>
       {!task.parent_id && (
         <>
           <Select
-            label="Repeat"
+            label={t("Repeat")}
             value={latest.recurrence_rule ?? ""}
             disabled={disabled || readOnly}
             onChange={(event) => void decide(() => repeat(event.target.value))}
@@ -876,32 +901,30 @@ export function TaskEditor({
             ))}
           </Select>
           {latest.recurrence_rule && !readOnly && (
-            <p className="mds-hint task-editor-repeat-hint">Completing it creates the next task.</p>
+            <p className="mds-hint task-editor-repeat-hint">{t("Completing it creates the next task.")}</p>
           )}
         </>
       )}
       {(!readOnly || (task.blocked_by ?? []).length > 0) && (
-        <section className="task-editor-dependencies" aria-label="Blocked by">
-          <h3>Blocked by</h3>
+        <section className="task-editor-dependencies" aria-label={t("Blocked by")}>
+          <h3>{t("Blocked by")}</h3>
           {(task.blocked_by ?? []).length > 0 ? (
             <ul className="task-editor-chips">
               {(task.blocked_by ?? []).map((id) => {
                 const blocker = tasks.find((item) => item.id === id),
-                  name = blocker?.title ?? "Archived or deleted task",
-                  statusTitle = blocker
-                    ? (PLANNER_STATUSES.find((item) => item.id === blocker.status)?.title ?? blocker.status)
-                    : "Archived or deleted";
+                  name = blocker?.title ?? t("Archived or deleted task"),
+                  blockerStatus = blocker ? statusTitle(blocker.status) : t("Archived or deleted");
                 return (
                   <li key={id} className="task-editor-chip">
                     <span
                       className="task-editor-status-dot"
                       data-status={blocker?.status ?? "gone"}
-                      title={statusTitle}
+                      title={blockerStatus}
                       aria-hidden="true"
                     />
                     <Button
                       className="task-editor-chip-title"
-                      aria-label={`${name}, ${statusTitle}`}
+                      aria-label={`${name}, ${blockerStatus}`}
                       disabled={disabled || !blocker || !onSelect}
                       onClick={() => onSelect?.(id)}
                     >
@@ -909,7 +932,7 @@ export function TaskEditor({
                     </Button>
                     {!readOnly && (
                       <IconButton
-                        label={`Stop waiting on ${name}`}
+                        label={t("Stop waiting on {name}", { name })}
                         disabled={disabled}
                         onClick={() => removeBlocker(id)}
                       >
@@ -921,7 +944,7 @@ export function TaskEditor({
               })}
             </ul>
           ) : (
-            <p className="mds-hint">Not waiting on another task.</p>
+            <p className="mds-hint">{t("Not waiting on another task.")}</p>
           )}
           {!readOnly && (
             <Button
@@ -931,14 +954,14 @@ export function TaskEditor({
                 addBlocker();
               }}
             >
-              Add…
+              {t("Add…")}
             </Button>
           )}
         </section>
       )}
       {tasksWaitingOn(task.id, tasks).length > 0 && (
-        <section className="task-editor-dependencies" aria-label="Blocks">
-          <h3>Blocks</h3>
+        <section className="task-editor-dependencies" aria-label={t("Blocks")}>
+          <h3>{t("Blocks")}</h3>
           <ul className="task-editor-chips">
             {tasksWaitingOn(task.id, tasks).map((item) => (
               <li key={item.id} className="task-editor-chip">
@@ -956,8 +979,8 @@ export function TaskEditor({
         </section>
       )}
       {(hierarchy.get(task.id)?.length ?? 0) > 0 && (
-        <section className="task-editor-subtasks" aria-label="Subtasks">
-          <h3>Subtasks</h3>
+        <section className="task-editor-subtasks" aria-label={t("Subtasks")}>
+          <h3>{t("Subtasks")}</h3>
           {renderSubtasks(task.id, task.title)}
         </section>
       )}
@@ -970,7 +993,7 @@ export function TaskEditor({
               void decide(addSubtask);
             }}
           >
-            Add subtask
+            {t("Add subtask")}
           </Button>
           {onBoard && (
             <Button
@@ -983,25 +1006,25 @@ export function TaskEditor({
                 showWorkflows(event.currentTarget);
               }}
             >
-              Run workflow
+              {t("Run workflow")}
             </Button>
           )}
           {task.parent_id && (
             <Button disabled={disabled} onClick={() => void decide(promote)}>
-              Promote
+              {t("Promote")}
             </Button>
           )}
           <Button disabled={disabled} onClick={() => void reorder(-1)}>
-            Move earlier
+            {t("Move earlier")}
           </Button>
           <Button disabled={disabled} onClick={() => void reorder(1)}>
-            Move later
+            {t("Move later")}
           </Button>
         </div>
       )}
       <p className="mds-hint">
-        Revision {task.revision}
-        {task.parent_id ? " · Subtask" : ""}
+        {t("Revision {revision}", { revision: task.revision })}
+        {task.parent_id ? ` · ${t("Subtask")}` : ""}
       </p>
       <ActivityTimeline kind="task" id={task.id} revision={task.revision} designSystem />
       <footer>
@@ -1013,14 +1036,14 @@ export function TaskEditor({
               void run(() => api.restorePlannerTask(hiddenParent.id, hiddenParent.revision, generation), true)
             }
           >
-            Restore parent task
+            {t("Restore parent task")}
           </Button>
         ) : task.trashed_at ? (
           <Button
             disabled={disabled}
             onClick={() => void run(() => api.restorePlannerTask(task.id, task.revision, generation))}
           >
-            Restore
+            {t("Restore")}
           </Button>
         ) : task.archived_at ? (
           <>
@@ -1028,28 +1051,28 @@ export function TaskEditor({
               disabled={disabled}
               onClick={() => void run(() => api.restorePlannerTask(task.id, task.revision, generation))}
             >
-              Restore
+              {t("Restore")}
             </Button>
             <Button variant="danger" disabled={disabled} onClick={() => void decide(trash)}>
-              Delete
+              {t("Delete")}
             </Button>
           </>
         ) : (
           <>
             <Button
               disabled={disabled || listed !== false}
-              title={listed ? "This task is in your to-do list" : undefined}
+              title={listed ? t("This task is in your to-do list") : undefined}
               onClick={() => void decide(addToTodo)}
             >
-              {listed ? "In to-do list" : "Add to to-do list"}
+              {listed ? t("In to-do list") : t("Add to to-do list")}
             </Button>
             <Button disabled={disabled} onClick={() => void decide(archive)}>
-              Archive
+              {t("Archive")}
             </Button>
           </>
         )}
         <Button variant="secondary" disabled={disabled || !title.trim() || readOnly} onClick={() => void save()}>
-          {busy ? "Saving…" : "Save changes"}
+          {busy ? t("Saving…") : t("Save changes")}
         </Button>
       </footer>
     </DesignSystemScope>

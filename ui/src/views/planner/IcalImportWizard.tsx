@@ -6,6 +6,8 @@ import "./calendarDialogs.css";
 import { api } from "../../ipc/api";
 import { errorMessage, type IcalImportPreview } from "../../ipc/types";
 import { sessionGeneration } from "../../state/vaultSession";
+import { t, tc, tx } from "../../i18n";
+import { dateTime } from "../../i18n/format";
 
 export function IcalImportWizard({
   preview,
@@ -67,29 +69,35 @@ export function IcalImportWizard({
       <Dialog
         open
         size="wide"
-        title="Import calendar events"
-        description={`${fileName} · choose which independent local events to create.`}
+        title={t("Import calendar events")}
+        description={t("{fileName} · choose which independent local events to create.", { fileName })}
         onClose={onCancel}
         dismissible={!busy}
         returnFocusRef={returnFocusRef}
         actions={
           <>
             <Button onClick={onCancel} disabled={busy}>
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button variant="secondary" disabled={busy || selected.size === 0} onClick={() => void submit()}>
-              {busy ? "Importing…" : `Import ${selected.size} events`}
+              {busy ? t("Importing…") : t("Import {size} events", { size: selected.size })}
             </Button>
           </>
         }
       >
         <div className="calendar-import-summary">
-          <strong>{selected.size}</strong> of {preview.candidates.length} events selected
-          {preview.duplicates ? ` · ${preview.duplicates} already imported` : ""}
+          {tx(
+            "<strong>{size}</strong> of {count} events selected",
+            { strong: (text) => <strong>{text}</strong> },
+            { size: selected.size, count: preview.candidates.length },
+          )}
+          {preview.duplicates
+            ? ` · ${tc("imported events", "{count} already imported", { count: preview.duplicates })}`
+            : ""}
         </div>
         {!!preview.warnings?.length && (
           <Notice tone="warning">
-            <strong>Some calendar data needs attention</strong>
+            <strong>{t("Some calendar data needs attention")}</strong>
             <ul>
               {preview.warnings.map((warning, index) => (
                 <li key={index}>{warning}</li>
@@ -109,15 +117,15 @@ export function IcalImportWizard({
               <span>
                 <strong>{item.title}</strong>
                 <small>
-                  {item.all_day ? item.start_value : new Date(item.start_value).toLocaleString()}
-                  {item.recurrence_rule ? " · recurring" : ""}
-                  {item.duplicate ? " · already imported" : ""}
+                  {item.all_day ? item.start_value : dateTime(new Date(item.start_value))}
+                  {item.recurrence_rule ? ` · ${tc("imported event", "recurring")}` : ""}
+                  {item.duplicate ? ` · ${tc("imported event", "already imported")}` : ""}
                 </small>
               </span>
             </label>
           ))}
         </div>
-        {!preview.candidates.length && <p className="mds-hint">No events in this file.</p>}
+        {!preview.candidates.length && <p className="mds-hint">{t("No events in this file.")}</p>}
         {preview.duplicates > 0 && (
           <label className="calendar-import-duplicates">
             <input
@@ -138,7 +146,7 @@ export function IcalImportWizard({
                   );
               }}
             />{" "}
-            Allow intentional duplicates
+            {t("Allow intentional duplicates")}
           </label>
         )}
         {error && <Notice tone="error">{error}</Notice>}

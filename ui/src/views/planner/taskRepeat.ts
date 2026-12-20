@@ -1,3 +1,5 @@
+import { t, tc, tn } from "../../i18n";
+import { weekdayName } from "../../i18n/format";
 // Repeating Board tasks: the rule subset core accepts (crates/mosaic-core/src/planner/recurrence.rs,
 // `normalize_task_rule` and `next_occurrence`), the Repeat choices of the task editor and the
 // card's label. The browser mock uses the same functions, so it repeats tasks as the app does.
@@ -5,7 +7,8 @@
 type Frequency = "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY";
 
 const WEEKDAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] as const;
-const WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+/** A weekday's name, 0 = Monday as in `WEEKDAYS`. */
+const weekdayNameOf = (index: number) => weekdayName((index + 1) % 7, "long", "en-US");
 const WORKWEEK = "MO,TU,WE,TH,FR";
 
 interface TaskRule {
@@ -137,25 +140,29 @@ export function nextOccurrence(value: string, anchor: string, notBefore: string)
 
 /** "Repeats weekly", for the card's icon and the editor. */
 export function describeRepeat(value: string | null): string {
-  if (!value) return "Doesn't repeat";
+  if (!value) return t("Doesn't repeat");
   let rule: TaskRule;
   try {
     rule = parseTaskRule(value);
   } catch {
-    return `Repeats (${value})`;
+    return t("Repeats ({rule})", { rule: value });
   }
-  const unit = { DAILY: "day", WEEKLY: "week", MONTHLY: "month", YEARLY: "year" }[rule.frequency];
   if (rule.frequency === "WEEKLY" && rule.weekdays.join(",") === WORKWEEK && rule.interval === 1)
-    return "Repeats on weekdays";
-  const every =
-    rule.interval === 1
-      ? { DAILY: "Repeats daily", WEEKLY: "Repeats weekly", MONTHLY: "Repeats monthly", YEARLY: "Repeats yearly" }[
-          rule.frequency
-        ]
-      : `Repeats every ${rule.interval} ${unit}s`;
+    return t("Repeats on weekdays");
+  const n = rule.interval;
+  const every = {
+    DAILY: () => (n === 1 ? t("Repeats daily") : tn(n, "Repeats every {count} days", "Repeats every {count} days")),
+    WEEKLY: () => (n === 1 ? t("Repeats weekly") : tn(n, "Repeats every {count} weeks", "Repeats every {count} weeks")),
+    MONTHLY: () =>
+      n === 1 ? t("Repeats monthly") : tn(n, "Repeats every {count} months", "Repeats every {count} months"),
+    YEARLY: () => (n === 1 ? t("Repeats yearly") : tn(n, "Repeats every {count} years", "Repeats every {count} years")),
+  }[rule.frequency]();
   if (rule.weekdays.length)
-    return `${every} on ${rule.weekdays.map((day) => WEEKDAY_NAMES[WEEKDAYS.indexOf(day as never)]).join(", ")}`;
-  if (rule.monthDay !== null) return `${every} on day ${rule.monthDay}`;
+    return tc("repeat", "{every} on {days}", {
+      every,
+      days: rule.weekdays.map((day) => weekdayNameOf(WEEKDAYS.indexOf(day as never))).join(", "),
+    });
+  if (rule.monthDay !== null) return tc("repeat", "{every} on day {day}", { every, day: rule.monthDay });
   return every;
 }
 
@@ -175,14 +182,17 @@ export function repeatChoices(anchor: string, current: string | null): RepeatCho
     weekday = WEEKDAYS[weekdayIndex(days)],
     dayOfMonth = Number(anchor.slice(8, 10));
   const choices: RepeatChoice[] = [
-    { rule: "", label: "Never" },
-    { rule: "FREQ=DAILY", label: "Daily" },
-    { rule: `FREQ=WEEKLY;BYDAY=${WORKWEEK}`, label: "Weekdays" },
-    { rule: `FREQ=WEEKLY;BYDAY=${weekday}`, label: `Weekly on ${WEEKDAY_NAMES[weekdayIndex(days)]}` },
-    { rule: `FREQ=WEEKLY;INTERVAL=2;BYDAY=${weekday}`, label: "Every 2 weeks" },
-    { rule: `FREQ=MONTHLY;BYMONTHDAY=${dayOfMonth}`, label: `Monthly on day ${dayOfMonth}` },
+    { rule: "", label: t("Never") },
+    { rule: "FREQ=DAILY", label: t("Daily") },
+    { rule: `FREQ=WEEKLY;BYDAY=${WORKWEEK}`, label: t("Weekdays") },
+    {
+      rule: `FREQ=WEEKLY;BYDAY=${weekday}`,
+      label: t("Weekly on {day}", { day: weekdayNameOf(weekdayIndex(days)) }),
+    },
+    { rule: `FREQ=WEEKLY;INTERVAL=2;BYDAY=${weekday}`, label: t("Every 2 weeks") },
+    { rule: `FREQ=MONTHLY;BYMONTHDAY=${dayOfMonth}`, label: t("Monthly on day {dayOfMonth}", { dayOfMonth }) },
   ];
   if (current && !choices.some((choice) => choice.rule === current))
-    choices.push({ rule: current, label: `Custom: ${describeRepeat(current)}` });
+    choices.push({ rule: current, label: t("Custom: {rule}", { rule: describeRepeat(current) }) });
   return choices;
 }

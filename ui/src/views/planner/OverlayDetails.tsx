@@ -6,6 +6,8 @@ import { openExternal } from "../../ipc/api";
 import { useVault } from "../../state/vault";
 import { DesignSystemScope } from "../DesignSystemScope";
 import "./plannerEditor.css";
+import { t, tx } from "../../i18n";
+import { dateTime, time } from "../../i18n/format";
 
 export function OverlayDetails({
   occurrence,
@@ -44,12 +46,12 @@ export function OverlayDetails({
   };
   const when = occurrence.all_day
     ? occurrence.start_value
-    : `${new Date(occurrence.start_value).toLocaleString()} – ${new Date(occurrence.end_value).toLocaleTimeString()}`;
+    : `${dateTime(new Date(occurrence.start_value))} – ${time(new Date(occurrence.end_value))}`;
   return (
     <DesignSystemScope
       as="aside"
       className="planner-editor overlay-details planner-editor-design"
-      aria-label="Read-only calendar event"
+      aria-label={t("Read-only calendar event")}
       aria-busy={busy}
     >
       <header>
@@ -59,16 +61,18 @@ export function OverlayDetails({
           </span>
           <h2>{occurrence.title}</h2>
         </div>
-        <IconButton autoFocus label="Close event details" onClick={onClose}>
+        <IconButton autoFocus label={t("Close event details")} onClick={onClose}>
           <X size={16} />
         </IconButton>
       </header>
       <p>{when}</p>
       {occurrence.location && (
         <p>
-          <strong>Location</strong>
-          <br />
-          {occurrence.location}
+          {tx(
+            "<strong>Location</strong><br/>{location}",
+            { strong: (text) => <strong>{text}</strong>, br: () => <br /> },
+            { location: occurrence.location },
+          )}
         </p>
       )}
       {occurrence.description && <p className="overlay-description">{occurrence.description}</p>}
@@ -84,15 +88,16 @@ export function OverlayDetails({
             void openExternal(occurrence.meeting_url!);
           }}
         >
-          Open meeting link
+          {t("Open meeting link")}
         </a>
       )}
       <Notice>
-        <Lock size={16} /> This event is read-only. Edit it in {occurrence.source_name}.
+        <Lock size={16} />{" "}
+        {t("This event is read-only. Edit it in {source_name}.", { source_name: occurrence.source_name })}
       </Notice>
       {error && <Notice tone="error">{error}</Notice>}
       <Button variant="secondary" disabled={busy} onClick={() => void copy()}>
-        {busy ? "Copying…" : "Copy this occurrence to Mosaic"}
+        {busy ? t("Copying…") : t("Copy this occurrence to Mosaic")}
       </Button>
     </DesignSystemScope>
   );

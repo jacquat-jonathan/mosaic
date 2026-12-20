@@ -163,7 +163,7 @@ export function applyCustomCss(text: string, doc: Document = document): CustomCs
       adopt(doc, null);
       status = {
         removed: 0,
-        error: t("Custom CSS is longer than {value} KB, so it isn't applied.", { value: CUSTOM_CSS_MAX_BYTES / 1024 }),
+        error: t("Custom CSS is longer than {size} KB, so it isn't applied.", { size: CUSTOM_CSS_MAX_BYTES / 1024 }),
       };
     } else {
       const View = doc.defaultView;

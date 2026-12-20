@@ -27,7 +27,10 @@ export function StopRun({ run }: { run: AgentRun }) {
   return (
     <Button
       variant="secondary"
-      aria-label={t("Stop {title}: {value}", { title: run.title, value: run.trigger || tc("run trigger", "Manual") })}
+      aria-label={t("Stop {title}: {trigger}", {
+        title: run.title,
+        trigger: run.trigger || tc("run trigger", "Manual"),
+      })}
       onClick={() => void stop()}
     >
       {t("Stop")}

@@ -9,6 +9,8 @@
 import type { PlannerEpic, PlannerTask, PlannerTaskSpan, PlannerTaskStatus } from "../../ipc/types";
 import { isoDay } from "./calendarModel";
 import { openBlockers, PLANNER_STATUSES, swimlanes, taskChildren } from "./plannerModel";
+import { t, tc } from "../../i18n";
+import { date as formatDate, monthName } from "../../i18n/format";
 
 export type TimelineZoom = "day" | "week" | "month";
 export type TimelineGroup = "epic" | "status";
@@ -95,11 +97,15 @@ export function lateBlockers(task: PlannerTask, tasks: PlannerTask[], today: str
 /** "Late: waits on “Design”, which is overdue" — or "" when not late. */
 export function lateText(late: LateBlocker[]): string {
   if (!late.length) return "";
-  return `Late: waits on ${late
-    .map(({ task, reason }) =>
-      reason === "overdue" ? `“${task.title}”, which is overdue` : `“${task.title}”, due ${task.due_date}`,
-    )
-    .join("; ")}`;
+  return t("Late: waits on {tasks}", {
+    tasks: late
+      .map(({ task, reason }) =>
+        reason === "overdue"
+          ? tc("late blocker", "“{title}”, which is overdue", { title: task.title })
+          : tc("late blocker", "“{title}”, due {date}", { title: task.title, date: task.due_date }),
+      )
+      .join("; "),
+  });
 }
 
 /** Tasks in Board order: each top-level task followed by its sub-tasks, with their depth. */
@@ -156,7 +162,7 @@ export function timelineSections(
     }
     sections = PLANNER_STATUSES.map((status) => ({
       id: status.id,
-      title: status.title,
+      title: t(status.title),
       color: null,
       rows: byStatus.get(status.id) ?? [],
     }));
@@ -195,7 +201,8 @@ export interface TimelineTick {
   label: string;
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "Jan 5". */
+const dayLabel = (date: Date) => formatDate(date, { month: "short", day: "numeric" }, "en-US");
 
 /** Axis labels: every day (day zoom), every Monday (week) or every 1st of the month (month). */
 export function timelineTicks(from: string, to: string, zoom: TimelineZoom): TimelineTick[] {
@@ -203,17 +210,19 @@ export function timelineTicks(from: string, to: string, zoom: TimelineZoom): Tim
   const total = daysBetween(from, to);
   for (let offset = 0; offset <= total; offset++) {
     const day = addDay(from, offset),
-      date = noon(day),
-      month = MONTHS[date.getMonth()];
+      date = noon(day);
     // The month is named on the 1st (a longer label on the first day would run into the next one).
     if (zoom === "day")
-      ticks.push({ day, offset, label: date.getDate() === 1 ? `${month} 1` : String(date.getDate()) });
-    else if (zoom === "week" && date.getDay() === 1) ticks.push({ day, offset, label: `${month} ${date.getDate()}` });
+      ticks.push({ day, offset, label: date.getDate() === 1 ? dayLabel(date) : String(date.getDate()) });
+    else if (zoom === "week" && date.getDay() === 1) ticks.push({ day, offset, label: dayLabel(date) });
     else if (zoom === "month" && date.getDate() === 1)
       ticks.push({
         day,
         offset,
-        label: date.getMonth() === 0 || !ticks.length ? `${month} ${date.getFullYear()}` : month,
+        label:
+          date.getMonth() === 0 || !ticks.length
+            ? formatDate(date, { month: "short", year: "numeric" }, "en-US")
+            : monthName(date.getMonth(), "short", "en-US"),
       });
   }
   return ticks;
@@ -222,6 +231,7 @@ export function timelineTicks(from: string, to: string, zoom: TimelineZoom): Tim
 /** "Dec 3" or "Dec 3, 2027" for a day outside the current year. */
 export function shortDay(day: string, today: string): string {
   const date = noon(day);
-  const label = `${MONTHS[date.getMonth()]} ${date.getDate()}`;
-  return day.slice(0, 4) === today.slice(0, 4) ? label : `${label}, ${day.slice(0, 4)}`;
+  return day.slice(0, 4) === today.slice(0, 4)
+    ? dayLabel(date)
+    : formatDate(date, { month: "short", day: "numeric", year: "numeric" }, "en-US");
 }

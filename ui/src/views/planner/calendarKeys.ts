@@ -11,6 +11,8 @@ import {
   sessionHours,
 } from "./calendarModel";
 import { toZoned, viewerZone } from "./zonedTime";
+import { t } from "../../i18n";
+import { date as formatDate, time as formatTime } from "../../i18n/format";
 
 /**
  * The calendar from the keyboard: where the arrow keys take the focused cell, where they take a
@@ -138,14 +140,13 @@ export function movedHour(start: number, end: number, steps: number): number | n
 const DAY_FORMAT = { weekday: "long", day: "numeric", month: "long" } as const;
 
 /** A day in full, for a cell's name: "Thursday 14 May 2026". */
-export const spokenDate = (day: string) =>
-  dateOf(day).toLocaleDateString(undefined, { ...DAY_FORMAT, year: "numeric" });
+export const spokenDate = (day: string) => formatDate(dateOf(day), { ...DAY_FORMAT, year: "numeric" });
 /** A day without its year, for an item's name and for announcements: "Thursday 14 May". */
-export const spokenDay = (day: string) => dateOf(day).toLocaleDateString(undefined, DAY_FORMAT);
+export const spokenDay = (day: string) => formatDate(dateOf(day), DAY_FORMAT);
 /** A time of day from hours since midnight: "10:00". */
 export const spokenTime = (hour: number) => {
   const minutes = Math.round(hour * 60);
-  return new Date(2020, 0, 1, Math.floor(minutes / 60), minutes % 60).toLocaleTimeString(undefined, {
+  return formatTime(new Date(2020, 0, 1, Math.floor(minutes / 60), minutes % 60), {
     hour: "numeric",
     minute: "2-digit",
   });
@@ -162,8 +163,8 @@ export function spokenWhen(
   if (item.all_day) {
     const last = plusIsoDays(item.end_value, -1);
     return last > item.start_value
-      ? `${spokenDay(item.start_value)} to ${spokenDay(last)}, all day`
-      : `${spokenDay(item.start_value)}, all day`;
+      ? t("{start} to {end}, all day", { start: spokenDay(item.start_value), end: spokenDay(last) })
+      : t("{day}, all day", { day: spokenDay(item.start_value) });
   }
   const start = toZoned(item.start_value, zone),
     end = toZoned(item.end_value, zone);
@@ -201,7 +202,7 @@ export function taskSessionInput(
 
 /** Why a task can't get a work session, or `null` when it can. */
 export function unschedulable(task: Pick<PlannerTask, "title" | "status"> | undefined): string | null {
-  if (!task) return "This task is archived or deleted, so it can't be scheduled.";
-  if (task.status === "done") return `“${task.title}” is done, so it can't be scheduled.`;
+  if (!task) return t("This task is archived or deleted, so it can't be scheduled.");
+  if (task.status === "done") return t("“{title}” is done, so it can't be scheduled.", { title: task.title });
   return null;
 }

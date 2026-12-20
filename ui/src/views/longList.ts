@@ -1,9 +1,10 @@
 /**
  * Long lists of rows (search results, the replace preview). Rows are added as the list is scrolled
- * toward its end, a page at a time, and never taken away; rows off screen skip layout and painting
- * through `content-visibility` in CSS, as the file tree's do. So a focused row stays mounted, and
- * the row a key moves to can always take focus: the arrow keys go one row, Home and End to the
- * first and last row on hand, and past the last row the next page is added.
+ * toward its end, a page at a time, and never taken away, which is what keeps the list small. So a
+ * focused row stays mounted, and the row a key moves to can always take focus: the arrow keys go
+ * one row, Home and End to the first and last row on hand, and past the last row the next page is
+ * added. The rows are not given the file tree's `content-visibility: auto`: their heights vary,
+ * and in WebKit rows above then took their real height late and the list jumped while scrolling up.
  */
 
 /** Whether `box` is scrolled to within a screen of its end, where the next rows are added. */

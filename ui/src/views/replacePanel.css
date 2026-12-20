@@ -166,16 +166,6 @@
 .mosaic-ds.search-panel .replace-match[data-off] ins {
   display: none;
 }
-/* The preview lists up to 5,000 changes, drawn as the list is scrolled: rows off screen skip layout and painting,
-   as in the file tree (fileTree.css), and keep their height once they have been on screen. */
-.mosaic-ds.search-panel .replace-file,
-.mosaic-ds.search-panel .replace-match {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 28px;
-}
-.mosaic-ds.search-panel .replace-file-name:focus-visible {
-  outline-offset: calc(-1 * var(--mds-focus-width));
-}
 .mosaic-ds.search-panel .replace-all {
   display: inline-flex;
   align-items: center;

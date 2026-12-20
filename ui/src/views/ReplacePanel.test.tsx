@@ -338,7 +338,7 @@ test("closing the replace part brings the search back; the toggle says whether i
   expect(api.search).toHaveBeenCalledWith("old", 100);
 });
 
-test("a long preview draws rows as it is scrolled; boxes keep their state off screen, All acts on every row, and keys move between rows", async () => {
+test("a long preview draws rows as it is scrolled; boxes keep their state before they are drawn, All acts on every row, and keys move between rows", async () => {
   // 202 notes and 405 changes: Notes/A.md and B.md, then 200 more with one change each.
   for (let n = 0; n < 200; n++) await write(`Many/N${String(n).padStart(3, "0")}.md`, "an old thing\n");
   render(<SearchPanel />);

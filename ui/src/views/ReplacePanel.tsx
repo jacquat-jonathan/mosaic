@@ -261,7 +261,7 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
   const removing = replace === "";
   const ready = !!found && (found.done || stopped) && !searching && !busy && chosen > 0;
 
-  /** Opt-outs live in `off`, not in the rows, so a row off screen keeps its box's state. */
+  /** Opt-outs live in `off`, not in the rows, so a row not drawn yet keeps its box's state. */
   const toggle = (file: ReplaceFile, indexes: number[], on: boolean) =>
     setOff((before) => {
       const next = new Map(before);

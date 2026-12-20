@@ -79,6 +79,13 @@ impl AppState {
         Ok(ws.clone())
     }
 
+    /// The activation that is open now (`VaultSession::generation`).
+    pub(crate) fn generation(&self) -> CmdResult<String> {
+        let active = self.ws.read().expect("workspace lock poisoned");
+        let (_, session) = active.as_ref().ok_or_else(Error::no_vault)?;
+        Ok(session.generation.clone())
+    }
+
     fn install(&self, ws: Arc<Workspace>) -> VaultSession {
         let mut active = self.ws.write().expect("workspace lock poisoned");
         self.generation.fetch_add(1, Ordering::SeqCst);
@@ -212,6 +219,10 @@ fn activate(app: AppHandle, state: &AppState, ws: Workspace) -> CmdResult<VaultI
     // rather than its note dropped. Those of this vault, reconnected, take the new activation.
     note_windows::leave_for(&app, &ws.vault.root().display().to_string())?;
     let session = state.install(ws.clone());
+    // A place chosen in the backup's save dialog was chosen for the vault that was open then.
+    if let Some(destinations) = app.try_state::<backup::BackupDestinations>() {
+        destinations.forget();
+    }
     note_windows::vault_activated(&app, &session.root);
     if let Err(e) = Settings::update(|settings| {
         settings.remember_vault(ws.vault.root().to_path_buf());

@@ -107,8 +107,13 @@ export const filesCommands = {
   backupChooseDestination: async (name, encrypted) => {
     const path = `/Backups/${suggestedBackupName(name, encrypted)}`;
     backupToken += 1;
-    M.backupDestination = { token: `backup-destination-${backupToken}`, path };
-    return { ...M.backupDestination };
+    // For the vault that is open as the dialog is shown, like the host's `BackupDestinations`.
+    M.backupDestination = {
+      token: `backup-destination-${backupToken}`,
+      path,
+      generation: String(M.mockGeneration),
+    };
+    return { token: M.backupDestination.token, path };
   },
   // Like `backup::create` and `create_encrypted`, without writing or encrypting anything. It applies
   // the host's and the core's refusals, in their order, and remembers the destination.
@@ -118,6 +123,10 @@ export const filesCommands = {
     if (!chosen) throw err("invalid", "choose where to save the backup with the save dialog");
     const destination = chosen.path;
     checkGeneration(generation);
+    // The right token, spent already, for a place chosen while another vault was open (the dialog
+    // was still up as the vault changed): no place for this one.
+    if (chosen.generation !== String(M.mockGeneration))
+      throw err("invalid", "choose where to save the backup with the save dialog");
     if (passphrase !== null) {
       if ([...passphrase].length < MIN_PASSPHRASE_CHARS)
         throw err("invalid", `The passphrase is too short: use at least ${MIN_PASSPHRASE_CHARS} characters.`);

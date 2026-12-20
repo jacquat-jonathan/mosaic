@@ -1013,6 +1013,41 @@ describe("browser mock planner behavior", () => {
     expect(JSON.stringify([plain, sealed, [...M.backups]])).not.toContain(passphrase);
   });
 
+  it("never backs one vault up to the place chosen while another was open", async () => {
+    type Chosen = { token: string; path: string };
+    const choose = () => invoke<Chosen>("backup_choose_destination", { name: "Work", encrypted: false });
+    const create = (token: string, generation?: string) =>
+      invoke<{ path: string }>("backup_create", { token, includePrivateState: false, passphrase: null, generation });
+    const refused = (attempt: Promise<unknown>) =>
+      expect(attempt).rejects.toMatchObject({ code: "invalid", message: expect.stringContaining("save dialog") });
+    const before = [...M.backups.keys()];
+
+    // The dialog is answered, then another vault is opened before the backup is asked for.
+    const chosen = await choose();
+    const then = String(M.mockGeneration);
+    await mockCommands.openVault("/mock/vault");
+    expect(String(M.mockGeneration)).not.toBe(then);
+    expect(M.backupDestination).toBeNull();
+    await refused(create(chosen.token));
+
+    // A token that outlived the switch (the dialog was still open as the vault changed) is for the
+    // vault it was shown for, and is spent by the attempt.
+    const late = await choose();
+    M.mockGeneration++;
+    await refused(create(late.token));
+    M.mockGeneration--;
+    await refused(create(late.token));
+    // A page that still speaks for the vault before is told so, and its token is spent too.
+    const stale = await choose();
+    await expect(create(stale.token, then)).rejects.toMatchObject({ code: "stale_session" });
+    await refused(create(stale.token));
+    expect([...M.backups.keys()]).toEqual(before);
+
+    // The same vault from dialog to backup: made.
+    const kept = await choose();
+    expect((await create(kept.token)).path).toBe("/Backups/Work");
+  });
+
   it("backs up only where its save dialog was answered, once per answer", async () => {
     type Chosen = { token: string; path: string };
     const choose = (name: string, encrypted = false) =>

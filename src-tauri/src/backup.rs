@@ -26,24 +26,42 @@ const REFUSED: &str = "choose where to save the backup with the save dialog";
 
 /// The place the person last chose in the save dialog, under the token the web view got for it.
 /// One at a time: choosing again forgets the choice before, and making the backup uses it up.
+/// The choice was made for the vault that was open when the dialog was shown: it is good for
+/// that activation alone and is forgotten when another vault is opened.
 #[derive(Default)]
-pub(crate) struct BackupDestinations(Mutex<Option<(String, PathBuf)>>);
+pub(crate) struct BackupDestinations(Mutex<Option<Chosen>>);
+
+struct Chosen {
+    token: String,
+    path: PathBuf,
+    /// The activation (`VaultSession::generation`) the save dialog was shown for.
+    generation: String,
+}
 
 impl BackupDestinations {
-    fn offer(&self, path: PathBuf) -> String {
+    fn offer(&self, path: PathBuf, generation: &str) -> String {
         let token = uuid::Uuid::new_v4().to_string();
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((token.clone(), path));
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(Chosen {
+            token: token.clone(),
+            path,
+            generation: generation.to_owned(),
+        });
         token
     }
 
-    /// The place chosen under `token`, which is spent by asking: a second backup needs the dialog
+    /// What was chosen under `token`, which is spent by asking: a second backup needs the dialog
     /// again. A token that isn't the current one gets nothing and leaves the current one alone.
-    fn take(&self, token: &str) -> Option<PathBuf> {
+    fn take(&self, token: &str) -> Option<Chosen> {
         let mut chosen = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if chosen.as_ref().is_some_and(|(issued, _)| issued == token) {
-            return chosen.take().map(|(_, path)| path);
+        if chosen.as_ref().is_some_and(|chosen| chosen.token == token) {
+            return chosen.take();
         }
         None
+    }
+
+    /// Another vault is being opened: a place chosen for the one before is not a place for it.
+    pub(crate) fn forget(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 
@@ -83,10 +101,14 @@ fn suggested(name: &str, encrypted: bool) -> String {
 #[specta::specta]
 pub(crate) fn backup_choose_destination(
     window: tauri::WebviewWindow,
+    state: State<AppState>,
     destinations: State<BackupDestinations>,
     name: String,
     encrypted: bool,
 ) -> CmdResult<Option<BackupDestination>> {
+    // The vault the person is looking at as the dialog opens. If another is open by the time
+    // they answer, the answer is for this one and backs up nothing.
+    let generation = state.generation()?;
     let mut dialog = window
         .app_handle()
         .dialog()
@@ -111,7 +133,7 @@ pub(crate) fn backup_choose_destination(
         .map_err(|_| Error::Invalid("Choose a folder on this Mac for the backup.".into()))?;
     Ok(Some(BackupDestination {
         path: path.display().to_string(),
-        token: destinations.offer(path),
+        token: destinations.offer(path, &generation),
     }))
 }
 
@@ -141,8 +163,9 @@ pub(crate) fn backup_create(
 ) -> CmdResult<BackupCreated> {
     // First of all, so that no early return below leaves the text behind in an ordinary String.
     let passphrase = passphrase.map(Passphrase::new);
-    let destination = chosen(&destinations, &token)?;
+    let chosen = chosen(&destinations, &token)?;
     let workspace = state.get_for(&generation)?;
+    let destination = chosen.for_vault(&generation)?;
     let support = mosaic_core::settings::app_support_dir()
         .ok_or_else(|| Error::Unavailable("Mosaic's settings folder can't be found.".into()))?;
     create(
@@ -154,12 +177,24 @@ pub(crate) fn backup_create(
     )
 }
 
-/// The place the person chose under `token`, or the refusal for a token the dialog never issued,
-/// one already used, or one a later dialog replaced.
-fn chosen(destinations: &BackupDestinations, token: &str) -> CmdResult<PathBuf> {
+/// What the person chose under `token`, or the refusal for a token the dialog never issued, one
+/// already used, one a later dialog replaced, or one dropped when another vault was opened.
+fn chosen(destinations: &BackupDestinations, token: &str) -> CmdResult<Chosen> {
     destinations
         .take(token)
         .ok_or_else(|| Error::Invalid(REFUSED.into()))
+}
+
+impl Chosen {
+    /// The place, if it was chosen for the vault open as `generation`. Otherwise the dialog was
+    /// answered for another vault (it was still open as the vault changed): refused, and the
+    /// token is spent already.
+    fn for_vault(self, generation: &str) -> CmdResult<PathBuf> {
+        if self.generation != generation {
+            return Err(Error::Invalid(REFUSED.into()));
+        }
+        Ok(self.path)
+    }
 }
 
 fn create(
@@ -236,11 +271,20 @@ mod tests {
         assert_eq!(fs::read(restored.join("Note.md")).unwrap(), b"persisted");
     }
 
+    /// What `backup_create` does with a token, for a page that speaks for the open vault.
+    fn place(
+        destinations: &BackupDestinations,
+        token: &str,
+        generation: &str,
+    ) -> CmdResult<PathBuf> {
+        chosen(destinations, token)?.for_vault(generation)
+    }
+
     #[test]
     fn a_backup_goes_only_where_the_save_dialog_was_answered_and_once() {
         let destinations = BackupDestinations::default();
         let refused = |token: &str| {
-            let error = chosen(&destinations, token).unwrap_err();
+            let error = place(&destinations, token, "1").unwrap_err();
             assert!(matches!(&error, Error::Invalid(why) if why.contains("save dialog")));
         };
         // Nothing was chosen: a path is no token, and neither is a guess.
@@ -248,24 +292,53 @@ mod tests {
         refused("");
         refused(&uuid::Uuid::new_v4().to_string());
 
-        let first = destinations.offer(PathBuf::from("/Backups/First"));
+        let first = destinations.offer(PathBuf::from("/Backups/First"), "1");
         // A wrong token doesn't spend the right one.
         refused("/Backups/First");
         assert_eq!(
-            chosen(&destinations, &first).unwrap(),
+            place(&destinations, &first, "1").unwrap(),
             Path::new("/Backups/First")
         );
         // Used once: the same token names nothing afterwards.
         refused(&first);
 
         // Choosing again forgets the choice before it.
-        let old = destinations.offer(PathBuf::from("/Backups/Old"));
-        let new = destinations.offer(PathBuf::from("/Backups/New"));
+        let old = destinations.offer(PathBuf::from("/Backups/Old"), "1");
+        let new = destinations.offer(PathBuf::from("/Backups/New"), "1");
         assert_ne!(old, new);
         refused(&old);
         assert_eq!(
-            chosen(&destinations, &new).unwrap(),
+            place(&destinations, &new, "1").unwrap(),
             Path::new("/Backups/New")
+        );
+    }
+
+    /// The save dialog was answered while one vault was open. Whatever is open when the backup
+    /// is asked for, that answer never becomes the place another vault is written to.
+    #[test]
+    fn a_place_chosen_for_one_vault_is_never_used_for_another() {
+        let destinations = BackupDestinations::default();
+        let refused = |token: &str, generation: &str| {
+            let error = place(&destinations, token, generation).unwrap_err();
+            assert!(matches!(&error, Error::Invalid(why) if why.contains("save dialog")));
+        };
+        // Chosen for activation 1; the page that asks is in activation 2 by now.
+        let token = destinations.offer(PathBuf::from("/Backups/Work"), "1");
+        refused(&token, "2");
+        // And it is spent: going back to the first vault (a new activation anyway) or claiming
+        // its number does not revive it.
+        refused(&token, "1");
+
+        // Opening a vault drops what was chosen before, also for a page that still says "1".
+        let token = destinations.offer(PathBuf::from("/Backups/Work"), "1");
+        destinations.forget();
+        refused(&token, "1");
+
+        // The same vault throughout: the choice holds.
+        let token = destinations.offer(PathBuf::from("/Backups/Home"), "2");
+        assert_eq!(
+            place(&destinations, &token, "2").unwrap(),
+            Path::new("/Backups/Home")
         );
     }
 

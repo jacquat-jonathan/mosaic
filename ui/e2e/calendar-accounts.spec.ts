@@ -31,8 +31,19 @@ async function openCalendar(page: Page) {
   return calendar;
 }
 
+/** The month cell of a day of November 2026, named in full as the calendar names it. */
 const cell = (calendar: Locator, day: number) =>
-  calendar.getByRole("gridcell", { name: new Date(2026, 10, day).toLocaleDateString(), exact: true });
+  calendar.getByRole("gridcell", {
+    name: new Date(2026, 10, day, 12).toLocaleDateString(undefined, {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    }),
+    exact: true,
+  });
+/** An event's button, named with its title and then its time. */
+const named = (title: string) => new RegExp(`^${title}, `);
 
 /** An account with its "Personal" calendar synced, set up through the mock's commands. */
 async function connectedAccount(page: Page) {
@@ -153,11 +164,13 @@ test("an account is added, previewed, synced, and its events show in the Calenda
 
   // The Calendar shows what came in.
   const calendar = await openCalendar(page);
-  await expect(cell(calendar, 5).getByRole("button", { name: "Dentist", exact: true })).toBeVisible();
-  await expect(cell(calendar, 9).getByRole("button", { name: "Trip to Lisbon", exact: true })).toBeVisible();
+  await expect(cell(calendar, 5).getByRole("button", { name: named("Dentist") })).toBeVisible();
+  await expect(cell(calendar, 9).getByRole("button", { name: named("Trip to Lisbon") })).toBeVisible();
 
   // An event someone else organizes opens read-only, with the reason and nothing to save.
-  await cell(calendar, 5).getByRole("button", { name: "Sprint planning", exact: true }).click();
+  await cell(calendar, 5)
+    .getByRole("button", { name: named("Sprint planning") })
+    .click();
   const readOnly = page.getByRole("complementary", { name: "Edit Sprint planning", exact: true });
   await expect(readOnly.getByText("This event can't be changed here because someone else organizes it.")).toBeVisible();
   await expect(readOnly.getByLabel("Title", { exact: true })).toBeDisabled();
@@ -188,7 +201,9 @@ test("an account is added, previewed, synced, and its events show in the Calenda
   ).toBeVisible();
   await created.getByRole("button", { name: "Save", exact: true }).click();
   await expect(created).toHaveCount(0);
-  await cell(calendar, 6).getByRole("button", { name: "Walk", exact: true }).click();
+  await cell(calendar, 6)
+    .getByRole("button", { name: named("Walk") })
+    .click();
   const walk = page.getByRole("complementary", { name: "Edit Walk", exact: true });
   await expect(walk.getByText("Synced. A change made in Mosaic is waiting to be sent.")).toBeVisible();
   await expect(walk.getByRole("combobox", { name: "Calendar", exact: true })).toBeDisabled();
@@ -217,7 +232,7 @@ test("a sync that would delete a calendar's events stops, and keeping them is th
 
   // The Calendar says that something waits, and leads to the place where it is decided.
   const calendar = await openCalendar(page);
-  await expect(cell(calendar, 5).getByRole("button", { name: "Dentist", exact: true })).toBeVisible();
+  await expect(cell(calendar, 5).getByRole("button", { name: named("Dentist") })).toBeVisible();
   const waiting = calendar.getByText(
     "Sync of “Personal” stopped before deleting 3 events. Nothing is deleted until you decide.",
   );

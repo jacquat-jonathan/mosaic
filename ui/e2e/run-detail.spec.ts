@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { runTwiceOnTask } from "./mock-vault";
+import { narrowTo } from "./viewport";
 
 async function openRun(page: Page) {
   await page.goto("/");
@@ -87,7 +88,7 @@ test("run panels follow themes and preserve readable logs at narrow sizes", asyn
   await expect(run).toHaveAttribute("data-density", "compact");
   await run.locator(".mds-tool summary").first().press("Enter");
   for (const width of [920, 720, 650, 480]) {
-    await page.setViewportSize({ width, height: 900 });
+    await narrowTo(page, width, 900);
     await expect
       .poll(() => run.evaluate((element) => element.scrollWidth - element.clientWidth))
       .toBeLessThanOrEqual(1);

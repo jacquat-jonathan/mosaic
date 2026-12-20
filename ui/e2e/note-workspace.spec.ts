@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { openMockVault } from "./mock-vault";
+import { narrowTo } from "./viewport";
 
 async function readIdeas(page: Page) {
   return page.evaluate(() =>
@@ -112,7 +113,7 @@ test("note details follow themes and fit the scaled context drawer", async ({ pa
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await page.getByRole("tab", { name: "Welcome Close tab", exact: true }).click();
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await page.getByRole("button", { name: "Show right panel", exact: true }).click();
   await expect(context.getByRole("button", { name: "Close context panel", exact: true })).toBeInViewport();
   await expect
@@ -200,7 +201,7 @@ test("note properties share themes and stack while keeping note typography separ
       await page.screenshot({ path: testInfo.outputPath(`note-properties-${theme.toLowerCase()}.png`) });
     if (theme !== "System") await page.getByRole("tab", { name: "Settings Close tab", exact: true }).click();
   }
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await page.getByRole("button", { name: "Show right panel", exact: true }).click();
   await expect(properties.getByRole("button", { name: "Add property", exact: true })).toBeInViewport();
   await expect
@@ -275,7 +276,7 @@ test("note formatting follows themes without changing note typography at maximum
       await page.screenshot({ path: testInfo.outputPath(`note-formatting-${theme.toLowerCase()}.png`) });
     if (theme !== "System") await page.getByRole("tab", { name: "Settings Close tab", exact: true }).click();
   }
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   for (const button of await toolbar.getByRole("button").all()) await expect(button).toBeInViewport();
   await page.screenshot({ path: testInfo.outputPath("note-formatting-narrow.png") });
 });
@@ -326,7 +327,7 @@ test("workspace chrome follows themes and keeps controls reachable in narrow pan
   }
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await expect(bar.locator('[role="tab"][aria-selected="true"]')).toBeInViewport();
   await expect(bar.getByRole("button", { name: "Split right", exact: true })).toBeHidden();
   await expect(bar.getByRole("button", { name: "More workspace actions", exact: true })).toBeInViewport();

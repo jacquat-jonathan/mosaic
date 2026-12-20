@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { narrowTo } from "./viewport";
 async function openHistory(page: Page) {
   await page.goto("/");
   await page.getByRole("button", { name: "Open folder…", exact: true }).click();
@@ -81,7 +82,7 @@ test("file history follows themes and keeps version selection and restore visibl
   await showHistory(page);
   await dialog.getByRole("option", { selected: true }).press("ArrowDown");
   for (const width of [920, 720, 650, 480]) {
-    await page.setViewportSize({ width, height: 900 });
+    await narrowTo(page, width, 900);
     await expect
       .poll(() => dialog.evaluate((element) => element.scrollWidth - element.clientWidth))
       .toBeLessThanOrEqual(1);

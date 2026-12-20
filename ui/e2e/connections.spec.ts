@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { AgentRule } from "../src/ipc/types";
+import { narrowTo } from "./viewport";
 
 async function openConnections(page: Page) {
   await page.goto("/");
@@ -100,7 +101,7 @@ test("connection setup and rules follow themes and fit narrow panes", async ({ p
     .click();
   await expect(connections).toHaveAttribute("data-density", "compact");
   for (const width of [920, 720, 650]) {
-    await page.setViewportSize({ width, height: 900 });
+    await narrowTo(page, width, 900);
     await expect
       .poll(() => connections.evaluate((element) => element.scrollWidth - element.clientWidth))
       .toBeLessThanOrEqual(1);

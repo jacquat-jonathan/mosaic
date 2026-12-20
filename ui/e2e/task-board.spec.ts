@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openMockVault, runTwiceOnTask } from "./mock-vault";
+import { narrowTo } from "./viewport";
 async function board(page: Page) {
   await page.goto("/");
   await openMockVault(page);
@@ -132,7 +133,7 @@ test("board header aligns actions above filters and wraps in narrow panes", asyn
   for (const field of fields) expect(field!.height).toBe(34);
   expect(Math.min(...fields.map((field) => field!.y))).toBeGreaterThan(action!.y + action!.height);
   await header.screenshot({ path: testInfo.outputPath("board-header-dark.png") });
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await expect
     .poll(() => header.evaluate((element) => element.scrollWidth - element.clientWidth))
     .toBeLessThanOrEqual(1);
@@ -158,7 +159,7 @@ test("board shares themes and keeps wide lanes inside a scaled narrow scroller",
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await page.getByRole("tab", { name: "Task board Close tab", exact: true }).click();
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await expect.poll(() => view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   await expect(view.getByLabel("Filter by status", { exact: true })).toBeInViewport();
   await expect
@@ -235,7 +236,7 @@ test("task editor shares themes and fills narrow scaled panes", async ({ page },
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await page.getByRole("tab", { name: "Task board Close tab", exact: true }).click();
   await page.getByRole("article", { name: "Ship release", exact: true }).press("Enter");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   const editor = page.getByRole("complementary", { name: "Edit Ship release", exact: true });
   await expect(editor.getByLabel("Title", { exact: true })).toBeInViewport();
   await expect(page.getByRole("main", { name: "Task board", exact: true })).toHaveCount(0);
@@ -290,7 +291,7 @@ test("epic dialog shares themes and fits scaled narrow windows", async ({ page }
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await page.getByRole("tab", { name: "Task board Close tab", exact: true }).click();
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await page.getByRole("button", { name: "New epic", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "New epic", exact: true });
   await expect(dialog.getByRole("button", { name: "Close dialog", exact: true })).toBeInViewport();

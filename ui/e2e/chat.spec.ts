@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { narrowTo } from "./viewport";
 
 async function openChat(page: Page) {
   await page.goto("/");
@@ -76,7 +77,7 @@ test("chat and context follow themes and fit narrow panes at maximum scale", asy
     .poll(() => context.evaluate((element) => element.scrollWidth - element.clientWidth))
     .toBeLessThanOrEqual(1);
   for (const width of [920, 720, 650, 480]) {
-    await page.setViewportSize({ width, height: 900 });
+    await narrowTo(page, width, 900);
     await expect
       .poll(() => chat.evaluate((element) => element.scrollWidth - element.clientWidth))
       .toBeLessThanOrEqual(1);

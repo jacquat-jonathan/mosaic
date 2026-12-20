@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { narrowTo } from "./viewport";
 async function setup(page: Page) {
   await page.goto("/");
   await page.getByRole("button", { name: "Open folder…", exact: true }).click();
@@ -47,7 +48,7 @@ test("prompt shares themes and fits scaled narrow windows", async ({ page }, inf
   }
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await prompt(page);
   const dialog = page.getByRole("dialog", { name: "Rename file", exact: true });
   await expect(dialog.getByRole("button", { name: "OK", exact: true })).toBeInViewport();
@@ -98,7 +99,7 @@ test("confirmation shares themes and fits scaled narrow windows", async ({ page 
   }
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await confirm(page);
   const dialog = page.getByRole("dialog", { name: "Delete file?", exact: true });
   await expect(dialog.getByRole("button", { name: "Delete", exact: true })).toBeInViewport();
@@ -121,7 +122,7 @@ test("new note shares themes and fits scaled narrow windows", async ({ page }, i
   }
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await openNewNote(page);
   const dialog = page.getByRole("dialog", { name: "New note", exact: true });
   await expect(dialog.getByRole("button", { name: "Create", exact: true })).toBeInViewport();
@@ -187,7 +188,7 @@ test("picker shares themes and fits scaled narrow windows", async ({ page }, inf
   }
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await picker(page);
   const dialog = page.getByRole("dialog", { name: "Choose a note", exact: true });
   await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeInViewport();
@@ -241,7 +242,7 @@ test("quick switcher shares themes and fits scaled narrow windows", async ({ pag
   }
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await switcher(page);
   const dialog = page.getByRole("dialog", { name: "Quick switcher", exact: true });
   await expect(dialog.getByRole("button", { name: "Close dialog", exact: true })).toBeInViewport();
@@ -315,7 +316,7 @@ test("context menu shares themes and fits scaled narrow windows", async ({ page 
   }
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await contextMenu(page);
   await page.getByRole("menuitem", { name: "More actions", exact: true }).press("ArrowRight");
   for (const menu of await page.getByRole("menu").all()) {
@@ -371,7 +372,7 @@ test("error toast shares themes and wraps in scaled narrow windows", async ({ pa
   }
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await toast(page);
   const alert = page.getByRole("alert");
   await expect(alert.getByRole("button", { name: "Dismiss error", exact: true })).toBeInViewport();

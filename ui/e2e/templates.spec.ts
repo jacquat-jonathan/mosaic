@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { TemplateConfig, TemplatePreview } from "../src/ipc/types";
+import { narrowTo } from "./viewport";
 
 async function mock<T>(page: Page, command: string, args: object = {}) {
   return page.evaluate(async ({ command, args }) => window.__mosaic.mockInvoke(command, args), {
@@ -159,7 +160,7 @@ test("template controls and expanded previews match themes and fit narrow panes"
   await templates.getByRole("button", { name: "Preview starter templates", exact: true }).click();
   await templates.locator("summary").first().click();
   for (const width of [920, 720, 650]) {
-    await page.setViewportSize({ width, height: 900 });
+    await narrowTo(page, width, 900);
     await expect
       .poll(() => page.locator(".settings-scroll").evaluate((element) => element.scrollWidth - element.clientWidth))
       .toBeLessThanOrEqual(1);

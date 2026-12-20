@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { test } from "./calendar-clock";
 import { openMockVault } from "./mock-vault";
+import { narrowTo } from "./viewport";
 async function openCalendar(page: Page, route = "today", withSession = false, withParent = false) {
   await page.goto("/");
   await openMockVault(page);
@@ -254,7 +255,7 @@ for (const [route, label] of [
     await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
     await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
     await page.getByRole("tab", { name: `${label} Close tab`, exact: true }).click();
-    await page.setViewportSize({ width: 320, height: 900 });
+    await narrowTo(page, 320, 900);
     await expect.poll(() => calendar.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await expect(calendar.getByRole("radio", { name: "Day", exact: true })).toBeInViewport();
     await page.screenshot({ path: testInfo.outputPath(`${route}-narrow.png`) });
@@ -341,7 +342,7 @@ test("event editor follows themes and fills scaled narrow panes", async ({ page 
     .getByRole("main", { name: "Calendar", exact: true })
     .getByRole("button", { name: "New event", exact: true })
     .click();
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   const editor = page.getByRole("complementary", { name: "New event", exact: true });
   await expect(editor.getByLabel("Title", { exact: true })).toBeInViewport();
   await expect.poll(() => editor.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
@@ -391,7 +392,7 @@ test("work session editor follows themes and fills narrow panes", async ({ page 
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await page.getByRole("tab", { name: "Today Close tab", exact: true }).click();
   await page.locator(".planner-timed-item.session", { hasText: "Session demo" }).press("Enter");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   const editor = page.getByRole("complementary", { name: "Edit work session for Session demo", exact: true });
   await expect(editor.getByLabel("Day", { exact: true })).toBeInViewport();
   await expect(editor.getByRole("button", { name: "Close work session editor", exact: true })).toBeInViewport();
@@ -441,7 +442,7 @@ test("calendar details follow themes and fit the scaled context drawer", async (
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await page.getByRole("tab", { name: "Today Close tab", exact: true }).click();
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await page.getByRole("button", { name: "Show right panel", exact: true }).click();
   await expect(details.getByRole("button", { name: "Open daily note", exact: true })).toBeInViewport();
   await expect.poll(() => details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
@@ -505,7 +506,7 @@ test("calendar subscriptions share themes and fit scaled narrow windows", async 
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await page.getByRole("tab", { name: "Today Close tab", exact: true }).click();
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   if (!(await page.locator(".calendar-chooser").evaluate((el) => el.hasAttribute("open"))))
     await page.locator(".calendar-chooser summary").click();
   await page.getByRole("button", { name: "Manage subscriptions…", exact: true }).click();
@@ -570,7 +571,7 @@ test("event archive shares themes and fits scaled narrow windows", async ({ page
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await page.getByRole("tab", { name: "Today Close tab", exact: true }).click();
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await openArchive(page);
   const dialog = page.getByRole("dialog", { name: "Local event archive", exact: true });
   await expect(dialog.getByRole("button", { name: "Close dialog", exact: true })).toBeInViewport();
@@ -614,7 +615,7 @@ test("subscribed event details share themes and fit narrow panes", async ({ page
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await page.getByRole("tab", { name: "Today Close tab", exact: true }).click();
   await page.locator(".planner-timed-item.overlay", { hasText: "Design sync" }).press("Enter");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   const details = page.getByRole("complementary", { name: "Read-only calendar event", exact: true });
   await expect(details.getByRole("button", { name: "Close event details", exact: true })).toBeInViewport();
   await expect.poll(() => details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
@@ -723,7 +724,7 @@ test("iCalendar import shares themes and fits scaled narrow windows", async ({ p
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await page.getByRole("tab", { name: "Today Close tab", exact: true }).click();
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await chooseImport(page);
   const dialog = page.getByRole("dialog", { name: "Import calendar events", exact: true });
   await expect(dialog.getByRole("button", { name: "Close dialog", exact: true })).toBeInViewport();

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openMockVault } from "./mock-vault";
+import { narrowTo } from "./viewport";
 
 async function editorNote(page: Page) {
   await page.goto("/");
@@ -58,7 +59,7 @@ test("note editor controls follow themes and fit compact scaled panes", async ({
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await open();
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await page.locator(".cm-table-wrap td").first().click();
   const toolbar = page.getByRole("group", { name: "Table editing", exact: true });
   await expect.poll(() => toolbar.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
@@ -77,7 +78,7 @@ test("note completion remains keyboard operated and fits scaled narrow windows",
     const { useWorkspace } = await import(path);
     await useWorkspace.getState().open("Editor UI.md", { newTab: true });
   });
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await page.locator(".cm-content .cm-line").last().click();
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
@@ -104,7 +105,7 @@ test("long file tabs keep their close action visible in scaled narrow panes", as
     await m.mockInvoke("write_file", { path, content: "# Long file", expectedHash: null });
     await m.useWorkspace.getState().open(path, { newTab: true });
   });
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   const close = page.locator(".tab.active .tab-close");
   await expect(close).toBeInViewport();
   await close.click();

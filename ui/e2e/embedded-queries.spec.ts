@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openMockVault } from "./mock-vault";
+import { narrowTo } from "./viewport";
 
 async function queryNote(page: Page) {
   await page.goto("/");
@@ -47,7 +48,7 @@ test("embedded queries follow app themes and keep narrow results local", async (
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await open();
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   const query = page.locator(".editor-query");
   await expect.poll(() => query.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   await expect(page.locator(".cm-content")).toHaveCSS("font-size", "16px");

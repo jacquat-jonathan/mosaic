@@ -1,0 +1,242 @@
+/* Settings › Calendar accounts and its dialogs. Loaded with the section, never with the app. */
+.mosaic-ds.calendar-accounts {
+  min-width: 0;
+}
+.mosaic-ds.calendar-accounts .calendar-accounts-note {
+  margin: var(--mds-space-6) 0;
+}
+.mosaic-ds.calendar-accounts .mds-notice {
+  margin-top: var(--mds-space-4);
+  overflow-wrap: anywhere;
+}
+.mosaic-ds.calendar-accounts .calendar-account {
+  margin-top: var(--mds-space-6);
+  padding: var(--mds-space-6);
+  border: 1px solid var(--mds-border);
+  border-radius: var(--mds-radius-group);
+  background: var(--mds-surface);
+}
+.mosaic-ds.calendar-accounts .calendar-account > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--mds-space-5);
+}
+.mosaic-ds.calendar-accounts .calendar-account-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mosaic-ds.calendar-accounts .calendar-account h4 {
+  margin: 0;
+  font-size: var(--mds-text-body);
+  font-weight: var(--mds-weight-strong);
+  color: var(--mds-text);
+}
+.mosaic-ds.calendar-accounts .mds-badge[data-tone="warning"] {
+  background: var(--mds-warning-surface);
+  color: var(--mds-text);
+}
+.mosaic-ds.calendar-accounts .mds-badge[data-tone="error"] {
+  background: var(--mds-error-surface);
+  color: var(--mds-text);
+}
+.mosaic-ds.calendar-accounts .calendar-account-status {
+  margin: var(--mds-space-4) 0 0;
+  font-size: var(--mds-text-hint);
+  color: var(--mds-text-muted);
+  overflow-wrap: anywhere;
+}
+.mosaic-ds.calendar-accounts .calendar-account-status[data-tone="error"] {
+  color: var(--mds-danger);
+}
+.mosaic-ds.calendar-accounts .calendar-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mds-space-4);
+  margin-top: var(--mds-space-6);
+}
+.mosaic-ds.calendar-accounts ul {
+  list-style: none;
+  margin: var(--mds-space-6) 0 0;
+  padding: 0;
+}
+.mosaic-ds.calendar-accounts .calendar-account-calendars > li {
+  padding-block: var(--mds-space-5);
+  border-top: 1px solid var(--mds-border);
+}
+.mosaic-ds.calendar-accounts .calendar-account-calendar {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mds-space-5);
+}
+.mosaic-ds.calendar-accounts .calendar-account-calendar > i {
+  flex: none;
+  width: var(--mds-space-5);
+  height: var(--mds-space-5);
+  margin-top: var(--mds-space-3);
+  border-radius: 50%;
+}
+.mosaic-ds.calendar-accounts .calendar-account-calendar > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mosaic-ds.calendar-accounts .calendar-account-calendar .mds-badge {
+  margin-left: var(--mds-space-4);
+}
+.mosaic-ds.calendar-accounts .calendar-account-calendar p,
+.mosaic-ds.calendar-accounts .calendar-account-conflicts p {
+  margin: var(--mds-space-2) 0 0;
+}
+.mosaic-ds.calendar-accounts .calendar-account-readonly {
+  display: block;
+  margin: var(--mds-space-4) 0 0 var(--mds-space-8);
+  font-size: var(--mds-text-hint);
+  color: var(--mds-text-muted);
+}
+.mosaic-ds.calendar-accounts input[type="checkbox"],
+.mosaic-ds.calendar-accounts input[type="radio"],
+.mosaic-ds.calendar-accounts-dialog input[type="checkbox"] {
+  accent-color: var(--mds-accent);
+}
+.mosaic-ds.calendar-accounts input[type="checkbox"]:focus-visible,
+.mosaic-ds.calendar-accounts input[type="radio"]:focus-visible,
+.mosaic-ds.calendar-accounts-dialog input[type="checkbox"]:focus-visible {
+  outline: var(--mds-focus-width) solid var(--mds-accent);
+  outline-offset: var(--mds-focus-offset);
+}
+.mosaic-ds.calendar-accounts .calendar-account-conflicts > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mds-space-4);
+  padding-block: var(--mds-space-5);
+  border-bottom: 1px solid var(--mds-border);
+}
+.mosaic-ds.calendar-accounts .calendar-account-conflicts > li > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mosaic-ds.calendar-accounts .calendar-account-log > li {
+  padding-block: var(--mds-space-3);
+  font-size: var(--mds-text-hint);
+  overflow-wrap: anywhere;
+}
+.mosaic-ds.calendar-accounts .calendar-account-log .mds-badge {
+  margin-left: var(--mds-space-4);
+}
+.mosaic-ds.calendar-accounts code {
+  font-family: var(--mds-font-mono);
+  overflow-wrap: anywhere;
+}
+.mosaic-ds.calendar-accounts .calendar-account-guard {
+  max-height: 14em;
+  overflow: auto;
+  margin-top: var(--mds-space-5);
+  padding: var(--mds-space-4) var(--mds-space-6);
+  border: 1px solid var(--mds-border);
+  border-radius: var(--mds-radius-control);
+}
+.mosaic-ds.calendar-accounts .calendar-account-guard > li {
+  padding-block: var(--mds-space-2);
+  overflow-wrap: anywhere;
+}
+.mosaic-ds.calendar-accounts .calendar-account-choice {
+  display: grid;
+  gap: var(--mds-space-4);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.mosaic-ds.calendar-accounts .calendar-account-choice legend {
+  padding: 0;
+  margin-bottom: var(--mds-space-4);
+  font-weight: var(--mds-weight-strong);
+}
+
+.mosaic-ds.calendar-accounts-dialog .calendar-account-form {
+  display: grid;
+  gap: var(--mds-space-6);
+  min-width: 0;
+}
+.mosaic-ds.calendar-accounts-dialog .calendar-account-kinds {
+  display: grid;
+  gap: var(--mds-space-5);
+}
+.mosaic-ds.calendar-accounts-dialog .calendar-account-kinds .mds-button {
+  display: grid;
+  gap: var(--mds-space-2);
+  height: auto;
+  padding: var(--mds-space-6);
+  text-align: left;
+  white-space: normal;
+}
+.mosaic-ds.calendar-accounts-dialog .calendar-account-kinds span {
+  font-weight: var(--mds-weight-regular);
+  color: var(--mds-text-muted);
+}
+.mosaic-ds.calendar-accounts-dialog .calendar-account-steps {
+  margin: 0;
+  padding-left: var(--mds-space-8);
+  display: grid;
+  gap: var(--mds-space-3);
+  overflow-wrap: anywhere;
+}
+.mosaic-ds.calendar-accounts-dialog .calendar-account-file label {
+  position: relative;
+  display: inline-flex;
+  cursor: pointer;
+}
+.mosaic-ds.calendar-accounts-dialog .calendar-account-file input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.mosaic-ds.calendar-accounts-dialog .calendar-account-file label:focus-within {
+  outline: var(--mds-focus-width) solid var(--mds-accent);
+  outline-offset: var(--mds-focus-offset);
+}
+.mosaic-ds.calendar-accounts-dialog .calendar-account-typed {
+  display: grid;
+  gap: var(--mds-space-5);
+}
+.mosaic-ds.calendar-accounts-dialog .calendar-account-typed summary {
+  cursor: pointer;
+  color: var(--mds-text-muted);
+}
+.mosaic-ds.calendar-accounts-dialog .calendar-account-typed[open] summary {
+  margin-bottom: var(--mds-space-5);
+}
+.mosaic-ds.calendar-accounts-dialog .calendar-account-waiting p {
+  margin: 0 0 var(--mds-space-5);
+}
+.mosaic-ds.calendar-accounts-dialog .calendar-account-preview,
+.mosaic-ds.calendar-accounts-dialog .calendar-account-preview-events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.mosaic-ds.calendar-accounts-dialog .calendar-account-preview > li {
+  padding-block: var(--mds-space-5);
+  border-bottom: 1px solid var(--mds-border);
+}
+.mosaic-ds.calendar-accounts-dialog .calendar-account-preview label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mds-space-4);
+}
+.mosaic-ds.calendar-accounts-dialog .calendar-account-preview p {
+  margin: var(--mds-space-2) 0 0 var(--mds-space-8);
+}
+.mosaic-ds.calendar-accounts-dialog .calendar-account-preview-events {
+  margin: var(--mds-space-3) 0 0 var(--mds-space-8);
+  font-size: var(--mds-text-hint);
+}
+.mosaic-ds.calendar-accounts-dialog .mds-dialog-actions .mds-button {
+  white-space: normal;
+}

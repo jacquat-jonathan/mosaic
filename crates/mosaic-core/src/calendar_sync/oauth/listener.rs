@@ -77,6 +77,10 @@ impl Shared {
 
     fn finish(&self, outcome: Outcome) {
         let mut wait = self.wait.lock().unwrap_or_else(|lock| lock.into_inner());
+        Self::end(&mut wait, outcome);
+    }
+
+    fn end(wait: &mut Wait, outcome: Outcome) {
         if wait.outcome.is_none() {
             wait.outcome = Some(outcome);
         }
@@ -95,16 +99,14 @@ impl Shared {
 
     /// The time is up. `false`: the redirect was accepted first, so the wait ends with what it
     /// brought as soon as its browser has been answered, and not with a timeout.
+    /// Checked and ended under one lock, so a redirect accepted in between can't be told
+    /// "done" while the wait ends as timed out.
     fn time_out(&self) -> bool {
-        if self
-            .wait
-            .lock()
-            .unwrap_or_else(|lock| lock.into_inner())
-            .accepted
-        {
+        let mut wait = self.wait.lock().unwrap_or_else(|lock| lock.into_inner());
+        if wait.accepted {
             return false;
         }
-        self.finish(Outcome::TimedOut);
+        Self::end(&mut wait, Outcome::TimedOut);
         true
     }
 }
@@ -430,6 +432,38 @@ mod tests {
         match judge(head, 4321, "/", &Secret::new("the-state")) {
             Seen::Ended(outcome) => Some(outcome),
             Seen::Ignored(_) => None,
+        }
+    }
+
+    fn fresh() -> Arc<Shared> {
+        Arc::new(Shared {
+            wait: Mutex::new(Wait::default()),
+            cancelled: AtomicBool::new(false),
+            listening: AtomicBool::new(true),
+        })
+    }
+
+    #[test]
+    fn a_redirect_and_the_timeout_never_both_win() {
+        // In either order, one of the two decides, and only that one.
+        let shared = fresh();
+        assert!(shared.accept());
+        assert!(!shared.time_out());
+        assert!(!shared.ended());
+        let shared = fresh();
+        assert!(shared.time_out());
+        assert!(!shared.accept());
+        assert_eq!(shared.wait.lock().unwrap().outcome, Some(Outcome::TimedOut));
+        // And when they come at the same moment.
+        for _ in 0..200 {
+            let shared = fresh();
+            let other = shared.clone();
+            let timer = std::thread::spawn(move || other.time_out());
+            let accepted = shared.accept();
+            let timed_out = timer.join().unwrap();
+            assert_ne!(accepted, timed_out);
+            let outcome = shared.wait.lock().unwrap().outcome.clone();
+            assert_eq!(outcome == Some(Outcome::TimedOut), timed_out);
         }
     }
 

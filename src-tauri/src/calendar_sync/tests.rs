@@ -14,8 +14,8 @@ use mosaic_core::calendar_sync::testing::{
 };
 use mosaic_core::calendar_sync::{SyncOutcome, caldav, google};
 use mosaic_core::planner::{
-    CreateEvent, NewSyncAccount, PlannerService, SyncAccount, SyncAccountStatus, SyncCalendar,
-    SyncDirection, UpdateEvent, VAULT_COPY,
+    CreateEvent, GUARD_CHANGED, NewSyncAccount, PlannerService, SyncAccount, SyncAccountStatus,
+    SyncCalendar, SyncDirection, UpdateEvent, VAULT_COPY,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -826,12 +826,43 @@ fn many_deletions_wait_for_the_person_and_are_made_only_after_they_confirm() {
     assert!(
         message(service::confirm_deletions(
             bench.planner(),
-            "no-such-calendar"
+            "no-such-calendar",
+            &trip.at,
+            trip.deletions,
         ))
         .starts_with("not found")
     );
     assert_eq!(bench.titles().len(), 12);
-    let confirmed = service::confirm_deletions(bench.planner(), &calendar.id).unwrap();
+    // The pass above held the same deletions back again: what the person saw first is no
+    // longer the report that waits, and its confirmation is refused.
+    let current = bench.account(&account.id).calendars[0]
+        .needs_confirmation
+        .clone()
+        .unwrap();
+    assert_ne!(current.at, trip.at);
+    let stale = service::confirm_deletions(bench.planner(), &calendar.id, &trip.at, trip.deletions)
+        .unwrap_err();
+    assert_eq!(
+        (stale.code(), stale.to_string().as_str()),
+        ("conflict", GUARD_CHANGED)
+    );
+    bench.sync(&account.id);
+    assert_eq!(
+        bench.titles().len(),
+        12,
+        "a refused confirmation allows nothing"
+    );
+    let current = bench.account(&account.id).calendars[0]
+        .needs_confirmation
+        .clone()
+        .unwrap();
+    let confirmed = service::confirm_deletions(
+        bench.planner(),
+        &calendar.id,
+        &current.at,
+        current.deletions,
+    )
+    .unwrap();
     assert_eq!(confirmed.account_id, account.id);
     bench.sync(&account.id);
     assert_eq!(bench.titles(), ["Event 11"]);
@@ -840,6 +871,37 @@ fn many_deletions_wait_for_the_person_and_are_made_only_after_they_confirm() {
             .needs_confirmation
             .is_none()
     );
+}
+
+#[test]
+fn a_confirmation_of_three_deletions_does_not_delete_the_thirty_a_later_pass_found() {
+    let (bench, account) = Bench::synced(30);
+    let calendar = account.calendars[0].id.clone();
+    let waiting = || {
+        bench.account(&account.id).calendars[0]
+            .needs_confirmation
+            .clone()
+    };
+    for index in 0..12 {
+        bench.server.remove("work", &format!("e{index:02}.ics"));
+    }
+    bench.sync(&account.id);
+    let shown = waiting().unwrap();
+    assert_eq!(shown.deletions, 12);
+    // The dialog is open on "12 events". A timed pass finds that all 30 are gone.
+    for index in 12..30 {
+        bench.server.remove("work", &format!("e{index:02}.ics"));
+    }
+    bench.sync(&account.id);
+    assert_eq!(waiting().unwrap().deletions, 30);
+    // "Move 12 events to Trash" is clicked.
+    let refused =
+        service::confirm_deletions(bench.planner(), &calendar, &shown.at, shown.deletions)
+            .unwrap_err();
+    assert_eq!(refused.code(), "conflict");
+    bench.sync(&account.id);
+    assert_eq!(bench.titles().len(), 30, "nothing went to the Trash");
+    assert_eq!(waiting().unwrap().deletions, 30);
 }
 
 #[test]

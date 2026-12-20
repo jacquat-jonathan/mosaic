@@ -635,9 +635,7 @@ pub(super) fn many_deletions_from_the_server_wait_for_confirmation_and_nothing_i
     assert!(bench.plan().calendars[0].needs_confirmation.is_some());
 
     // Confirmed: the next pass applies exactly what was shown.
-    bench
-        .planner
-        .sync_confirm_deletions(&bench.calendar("work").id)
+    crate::calendar_sync::testing::confirm_deletions(&bench.planner, &bench.calendar("work").id)
         .unwrap();
     let report = bench.sync();
     assert_eq!(report.calendars[0].needs_confirmation, None);
@@ -670,9 +668,7 @@ pub(super) fn a_confirmation_does_not_cover_more_deletions_than_were_shown() {
         }
     });
     assert!(bench.sync().calendars[0].needs_confirmation.is_some());
-    bench
-        .planner
-        .sync_confirm_deletions(&bench.calendar("work").id)
+    crate::calendar_sync::testing::confirm_deletions(&bench.planner, &bench.calendar("work").id)
         .unwrap();
     bench.server.remove("work", "e12.ics");
     let report = bench.sync();
@@ -685,6 +681,87 @@ pub(super) fn a_confirmation_does_not_cover_more_deletions_than_were_shown() {
         13
     );
     assert_eq!(bench.events().len(), 30);
+}
+
+#[test]
+pub(super) fn a_confirmation_is_for_the_report_the_person_saw_and_no_later_one() {
+    let bench = with_events(30);
+    let work = bench.calendar("work").id;
+    bench.server.data(|data| {
+        for index in 0..12 {
+            data.remove("work", &format!("e{index:02}.ics"));
+        }
+    });
+    let seen = bench.sync().calendars[0]
+        .needs_confirmation
+        .clone()
+        .expect("held back");
+    assert_eq!(seen.deletions, 12);
+    // While the person looks at "12 events", more disappear and a pass holds back 25.
+    bench.server.data(|data| {
+        for index in 12..25 {
+            data.remove("work", &format!("e{index:02}.ics"));
+        }
+    });
+    let later = bench.sync().calendars[0]
+        .needs_confirmation
+        .clone()
+        .expect("still held back");
+    assert_eq!(later.deletions, 25);
+    assert_ne!(later.at, seen.at);
+    // The answer to the 12 is not an answer to the 25.
+    let refused = bench
+        .planner
+        .sync_confirm_deletions(&work, &seen.at, seen.deletions)
+        .unwrap_err();
+    assert_eq!(refused.code(), "conflict");
+    assert_eq!(refused.to_string(), crate::planner::GUARD_CHANGED);
+    // Neither is the old count with the new time, nor the new count with the old time.
+    for (at, deletions) in [(&later.at, 12), (&seen.at, 25), (&String::new(), 25)] {
+        let refused = bench
+            .planner
+            .sync_confirm_deletions(&work, at, deletions)
+            .unwrap_err();
+        assert_eq!(refused.code(), "conflict", "{at} {deletions}");
+    }
+    assert_eq!(bench.calendar("work").needs_confirmation, Some(later));
+    let report = bench.sync();
+    assert!(report.calendars[0].needs_confirmation.is_some());
+    assert_eq!(bench.events().len(), 30, "nothing was deleted");
+    // A pass that holds the same deletions back again makes a new report: the person is
+    // asked about what is true now.
+    let current = bench.calendar("work").needs_confirmation.expect("held");
+    assert_eq!(current.deletions, 25);
+    assert!(
+        bench
+            .planner
+            .sync_confirm_deletions(&work, &report_at(&report), 25)
+            .is_ok()
+    );
+    assert_eq!(bench.sync().calendars[0].needs_confirmation, None);
+    assert_eq!(bench.events().len(), 5);
+    // With nothing waiting there is nothing to confirm, whatever is named.
+    let nothing = bench
+        .planner
+        .sync_confirm_deletions(&work, &current.at, 25)
+        .unwrap_err();
+    assert_eq!(nothing.code(), "invalid");
+    assert!(
+        bench
+            .planner
+            .sync_confirm_deletions("no-such-calendar", &current.at, 25)
+            .is_err_and(|error| error.code() == "not_found")
+    );
+}
+
+/// When the deletions a pass reported were held back.
+fn report_at(report: &crate::calendar_sync::SyncReport) -> String {
+    report.calendars[0]
+        .needs_confirmation
+        .as_ref()
+        .expect("held back")
+        .at
+        .clone()
 }
 
 #[test]
@@ -712,9 +789,7 @@ pub(super) fn many_events_cancelled_on_the_server_wait_for_confirmation_like_del
     assert!(report.calendars[0].changes.is_empty());
     assert_eq!(bench.events().len(), 30);
     assert!(bench.plan().calendars[0].needs_confirmation.is_some());
-    bench
-        .planner
-        .sync_confirm_deletions(&bench.calendar("work").id)
+    crate::calendar_sync::testing::confirm_deletions(&bench.planner, &bench.calendar("work").id)
         .unwrap();
     assert_eq!(bench.sync().calendars[0].needs_confirmation, None);
     assert_eq!(bench.events().len(), 18);
@@ -929,9 +1004,7 @@ pub(super) fn many_deletions_made_in_mosaic_wait_for_confirmation_before_any_is_
     assert!(bench.sync().calendars[0].needs_confirmation.is_some());
     assert_eq!(bench.server.names("work").len(), 30);
 
-    bench
-        .planner
-        .sync_confirm_deletions(&bench.calendar("work").id)
+    crate::calendar_sync::testing::confirm_deletions(&bench.planner, &bench.calendar("work").id)
         .unwrap();
     let report = bench.sync();
     assert_eq!(report.calendars[0].needs_confirmation, None);

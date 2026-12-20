@@ -5,7 +5,7 @@ import { api } from "../api";
 import { calendarSync, onCalendarSyncChanged } from "../calendarSync";
 import { mockCommands, mockInvoke, resetMock } from "../mock";
 import type { CreatePlannerEvent, PlannerEvent } from "../types";
-import { ACCESS_NOT_CONFIRMED, SIGN_IN_WAITING, VAULT_COPY } from "./calendarSync";
+import { ACCESS_NOT_CONFIRMED, GUARD_CHANGED, SIGN_IN_WAITING, VAULT_COPY } from "./calendarSync";
 import { M } from "./state";
 import { useVault } from "../../state/vault";
 
@@ -245,21 +245,34 @@ describe("calendars and passes", () => {
     await connect();
     const personal = await calendarNamed("Personal");
     await calendarSync.setCalendar(personal.id, { enabled: true });
-    await refuses(calendarSync.confirmDeletions(personal.id), "invalid", /no deletions waiting for confirmation/);
+    await refuses(
+      calendarSync.confirmDeletions(personal.id, "", 0),
+      "invalid",
+      /no deletions waiting for confirmation/,
+    );
     await hook("server_removes", { calendar: "Personal", count: 3 });
     await calendarSync.now();
     const held = await calendarNamed("Personal");
     expect(held.needs_confirmation).toMatchObject({ direction: "pull", deletions: 3, total: 3 });
     expect(held.needs_confirmation?.titles).toEqual(["Dentist", "Lunch with Sam", "Trip to Lisbon"]);
     expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
-    // Another pass holds them again: nothing is deleted by waiting.
+    // Another pass holds them again: nothing is deleted by waiting, and it is a new report.
     await calendarSync.now();
     expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
+    const seen = held.needs_confirmation!,
+      current = (await calendarNamed("Personal")).needs_confirmation!;
+    expect(current.at).not.toBe(seen.at);
+    // A confirmation names the report that was shown: the earlier one is refused, as is a
+    // count that was never shown, and nothing is deleted.
+    await refuses(calendarSync.confirmDeletions(personal.id, seen.at, seen.deletions), "conflict", GUARD_CHANGED);
+    await refuses(calendarSync.confirmDeletions(personal.id, current.at, 2), "conflict", GUARD_CHANGED);
+    expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
+    expect((await calendarNamed("Personal")).needs_confirmation).toEqual(current);
 
-    const after = await calendarSync.confirmDeletions(personal.id);
+    const after = await calendarSync.confirmDeletions(personal.id, current.at, current.deletions);
     expect(after).toMatchObject({ needs_confirmation: null, events: 0 });
     expect((await events()).filter((item) => item.trashed_at)).toHaveLength(3);
-    await refuses(calendarSync.confirmDeletions("nothing"), "not_found");
+    await refuses(calendarSync.confirmDeletions("nothing", current.at, 3), "not_found");
   });
 
   test("a few deletions among many are applied without asking", async () => {

@@ -74,6 +74,7 @@ again_with_a_google_account!(safety:
     the_deletion_guard_has_documented_limits,
     many_deletions_from_the_server_wait_for_confirmation_and_nothing_is_deleted_meanwhile,
     a_confirmation_does_not_cover_more_deletions_than_were_shown,
+    a_confirmation_is_for_the_report_the_person_saw_and_no_later_one,
     many_events_cancelled_on_the_server_wait_for_confirmation_like_deleted_ones,
     an_event_whose_item_can_no_longer_be_read_stays_and_is_read_only_until_it_reads_again,
     an_edit_waiting_when_the_item_becomes_unreadable_is_kept_aside_and_never_sent_over_it,
@@ -1697,9 +1698,7 @@ fn changes_google_refuses_to_tell_are_asked_for_again_and_never_replaced_by_a_li
     let trip = report.calendars[0].needs_confirmation.as_ref().unwrap();
     assert_eq!((trip.deletions, trip.total), (11, 12));
     assert_eq!(bench.events().len(), 12);
-    bench
-        .planner
-        .sync_confirm_deletions(&bench.calendar("work").id)
+    crate::calendar_sync::testing::confirm_deletions(&bench.planner, &bench.calendar("work").id)
         .unwrap();
     bench.sync();
     assert_eq!(bench.events().len(), 1);

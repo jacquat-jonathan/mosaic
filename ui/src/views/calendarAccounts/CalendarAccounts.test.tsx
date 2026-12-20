@@ -319,6 +319,67 @@ describe("the account list", () => {
     });
   });
 
+  test("a report that changes while its dialog is open closes the dialog, and its confirmation is refused", async () => {
+    const user = userEvent.setup();
+    laidOut();
+    await connect();
+    await hook("server_adds", { calendar: "Personal", count: 27, title: "Standup" });
+    const personal = (await calendarSync.overview()).accounts[0].calendars.find((item) => item.name === "Personal")!;
+    await calendarSync.setCalendar(personal.id, { enabled: true });
+    await hook("server_removes", { calendar: "Personal", count: 12 });
+    await calendarSync.now();
+    await show();
+    const sent = vi.spyOn(calendarSync, "confirmDeletions");
+    await user.click(within(account("iCloud")).getByRole("button", { name: "Review…" }));
+    const dialog = await screen.findByRole("dialog", { name: "12 events would be deleted" });
+    const destructive = within(dialog).getByRole("button", { name: "Move 12 events to Trash" });
+    const shown = (await calendarSync.overview()).accounts[0].calendars.find((item) => item.id === personal.id)!
+      .needs_confirmation!;
+
+    // While the person reads "12 events", a timed pass finds that everything is gone.
+    await hook("server_removes", { calendar: "Personal", count: 18 });
+    await calendarSync.now();
+    // The dialog does not turn into a question about 30 under the pointer: it closes.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(destructive.isConnected).toBe(false);
+    expect(
+      await screen.findByText(
+        "The deletions waiting in “Personal” changed while you were looking at them. Nothing was deleted. Review them again.",
+      ),
+    ).toBeTruthy();
+    expect(sent).not.toHaveBeenCalled();
+    expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
+
+    // A click that was already on its way names the 12: the backend refuses it.
+    await expect(calendarSync.confirmDeletions(personal.id, shown.at, shown.deletions)).rejects.toMatchObject({
+      code: "conflict",
+    });
+    expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
+
+    // Reviewed again, the dialog asks about what waits now, and confirming names that.
+    await user.click(within(account("iCloud")).getByRole("button", { name: "Review…" }));
+    const again = await screen.findByRole("dialog", { name: "30 events would be deleted" });
+    await user.click(within(again).getByRole("button", { name: "Move 30 events to Trash" }));
+    await waitFor(async () => expect((await events()).filter((item) => item.trashed_at)).toHaveLength(30));
+    const current = sent.mock.calls.at(-1)!;
+    expect(current.slice(0, 3)).toEqual([personal.id, expect.not.stringMatching(`^${shown.at}$`), 30]);
+  });
+
+  test("a report that is no longer waiting closes its dialog", async () => {
+    const user = userEvent.setup();
+    await connectAndSync();
+    await hook("server_removes", { calendar: "Personal", count: 3 });
+    await calendarSync.now();
+    await show();
+    await user.click(within(account("iCloud")).getByRole("button", { name: "Review…" }));
+    await screen.findByRole("dialog", { name: "3 events would be deleted" });
+    await hook("calendar", { calendar: "Personal", set: { needs_confirmation: null } });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      await screen.findByText("The deletions you were looking at are no longer waiting. Nothing was deleted."),
+    ).toBeTruthy();
+  });
+
   test("a held deletion of Mosaic's Trash says the other direction, and how many more", async () => {
     const user = userEvent.setup();
     await connectAndSync();

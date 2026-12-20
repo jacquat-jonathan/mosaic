@@ -196,8 +196,13 @@ parts of the same pass already moved to the Trash counts with what the current p
   pushed for it either. The report and the calendar carry `needs_confirmation`
   (`SyncGuardTrip`: direction, how many of how many, up to 20 titles).
 - Push: the deletions stay queued; creates and updates still go out.
-- `sync_confirm_deletions(calendar_id)` approves what was shown, for the next pass only and for
-  at most the number shown. More deletions than that ask again.
+- `sync_confirm_deletions(calendar_id, seen_at, seen_deletions)` approves what was shown, for
+  the next pass only and for at most the number shown. More deletions than that ask again.
+  The confirmation names the report it answers by its time (`SyncGuardTrip::at`) and its
+  count. Every pass that holds deletions back writes a new report, with a new time, also when
+  the numbers are the same; a confirmation of an earlier report is refused with `conflict`
+  ("the deletions waiting for this calendar changed since they were shown…") and allows
+  nothing. So what a person confirms is what they read, never what a pass found meanwhile.
 
 Separately, an answer from the server is only read as "these events are gone" when it is
 complete and well-formed. A cut-off answer, invalid XML, a listing that doesn't contain the
@@ -1040,7 +1045,7 @@ Besides `SyncEngine`, the CalDAV functions and `Google`, on `PlannerService`:
 | `sync_update_account`, `sync_set_account_status` | Rename, switch off or on. |
 | `sync_event_infos`, `sync_event_info(event)` | Which events are synced, where, pending or not, and why read-only. |
 | `sync_create_event_in_calendar(input, calendar)`, `sync_move_event_to_calendar(event, calendar)` | The only ways a local event gets uploaded. |
-| `sync_confirm_deletions(calendar)` | Approve held-back deletions. |
+| `sync_confirm_deletions(calendar, seen_at, seen_deletions)` | Approve the held-back deletions of the report that was shown; refused when another report waits now. |
 | `sync_relist_calendar(calendar)` | List a calendar from the start at its next pass (offered when `cannot_read_changes`). |
 | `sync_conflicts(include_resolved)`, `sync_restore_conflict`, `sync_dismiss_conflict` | Conflict records. |
 | `sync_log(before_id, limit)` | The log, newest first, in pages. |
@@ -1234,7 +1239,7 @@ Twenty-three Tauri commands, all named `calendar_sync_*`, registered in one bloc
 | `calendar_sync_preview` | `SyncEngine::preview` for named calendars: what a first pass would bring in. Writes nothing. |
 | `calendar_sync_set_calendar` | On, off, read-only in Mosaic; asks for a pass when a calendar is switched on. |
 | `calendar_sync_now` | Asks the scheduler for a pass of one account or of all. |
-| `calendar_sync_confirm_deletions`, `calendar_sync_relist_calendar` | The person's two decisions about a calendar; each asks for a pass. |
+| `calendar_sync_confirm_deletions`, `calendar_sync_relist_calendar` | The person's two decisions about a calendar; each asks for a pass. A confirmation carries the `at` and `deletions` of the report on the screen and is refused (`conflict`) when a pass has replaced it; the dialog closes by itself when that happens while it is open. |
 | `calendar_sync_set_account_enabled`, `calendar_sync_remove_account`, `calendar_sync_adopt_vault` | Pause or resume; remove (keep or trash its events; a notice when Google didn't confirm the end of access); sync from a copy of a vault. |
 | `calendar_sync_conflicts`, `calendar_sync_restore_conflict`, `calendar_sync_dismiss_conflict`, `calendar_sync_log`, `calendar_sync_event_infos` | Reads and the two answers to a conflict record. |
 | `calendar_sync_create_event`, `calendar_sync_move_event` | `sync_create_event_in_calendar`, `sync_move_event_to_calendar`. |

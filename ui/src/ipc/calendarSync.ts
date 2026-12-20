@@ -58,8 +58,12 @@ export const calendarSync = {
   ) => cmd.calendarSyncSetCalendar(calendarId, change.enabled ?? null, change.readOnly ?? null, generation),
   now: (accountId: string | null = null, generation = sessionGeneration()) =>
     cmd.calendarSyncNow(accountId, generation),
-  confirmDeletions: (calendarId: string, generation = sessionGeneration()) =>
-    cmd.calendarSyncConfirmDeletions(calendarId, generation),
+  /**
+   * Allows the deletions a pass held back. `at` and `deletions` are those of the report the
+   * person was shown (`needs_confirmation`): any other report is refused with `conflict`.
+   */
+  confirmDeletions: (calendarId: string, at: string, deletions: number, generation = sessionGeneration()) =>
+    cmd.calendarSyncConfirmDeletions(calendarId, at, deletions, generation),
   relistCalendar: (calendarId: string, generation = sessionGeneration()) =>
     cmd.calendarSyncRelistCalendar(calendarId, generation),
   setAccountEnabled: (accountId: string, enabled: boolean, generation = sessionGeneration()) =>

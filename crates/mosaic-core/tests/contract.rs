@@ -357,10 +357,11 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             a["enabled"].as_bool(),
             a["readOnly"].as_bool()
         )?),
-        "calendar_sync_confirm_deletions" => json!(
-            ws.planner
-                .sync_confirm_deletions(&s("calendarId").unwrap())?
-        ),
+        "calendar_sync_confirm_deletions" => json!(ws.planner.sync_confirm_deletions(
+            &s("calendarId").unwrap(),
+            &s("at").unwrap(),
+            u32::try_from(a["deletions"].as_u64().unwrap()).unwrap()
+        )?),
         "calendar_sync_relist_calendar" => {
             json!(ws.planner.sync_relist_calendar(&s("calendarId").unwrap())?)
         }

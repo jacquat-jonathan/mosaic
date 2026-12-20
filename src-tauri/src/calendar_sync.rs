@@ -491,16 +491,26 @@ pub(crate) fn calendar_sync_now(
     Ok(start(&app, &workspace, accounts))
 }
 
+/// Allows the deletions a pass held back, for the next pass. `at` and `deletions` are those of
+/// the report the person was shown (`needs_confirmation`); refused with `conflict` when that
+/// is no longer the one that waits.
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn calendar_sync_confirm_deletions(
     app: AppHandle,
     state: State<AppState>,
     calendar_id: String,
+    at: String,
+    deletions: u32,
     generation: String,
 ) -> CmdResult<SyncCalendarView> {
     let workspace = state.get_for(&generation)?;
-    let calendar = service::confirm_deletions(&workspace.planner, &calendar_id)?;
+    let calendar = service::confirm_deletions(&workspace.planner, &calendar_id, &at, deletions);
+    if calendar.is_err() {
+        // What waits is not what the view showed: it asks for the overview again.
+        announce(&app, &workspace);
+    }
+    let calendar = calendar?;
     start(&app, &workspace, vec![calendar.account_id.clone()]);
     announce(&app, &workspace);
     Ok(calendar)

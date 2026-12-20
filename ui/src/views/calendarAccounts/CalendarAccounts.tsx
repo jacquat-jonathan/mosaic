@@ -41,7 +41,8 @@ type Asking =
   | { kind: "remove"; account: SyncAccountView }
   | { kind: "password"; account: SyncAccountView }
   | { kind: "reauthorize"; account: SyncAccountView }
-  | { kind: "guard"; calendar: SyncCalendarView }
+  // The report the person is looking at: its calendar, and the time and count that name it.
+  | { kind: "guard"; calendar: string; at: string; deletions: number }
   | { kind: "enable"; calendar: SyncCalendarView; report: SyncReport | null };
 
 /**
@@ -159,6 +160,26 @@ export default function CalendarAccounts() {
       setNotice(removed.notice);
       close();
     });
+
+  // The deletion dialog shows what waits now, not what waited when it was opened. When a pass
+  // puts another report in its place (or none), the dialog closes and says so: a confirmation
+  // is an answer to the numbers the person read, never to newer ones.
+  const guarded =
+    asking?.kind === "guard"
+      ? (overview?.accounts.flatMap((account) => account.calendars).find((item) => item.id === asking.calendar) ?? null)
+      : null;
+  const trip = guarded?.needs_confirmation ?? null;
+  const shown = asking?.kind === "guard" ? asking : null;
+  const replaced = !!shown && !!overview && (trip?.at !== shown.at || trip?.deletions !== shown.deletions);
+  useEffect(() => {
+    if (!replaced) return;
+    setAsking(null);
+    setNotice(
+      trip
+        ? `The deletions waiting in “${guarded?.name ?? "the calendar"}” changed while you were looking at them. Nothing was deleted. Review them again.`
+        : "The deletions you were looking at are no longer waiting. Nothing was deleted.",
+    );
+  }, [replaced, trip, guarded?.name]);
 
   if (!root) return <Notice>Open a vault to connect calendar accounts.</Notice>;
   const copy = overview?.vault_copy ?? false;
@@ -289,7 +310,20 @@ export default function CalendarAccounts() {
                     {calendar.needs_confirmation && (
                       <Notice tone="warning">
                         {guardSentence(calendar.needs_confirmation, calendar.name)} Nothing was deleted.{" "}
-                        <Button variant="secondary" disabled={busy} onClick={() => ask({ kind: "guard", calendar })}>
+                        <Button
+                          variant="secondary"
+                          disabled={busy}
+                          onClick={() => {
+                            const waiting = calendar.needs_confirmation;
+                            if (waiting)
+                              ask({
+                                kind: "guard",
+                                calendar: calendar.id,
+                                at: waiting.at,
+                                deletions: waiting.deletions,
+                              });
+                          }}
+                        >
                           Review…
                         </Button>
                       </Notice>
@@ -445,11 +479,11 @@ export default function CalendarAccounts() {
           <Preview report={asking.report} calendar={asking.calendar.id} />
         </Dialog>
       )}
-      {asking?.kind === "guard" && asking.calendar.needs_confirmation && (
+      {shown && guarded && trip && !replaced && (
         <Dialog
           open
-          title={`${asking.calendar.needs_confirmation.deletions} events would be deleted`}
-          description={guardSentence(asking.calendar.needs_confirmation, asking.calendar.name)}
+          title={`${trip.deletions} ${trip.deletions === 1 ? "event" : "events"} would be deleted`}
+          description={guardSentence(trip, guarded.name)}
           onClose={close}
           dismissible={!busy}
           initialFocusRef={keep}
@@ -460,12 +494,13 @@ export default function CalendarAccounts() {
                 variant="danger"
                 disabled={busy}
                 onClick={() => {
-                  const id = asking.calendar.id;
+                  // The report that is on the screen is named; the host refuses any other.
+                  const { calendar, at, deletions } = shown;
                   close();
-                  void run(() => calendarSync.confirmDeletions(id));
+                  void run(() => calendarSync.confirmDeletions(calendar, at, deletions));
                 }}
               >
-                {guardAction(asking.calendar.needs_confirmation)}
+                {guardAction(trip)}
               </Button>
               <Button ref={keep} variant="primary" disabled={busy} onClick={close}>
                 Keep the events
@@ -478,14 +513,11 @@ export default function CalendarAccounts() {
             not expect it, keep the events and look at the calendar account first: they stay held back until you decide.
           </p>
           <ul className="calendar-account-guard" aria-label="Events that would be deleted">
-            {asking.calendar.needs_confirmation.titles.map((title, index) => (
+            {trip.titles.map((title, index) => (
               <li key={`${title}:${index}`}>{title || "(no title)"}</li>
             ))}
-            {asking.calendar.needs_confirmation.deletions > asking.calendar.needs_confirmation.titles.length && (
-              <li className="mds-hint">
-                and {asking.calendar.needs_confirmation.deletions - asking.calendar.needs_confirmation.titles.length}{" "}
-                more
-              </li>
+            {trip.deletions > trip.titles.length && (
+              <li className="mds-hint">and {trip.deletions - trip.titles.length} more</li>
             )}
           </ul>
         </Dialog>

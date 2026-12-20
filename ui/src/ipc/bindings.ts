@@ -114,7 +114,12 @@ export const commands = {
 	 *  wait after a failed pass still holds; the overview says until when.
 	 */
 	calendarSyncNow: (accountId: string | null, generation: string) => __TAURI_INVOKE<SyncRequested>("calendar_sync_now", { accountId, generation }),
-	calendarSyncConfirmDeletions: (calendarId: string, generation: string) => __TAURI_INVOKE<SyncCalendarView>("calendar_sync_confirm_deletions", { calendarId, generation }),
+	/**
+	 *  Allows the deletions a pass held back, for the next pass. `at` and `deletions` are those of
+	 *  the report the person was shown (`needs_confirmation`); refused with `conflict` when that
+	 *  is no longer the one that waits.
+	 */
+	calendarSyncConfirmDeletions: (calendarId: string, at: string, deletions: number, generation: string) => __TAURI_INVOKE<SyncCalendarView>("calendar_sync_confirm_deletions", { calendarId, at, deletions, generation }),
 	calendarSyncRelistCalendar: (calendarId: string, generation: string) => __TAURI_INVOKE<SyncCalendarView>("calendar_sync_relist_calendar", { calendarId, generation }),
 	calendarSyncSetAccountEnabled: (accountId: string, enabled: boolean, generation: string) => __TAURI_INVOKE<SyncAccountView>("calendar_sync_set_account_enabled", { accountId, enabled, generation }),
 	calendarSyncRemoveAccount: (accountId: string, trashEvents: boolean, generation: string) => __TAURI_INVOKE<SyncAccountRemoved>("calendar_sync_remove_account", { accountId, trashEvents, generation }),

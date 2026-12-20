@@ -7476,7 +7476,9 @@
         {
           "cmd": "calendar_sync_confirm_deletions",
           "args": {
-            "calendarId": "no-such-calendar"
+            "calendarId": "no-such-calendar",
+            "at": "2026-11-02T09:00:00.000Z",
+            "deletions": 3
           },
           "error": "not_found"
         },

@@ -632,11 +632,17 @@ pub(crate) fn set_calendar(
 }
 
 /// The person confirms the deletions a pass held back for a calendar. The next pass makes them.
+/// `seen_at` and `seen_deletions` name the report they looked at: when a later pass has put
+/// another in its place, the core refuses and nothing is allowed.
 pub(crate) fn confirm_deletions(
     planner: &PlannerService,
     calendar_id: &str,
+    seen_at: &str,
+    seen_deletions: u32,
 ) -> CmdResult<SyncCalendarView> {
-    Ok(planner.sync_confirm_deletions(calendar_id)?.into())
+    Ok(planner
+        .sync_confirm_deletions(calendar_id, seen_at, seen_deletions)?
+        .into())
 }
 
 /// Has a calendar listed from the start at its next pass.

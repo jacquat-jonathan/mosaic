@@ -1736,6 +1736,21 @@ impl Drop for FakeOAuth {
 
 /// A planner on the vault folder `vault`, as opening that vault gives it, for tests in other
 /// crates that need the planner's file (a copy of a vault, say).
+/// Confirms the deletions a pass held back for a calendar the way the person who looks at
+/// them does: by naming the report that waits now.
+pub fn confirm_deletions(
+    planner: &crate::planner::PlannerService,
+    calendar_id: &str,
+) -> crate::Result<crate::planner::SyncCalendar> {
+    let waiting = planner
+        .sync_calendars(None)?
+        .into_iter()
+        .find(|calendar| calendar.id == calendar_id)
+        .and_then(|calendar| calendar.needs_confirmation);
+    let (at, deletions) = waiting.map_or((String::new(), 0), |trip| (trip.at, trip.deletions));
+    planner.sync_confirm_deletions(calendar_id, &at, deletions)
+}
+
 pub fn planner_in(vault: &std::path::Path) -> crate::planner::PlannerService {
     crate::planner::PlannerService::new(Some(vault.to_path_buf()))
 }

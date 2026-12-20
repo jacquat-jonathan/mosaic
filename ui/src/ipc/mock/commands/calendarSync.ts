@@ -8,6 +8,7 @@ import { err, checkGeneration } from "../files";
 import { eventFields, nextPlannerId, plannerChanged, plannerNow, plannerRecord } from "../planner";
 import {
   ACCESS_NOT_CONFIRMED,
+  GUARD_CHANGED,
   SIGN_IN_WAITING,
   SYNC_KINDS,
   VAULT_COPY,
@@ -157,10 +158,15 @@ export const calendarSyncCommands = {
     syncChanged();
     return { started: accounts.map((account) => account.id), queued: [] };
   },
-  calendarSyncConfirmDeletions: async (calendarId, generation) => {
+  calendarSyncConfirmDeletions: async (calendarId, at, deletions, generation) => {
     checkGeneration(generation);
     const calendar = syncCalendar(calendarId);
     if (!calendar.needs_confirmation) throw err("invalid", "this calendar has no deletions waiting for confirmation");
+    // An answer to the report that was shown, and to no later one.
+    if (calendar.needs_confirmation.at !== at || calendar.needs_confirmation.deletions !== deletions) {
+      syncChanged();
+      throw err("conflict", GUARD_CHANGED);
+    }
     // For the next pass only, and for at most the number that was shown.
     calendar.confirmed = calendar.needs_confirmation.deletions;
     mockSyncPass(syncAccount(calendar.account_id));

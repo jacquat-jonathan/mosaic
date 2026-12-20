@@ -13,7 +13,7 @@ use super::{
     write_transaction,
 };
 use crate::calendar_sync::{ReadOnlyReason, RemoteCalendar, RemoteItem, RemoteSeries, SeriesState};
-use crate::error::{Error, Result};
+use crate::error::{Error, ErrorCode, Result};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -321,6 +321,10 @@ pub struct NewSyncAccount {
     pub name: String,
     pub config: serde_json::Value,
 }
+
+/// What a confirmation is answered with when the deletions it names are no longer the ones
+/// that wait: a later pass held back others, or the same ones again.
+pub const GUARD_CHANGED: &str = "the deletions waiting for this calendar changed since they were shown; nothing was deleted, look at them again";
 
 // Deletions a pass held back because there were too many: nothing was deleted, and the person
 // is asked first.
@@ -1809,25 +1813,48 @@ impl PlannerStore {
     }
 
     /// Allows the deletions a pass held back for this calendar, for the next pass only and for
-    /// no more events than were reported.
-    pub fn sync_confirm_deletions(&mut self, calendar_id: &str) -> Result<SyncCalendar> {
+    /// no more events than were reported. `seen_at` and `seen_deletions` name the report the
+    /// person looked at ([`SyncGuardTrip::at`] and its count): when a later pass has replaced
+    /// it, with other numbers or the same, nothing is allowed and the answer says to look again.
+    pub fn sync_confirm_deletions(
+        &mut self,
+        calendar_id: &str,
+        seen_at: &str,
+        seen_deletions: u32,
+    ) -> Result<SyncCalendar> {
         require(&self.conn)?;
-        let calendar = self.sync_calendar(calendar_id)?;
-        let Some(trip) = calendar.needs_confirmation else {
+        let tx = write_transaction(&mut self.conn)?;
+        let held: Option<String> = tx
+            .query_row(
+                "SELECT guard_json FROM sync_calendars WHERE id = ?1",
+                [calendar_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sql_error)?
+            .ok_or_else(|| Error::NotFound(format!("synced calendar/{calendar_id}")))?;
+        let Some(trip) = held.and_then(|value| serde_json::from_str::<SyncGuardTrip>(&value).ok())
+        else {
             return Err(Error::Invalid(
                 "this calendar has no deletions waiting for confirmation".into(),
             ));
         };
+        if trip.at != seen_at || trip.deletions != seen_deletions {
+            return Err(Error::Planner {
+                code: ErrorCode::Conflict,
+                message: GUARD_CHANGED.into(),
+            });
+        }
         let approval = Approval {
             direction: trip.direction,
             deletions: trip.deletions,
         };
-        self.conn
-            .execute(
-                "UPDATE sync_calendars SET guard_json = NULL, approval_json = ?2 WHERE id = ?1",
-                params![calendar_id, json(&approval)?],
-            )
-            .map_err(sql_error)?;
+        tx.execute(
+            "UPDATE sync_calendars SET guard_json = NULL, approval_json = ?2 WHERE id = ?1",
+            params![calendar_id, json(&approval)?],
+        )
+        .map_err(sql_error)?;
+        tx.commit().map_err(sql_error)?;
         self.sync_calendar(calendar_id)
     }
 
@@ -2972,8 +2999,14 @@ impl PlannerService {
             .sync_set_calendar(calendar_id, enabled, read_only)
     }
 
-    pub fn sync_confirm_deletions(&self, calendar_id: &str) -> Result<SyncCalendar> {
-        self.write_store()?.sync_confirm_deletions(calendar_id)
+    pub fn sync_confirm_deletions(
+        &self,
+        calendar_id: &str,
+        seen_at: &str,
+        seen_deletions: u32,
+    ) -> Result<SyncCalendar> {
+        self.write_store()?
+            .sync_confirm_deletions(calendar_id, seen_at, seen_deletions)
     }
 
     /// Has everything in a calendar listed again at the next pass: for a calendar whose changes

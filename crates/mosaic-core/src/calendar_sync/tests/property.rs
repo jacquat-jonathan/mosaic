@@ -230,9 +230,7 @@ impl World {
                 break;
             }
             for calendar in asked {
-                self.bench
-                    .planner
-                    .sync_confirm_deletions(&calendar)
+                crate::calendar_sync::testing::confirm_deletions(&self.bench.planner, &calendar)
                     .unwrap();
             }
             report = self.bench.sync();

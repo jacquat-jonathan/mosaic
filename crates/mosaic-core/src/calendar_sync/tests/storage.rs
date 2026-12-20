@@ -241,9 +241,7 @@ fn many_events_deleted_for_good_wait_for_confirmation_like_trashed_ones() {
     assert_eq!(bench.server.names("work").len(), 30);
     // The hold stays for as long as the deletions wait.
     assert!(bench.sync().calendars[0].needs_confirmation.is_some());
-    bench
-        .planner
-        .sync_confirm_deletions(&bench.calendar("work").id)
+    crate::calendar_sync::testing::confirm_deletions(&bench.planner, &bench.calendar("work").id)
         .unwrap();
     bench.sync();
     assert_eq!(bench.server.names("work").len(), 18);

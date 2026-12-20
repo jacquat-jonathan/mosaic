@@ -22,6 +22,9 @@ import { eventFields, nextPlannerId, plannerChanged, plannerNow } from "./planne
 /** The core's sentence for a vault that is a copy (`planner::VAULT_COPY`). */
 export const VAULT_COPY =
   "this vault is a copy of the one its calendar accounts were connected in (restored from a backup, or duplicated); calendars are not synced here until you choose to sync from this copy";
+/** The core's answer to a confirmation of deletions that are no longer the ones waiting (`planner::GUARD_CHANGED`). */
+export const GUARD_CHANGED =
+  "the deletions waiting for this calendar changed since they were shown; nothing was deleted, look at them again";
 export const SIGN_IN_WAITING = "a sign-in is already waiting in the browser; finish it or cancel it first";
 export const ACCESS_NOT_CONFIRMED =
   "The account was removed from Mosaic, but Google didn't confirm that Mosaic's access ended. You can remove Mosaic's access in your Google account, under Security, in the list of third-party apps with access.";
@@ -360,12 +363,14 @@ export function mockSyncPass(account: MockSyncAccount) {
       synced = links.filter((link) => link.state === "synced"),
       gone = synced.filter((link) => !calendar.remote.some((item) => item.uid === link.uid));
     if (guardTrips(gone.length, synced.length) && calendar.confirmed < gone.length) {
-      // Nothing of this calendar's pull is applied, and nothing is pushed for it either.
+      // Nothing of this calendar's pull is applied, and nothing is pushed for it either. Every
+      // pass that holds deletions back makes a new report, with a time of its own.
+      const before = calendar.needs_confirmation?.at;
       calendar.needs_confirmation = {
         direction: "pull",
         deletions: gone.length,
         total: synced.length,
-        at,
+        at: before && before >= at ? new Date(Date.parse(before) + 1).toISOString() : at,
         titles: gone.slice(0, 20).map((link) => eventOf(link)?.title ?? ""),
       };
       log(calendar, "guard", "held", calendar.name, undefined, `${gone.length} of ${synced.length} events`);

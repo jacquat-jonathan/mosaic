@@ -363,7 +363,8 @@ export const commands = {
 	runInMainWindow: (command: string) => __TAURI_INVOKE<null>("run_in_main_window", { command }),
 	/**
 	 *  Closes the calling note window, which has saved its note (⌘W, or its file was deleted: the
-	 *  main window then says so, since the window that could have is gone).
+	 *  main window then says so, since the window that could have is gone, and offers the Undo of a
+	 *  deletion the window made itself).
 	 */
 	closeNoteWindow: (deleted: boolean) => __TAURI_INVOKE<void>("close_note_window", { deleted }),
 	/**

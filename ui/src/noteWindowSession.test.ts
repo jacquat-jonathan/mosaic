@@ -3,8 +3,9 @@
 // New Window"), what the note window's page does when it starts, reconnects and closes, and the
 // mock's stand-in for the host's list of note windows.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { canOpenInNewWindow, moveToNewWindow } from "./actions";
+import { canOpenInNewWindow, deletePath, moveToNewWindow } from "./actions";
 import { api } from "./ipc/api";
+import type { Trashed } from "./ipc/types";
 import { mockInvoke, resetMock } from "./ipc/mock";
 import { mockSession } from "./ipc/mock/events";
 import { NOTE_WINDOW_WATCH_MS } from "./ipc/mock/noteWindows";
@@ -208,6 +209,64 @@ describe("Open in New Window, in the main window", () => {
     expect(tabs()).not.toContain("Plan.md");
     stop();
   });
+
+  test("offers the Undo of a deletion a note window made, and brings the note back in a tab", async () => {
+    const stop = await startNoteWindowSync();
+    // What the host kept when the window deleted its note, handed over as the window closed.
+    const trashed = (await mockInvoke("delete_path", { path: "Notes/Deep.md" })) as Trashed;
+    expect(trashed.operation).not.toBeNull();
+    await useVault.getState().refresh();
+    window.dispatchEvent(
+      new CustomEvent("mock-note-window-closed", {
+        detail: { session: mockSession(), path: "Notes/Deep.md", trashed },
+      }),
+    );
+    const said = useUi.getState().message;
+    expect(said).toMatchObject({ tone: "info", text: "Moved “Deep” to the Trash.", action: { label: "Undo" } });
+    const undo = vi.spyOn(api, "undoOperation");
+    said?.action?.run();
+    await vi.waitFor(() => expect(tabs()).toEqual(["Notes/Deep.md"]));
+    expect(undo).toHaveBeenCalledWith(trashed.operation);
+    expect(await onDisk("Notes/Deep.md")).toBe("# Notes/Deep.md");
+    expect(useUi.getState().message?.text).toMatch(/^Brought back “Deep”\./);
+    stop();
+  });
+
+  test("says without an Undo what a note window deleted that can't be brought back here", async () => {
+    const stop = await startNoteWindowSync();
+    const trashed: Trashed = { deleted: ["Notes/Deep.md"], proposed: [], operation: null, failed: null };
+    window.dispatchEvent(
+      new CustomEvent("mock-note-window-closed", {
+        detail: { session: mockSession(), path: "Notes/Deep.md", trashed },
+      }),
+    );
+    const said = useUi.getState().message;
+    expect(said?.text).toMatch(/^Moved “Deep” to the Trash\. It's too large to undo here/);
+    expect(said?.action).toBeUndefined();
+    stop();
+  });
+
+  test("as the mock's host, deletes its own copy of what a popup deleted, so the Undo works here", async () => {
+    const stop = await startNoteWindowSync();
+    // The popup's page deleted the note in its own in-memory vault and says it closed for that.
+    const theirs: Trashed = { deleted: ["Other.md"], proposed: [], operation: 41, failed: null };
+    window.dispatchEvent(
+      new CustomEvent("mock-host-note-window-closed", { detail: { path: "Other.md", trashed: theirs } }),
+    );
+    await expect(api.read("Other.md")).rejects.toMatchObject({ code: "not_found" });
+    const said = useUi.getState().message;
+    expect(said).toMatchObject({ text: "Moved “Other” to the Trash.", action: { label: "Undo" } });
+    said?.action?.run();
+    await vi.waitFor(() => expect(tabs()).toEqual(["Other.md"]));
+    expect(await onDisk("Other.md")).toBe("# Other.md");
+    // A window that closed for a file deleted elsewhere: nothing to delete here, nothing to undo.
+    window.dispatchEvent(
+      new CustomEvent("mock-host-note-window-closed", { detail: { path: "Plan.md", trashed: null } }),
+    );
+    expect(useUi.getState().message).toEqual({ tone: "info", text: "“Plan.md” was deleted, so its window closed." });
+    expect(await onDisk("Plan.md")).toBe("# Plan.md");
+    stop();
+  });
 });
 
 describe("the page of a note window", () => {
@@ -293,7 +352,32 @@ describe("the page of a note window", () => {
     expect(close).toHaveBeenCalledTimes(1);
     expect(toMain).toEqual([]);
     await closeNoteWindow(true);
-    expect(toMain).toEqual([{ name: "note-window-closed", detail: { session: mockSession(), path: "Plan.md" } }]);
+    expect(toMain).toEqual([
+      { name: "note-window-closed", detail: { session: mockSession(), path: "Plan.md", trashed: null } },
+    ]);
+  });
+
+  test("deleting its note offers no Undo here: the window closes, and the main window gets the deletion", async () => {
+    await openNoteWindowSession();
+    const close = vi.spyOn(window, "close").mockImplementation(() => {});
+    setWindowCloser((deleted) => void closeNoteWindow(deleted));
+    vi.spyOn(useUi.getState(), "ask").mockResolvedValue(true);
+    useUi.setState({ message: null });
+    await deletePath("Plan.md", false);
+    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    // The Undo belongs to the main window (`undo_operation` is refused here), so none is shown.
+    expect(useUi.getState().message).toBeNull();
+    expect(toMain).toEqual([
+      {
+        name: "note-window-closed",
+        detail: {
+          session: mockSession(),
+          path: "Plan.md",
+          trashed: { deleted: ["Plan.md"], proposed: [], operation: expect.any(Number), failed: null },
+        },
+      },
+    ]);
+    await expect(api.undoOperation(0)).rejects.toMatchObject({ code: "denied" });
   });
 
   test("stays open when the person keeps changes that can't be saved", async () => {

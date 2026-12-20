@@ -22,7 +22,7 @@ import {
   sessionGeneration,
   type VaultSession,
 } from "../state/vaultSession";
-import { commands, type MenuItemSync, type SpellcheckLanguage, type WorkflowApproval } from "./bindings";
+import { commands, type MenuItemSync, type SpellcheckLanguage, type Trashed, type WorkflowApproval } from "./bindings";
 import type { VaultPreferences } from "../state/vaultPreferences";
 import type { TemplateConfig, TemplateRequest } from "./types";
 import type {
@@ -705,10 +705,12 @@ export const onOpenInMain = (cb: (path: string) => void) =>
   listenHere<{ session?: VaultSession; path: string }>("open-in-main", (asked) => {
     if (isCurrentSession(asked.session)) cb(asked.path);
   });
-/** Main window: a note window closed because its file was deleted. */
-export const onNoteWindowClosed = (cb: (path: string) => void) =>
-  listenHere<{ session?: VaultSession; path: string }>("note-window-closed", (closed) => {
-    if (isCurrentSession(closed.session)) cb(closed.path);
+/** Main window: a note window closed because its file was deleted. `trashed`: the window deleted
+ *  it itself, and this is what the host recorded of that deletion (with the operation that undoes
+ *  it); null when the file went some other way. */
+export const onNoteWindowClosed = (cb: (path: string, trashed: Trashed | null) => void) =>
+  listenHere<{ session?: VaultSession; path: string; trashed?: Trashed | null }>("note-window-closed", (closed) => {
+    if (isCurrentSession(closed.session)) cb(closed.path, closed.trashed ?? null);
   });
 /** Note window: its file was renamed or moved (a file, or a folder above it). */
 export const onNoteWindowMoved = (cb: (from: string, to: string) => void) =>

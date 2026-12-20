@@ -32,6 +32,7 @@ import { track, keepBefore, shownVersion, undoVersion } from "../history";
 import { mockDay } from "../days";
 import { vaultName } from "../vault";
 import { mockTrash } from "../trash";
+import { noteWindowTrashed } from "../noteWindows";
 
 /** Like core's `VaultPreferences::patched` and `validate`: the patch applied to what's stored (or
  *  the defaults) must still be valid preferences, or nothing is saved. */
@@ -540,7 +541,10 @@ export const filesCommands = {
   },
   deletePath: async (path, generation) => {
     checkGeneration(generation);
-    return mockTrash([path]);
+    const trashed = mockTrash([path]);
+    // As the host's `delete_path`: a note window's deletion of its note is kept for the main window.
+    noteWindowTrashed(trashed);
+    return trashed;
   },
   deletePaths: async (paths, generation) => {
     checkGeneration(generation);

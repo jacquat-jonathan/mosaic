@@ -684,8 +684,16 @@ fn fix_links(state: State<AppState>, id: i64, generation: String) -> CmdResult<R
 /// Moves a file or folder to the Trash; `Trashed::operation` undoes it (`undo_operation`).
 #[tauri::command(async)]
 #[specta::specta]
-fn delete_path(state: State<AppState>, path: String, generation: String) -> CmdResult<Trashed> {
-    state.get_for(&generation)?.files.trash(&[path])
+fn delete_path<R: tauri::Runtime>(
+    window: tauri::WebviewWindow<R>,
+    state: State<AppState>,
+    path: String,
+    generation: String,
+) -> CmdResult<Trashed> {
+    let trashed = state.get_for(&generation)?.files.trash(&[path])?;
+    // A note window that deletes its note closes: the main window offers the Undo instead.
+    note_windows::trashed(window.app_handle(), window.label(), &trashed);
+    Ok(trashed)
 }
 
 /// Moves several files and folders to the Trash as one deletion, undone at once.
@@ -1378,7 +1386,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             append_file,
             make_dir,
             rename_path,
-            delete_path,
+            delete_path::<tauri::Wry>,
             delete_paths,
             file_history,
             unlinked_mentions,

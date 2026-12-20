@@ -180,3 +180,34 @@ test("the file tree and the command palette open a note in its own window too", 
       .getByRole("button", { name: "Change shortcut for Open current file in a new window", exact: true }),
   ).toHaveText(/⇧⌘O/);
 });
+
+test("a note deleted from its own window can be brought back from the main window", async ({ vault: page }) => {
+  await page.getByRole("treeitem", { name: /^Ideas/ }).click({ button: "right" });
+  const opening = page.waitForEvent("popup");
+  await page.getByRole("menuitem", { name: "Open in New Window" }).click();
+  const note = await opening;
+  await expect(title(note)).toHaveText("Ideas");
+  await expect(note.locator(".cm-content")).toContainText("Ideas");
+
+  // Deleted in its window, from the keyboard: the window closes with its file.
+  const closed = note.waitForEvent("close");
+  await note.locator(".cm-content").click();
+  await note.keyboard.press("Meta+p");
+  await note.keyboard.type("Move current file to the Trash");
+  await note.keyboard.press("Enter");
+  const confirm = note.getByRole("dialog").getByRole("button", { name: "Move to Trash", exact: true });
+  await expect(confirm).toBeVisible();
+  // The window goes while the key is still down.
+  await confirm.press("Enter").catch(() => {});
+  await closed;
+
+  // The main window says what happened and offers the Undo the closed window could not.
+  await expect(page.getByRole("treeitem", { name: /^Ideas/ })).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: "Moved" })).toHaveText("Moved “Ideas” to the Trash.");
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await undo.focus();
+  await undo.press("Enter");
+  await expect(page.getByRole("treeitem", { name: /^Ideas/ })).toBeVisible();
+  await expect(tab(page, "Ideas")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("status").filter({ hasText: "Brought back" })).toHaveText(/^Brought back “Ideas”\./);
+});

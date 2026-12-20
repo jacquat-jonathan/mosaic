@@ -16,7 +16,7 @@ import { CALENDAR_TAB, isSpecialTab } from "./views/specialTabs";
 import { isHiddenPath } from "./hidden";
 import { leaveDraft } from "./state/drafts";
 import { flushPendingEdits } from "./state/pendingEdits";
-import { useNoteWindows } from "./noteWindow";
+import { isNoteWindow, useNoteWindows } from "./noteWindow";
 import { markdownLinkFor, wikiSafe } from "./links";
 import { isSameOrInside, restBelow, baseName, joinPath, parentOf, topLevel, uniquePath } from "./paths";
 
@@ -251,7 +251,9 @@ export async function deletePath(path: string, isDir: boolean) {
   const trashed = await useVault.getState().remove(path);
   if (!trashed || !current()) return;
   closeDeleted(path);
-  announceTrash(trashed, tabs);
+  // A note window that deleted its note closes with it: the main window says so and offers the
+  // Undo (the host hands it the deletion, see `close_note_window`).
+  if (!isNoteWindow()) announceTrash(trashed, tabs);
 }
 
 const CHART_TEMPLATE = JSON.stringify(

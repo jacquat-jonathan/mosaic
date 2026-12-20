@@ -10,6 +10,7 @@ import { isHiddenPath } from "./hidden";
 import type { Pane } from "./state/layout";
 import { useVault } from "./state/vault";
 import { sessionGeneration, vaultOperation } from "./state/vaultSession";
+import { announceTrash } from "./trashUndo";
 import { useWorkspace } from "./state/workspace";
 import { isSpecialTab } from "./views/specialTabs";
 
@@ -110,8 +111,14 @@ export async function startNoteWindowSync(): Promise<() => void> {
   const stops = await Promise.all([
     onNoteWindowsChanged((paths) => useNoteWindows.setState({ paths })),
     onOpenInMain((path) => void showAsked(path)),
-    onNoteWindowClosed((path) =>
-      useUi.getState().showMessage({ tone: "info", text: `“${baseName(path)}” was deleted, so its window closed.` }),
+    // The window that deleted its own note is gone with it, so the deletion is said here, with its
+    // Undo (which brings the note back in a tab). A file that went some other way is only named.
+    onNoteWindowClosed((path, trashed) =>
+      trashed?.deleted.length
+        ? announceTrash(trashed, [path])
+        : useUi
+            .getState()
+            .showMessage({ tone: "info", text: `“${baseName(path)}” was deleted, so its window closed.` }),
     ),
   ]);
   return () => stops.forEach((stop) => stop());

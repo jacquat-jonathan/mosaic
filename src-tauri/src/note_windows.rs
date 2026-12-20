@@ -16,6 +16,7 @@
 
 use crate::quit::{self, Decision, Gate, Kind};
 use crate::{AppState, CmdResult, VaultSession};
+use mosaic_core::api::Trashed;
 use mosaic_core::open_notes::{self, OpenNotes};
 use mosaic_core::vault_state::VaultState;
 use mosaic_core::{Error, Workspace};
@@ -59,6 +60,9 @@ struct Entry {
     path: String,
     /// The window's own close being answered (its red button, Close Window, a vault switch).
     closing: Gate,
+    /// What moving this window's note to the Trash did, when the window did it itself: the
+    /// window closes, so the main window says it and offers the Undo (`close_note_window`).
+    trashed: Option<Trashed>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -127,6 +131,7 @@ impl Registry {
             label: label.clone(),
             path: path.to_owned(),
             closing: Gate::default(),
+            trashed: None,
         });
         Opened::New(label)
     }
@@ -143,6 +148,23 @@ impl Registry {
             .iter()
             .find(|w| w.label == label)
             .map(|w| w.path.as_str())
+    }
+
+    /// The window `label` moved something to the Trash. Kept when that was the note it shows,
+    /// for the main window to offer the Undo; anything else is not this window's to report.
+    pub(crate) fn trashed(&mut self, label: &str, trashed: &Trashed) {
+        if let Some(window) = self.entry(label)
+            && trashed.deleted.contains(&window.path)
+        {
+            window.trashed = Some(trashed.clone());
+        }
+    }
+
+    /// What the window `label` shows, and what its own deletion of it did, if it deleted it.
+    /// Asked once, as the window closes.
+    fn closing_deleted(&mut self, label: &str) -> Option<(String, Option<Trashed>)> {
+        let window = self.entry(label)?;
+        Some((window.path.clone(), window.trashed.take()))
     }
 
     /// The app starts renaming or moving `from` (a file, or a folder with everything in it).
@@ -419,12 +441,21 @@ fn registry<R: Runtime>(app: &AppHandle<R>) -> MutexGuard<'_, Registry> {
     app.state::<NoteWindows>().inner().registry()
 }
 
-/// A note or view to show in the main window, or a note window's file, for the vault activation
-/// it belongs to.
+/// A note or view to show in the main window, for the vault activation it belongs to.
 #[derive(Serialize, Clone)]
 struct NotePath {
     session: VaultSession,
     path: String,
+}
+
+/// A note window closed because its file was deleted. `trashed`: the window deleted it itself,
+/// and this is what the deletion did, with the operation that undoes it; the host kept it when
+/// the deletion ran, so nothing here is the closing page's word.
+#[derive(Serialize, Clone)]
+struct WindowClosed {
+    session: VaultSession,
+    path: String,
+    trashed: Option<Trashed>,
 }
 
 #[derive(Serialize, Clone)]
@@ -906,8 +937,17 @@ pub(crate) fn run_in_main_window<R: Runtime>(
     Ok(())
 }
 
+/// The window `label` moved something to the Trash (`delete_path`): when a note window deleted
+/// its own note, the host remembers what that did until the window closes.
+pub(crate) fn trashed<R: Runtime>(app: &AppHandle<R>, label: &str, trashed: &Trashed) {
+    if is_label(label) {
+        registry(app).trashed(label, trashed);
+    }
+}
+
 /// Closes the calling note window, which has saved its note (⌘W, or its file was deleted: the
-/// main window then says so, since the window that could have is gone).
+/// main window then says so, since the window that could have is gone, and offers the Undo of a
+/// deletion the window made itself).
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn close_note_window<R: Runtime>(window: WebviewWindow<R>, deleted: bool) {
@@ -916,9 +956,14 @@ pub(crate) fn close_note_window<R: Runtime>(window: WebviewWindow<R>, deleted: b
     }
     let app = window.app_handle();
     if deleted {
-        let path = registry(app).path_of(window.label()).map(str::to_owned);
-        if let (Some(path), Some(session)) = (path, session(app)) {
-            let _ = app.emit_to(MAIN, WINDOW_CLOSED_EVENT, NotePath { session, path });
+        let shown = registry(app).closing_deleted(window.label());
+        if let (Some((path, trashed)), Some(session)) = (shown, session(app)) {
+            let closed = WindowClosed {
+                session,
+                path,
+                trashed,
+            };
+            let _ = app.emit_to(MAIN, WINDOW_CLOSED_EVENT, closed);
         }
     }
     destroy(app, window.label());
@@ -1271,9 +1316,92 @@ mod tests {
         host.runtime_destroys("note-2");
         assert_eq!(host.sent_names(), [WINDOWS_CHANGED_EVENT]);
         assert!(registry(host.app.handle()).paths().is_empty());
+        assert_eq!(sent[0].1["trashed"], serde_json::Value::Null);
         // A window the registry no longer knows (closed twice) has nothing to report.
         close_note_window(host.window("note-2"), true);
         assert!(host.sent().is_empty());
+    }
+
+    #[test]
+    fn the_undo_of_a_deletion_made_in_a_note_window_goes_to_the_main_window() {
+        let host = Host::new();
+        host.open("Notes/Plan.md").unwrap();
+        host.open("Home.md").unwrap();
+        host.sent();
+        let delete = |label: &str, path: &str| {
+            crate::delete_path(
+                host.window(label),
+                host.app.state(),
+                path.into(),
+                "1".into(),
+            )
+        };
+        // The window deletes its note. The host keeps what that did; the page is told as before.
+        let trashed = delete("note-2", "Home.md").unwrap();
+        assert_eq!(trashed.deleted, ["Home.md"]);
+        assert!(trashed.operation.is_some(), "it can be undone");
+        assert!(!host.vault.path().join("Home.md").exists());
+        assert!(host.sent().is_empty());
+        // Closing because the file is gone hands the main window the deletion, with the
+        // operation that undoes it: the Undo is offered where a window is left to show it.
+        close_note_window(host.window("note-2"), true);
+        let sent = host.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, WINDOW_CLOSED_EVENT);
+        assert_eq!(sent[0].1["path"], "Home.md");
+        assert_eq!(sent[0].1["session"]["generation"], "1");
+        assert_eq!(
+            sent[0].1["trashed"],
+            serde_json::to_value(&trashed).unwrap()
+        );
+        assert_eq!(host.destroyed(), ["note-2"]);
+
+        // A deletion somebody else made is not this window's to hand over: the main window
+        // deleting the note (it announces that itself), or an agent.
+        let elsewhere = delete(MAIN, "Notes/Plan.md").unwrap();
+        assert_eq!(elsewhere.deleted, ["Notes/Plan.md"]);
+        close_note_window(host.window("note-1"), true);
+        let sent = host.sent();
+        assert_eq!(sent[0].1["path"], "Notes/Plan.md");
+        assert_eq!(sent[0].1["trashed"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn a_window_reports_only_the_deletion_of_the_note_it_shows_and_once() {
+        let mut windows = Registry::default();
+        windows.activated("/v");
+        windows.open("/v", "a.md");
+        windows.open("/v", "b.md");
+        let trashed = |paths: &[&str], operation| Trashed {
+            deleted: paths.iter().map(|p| p.to_string()).collect(),
+            operation,
+            ..Trashed::default()
+        };
+        // Something else went to the Trash under this window's name: not its note, not kept.
+        windows.trashed("note-1", &trashed(&["b.md"], Some(3)));
+        assert_eq!(
+            windows.closing_deleted("note-1"),
+            Some(("a.md".into(), None))
+        );
+        // Its own note, with and without an operation to undo it (too large to keep).
+        windows.trashed("note-1", &trashed(&["a.md"], Some(7)));
+        windows.trashed("note-2", &trashed(&["b.md"], None));
+        assert_eq!(
+            windows.closing_deleted("note-1"),
+            Some(("a.md".into(), Some(trashed(&["a.md"], Some(7)))))
+        );
+        assert_eq!(
+            windows.closing_deleted("note-2"),
+            Some(("b.md".into(), Some(trashed(&["b.md"], None))))
+        );
+        // Handed over once.
+        assert_eq!(
+            windows.closing_deleted("note-1"),
+            Some(("a.md".into(), None))
+        );
+        // A window that isn't open has nothing to say.
+        windows.trashed("note-9", &trashed(&["a.md"], Some(8)));
+        assert_eq!(windows.closing_deleted("note-9"), None);
     }
 
     #[test]

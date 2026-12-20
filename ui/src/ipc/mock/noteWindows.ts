@@ -5,6 +5,7 @@
 
 import {
   type commands,
+  type Trashed,
   NOTE_WINDOW_MAIN_COMMANDS,
   NOTE_WINDOW_MAIN_EXCEPT,
   NOTE_WINDOW_MAIN_FAMILIES,
@@ -13,6 +14,7 @@ import { mockSession } from "./events";
 import { checkGeneration, err, files } from "./files";
 import { cmds } from "./registry";
 import { DEFAULT_ROOT, M } from "./state";
+import { mockTrash } from "./trash";
 
 interface NoteWindow {
   readonly closed: boolean;
@@ -51,6 +53,15 @@ export function noteWindowMoved(from: string, to: string) {
     moved = { address: window.location.search, path: `${to}${own.slice(from.length)}` };
 }
 
+/** What this note window's own deletion of its note did (the host's `Registry::trashed`). */
+let trashedOwn: Trashed | null = null;
+
+/** This page moved something to the Trash: kept when it is a note window and that was its note. */
+export function noteWindowTrashed(trashed: Trashed) {
+  const own = ownPath();
+  if (own !== null && trashed.deleted.includes(files.storedKey(own) ?? own)) trashedOwn = trashed;
+}
+
 // In the app the host's registry has followed a move before it tells the window
 // (`note-window-moved`). Here whoever plays the host sends that event to the page (a test, or
 // this mock): the mock's idea of the window's note follows it.
@@ -65,6 +76,26 @@ function mainWindow(): Window | null {
   const main = window.opener as Window | null;
   return main && !main.closed ? main : null;
 }
+
+// In the app every window deletes in the one vault. Here the popup deleted in its own copy, so
+// the page that plays the main window deletes the note in its copy too when the popup says it
+// closed for that, and hands its interface what its own deletion did: the Undo offered there
+// then has something to bring back.
+if (typeof window !== "undefined")
+  window.addEventListener("mock-host-note-window-closed", (event) => {
+    const { path, trashed } = (event as CustomEvent<{ path: string; trashed: Trashed | null }>).detail;
+    let here: Trashed | null = null;
+    if (trashed && M.opened && files.storedKey(path) !== undefined) {
+      try {
+        here = mockTrash([path]);
+      } catch {
+        // Not there to delete in this page's copy: said without an Undo.
+      }
+    }
+    window.dispatchEvent(
+      new CustomEvent("mock-note-window-closed", { detail: { session: mockSession(), path, trashed: here } }),
+    );
+  });
 
 /** Sends the main window an event the host would send it. Opened on its own (a test, a pasted
  *  address), a note page has no main window: the event is dispatched here as `mock-to-main`. */
@@ -107,6 +138,7 @@ export function resetNoteWindows() {
   stopWatching();
   opened.clear();
   moved = null;
+  trashedOwn = null;
 }
 
 export const noteWindowCommands = {
@@ -163,7 +195,12 @@ export const noteWindowCommands = {
   closeNoteWindow: async (deleted) => {
     const own = ownPath();
     if (own === null) return;
-    if (deleted) toMain("note-window-closed", { session: mockSession(), path: own });
+    if (deleted) {
+      const closed = { session: mockSession(), path: own, trashed: trashedOwn };
+      trashedOwn = null;
+      // With a main page behind it, that page plays the host for its own copy of the vault.
+      toMain(mainWindow() ? "host-note-window-closed" : "note-window-closed", closed);
+    }
     window.close();
   },
   // The app asks each window to save first and waits for its answer. Here every popup has its own

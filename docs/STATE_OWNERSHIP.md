@@ -59,7 +59,11 @@ overrides it, `settings::app_support_dir`); **Cache** is `~/Library/Caches/mosai
   moving from before `rename_path` touches the disk until its window was told
   (`note-window-moved`), and a note window that finds its file missing (the watcher's report, or
   a save) asks the host (`note_window_path`) before it closes or flags anything, so the order in
-  which the two reach it doesn't matter. A note window never outlives its activation: the main window has every note
+  which the two reach it doesn't matter. A note window that deletes its own note closes with
+  it, so the Undo is the main window's to offer: the host keeps what `delete_path` did for that
+  window and hands it to the main window with `note-window-closed` (the operation id comes from
+  the host's own record, never from the closing page), and `undo_operation` stays a main-window
+  command. A note window never outlives its activation: the main window has every note
   window save and close before it switches vaults, and the host refuses to activate another
   vault while one is still open, rather than close a note that was never asked to save
   ([VAULT_SESSIONS.md](VAULT_SESSIONS.md)).

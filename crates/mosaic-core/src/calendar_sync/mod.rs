@@ -31,8 +31,9 @@ pub mod testing;
 mod tests;
 
 pub use engine::{
-    AskedBy, CalendarSyncReport, Clock, SERVER_ASKED_TO_WAIT, SyncEngine, SyncMode, SyncOutcome,
-    SyncReport, SyncStep, SystemClock, remove_account, secret_id, server_asked_to_wait,
+    AskedBy, CalendarSyncReport, Clock, NoSecret, SERVER_ASKED_TO_WAIT, SyncEngine, SyncMode,
+    SyncOutcome, SyncReport, SyncStep, SystemClock, remove_account, secret_id,
+    server_asked_to_wait, waits_for_missing_secret,
 };
 pub use model::{
     DecodeContext, EventState, ReadOnlyReason, RemoteCalendar, RemoteContent, RemoteItem,

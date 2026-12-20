@@ -6,8 +6,10 @@
 //! - One pass per account at a time. A request that comes while one runs starts nothing; the
 //!   running pass is followed by exactly one more, however many requests came.
 //! - An account is due on the timer when it is running normally (or waits for something to be
-//!   set up, which the engine retries), the wait the engine set after a failure is over, and
-//!   the last pass the app started for it is at least [`INTERVAL`] ago.
+//!   set up, which the engine retries, or waits for credentials only because its secret was not
+//!   in the Keychain, which a pass looks for again without asking the server), the wait the
+//!   engine set after a failure is over, and the last pass the app started for it is at least
+//!   [`INTERVAL`] ago.
 //! - A change made in Mosaic is sent by a pass of its account a few seconds after the last
 //!   change of its burst ([`DEBOUNCE`]) and at most [`DEBOUNCE_LIMIT`] after the first, under
 //!   the same wait. The pass is for the vault that is open when that time comes.
@@ -223,16 +225,19 @@ impl Scheduler {
     }
 
     /// Whether the engine would make a pass of `account` at `now` at all: it is not paused, not
-    /// waiting for a new sign-in, and not inside the wait a failed pass set.
+    /// waiting for a new sign-in, and not inside the wait a failed pass set. An account that
+    /// waits for credentials only because its secret was not in the Keychain is looked at too:
+    /// such a pass reads the Keychain and asks nothing of the server until the secret is back.
     pub(crate) fn may_run(account: &SyncAccount, now: DateTime<Utc>) -> bool {
-        matches!(
+        (matches!(
             account.status,
             SyncAccountStatus::Active | SyncAccountStatus::NeedsSetup
-        ) && !account
-            .backoff_until
-            .as_deref()
-            .and_then(|until| DateTime::parse_from_rfc3339(until).ok())
-            .is_some_and(|until| until > now)
+        ) || mosaic_core::calendar_sync::waits_for_missing_secret(account))
+            && !account
+                .backoff_until
+                .as_deref()
+                .and_then(|until| DateTime::parse_from_rfc3339(until).ok())
+                .is_some_and(|until| until > now)
     }
 
     /// Whether the timer starts a pass of `account` at `now`.

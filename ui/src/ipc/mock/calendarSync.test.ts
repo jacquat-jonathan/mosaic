@@ -154,6 +154,20 @@ describe("accounts", () => {
     expect(JSON.stringify(M.sync) + JSON.stringify(await calendarSync.overview())).not.toContain(CLIENT_SECRET);
   });
 
+  test("a dry run records nothing about a missing secret, and a secret that is back is used again", async () => {
+    const account = await connect();
+    await calendarSync.setCalendar((await calendarNamed("Personal")).id, { enabled: true });
+    await hook("keychain_lost");
+    expect(await calendarSync.preview(account.id, [])).toMatchObject({ outcome: { kind: "needs_credentials" } });
+    expect((await calendarSync.overview()).accounts[0]).toMatchObject({ status: "active", status_detail: null });
+    await calendarSync.now(account.id);
+    expect((await calendarSync.overview()).accounts[0]).toMatchObject({ status_detail: PASSWORD_MISSING });
+    // The entry is back (a restored Keychain): the next pass puts the account back to syncing.
+    M.sync.accounts[0].secret = true;
+    await calendarSync.now(account.id);
+    expect((await calendarSync.overview()).accounts[0]).toMatchObject({ status: "active", status_detail: null });
+  });
+
   test("a new password is checked, and resumes an account that needed one", async () => {
     const account = await connect();
     await hook("account", {

@@ -10,7 +10,7 @@
 //! Mosaic.
 
 use super::caldav::{self, CalDavProvider, CalendarAddress, Dialect, SetupRule};
-use super::engine::{self, SyncEngine, secret_id};
+use super::engine::{self, NoSecret, SyncEngine, secret_id};
 use super::ics;
 use super::net::{Network, Origin};
 use super::oauth::{
@@ -554,45 +554,60 @@ impl<'a, S: SecretStore> Google<'a, S> {
 
     /// What of an account's sign-in is not in the Keychain, as the sentence to show: the secret
     /// of the client it signed in with ([`CLIENT_MISSING`]) before its own sign-in
-    /// ([`SIGN_IN_MISSING`]), since signing in again needs the client first.
-    pub fn missing(&self, account: &SyncAccount) -> Result<Option<&'static str>> {
+    /// ([`SIGN_IN_MISSING`]), since signing in again needs the client first. Only what the
+    /// Keychain confirms is missing counts; [`NoSecret::Unreadable`] when it couldn't be read.
+    fn secrets_there(&self, account: &SyncAccount) -> Result<std::result::Result<(), NoSecret>> {
         let config = GoogleConfig::of(account)?;
-        Ok(if !self.has_client(&config.client_id) {
-            Some(CLIENT_MISSING)
-        } else if self.secrets.get(&secret_id(&account.id)).is_err() {
-            Some(SIGN_IN_MISSING)
-        } else {
-            None
+        Ok(engine::secret_there(
+            self.secrets,
+            &client_secret_id(config.client_id.trim()),
+            CLIENT_MISSING,
+        )
+        .and_then(|()| {
+            engine::secret_there(self.secrets, &secret_id(&account.id), SIGN_IN_MISSING)
+        }))
+    }
+
+    /// The sentence of [`Google::secrets_there`] for what the Keychain confirms is missing,
+    /// or `None` (also when it couldn't be read).
+    pub fn missing(&self, account: &SyncAccount) -> Result<Option<&'static str>> {
+        Ok(match self.secrets_there(account)? {
+            Err(NoSecret::Missing(detail)) => Some(detail),
+            _ => None,
         })
     }
 
-    /// [`Google::provider`] for a pass. `None`: the account's sign-in or its client's secret is
-    /// not in the Keychain (the vault came to another Mac, or the entry was removed), so no
-    /// token can be asked for. The account then waits for credentials with the sentence of
-    /// [`Google::missing`], and [`Google::reauthorize`] brings it back with its calendars and
-    /// events as they are.
+    /// [`Google::provider`] for a pass, or what stands in for it when the sign-in or its
+    /// client's secret couldn't be had from the Keychain ([`NoSecret`]): the engine then ends
+    /// the pass with nothing asked of a server. Only what the Keychain confirms is missing (the
+    /// vault came to another Mac, or the entry was removed) makes the account wait for
+    /// credentials, with the sentence of [`Google::missing`]; [`Google::reauthorize`] brings it
+    /// back with its calendars and events as they are. A Keychain that couldn't be read fails
+    /// the pass and changes nothing else. Reads only: a dry run or a vault copy records nothing.
     pub fn open(
         &self,
-        planner: &PlannerService,
         account: &SyncAccount,
-    ) -> Result<Option<CalDavProvider<OAuthBearer<'a, S>>>> {
-        if let Some(detail) = self.missing(account)? {
-            engine::credentials_missing(planner, &account.id, detail)?;
-            return Ok(None);
+    ) -> Result<std::result::Result<CalDavProvider<OAuthBearer<'a, S>>, NoSecret>> {
+        if let Err(without) = self.secrets_there(account)? {
+            return Ok(Err(without));
         }
-        self.provider(account).map(Some)
+        self.provider(account).map(Ok)
     }
 
     /// The provider for a stored Google account. Its refresh token and its client's secret are
     /// read from the Keychain when a token is needed, never from the planner.
     pub fn provider(&self, account: &SyncAccount) -> Result<CalDavProvider<OAuthBearer<'a, S>>> {
         let config = GoogleConfig::of(account)?;
+        match self.secrets_there(account)? {
+            Ok(()) => {}
+            Err(NoSecret::Missing(detail)) => return Err(Error::Invalid(detail.into())),
+            Err(NoSecret::Unreadable) => {
+                return Err(Error::Invalid(ProviderError::Keychain.to_string()));
+            }
+        }
         let client = self
             .client(&config.client_id)
             .map_err(|_| Error::Invalid(CLIENT_MISSING.into()))?;
-        if self.secrets.get(&secret_id(&account.id)).is_err() {
-            return Err(Error::Invalid(SIGN_IN_MISSING.into()));
-        }
         CalDavProvider::exact(
             self.network.clone(),
             self.bearer(&account.id, client),

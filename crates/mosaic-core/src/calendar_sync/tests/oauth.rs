@@ -786,8 +786,8 @@ impl SecretStore for Flaky {
         }
         self.inner.set(id, value)
     }
-    fn get(&self, id: &str) -> crate::Result<String> {
-        self.inner.get(id)
+    fn find(&self, id: &str) -> crate::Result<Option<String>> {
+        self.inner.find(id)
     }
     fn delete(&self, id: &str) {
         self.inner.delete(id);

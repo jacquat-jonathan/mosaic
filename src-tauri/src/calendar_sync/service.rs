@@ -19,7 +19,8 @@ use mosaic_core::calendar_subscriptions::SecretStore;
 use mosaic_core::calendar_sync::net::Network;
 use mosaic_core::calendar_sync::oauth::{Cancel, OAuthClient, Secret, SignInError, TokenCache};
 use mosaic_core::calendar_sync::{
-    AskedBy, SyncEngine, SyncMode, SyncOutcome, SyncProvider, SyncReport, caldav, engine, google,
+    AskedBy, NoSecret, SyncEngine, SyncMode, SyncOutcome, SyncProvider, SyncReport, caldav, engine,
+    google,
 };
 use mosaic_core::planner::{
     CreateEvent, PlannerEvent, PlannerService, SyncAccount, SyncAccountStatus, SyncLogEntry,
@@ -262,10 +263,16 @@ enum Run<'a> {
 async fn run_with<P: SyncProvider>(
     planner: &PlannerService,
     provider: &P,
+    secret_read: bool,
     account_id: &str,
     run: &Run<'_>,
 ) -> mosaic_core::Result<SyncReport> {
     let engine = SyncEngine::new(planner, provider);
+    let engine = if secret_read {
+        engine.with_secret_read()
+    } else {
+        engine
+    };
     match run {
         Run::Pass(asked_by) => {
             engine
@@ -276,6 +283,22 @@ async fn run_with<P: SyncProvider>(
     }
 }
 
+/// Runs `run` with the account's provider, or, when its secret couldn't be had from the
+/// Keychain, with what stands in for it ([`NoSecret`]): the engine then ends the pass with
+/// nothing asked of the server, as it ends one for that failure, and records only what a real
+/// pass would (nothing in a dry run or a vault copy).
+fn run_opened<P: SyncProvider>(
+    planner: &PlannerService,
+    opened: Result<P, NoSecret>,
+    account_id: &str,
+    run: &Run<'_>,
+) -> CmdResult<SyncReport> {
+    match opened {
+        Ok(provider) => wait(run_with(planner, &provider, true, account_id, run)),
+        Err(without) => wait(run_with(planner, &without, false, account_id, run)),
+    }
+}
+
 fn run<S: SecretStore>(
     planner: &PlannerService,
     backend: &Backend<S>,
@@ -283,41 +306,15 @@ fn run<S: SecretStore>(
     run: &Run<'_>,
 ) -> CmdResult<SyncReport> {
     match account.provider.as_str() {
-        caldav::PROVIDER => {
-            match caldav::open(planner, account, &backend.secrets, backend.network.clone())? {
-                Some(provider) => wait(run_with(planner, &provider, &account.id, run)),
-                None => without_secret(planner, &account.id, run),
-            }
-        }
-        google::PROVIDER => {
-            let google = backend.google();
-            match google.open(planner, account)? {
-                Some(provider) => wait(run_with(planner, &provider, &account.id, run)),
-                None => without_secret(planner, &account.id, run),
-            }
-        }
+        caldav::PROVIDER => run_opened(
+            planner,
+            caldav::open(account, &backend.secrets, backend.network.clone())?,
+            &account.id,
+            run,
+        ),
+        google::PROVIDER => run_opened(planner, backend.google().open(account)?, &account.id, run),
         _ => Err(invalid(UNKNOWN_KIND)),
     }
-}
-
-/// How a pass ends for an account whose secret is not in the Keychain: as the engine ends it
-/// for an account that waits for credentials (the core has just made it one) or is switched
-/// off. Nothing was asked of the server.
-fn without_secret(
-    planner: &PlannerService,
-    account_id: &str,
-    run: &Run<'_>,
-) -> CmdResult<SyncReport> {
-    let outcome = match account(planner, account_id)?.status {
-        SyncAccountStatus::Disabled => SyncOutcome::Disabled,
-        _ => SyncOutcome::NeedsCredentials,
-    };
-    Ok(SyncReport {
-        account_id: account_id.to_string(),
-        dry_run: matches!(run, Run::Preview(_)),
-        outcome,
-        calendars: Vec::new(),
-    })
 }
 
 /// How one pass of an account ended, for whoever shows it.

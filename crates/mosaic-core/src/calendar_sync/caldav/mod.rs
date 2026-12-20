@@ -14,7 +14,7 @@ pub use super::net::Network;
 pub use super::oauth::Authorizer;
 pub use http::{BasicAuth, CalendarAddress, Dialect, GENERIC, SetupRule};
 
-use super::engine::{self, SyncEngine, secret_id};
+use super::engine::{self, NoSecret, SyncEngine, secret_id};
 use super::ics;
 use super::model::{DecodeContext, RemoteCalendar, RemoteItem, RemoteSeries};
 use super::net::Origin;
@@ -1198,9 +1198,11 @@ pub fn provider(
     network: Network,
 ) -> Result<CalDavProvider<BasicAuth>> {
     let config = CalDavConfig::of(account)?;
-    let password = secrets
-        .get(&secret_id(&account.id))
-        .map_err(|_| Error::Invalid(PASSWORD_MISSING.into()))?;
+    let password = match secrets.find(&secret_id(&account.id)) {
+        Ok(Some(password)) => password,
+        Ok(None) => return Err(Error::Invalid(PASSWORD_MISSING.into())),
+        Err(_) => return Err(Error::Invalid(ProviderError::Keychain.to_string())),
+    };
     CalDavProvider::new(
         network,
         BasicAuth::new(config.username, password),
@@ -1210,21 +1212,22 @@ pub fn provider(
     .map_err(refused)
 }
 
-/// [`provider`] for a pass. `None`: the account's password is not in the Keychain (the vault
-/// came to another Mac, or the entry was removed), so nothing can be asked of the server. The
-/// account then waits for credentials with [`PASSWORD_MISSING`], and [`update_password`] brings
-/// it back with its calendars and events as they are.
+/// [`provider`] for a pass, or what stands in for it when the password couldn't be had from
+/// the Keychain ([`NoSecret`]): the engine then ends the pass with nothing asked of the server.
+/// Only a password the Keychain confirms is missing (the vault came to another Mac, or the
+/// entry was removed) makes the account wait for credentials, with [`PASSWORD_MISSING`];
+/// [`update_password`] brings it back with its calendars and events as they are. A Keychain
+/// that couldn't be read fails the pass and changes nothing else. Reads only: what a pass
+/// records is up to the engine, so a dry run or a vault copy records nothing.
 pub fn open(
-    planner: &PlannerService,
     account: &SyncAccount,
     secrets: &impl SecretStore,
     network: Network,
-) -> Result<Option<CalDavProvider<BasicAuth>>> {
-    if secrets.get(&secret_id(&account.id)).is_err() {
-        engine::credentials_missing(planner, &account.id, PASSWORD_MISSING)?;
-        return Ok(None);
+) -> Result<std::result::Result<CalDavProvider<BasicAuth>, NoSecret>> {
+    if let Err(without) = engine::secret_there(secrets, &secret_id(&account.id), PASSWORD_MISSING) {
+        return Ok(Err(without));
     }
-    provider(account, secrets, network).map(Some)
+    provider(account, secrets, network).map(Ok)
 }
 
 /// Saves a new password for an account after checking that the server accepts it, and lets the

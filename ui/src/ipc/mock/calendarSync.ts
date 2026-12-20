@@ -230,20 +230,33 @@ export function accountView(account: MockSyncAccount): SyncAccountView {
   };
 }
 
+/** Whether the account's secrets (and a Google account's client) are in the Keychain. */
+function secretThere(account: MockSyncAccount): boolean {
+  return account.secret && !(account.kind === "google" && !googleClientReady());
+}
+
 /**
- * What the host does before a pass when the account's secret is not in the Keychain: the account
- * waits for credentials with the core's sentence, nothing is asked of the server, and no failure
- * or wait is recorded. `true`: the pass does not run.
+ * What a pass does when the account's secret is not in the Keychain: the account waits for
+ * credentials with the core's sentence, nothing is asked of the server, and no failure or wait
+ * is recorded. A dry run (`record` false) records nothing. `true`: the pass does not run.
  */
-function withoutSecret(account: MockSyncAccount): boolean {
+function withoutSecret(account: MockSyncAccount, record: boolean): boolean {
+  if (secretThere(account)) return false;
   const clientGone = account.kind === "google" && !googleClientReady();
-  if (account.secret && !clientGone) return false;
-  if (account.status === "active" || account.status === "needs_setup")
+  if (record && (account.status === "active" || account.status === "needs_setup"))
     Object.assign(account, {
       status: "needs_credentials",
       status_detail: account.kind !== "google" ? PASSWORD_MISSING : clientGone ? CLIENT_MISSING : SIGN_IN_MISSING,
     });
   return true;
+}
+
+/** `engine::waits_for_missing_secret`: waits for credentials only because a secret was missing. */
+function waitsForMissingSecret(account: MockSyncAccount): boolean {
+  return (
+    account.status === "needs_credentials" &&
+    [PASSWORD_MISSING, SIGN_IN_MISSING, CLIENT_MISSING].includes(account.status_detail ?? "")
+  );
 }
 
 function readOnly(link: MockSyncLink): ReadOnlyReason | null {
@@ -371,11 +384,14 @@ export function mockSyncPreview(account: MockSyncAccount, calendarIds: string[])
     if (!account.calendars.some((calendar) => calendar.id === id)) throw err("not_found", `not found: calendar ${id}`);
   // Not while a pass of the account runs, as in the host.
   if (account.running) throw err("invalid", BUSY);
-  if (withoutSecret(account))
+  if (account.status === "disabled" || account.status === "needs_credentials")
+    return { account_id: account.id, dry_run: true, outcome: { kind: account.status }, calendars: [] };
+  if (M.sync.vaultCopy) return { account_id: account.id, dry_run: true, outcome: { kind: "vault_copy" }, calendars: [] };
+  if (withoutSecret(account, false))
     return {
       account_id: account.id,
       dry_run: true,
-      outcome: { kind: account.status === "disabled" ? "disabled" : "needs_credentials" },
+      outcome: { kind: "needs_credentials" },
       calendars: [],
     };
   return {
@@ -399,12 +415,15 @@ export function mockSyncPass(account: MockSyncAccount) {
   // Whose pass this is: "Sync now" is one pass for the person, however often it was chosen.
   const person = account.person;
   account.person = false;
-  if (withoutSecret(account)) return;
+  // Like the engine: an account that waited only for a missing secret syncs again once it is back.
+  if (!M.sync.vaultCopy && waitsForMissingSecret(account) && secretThere(account))
+    Object.assign(account, { status: "active", status_detail: null, retry_at: null, last_error: null });
   if (M.sync.vaultCopy || account.status === "disabled" || account.status === "needs_credentials") return;
   // Like the engine: Mosaic's own wait after a failed pass is for passes nobody asked for; a
   // wait the server asked for holds whoever asks.
   const waits = !!account.retry_at && Date.parse(account.retry_at) > Date.now();
   if (waits && !(person && !account.retry_asked_by_server)) return;
+  if (withoutSecret(account, true)) return;
   const at = plannerNow();
   let changed = false,
     first = false;

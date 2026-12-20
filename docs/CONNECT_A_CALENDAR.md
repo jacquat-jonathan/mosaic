@@ -172,8 +172,9 @@ hold a password, a Google sign-in or the secret of your Google sign-in client: t
 the Keychain of the Mac where you entered them. When Mosaic finds none for an account (the
 vault was opened on another Mac, the Mac was set up again, or the entry was deleted in
 Keychain Access), it asks nothing of the calendar server and shows the account as waiting for
-you. Nothing is retried, counted as a failure or deleted meanwhile; changes you make in Mosaic
-wait.
+you. Nothing is sent, counted as a failure or deleted meanwhile; changes you make in Mosaic
+wait. Mosaic looks in the Keychain again every 15 minutes (it asks no server for that): if the
+entry comes back, from a restored Keychain say, the account syncs again by itself.
 
 - A **CalDAV** account (iCloud, Fastmail, Nextcloud) shows **Needs your password** with "This
   calendar account's password is not in this Mac's Keychain; enter it again." Choose
@@ -189,9 +190,11 @@ were synced stay the same events, and nothing is imported a second time. A vault
 copied rather than moved also has to be chosen first: see
 [A copied or restored vault](#a-copied-or-restored-vault).
 
-Mosaic can't tell an entry that is missing from one macOS refused to let it read (when you
-answered **Deny** to the Keychain's question, say): both show as above, and entering the
-password or signing in again is the way back in either case.
+A Keychain that is locked, or a Keychain question you answered with **Deny** or **Cancel**, is
+not a missing entry: the sync fails with "The account's sign-in couldn't be read from or saved
+in the Keychain" and Mosaic tries again by itself after a short wait, as after any failed sync.
+Unlock the Keychain (or answer **Allow**) and choose **Sync now**; you don't need to enter
+anything again.
 
 ## When something looks wrong
 

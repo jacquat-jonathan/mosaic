@@ -62,6 +62,11 @@ pub enum ProviderError {
     /// stops; what was in the Keychain is still there.
     #[error("the account's sign-in couldn't be read from or saved in the Keychain")]
     Keychain,
+    /// The Keychain confirmed that the account's secret is not in it (the vault came from
+    /// another Mac, or the entry was removed); the text says which secret and what to do.
+    /// Nothing was asked of the server. The account waits for credentials.
+    #[error("{0}")]
+    SecretMissing(&'static str),
 }
 
 /// What has to be set up outside Mosaic before an account can sync.

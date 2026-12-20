@@ -179,28 +179,28 @@ pub fn remove_account(
 /// with `detail` as its sentence, as after a refused sign-in, so the person is led to enter them
 /// again. Nothing was asked of the server, so no failure is counted and no wait is set. An
 /// account that is switched off or waits for credentials already stays as it is.
-pub fn credentials_missing(
+fn credentials_missing(
     planner: &PlannerService,
     account_id: &str,
     detail: &str,
-) -> Result<SyncAccount> {
-    let at = stamp(Utc::now());
+    at: &str,
+) -> Result<()> {
     let mut store = planner.write_store()?;
     let account = store.sync_account(account_id)?;
     if !matches!(
         account.status,
         SyncAccountStatus::Active | SyncAccountStatus::NeedsSetup
     ) {
-        return Ok(account);
+        return Ok(());
     }
     let account = store.sync_set_account_status(
         account_id,
         SyncAccountStatus::NeedsCredentials,
         Some(detail),
-        &at,
+        at,
     )?;
     store.sync_write_log(
-        &at,
+        at,
         &LogEntry {
             account_id: Some(account_id),
             title: &account.name,
@@ -209,8 +209,117 @@ pub fn credentials_missing(
             detail: Some(detail),
             ..LogEntry::default()
         },
-    )?;
-    Ok(account)
+    )
+}
+
+/// The sentences an account waits for credentials with when its secret was not in the Keychain
+/// ([`ProviderError::SecretMissing`]), rather than because the server refused it.
+const SECRET_MISSING: [&str; 3] = [
+    super::caldav::PASSWORD_MISSING,
+    super::google::SIGN_IN_MISSING,
+    super::google::CLIENT_MISSING,
+];
+
+/// Whether the account waits for credentials only because its secret was not in this Mac's
+/// Keychain. Such an account is looked at again on the timer: when the secret is back (the
+/// Keychain restored, say), a pass started with it ([`SyncEngine::with_secret_read`]) lets it
+/// sync again without the person entering anything. Nothing is asked of the server meanwhile.
+pub fn waits_for_missing_secret(account: &SyncAccount) -> bool {
+    account.status == SyncAccountStatus::NeedsCredentials
+        && account
+            .status_detail
+            .as_deref()
+            .is_some_and(|detail| SECRET_MISSING.contains(&detail))
+}
+
+/// Stands in for an account's provider when its secret couldn't be had from the Keychain: every
+/// request fails before anything is sent, so the engine ends the pass as it ends one for that
+/// failure, with nothing asked of the server. [`NoSecret::Missing`]: the Keychain confirmed the
+/// entry is not there, and the account waits for credentials. [`NoSecret::Unreadable`]: it
+/// couldn't be read (locked, the read refused or cancelled), which says nothing about the
+/// sign-in: the pass fails as [`ProviderError::Keychain`] with the usual wait, and the account's
+/// state stays as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoSecret {
+    Missing(&'static str),
+    Unreadable,
+}
+
+impl NoSecret {
+    fn error(&self) -> ProviderError {
+        match self {
+            NoSecret::Missing(detail) => ProviderError::SecretMissing(detail),
+            NoSecret::Unreadable => ProviderError::Keychain,
+        }
+    }
+}
+
+impl SyncProvider for NoSecret {
+    async fn calendars(&self) -> std::result::Result<Vec<RemoteCalendar>, ProviderError> {
+        Err(self.error())
+    }
+
+    async fn changes(
+        &self,
+        _: &str,
+        _: Option<&str>,
+        _: &[(String, String)],
+    ) -> std::result::Result<ChangeSet, ProviderError> {
+        Err(self.error())
+    }
+
+    async fn fetch(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> std::result::Result<Option<RemoteItem>, ProviderError> {
+        Err(self.error())
+    }
+
+    async fn create(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> std::result::Result<String, ProviderError> {
+        Err(self.error())
+    }
+
+    async fn update(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> std::result::Result<(), ProviderError> {
+        Err(self.error())
+    }
+
+    async fn delete(&self, _: &str, _: &str, _: &str) -> std::result::Result<(), ProviderError> {
+        Err(self.error())
+    }
+
+    fn decode(&self, _: &str, _: &DecodeContext) -> Vec<super::model::RemoteSeries> {
+        Vec::new()
+    }
+
+    fn encode(&self, _: &EncodeRequest<'_>) -> std::result::Result<String, ProviderError> {
+        Err(self.error())
+    }
+}
+
+/// What the Keychain gave for one secret of an account: `Ok(())` when it is there, `missing`
+/// when the Keychain confirmed it is not, [`NoSecret::Unreadable`] when it couldn't be read.
+pub(super) fn secret_there(
+    secrets: &impl SecretStore,
+    id: &str,
+    missing: &'static str,
+) -> std::result::Result<(), NoSecret> {
+    match secrets.find(id) {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(NoSecret::Missing(missing)),
+        Err(_) => Err(NoSecret::Unreadable),
+    }
 }
 
 /// What reading an account's items needs: the keys `default_timezone` and `own_addresses` of its
@@ -278,6 +387,7 @@ fn stops_account(error: &ProviderError) -> bool {
             | ProviderError::Setup(..)
             | ProviderError::Forbidden
             | ProviderError::Keychain
+            | ProviderError::SecretMissing(_)
     )
 }
 
@@ -289,6 +399,7 @@ pub struct SyncEngine<'a, P, C = SystemClock> {
     provider: &'a P,
     clock: C,
     interrupt: Option<Interrupt<'a>>,
+    secret_read: bool,
 }
 
 impl<'a, P: SyncProvider> SyncEngine<'a, P, SystemClock> {
@@ -298,6 +409,7 @@ impl<'a, P: SyncProvider> SyncEngine<'a, P, SystemClock> {
             provider,
             clock: SystemClock,
             interrupt: None,
+            secret_read: false,
         }
     }
 }
@@ -309,7 +421,16 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             provider: self.provider,
             clock,
             interrupt: self.interrupt,
+            secret_read: self.secret_read,
         }
+    }
+
+    /// The provider was made with the account's secret just read from the Keychain. A pass of
+    /// an account that waits for credentials only because that secret was missing
+    /// ([`waits_for_missing_secret`]) then puts it back to syncing first, and runs.
+    pub fn with_secret_read(mut self) -> Self {
+        self.secret_read = true;
+        self
     }
 
     /// Stops the pass, as a crash would, at the first step boundary for which `interrupt` says so.
@@ -402,7 +523,15 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         asked_by: AskedBy,
     ) -> Result<SyncReport> {
         let dry_run = mode == SyncMode::Plan;
-        let account = self.planner.store()?.sync_account(account_id)?;
+        let mut account = self.planner.store()?.sync_account(account_id)?;
+        if self.secret_read
+            && !dry_run
+            && waits_for_missing_secret(&account)
+            && !self.planner.sync_vault_is_copy()?
+            && self.planner.sync_in_home_vault()?
+        {
+            account = self.secret_found(&account)?;
+        }
         let mut report = SyncReport {
             account_id: account.id.clone(),
             dry_run,
@@ -457,6 +586,12 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             Err(Stop::Provider(ProviderError::Auth)) => {
                 if !dry_run {
                     self.needs_credentials(&account.id)?;
+                }
+                report.outcome = SyncOutcome::NeedsCredentials;
+            }
+            Err(Stop::Provider(ProviderError::SecretMissing(detail))) => {
+                if !dry_run {
+                    credentials_missing(self.planner, &account.id, detail, &self.at())?;
                 }
                 report.outcome = SyncOutcome::NeedsCredentials;
             }
@@ -519,6 +654,30 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             }
         }
         Ok(report)
+    }
+
+    /// See [`SyncEngine::with_secret_read`]: the account syncs again, and the log says why.
+    fn secret_found(&self, account: &SyncAccount) -> Result<SyncAccount> {
+        let at = self.at();
+        let mut store = self.planner.write_store()?;
+        let current = store.sync_account(&account.id)?;
+        if !waits_for_missing_secret(&current) {
+            return Ok(current);
+        }
+        let found =
+            store.sync_set_account_status(&account.id, SyncAccountStatus::Active, None, &at)?;
+        store.sync_write_log(
+            &at,
+            &LogEntry {
+                account_id: Some(&account.id),
+                title: &account.name,
+                action: "account",
+                result: "ok",
+                detail: Some("the account's sign-in is in this Mac's Keychain again"),
+                ..LogEntry::default()
+            },
+        )?;
+        Ok(found)
     }
 
     fn needs_credentials(&self, account_id: &str) -> Result<()> {

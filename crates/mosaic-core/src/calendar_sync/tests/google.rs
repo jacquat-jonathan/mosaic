@@ -17,7 +17,8 @@ use crate::calendar_sync::testing::{
     MemorySecrets, OTHER_SITE_HOST, Recorded, browse,
 };
 use crate::calendar_sync::{
-    ReadOnlyReason, SetupProblem, SyncEngine, SyncMode, SyncOutcome, secret_id,
+    AskedBy, NoSecret, ProviderError, ReadOnlyReason, SetupProblem, SyncEngine, SyncMode,
+    SyncOutcome, secret_id,
 };
 use crate::planner::{
     EventSyncInfo, PlannerService, SyncAccount, SyncAccountStatus, SyncCalendar, SyncLinkState,
@@ -1203,13 +1204,9 @@ fn a_sign_in_that_is_not_in_the_keychain_is_asked_for_again_with_no_request_and_
     bench.server.put("work", "a.ics", &on_day("a", "Alpha", 2));
     bench.sync();
     let oauth = bench.server.google();
-    let open = || {
-        bench
-            .google()
-            .open(&bench.planner, &account(&bench))
-            .unwrap()
-    };
-    assert!(open().is_some());
+    let open = || bench.google().open(&account(&bench)).unwrap().err();
+    let pass = || bench.pass_as_the_app(SyncMode::Apply, AskedBy::Schedule);
+    assert_eq!(open(), None);
     assert_eq!(bench.google().missing(&account(&bench)).unwrap(), None);
 
     // The vault was opened on another Mac: neither the sign-in nor the client is in its Keychain.
@@ -1217,7 +1214,9 @@ fn a_sign_in_that_is_not_in_the_keychain_is_asked_for_again_with_no_request_and_
     bench.secrets.delete(&client_secret_id(CLIENT_ID));
     bench.server.take_requests();
     let asked = oauth.requests().len();
-    assert!(open().is_none());
+    assert_eq!(open(), Some(NoSecret::Missing(CLIENT_MISSING)));
+    assert_eq!(account(&bench).status, SyncAccountStatus::Active);
+    assert_eq!(pass().outcome, SyncOutcome::NeedsCredentials);
     let waiting = account(&bench);
     assert_eq!(waiting.status, SyncAccountStatus::NeedsCredentials);
     // The client comes first: signing in again needs it.
@@ -1250,18 +1249,79 @@ fn a_sign_in_that_is_not_in_the_keychain_is_asked_for_again_with_no_request_and_
     )
     .unwrap();
     assert_eq!(account(&bench).status, SyncAccountStatus::Active);
-    assert!(open().is_some());
+    assert_eq!(open(), None);
     bench.sync();
     assert_eq!(bench.titles(), ["Alpha"]);
     assert_eq!(bench.remote_titles("work"), ["Alpha"]);
 
     // Only the sign-in gone, on an account that was syncing: it says which.
     bench.secrets.delete(&secret_id(&bench.account.id));
-    assert!(open().is_none());
+    assert_eq!(open(), Some(NoSecret::Missing(SIGN_IN_MISSING)));
+    assert_eq!(pass().outcome, SyncOutcome::NeedsCredentials);
     assert_eq!(
         account(&bench).status_detail.as_deref(),
         Some(SIGN_IN_MISSING)
     );
+}
+
+#[test]
+fn a_google_keychain_that_cant_be_read_fails_the_pass_without_asking_for_a_new_sign_in() {
+    let bench = as_google(Bench::new);
+    bench.server.put("work", "a.ics", &on_day("a", "Alpha", 2));
+    bench.sync();
+    let oauth = bench.server.google();
+    bench.server.take_requests();
+    let asked = oauth.requests().len();
+    // Neither the client's secret nor the sign-in can be read; both are still there.
+    bench.secrets.fail_reads(true);
+    assert_eq!(
+        bench.google().open(&account(&bench)).unwrap().err(),
+        Some(NoSecret::Unreadable)
+    );
+    assert_eq!(bench.google().missing(&account(&bench)).unwrap(), None);
+    let report = bench.pass_as_the_app(SyncMode::Apply, AskedBy::Schedule);
+    let keychain = ProviderError::Keychain.to_string();
+    assert!(
+        matches!(&report.outcome, SyncOutcome::Failed { message, retry_at: Some(_) } if *message == keychain),
+        "{report:?}"
+    );
+    let failed = account(&bench);
+    assert_eq!(
+        (failed.status, failed.status_detail, failed.failures),
+        (SyncAccountStatus::Active, None, 1)
+    );
+    assert!(bench.server.requests().is_empty());
+    assert_eq!(oauth.requests().len(), asked);
+    // Readable again: the next pass after the wait works, nobody signed in again.
+    bench.secrets.fail_reads(false);
+    bench.clock.advance(Duration::minutes(2));
+    assert_eq!(
+        bench
+            .pass_as_the_app(SyncMode::Apply, AskedBy::Schedule)
+            .outcome,
+        SyncOutcome::Completed
+    );
+    assert_eq!(account(&bench).failures, 0);
+}
+
+#[test]
+fn a_google_account_that_waited_for_its_missing_sign_in_syncs_again_once_it_is_back() {
+    let bench = as_google(Bench::new);
+    bench.server.put("work", "a.ics", &on_day("a", "Alpha", 2));
+    bench.sync();
+    let id = secret_id(&bench.account.id);
+    let saved = bench.secrets.get(&id).unwrap();
+    bench.secrets.delete(&id);
+    let pass = || bench.pass_as_the_app(SyncMode::Apply, AskedBy::Schedule);
+    assert_eq!(pass().outcome, SyncOutcome::NeedsCredentials);
+    assert_eq!(
+        account(&bench).status_detail.as_deref(),
+        Some(SIGN_IN_MISSING)
+    );
+    bench.secrets.set(&id, &saved).unwrap();
+    assert_eq!(pass().outcome, SyncOutcome::Completed);
+    assert_eq!(account(&bench).status, SyncAccountStatus::Active);
+    assert_eq!(bench.titles(), ["Alpha"]);
 }
 
 #[test]

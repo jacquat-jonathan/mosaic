@@ -383,9 +383,12 @@ pub trait SyncProvider: Sync {
     that ended this way it is left out of the queue until it is changed (see
     [Google's calendars](#googles-calendars)). A provider must not return this when the
     question could not be asked or was not answered completely: that is an ordinary failure.
-  - `Keychain`: the Keychain could not be read or written while a sign-in was renewed. The
-    pass stops; the account is **not** marked `needs_credentials`, since nothing says the
-    sign-in is bad.
+  - `Keychain`: the Keychain could not be read (at the start of a pass, or while a sign-in
+    was renewed) or written. The pass stops with the usual wait; the account is **not** marked
+    `needs_credentials`, since nothing says the sign-in is bad.
+  - `SecretMissing`: the Keychain confirmed the account's secret is not in it. Only the
+    stand-in provider of [Secrets](#secrets) returns it; the account waits for credentials
+    with the error's sentence, and no failure is counted.
 - `calendar_addresses(calendar)` gives the addresses that count as the account's own in one
   calendar only. The engine adds them to `own_addresses` when it reads that calendar's items.
 - `decode` reports why a series is read-only (`RemoteSeries::read_only`). The scheduling rules
@@ -1043,16 +1046,41 @@ A Google account has no password. Its refresh token is under the same name
 [Signing in with OAuth](#signing-in-with-oauth) for what is kept out of where, and its test.
 
 **A secret that is not in the Keychain** (the vault was opened on another Mac, or the entry was
-removed) is not a failed pass. `caldav::open` and `Google::open` are what a pass starts with:
-they return `None` when the password, the refresh token or the client's secret can't be read,
-after `engine::credentials_missing` has put an `active` or `needs_setup` account into
-`needs_credentials` with a sentence as its `status_detail` (`caldav::PASSWORD_MISSING`,
-`google::SIGN_IN_MISSING`, `google::CLIENT_MISSING`; the client comes first, since signing in
-again needs it). No request is made, no failure is counted, no wait is set, and one line goes
-to the sync log. `update_password` and `reauthorize` bring the account back as it is: same
-id, calendars, links and cursors, so nothing is imported twice. `SecretStore::get` can't tell
-"missing" from "macOS refused the read", so both end here; entering the secret again is the
-way back in either case.
+removed) is not a failed pass. `SecretStore::find` tells the two cases apart: `Ok(None)` only
+when the Keychain confirmed there is no such entry, `Err` when it couldn't be read (locked,
+interaction not allowed, the unlock prompt cancelled, `security` couldn't start). `caldav::open`
+and `Google::open` are what a pass starts with. They only read: they give the provider, or an
+`engine::NoSecret` that stands in for it and fails every request before anything is sent, and
+the engine ends the pass as it ends one for that failure, so a dry run and a vault copy record
+nothing:
+
+- **Confirmed missing** (`NoSecret::Missing`, `ProviderError::SecretMissing`): an `active` or
+  `needs_setup` account goes to `needs_credentials` with a sentence as its `status_detail`
+  (`caldav::PASSWORD_MISSING`, `google::SIGN_IN_MISSING`, `google::CLIENT_MISSING`; the client
+  comes first, since signing in again needs it). No request is made, no failure is counted, no
+  wait is set, and one line goes to the sync log. `update_password` and `reauthorize` bring
+  the account back as it is: same id, calendars, links and cursors, so nothing is imported
+  twice.
+- **Couldn't be read** (`NoSecret::Unreadable`): the pass fails as `ProviderError::Keychain`,
+  with a failure counted and the usual wait, and the account's state is left as it is. The
+  next pass after the wait reads the Keychain again; nobody has to enter anything.
+- **Back again**: an account that waits for credentials only because of one of the three
+  sentences above (`engine::waits_for_missing_secret`) stays on the timer. Its pass reads the
+  Keychain and asks no server; when the secret is there again (the Keychain restored from a
+  backup, say), the engine is started `with_secret_read`, puts the account back to `active`
+  with a line in the log ("the account's sign-in is in this Mac's Keychain again"), and the
+  pass runs. A sign-in the server refused is not this: it waits for the person.
+
+The macOS store reads with `security find-generic-password … -w`. `security` exits with the
+low byte of the `OSStatus` it failed with, so `errSecItemNotFound` (-25300) is exit status 44;
+that exit status, and only it, is read as "not there" (`ITEM_NOT_FOUND_EXIT`). Every other
+failure (`errSecInteractionNotAllowed` → 36, `errSecUserCanceled` → 128, `errSecAuthFailed` → 51,
+a locked or missing keychain) is a read that failed. **Not verified on a Mac** from where this
+was built (it follows from how `security` reports errors and is what scripts that use it
+check); step 15 of [First run against a real account](#first-run-against-a-real-account)
+checks it. If it is wrong, a missing entry shows as "the account's sign-in couldn't be read
+from or saved in the Keychain" after every pass instead of **Needs your password**: nothing
+is lost, and Reconnect still works.
 
 The Keychain is written by `/usr/bin/security -i` with the command, and with it the secret, on
 the tool's standard input. A secret is never a command-line argument, which other programs on
@@ -1113,7 +1141,7 @@ What the Tauri commands take from the core (`src-tauri/src/calendar_sync/service
 | Start a sign-in | `Google::begin_sign_in(client_id)` → `PendingSignIn` | Open `url()` in the system browser (the one new capability the host needs). Never log or store the address. Keep `canceller()` for a Cancel button. |
 | Connect | `Google::connect(planner, sign_in, ConnectRequest { name, address, default_timezone })` → account and calendars | Waits up to five minutes for the browser. Calendars come switched off; show `SyncEngine::preview` before switching one on, as for CalDAV. |
 | Sign in again | `Google::reauthorize(planner, sign_in, account_id)` | For `needs_credentials`, or after the client was replaced. |
-| Sync | `Google::open(planner, &account)`, then `SyncEngine::new(planner, &provider)` | One `Google` per process shares the access tokens (`Google::new` uses the process-wide cache). `open` returns `None` when the Keychain lacks the client secret or the sign-in: the account is then `needs_credentials` and the pass ends as that, with nothing sent. `Google::missing(&account)` says which of the two it is. |
+| Sync | `Google::open(&account)`, then `SyncEngine::new(planner, &provider).with_secret_read()`, or `SyncEngine::new(planner, &no_secret)` | One `Google` per process shares the access tokens (`Google::new` uses the process-wide cache). `open` only reads: it gives `Err(NoSecret)` when the Keychain confirms the client secret or the sign-in is missing (the pass then makes the account `needs_credentials`, with nothing sent) or can't be read (the pass fails with the usual wait). `Google::missing(&account)` says which secret is missing. See [Secrets](#secrets). |
 | Remove | `Google::remove_account(planner, account_id, trash_events)` → `bool` | `false`: say that Google didn't confirm and that access can be removed in the Google account. |
 | List again | `PlannerService::sync_relist_calendar(calendar_id)` | Offer when `SyncCalendar::cannot_read_changes`. |
 
@@ -1258,6 +1286,15 @@ connecting a calendar that matters, in Settings › Calendar accounts.
 13. **Password**: revoke the app-specific password. Mosaic must pause the account and ask for
     a new one, without losing an edit made meanwhile.
 14. Only then switch on a real calendar, **read-only in Mosaic first** for a few days.
+15. **Keychain** (once, on a Mac): lock the login keychain (Keychain Access › File › Lock
+    Keychain "login") and choose **Sync now**, then **Cancel** at the unlock prompt. The account
+    must show **Last sync failed** with "The account's sign-in couldn't be read from or saved
+    in the Keychain", **not** Needs your password; unlock and Sync now again after a minute:
+    it syncs. Then delete the account's entry (`calsync-<id>` under
+    `com.mosaic.calendar-subscription`) in Keychain Access and Sync now: it must show **Needs
+    your password**. In Terminal, `security find-generic-password -s
+    com.mosaic.calendar-subscription -a nothing-here -w; echo $?` must print 44 (the exit status
+    Mosaic reads as "not there"; see [Secrets](#secrets)).
 
 If anything differs from this list, the sync log (**Recent sync activity** in the settings
 section; `sync_log`) says what was sent. Things that
@@ -1379,9 +1416,11 @@ host's tests pins it.
   first-run list).
 - **`calendar-sync-changed`** is sent when a pass starts and when it ends, and after every
   command that changes an account or a calendar. The views read the overview again.
-- A pass that can't start because the Keychain lacks the account's secret records no wait:
-  it is tried again at the next interval, and the sentence is shown as the account's last
-  error.
+- A pass that finds the account's secret missing from the Keychain records no wait and
+  makes the account `needs_credentials` with the sentence as its state. The timer still looks
+  at such an account every interval, reading only the Keychain, and it syncs again by itself
+  once the secret is back ([Secrets](#secrets)). A Keychain that can't be read fails the pass
+  with the usual wait instead.
 
 ### What the person sees
 

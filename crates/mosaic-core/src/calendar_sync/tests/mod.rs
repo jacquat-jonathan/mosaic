@@ -362,6 +362,44 @@ impl Bench {
         block_on(engine.sync_account(&self.account.id, mode)).unwrap()
     }
 
+    fn run_with<P: SyncProvider>(
+        &self,
+        provider: &P,
+        secret_read: bool,
+        mode: SyncMode,
+        asked: super::AskedBy,
+    ) -> SyncReport {
+        let engine = SyncEngine::new(&self.planner, provider).with_clock(&self.clock);
+        let engine = if secret_read {
+            engine.with_secret_read()
+        } else {
+            engine
+        };
+        block_on(engine.sync_account_for(&self.account.id, mode, asked)).unwrap()
+    }
+
+    /// A pass started the way the app starts one: with the provider the account's `open` makes
+    /// from what the Keychain holds now, or what stands in for it when that is not to be had.
+    pub(super) fn pass_as_the_app(&self, mode: SyncMode, asked: super::AskedBy) -> SyncReport {
+        let account = self
+            .planner
+            .store()
+            .unwrap()
+            .sync_account(&self.account.id)
+            .unwrap();
+        if account.provider == super::google::PROVIDER {
+            match self.google().open(&account).unwrap() {
+                Ok(provider) => self.run_with(&provider, true, mode, asked),
+                Err(without) => self.run_with(&without, false, mode, asked),
+            }
+        } else {
+            match dav::open(&account, &self.secrets, self.server.network()).unwrap() {
+                Ok(provider) => self.run_with(&provider, true, mode, asked),
+                Err(without) => self.run_with(&without, false, mode, asked),
+            }
+        }
+    }
+
     /// The pass a person asks for with "Sync now".
     pub(super) fn sync_now(&self) -> SyncReport {
         let provider = self.provider();

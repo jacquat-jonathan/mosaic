@@ -364,6 +364,34 @@ fn assert_does_not_sync(copy: &Bench) {
     let provider = copy.provider();
     let engine = crate::calendar_sync::SyncEngine::new(&copy.planner, &provider);
     assert!(super::block_on(engine.refresh_calendars(&copy.account.id)).is_err());
+    // Nor does it record anything when this Mac's Keychain has no secret for the account, or
+    // can't be read: not a status, not a log line, in a pass or a dry run.
+    let id = crate::calendar_sync::secret_id(&copy.account.id);
+    let saved = crate::calendar_subscriptions::SecretStore::get(&copy.secrets, &id).unwrap();
+    let state = || {
+        (
+            copy.planner.sync_accounts().unwrap(),
+            copy.planner.sync_log(None, 1000).unwrap().len(),
+        )
+    };
+    let before = state();
+    let modes = [
+        crate::calendar_sync::SyncMode::Plan,
+        crate::calendar_sync::SyncMode::Apply,
+    ];
+    crate::calendar_subscriptions::SecretStore::delete(&copy.secrets, &id);
+    for mode in modes {
+        let report = copy.pass_as_the_app(mode, crate::calendar_sync::AskedBy::Person);
+        assert_eq!(report.outcome, crate::calendar_sync::SyncOutcome::VaultCopy);
+    }
+    crate::calendar_subscriptions::SecretStore::set(&copy.secrets, &id, &saved).unwrap();
+    copy.secrets.fail_reads(true);
+    for mode in modes {
+        let report = copy.pass_as_the_app(mode, crate::calendar_sync::AskedBy::Person);
+        assert_eq!(report.outcome, crate::calendar_sync::SyncOutcome::VaultCopy);
+    }
+    copy.secrets.fail_reads(false);
+    assert_eq!(state(), before);
     assert!(
         copy.server.requests().is_empty(),
         "a copy of a vault sent something on its own"

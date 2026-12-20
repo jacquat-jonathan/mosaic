@@ -9,7 +9,7 @@ use crate::calendar_sync::engine::SyncEngine;
 use crate::calendar_sync::testing::{
     FakeCalDav, Fault, HOST, MemorySecrets, OTHER_SITE_HOST, PARTITION_HOST, PutEtag, Recorded,
 };
-use crate::calendar_sync::{SyncMode, SyncOutcome, secret_id};
+use crate::calendar_sync::{AskedBy, NoSecret, ProviderError, SyncMode, SyncOutcome, secret_id};
 use crate::planner::{PlannerService, SyncAccountStatus, SyncAction};
 use chrono::Duration;
 
@@ -962,20 +962,20 @@ fn a_password_that_is_not_in_the_keychain_is_asked_for_again_with_no_request_and
     bench.sync();
     let stored = || bench.planner.sync_accounts().unwrap().remove(0);
     let open = || {
-        dav::open(
-            &bench.planner,
-            &stored(),
-            &bench.secrets,
-            bench.server.network(),
-        )
-        .unwrap()
+        dav::open(&stored(), &bench.secrets, bench.server.network())
+            .unwrap()
+            .err()
     };
-    assert!(open().is_some());
+    let pass = || bench.pass_as_the_app(SyncMode::Apply, AskedBy::Schedule);
+    assert_eq!(open(), None);
 
     // The vault was opened on another Mac, or the Keychain entry was removed.
     bench.secrets.delete(&secret_id(&bench.account.id));
     bench.server.take_requests();
-    assert!(open().is_none());
+    assert_eq!(open(), Some(NoSecret::Missing(dav::PASSWORD_MISSING)));
+    // Looking is not recording: only a pass changes the account.
+    assert_eq!(stored().status, SyncAccountStatus::Active);
+    assert_eq!(pass().outcome, SyncOutcome::NeedsCredentials);
     let account = stored();
     assert_eq!(account.status, SyncAccountStatus::NeedsCredentials);
     assert_eq!(
@@ -996,7 +996,7 @@ fn a_password_that_is_not_in_the_keychain_is_asked_for_again_with_no_request_and
     };
     assert_eq!(lines(), 1);
     // Later passes say the same once more to nobody: the account already waits.
-    assert!(open().is_none());
+    assert_eq!(pass().outcome, SyncOutcome::NeedsCredentials);
     assert_eq!(lines(), 1);
     assert!(bench.server.requests().is_empty());
 
@@ -1020,8 +1020,149 @@ fn a_password_that_is_not_in_the_keychain_is_asked_for_again_with_no_request_and
         .sync_set_account_status(&bench.account.id, SyncAccountStatus::Disabled, None)
         .unwrap();
     bench.secrets.delete(&secret_id(&bench.account.id));
-    assert!(open().is_none());
+    assert_eq!(pass().outcome, SyncOutcome::Disabled);
     assert_eq!(stored().status, SyncAccountStatus::Disabled);
+}
+
+#[test]
+fn a_keychain_that_cant_be_read_fails_the_pass_and_leaves_the_account_as_it_is() {
+    let bench = Bench::new();
+    bench.server.put("work", "a.ics", &on_day("a", "Alpha", 2));
+    bench.sync();
+    let stored = || bench.planner.sync_accounts().unwrap().remove(0);
+    // Locked after the Mac woke, the unlock prompt cancelled, `security` not started: the
+    // password is still there, the read fails.
+    bench.secrets.fail_reads(true);
+    bench.server.take_requests();
+    assert_eq!(
+        dav::open(&stored(), &bench.secrets, bench.server.network())
+            .unwrap()
+            .err(),
+        Some(NoSecret::Unreadable)
+    );
+    let report = bench.pass_as_the_app(SyncMode::Apply, AskedBy::Schedule);
+    let keychain = ProviderError::Keychain.to_string();
+    assert!(
+        matches!(&report.outcome, SyncOutcome::Failed { message, retry_at: Some(_) } if *message == keychain),
+        "{report:?}"
+    );
+    let account = stored();
+    // Not a sign-in to ask for again: the account still syncs, after the usual wait.
+    assert_eq!(account.status, SyncAccountStatus::Active);
+    assert_eq!(account.status_detail, None);
+    assert_eq!(account.failures, 1);
+    assert!(account.backoff_until.is_some());
+    assert_eq!(account.last_error.as_deref(), Some(keychain.as_str()));
+    assert!(bench.server.requests().is_empty());
+    // Within the wait, the timer's pass waits; the next one after it works.
+    assert!(matches!(
+        bench
+            .pass_as_the_app(SyncMode::Apply, AskedBy::Schedule)
+            .outcome,
+        SyncOutcome::Waiting { .. }
+    ));
+    bench.secrets.fail_reads(false);
+    bench.clock.advance(Duration::minutes(2));
+    assert_eq!(
+        bench
+            .pass_as_the_app(SyncMode::Apply, AskedBy::Schedule)
+            .outcome,
+        SyncOutcome::Completed
+    );
+    let account = stored();
+    assert_eq!(
+        (account.status, account.failures, account.last_error),
+        (SyncAccountStatus::Active, 0, None)
+    );
+}
+
+#[test]
+fn an_account_that_waited_for_a_missing_password_syncs_again_once_it_is_back() {
+    let bench = Bench::new();
+    bench.server.put("work", "a.ics", &on_day("a", "Alpha", 2));
+    bench.sync();
+    let stored = || bench.planner.sync_accounts().unwrap().remove(0);
+    let saved = bench.secrets.get(&secret_id(&bench.account.id)).unwrap();
+    bench.secrets.delete(&secret_id(&bench.account.id));
+    let pass = |mode| bench.pass_as_the_app(mode, AskedBy::Schedule);
+    assert_eq!(pass(SyncMode::Apply).outcome, SyncOutcome::NeedsCredentials);
+    assert!(super::super::waits_for_missing_secret(&stored()));
+    // A sign-in the server refused is not this: it needs the person.
+    let refused = {
+        let mut account = stored();
+        account.status_detail = Some("the calendar server refused the sign-in".into());
+        account
+    };
+    assert!(!super::super::waits_for_missing_secret(&refused));
+
+    // The entry is back (the Keychain restored from a backup, say).
+    bench
+        .secrets
+        .set(&secret_id(&bench.account.id), &saved)
+        .unwrap();
+    // A dry run records nothing, and so doesn't bring the account back either.
+    assert_eq!(pass(SyncMode::Plan).outcome, SyncOutcome::NeedsCredentials);
+    assert_eq!(stored().status, SyncAccountStatus::NeedsCredentials);
+    bench.server.put("work", "b.ics", &on_day("b", "Beta", 3));
+    assert_eq!(pass(SyncMode::Apply).outcome, SyncOutcome::Completed);
+    let account = stored();
+    assert_eq!(
+        (account.status, account.status_detail),
+        (SyncAccountStatus::Active, None)
+    );
+    assert_eq!(bench.titles(), ["Alpha", "Beta"]);
+    assert!(
+        bench
+            .planner
+            .sync_log(None, 50)
+            .unwrap()
+            .iter()
+            .any(|entry| entry.detail.as_deref()
+                == Some("the account's sign-in is in this Mac's Keychain again"))
+    );
+
+    // An account whose server refused the sign-in stays waiting, whatever the Keychain holds.
+    bench
+        .planner
+        .sync_set_account_status(
+            &bench.account.id,
+            SyncAccountStatus::NeedsCredentials,
+            Some("the calendar server refused the sign-in"),
+        )
+        .unwrap();
+    assert_eq!(pass(SyncMode::Apply).outcome, SyncOutcome::NeedsCredentials);
+    assert_eq!(stored().status, SyncAccountStatus::NeedsCredentials);
+}
+
+#[test]
+fn a_dry_run_records_nothing_about_a_password_that_is_missing_or_cant_be_read() {
+    let bench = Bench::new();
+    bench.server.put("work", "a.ics", &on_day("a", "Alpha", 2));
+    bench.sync();
+    let stored = || bench.planner.sync_accounts().unwrap().remove(0);
+    let log = || bench.planner.sync_log(None, 100).unwrap().len();
+    let id = secret_id(&bench.account.id);
+    let saved = bench.secrets.get(&id).unwrap();
+    let before = (stored(), log());
+    bench.server.take_requests();
+    // Missing: a dry run says the password is needed and writes nothing.
+    bench.secrets.delete(&id);
+    let dry = bench.pass_as_the_app(SyncMode::Plan, AskedBy::Schedule);
+    assert_eq!(
+        (dry.dry_run, dry.outcome),
+        (true, SyncOutcome::NeedsCredentials)
+    );
+    assert_eq!((stored(), log()), before);
+    // Unreadable: it says so, and counts no failure and sets no wait.
+    bench.secrets.set(&id, &saved).unwrap();
+    bench.secrets.fail_reads(true);
+    let dry = bench.pass_as_the_app(SyncMode::Plan, AskedBy::Schedule);
+    assert!(
+        matches!(&dry.outcome, SyncOutcome::Failed { retry_at: None, .. }),
+        "{dry:?}"
+    );
+    assert_eq!((stored(), log()), before);
+    assert!(bench.server.requests().is_empty());
 }
 
 #[test]

@@ -425,6 +425,13 @@ fn an_account_is_due_after_its_interval_and_never_inside_the_engines_wait() {
     ] {
         assert!(!scheduler.due(&stored_account(status, None), later));
     }
+    // One that waits for credentials only because its secret was not in the Keychain is looked
+    // at on the timer like a working one (that pass reads the Keychain and asks no server).
+    let mut missing = stored_account(SyncAccountStatus::NeedsCredentials, None);
+    missing.status_detail = Some(caldav::PASSWORD_MISSING.into());
+    assert!(scheduler.due(&missing, later));
+    missing.status_detail = Some("the calendar server refused the sign-in".into());
+    assert!(!scheduler.due(&missing, later));
 }
 
 #[test]
@@ -729,7 +736,7 @@ impl SecretStore for Breaks<'_> {
         self.0.set(id, value)
     }
 
-    fn get(&self, _: &str) -> mosaic_core::Result<String> {
+    fn find(&self, _: &str) -> mosaic_core::Result<Option<String>> {
         panic!("a bug inside a pass (this panic is the test's)")
     }
 
@@ -1015,6 +1022,27 @@ fn a_refused_password_pauses_the_account_until_a_new_one_is_saved() {
         SyncOutcome::Completed
     );
     assert!(!bench.sent_to_the_webview().contains(new_password));
+}
+
+#[test]
+fn a_keychain_that_cant_be_read_fails_the_pass_and_does_not_ask_for_the_password() {
+    let (bench, account) = Bench::synced(2);
+    // Locked, say: the password is still there, reading it fails.
+    bench.backend.secrets.fail_reads(true);
+    bench.server.take_requests();
+    let ends = bench.sync(&account.id);
+    assert!(
+        matches!(outcome(&ends[0]), SyncOutcome::Failed { .. }),
+        "{:?}",
+        ends[0]
+    );
+    assert!(bench.server.take_requests().is_empty());
+    let shown = bench.account(&account.id);
+    assert_eq!(shown.status, SyncAccountStatus::Active);
+    assert_eq!(shown.status_detail, None);
+    assert!(shown.retry_at.is_some());
+    assert!(!shown.needs_client);
+    bench.backend.secrets.fail_reads(false);
 }
 
 #[test]

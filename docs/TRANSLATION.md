@@ -115,6 +115,12 @@ A language is three files in `ui/src/i18n/` and two registrations.
 3. **Register it**: add `fr: () => import("./fr")` to `LOADERS` in `ui/src/i18n/loader.ts`, and
    `{ id: "fr", name: "Français (aperçu)" }` to `LANGUAGES` in `ui/src/i18n/languages.ts` (the names
    are in `glossary.json` → `languages`). English stays first and the default.
+4. **Test it**: add the language to `LANGUAGES` in `ui/e2e/i18n-languages.spec.ts` with the texts its
+   catalogue gives (the Settings button, the "Calendar accounts" section, the month title for
+   November 2026 as Intl writes it in that locale, the tags plural, the refused-sign-in sentence).
+   The spec checks `<html lang>`, those texts and the English core line, and attaches an overflow
+   report (`overflow-<lang>.json`, plus annotations) of fixed-width controls whose text no longer
+   fits; the report never fails.
 
 **Checking a catalogue.** `pnpm --dir ui exec vitest run src/i18n/catalogues.test.ts` finds every
 catalogue file by name and fails with one line per problem (`"<key>": <what is wrong>`). It also

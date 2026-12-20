@@ -138,7 +138,7 @@ What it does not do: it does not stop fewer deletions than that. At each sync, u
 of a calendar, or up to a fifth of the calendar if that is more, can be deleted from the
 account without a question. In a calendar of 500 events that is up to 100 at one sync, then up
 to 80 of the 400 left at the next sync, and so on; a calendar of 3 to 11 events can lose all
-but one. Each sync is counted on its own. It never stops edits, however many. Events deleted
+but one, and a calendar of 1 or 2 events can lose everything, without a question. Each sync is counted on its own. It never stops edits, however many. Events deleted
 this way are still in Mosaic's Trash.
 
 If that is more than you want an AI app to be able to do, make the calendar **Read-only in

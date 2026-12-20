@@ -131,7 +131,8 @@ export function BackupDialog({
   };
   const fieldProps = {
     type: shown ? "text" : "password",
-    // A new secret: the browser offers no saved password for it and doesn't remember what is typed.
+    // A new secret: no saved password is offered for it. A browser's password manager may still
+    // offer to save what is typed (the browser preview); the app's own web view (WKWebView) has none.
     autoComplete: "new-password",
     autoCapitalize: "off",
     autoCorrect: "off",

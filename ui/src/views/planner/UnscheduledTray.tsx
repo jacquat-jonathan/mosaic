@@ -10,12 +10,15 @@ export function UnscheduledTray({
   tasks,
   epics,
   onSchedule,
+  onChooseTime,
   onDragPreview,
   designSystem = false,
 }: {
   tasks: PlannerTask[];
   epics: PlannerEpic[];
   onSchedule(task: PlannerTask): void;
+  /** S on a task: asks for the day and time, where a drag would point at them. */
+  onChooseTime?(task: PlannerTask, from: HTMLElement): void;
   onDragPreview?(preview: TaskDragPreview | null): void;
   designSystem?: boolean;
 }) {
@@ -66,7 +69,19 @@ export function UnscheduledTray({
         }}
         onDragEnd={() => onDragPreview?.(null)}
       >
-        <button type="button" className="mds-button" onClick={() => onSchedule(node.task)}>
+        <button
+          type="button"
+          className="mds-button"
+          aria-keyshortcuts={onChooseTime ? "S" : undefined}
+          title={onChooseTime ? "Schedule at 9:00 on the day shown. Press S to choose the day and time." : undefined}
+          onClick={() => onSchedule(node.task)}
+          onKeyDown={(event) => {
+            if (!onChooseTime || event.altKey || event.metaKey || event.ctrlKey || event.key.toLowerCase() !== "s")
+              return;
+            event.preventDefault();
+            onChooseTime(node.task, event.currentTarget);
+          }}
+        >
           <strong>{node.task.title}</strong>
           <span>
             {node.task.estimate_minutes ? `${node.task.estimate_minutes} min` : "1 hour"}

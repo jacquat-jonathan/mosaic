@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect, useState } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import type { Agent, PlannerEpic, PlannerSummary, PlannerTask } from "../../ipc/types";
 import { api } from "../../ipc/api";
 import { useAttention } from "../../state/attention";
@@ -109,6 +109,7 @@ vi.mock("./ActivityTimeline", () => ({
 
 import { ContextMenu } from "../ContextMenu";
 import { BoardView } from "./BoardView";
+import { PLANNER_ANNOUNCER_ID } from "./plannerAnnouncer";
 
 const epic = (id: string, position: number, overrides: Partial<PlannerEpic> = {}): PlannerEpic => ({
   id,
@@ -360,7 +361,8 @@ describe("the menu of a task", () => {
   const editor = () => screen.queryByTestId("task-editor")?.textContent ?? null;
   const labels = async () => {
     await screen.findByRole("menu");
-    return screen.getAllByRole("menuitem").map((item) => item.textContent);
+    // The label alone: the card's own Schedule… also shows its key.
+    return screen.getAllByRole("menuitem").map((item) => item.querySelector(".mds-context-label")?.textContent);
   };
   const choose = (name: string) => fireEvent.click(screen.getByRole("menuitem", { name }));
   beforeEach(() => {
@@ -384,7 +386,7 @@ describe("the menu of a task", () => {
     fireEvent.click(await card("Task t2"));
     // False: the system's own menu stays closed.
     expect(fireEvent.contextMenu(await card("Task t1"), { clientX: 40, clientY: 50 })).toBe(false);
-    expect(await labels()).toEqual(["Open", "Run workflow"]);
+    expect(await labels()).toEqual(["Open", "Schedule…", "Run workflow"]);
     expect(useUi.getState().menu).toMatchObject({ x: 40, y: 50 });
     expect(editor()).toContain("Task t2");
 
@@ -410,7 +412,7 @@ describe("the menu of a task", () => {
   it("acts on the subtask under the pointer, not on its card", async () => {
     await card("Task t1");
     fireEvent.contextMenu(screen.getByRole("button", { name: "Child open" }));
-    expect(await labels()).toEqual(["Open", "Run workflow"]);
+    expect(await labels()).toEqual(["Open", "Schedule…", "Run workflow"]);
     choose("Run workflow");
     choose("Plan");
     await waitFor(() =>
@@ -470,7 +472,7 @@ describe("the menu of a task", () => {
       fireEvent.contextMenu(target, press);
       fireEvent.dragStart(parent, { dataTransfer });
       fireEvent.click(target, press);
-      expect(await labels()).toEqual(["Open", "Run workflow"]);
+      expect(await labels()).toEqual(["Open", "Schedule…", "Run workflow"]);
       expect(editor()).toBeNull();
       act(() => useUi.getState().hideMenu());
     }
@@ -1227,5 +1229,270 @@ describe("dependencies, repeats and dragging into the calendar", () => {
     expect(boardTaskDrag(dt.types)).toMatchObject({ label: "Task t1", color: "#f00", durationHours: 0.5 });
     fireEvent.dragEnd(source, { dataTransfer: dt });
     expect(boardTaskDrag(dt.types)).toBeNull();
+  });
+});
+
+describe("the Board from the keyboard", () => {
+  // Epic e1: New [k1, k2, k3], In progress [k4]. Epic e2: New [k5]. Unassigned: New [k6].
+  let board: PlannerTask[];
+  let move: MockInstance<typeof api.movePlannerTask>;
+  const card = (id: string) => screen.getByRole("article", { name: `Task ${id}` });
+  const shown = () =>
+    [...document.querySelectorAll<HTMLElement>("article[data-task-id]")].map((element) => element.dataset.taskId);
+  const stops = () =>
+    [...document.querySelectorAll<HTMLElement>("article[data-task-id]")]
+      .filter((element) => element.tabIndex === 0)
+      .map((element) => element.dataset.taskId);
+  const said = () => document.getElementById(PLANNER_ANNOUNCER_ID)?.textContent?.trim() ?? "";
+  const editor = () => screen.queryByTestId("task-editor");
+  /** Presses a key on the focused element. False when it was used. */
+  const press = (key: string, mods: { altKey?: boolean; shiftKey?: boolean; metaKey?: boolean } = {}) =>
+    fireEvent.keyDown(document.activeElement!, { key, ...mods });
+  const alt = { altKey: true },
+    altShift = { altKey: true, shiftKey: true };
+  /** Lets a move write, reload and redraw. */
+  const moved = (calls: number) =>
+    waitFor(() => expect(move).toHaveBeenCalledTimes(calls)).then(() => act(async () => {}));
+  const open = async () => {
+    render(<BoardView />);
+    await screen.findByText("Task k1");
+  };
+
+  beforeEach(() => {
+    board = [
+      task("k1", "new"),
+      task("k2", "new"),
+      task("k3", "new"),
+      task("k4", "in-progress"),
+      task("k5", "new", { epic_id: "e2" }),
+      task("k6", "new", { epic_id: null }),
+      task("k7", "new", { parent_id: "k1", title: "Child of k1" }),
+    ];
+    vi.mocked(api.plannerTasks).mockImplementation(async (historical) =>
+      historical ? [task("archived-task", "new", { epic_id: "archived", archived_at: "2026-10-02" })] : board,
+    );
+    // The core's move: before a card of the column, or at the position asked for.
+    move = vi.spyOn(api, "movePlannerTask").mockImplementation(async (id, input) => {
+      const rest = board.filter((item) => item.id !== id),
+        before = rest.find((item) => item.id === input.before_id),
+        written: PlannerTask = {
+          ...board.find((item) => item.id === id)!,
+          epic_id: input.epic_id ?? null,
+          status: input.status,
+          position: before ? before.position - 1 : (input.position ?? 0),
+          revision: 2,
+        };
+      board = [...rest, written];
+      return written;
+    });
+  });
+  afterEach(() => document.getElementById(PLANNER_ANNOUNCER_ID)?.remove());
+
+  it("stops Tab once per column, and moves between cards with the arrow keys", async () => {
+    await open();
+    expect(shown()).toEqual(["k1", "k2", "k3", "k4", "k5", "k6"]);
+    expect(stops()).toEqual(["k1", "k4", "k5", "k6"]);
+    // The card is the stop: its title and the subtasks of the others are reached from it.
+    expect(within(card("k1")).getByRole("button", { name: "Task k1" }).tabIndex).toBe(-1);
+    expect(screen.getByLabelText("Mark Child of k1 done").tabIndex).toBe(0);
+    act(() => card("k1").focus());
+    expect(press("ArrowDown")).toBe(false);
+    expect(document.activeElement).toBe(card("k2"));
+    expect(stops()).toEqual(["k2", "k4", "k5", "k6"]);
+    expect(screen.getByLabelText("Mark Child of k1 done").tabIndex).toBe(-1);
+    press("End");
+    expect(document.activeElement).toBe(card("k3"));
+    press("ArrowRight");
+    expect(document.activeElement).toBe(card("k4"));
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(card("k1"));
+    press("ArrowRight");
+    // Below the last card of a lane: the lane under it.
+    press("ArrowDown");
+    expect(document.activeElement).toBe(card("k5"));
+    press("ArrowDown");
+    expect(document.activeElement).toBe(card("k6"));
+    press("ArrowUp");
+    press("ArrowUp");
+    expect(document.activeElement).toBe(card("k3"));
+    press("Home");
+    expect(document.activeElement).toBe(card("k1"));
+    // Moving the focus opens nothing and moves nothing.
+    expect(editor()).toBeNull();
+    expect(move).not.toHaveBeenCalled();
+    expect(said()).toBe("");
+    // The arrow keys work from the card's title too, but a subtask's own controls keep theirs.
+    act(() => within(card("k1")).getByRole("button", { name: "Task k1" }).focus());
+    press("ArrowDown");
+    expect(document.activeElement).toBe(card("k2"));
+    act(() => screen.getByLabelText("Mark Child of k1 done").focus());
+    expect(press("ArrowDown")).toBe(true);
+    expect(press("ArrowDown", alt)).toBe(true);
+  });
+
+  it("reorders a card within its column with Alt and the up or down arrow, as a drop does", async () => {
+    await open();
+    act(() => card("k1").focus());
+    expect(press("ArrowDown", alt)).toBe(false);
+    await moved(1);
+    expect(move).toHaveBeenLastCalledWith(
+      "k1",
+      expect.objectContaining({ expected_revision: 1, epic_id: "e1", status: "new", before_id: "k3" }),
+    );
+    expect(shown().slice(0, 3)).toEqual(["k2", "k1", "k3"]);
+    expect(said()).toBe("Task k1 moved to position 2 of 3 in New.");
+    expect(document.activeElement).toBe(card("k1"));
+    // A move made from the keyboard doesn't open the task.
+    expect(editor()).toBeNull();
+
+    // Last in the column: no card to go before, so it gets the position after the last one.
+    press("ArrowDown", alt);
+    await moved(2);
+    const last = move.mock.lastCall![1];
+    expect(last.before_id).toBeUndefined();
+    expect(last.position).toBeGreaterThan(board.find((item) => item.id === "k3")!.position);
+    expect(shown().slice(0, 3)).toEqual(["k2", "k3", "k1"]);
+    expect(said()).toBe("Task k1 moved to position 3 of 3 in New.");
+    expect(document.activeElement).toBe(card("k1"));
+
+    press("ArrowDown", alt);
+    expect(said()).toBe("Task k1 is already last in New.");
+    press("ArrowUp", alt);
+    await moved(3);
+    expect(move).toHaveBeenLastCalledWith("k1", expect.objectContaining({ before_id: "k3" }));
+    expect(shown().slice(0, 3)).toEqual(["k2", "k1", "k3"]);
+    expect(document.activeElement).toBe(card("k1"));
+  });
+
+  it("changes the status with Alt and the left or right arrow, and stays on the card", async () => {
+    await open();
+    act(() => card("k3").focus());
+    press("ArrowLeft", alt);
+    expect(said()).toBe("Task k3 is already in the first column.");
+    press("ArrowRight", alt);
+    await moved(1);
+    expect(move).toHaveBeenLastCalledWith("k3", expect.objectContaining({ epic_id: "e1", status: "blocked" }));
+    expect(said()).toBe("Task k3 moved to Blocked, position 1 of 1.");
+    expect(document.activeElement).toBe(card("k3"));
+    press("ArrowRight", alt);
+    await moved(2);
+    expect(move).toHaveBeenLastCalledWith("k3", expect.objectContaining({ status: "in-progress" }));
+    expect(said()).toBe("Task k3 moved to In progress, position 2 of 2.");
+    expect(document.activeElement).toBe(card("k3"));
+    expect(editor()).toBeNull();
+  });
+
+  it("moves a card to the lane above or below with Alt, Shift and the arrows, opening a closed lane", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Epic e2" }));
+    expect(screen.queryByRole("article", { name: "Task k5" })).toBeNull();
+    act(() => card("k4").focus());
+    press("ArrowUp", altShift);
+    expect(said()).toBe("Task k4 is already in the first lane.");
+    press("ArrowDown", altShift);
+    await moved(1);
+    expect(move).toHaveBeenLastCalledWith("k4", expect.objectContaining({ epic_id: "e2", status: "in-progress" }));
+    expect(said()).toMatch(/^Task k4 moved to Epic e2, In progress/);
+    // The lane opened for the card, and the focus went with it.
+    expect(screen.getByRole("article", { name: "Task k5" })).toBeTruthy();
+    expect(document.activeElement).toBe(card("k4"));
+
+    press("ArrowDown", altShift);
+    await moved(2);
+    expect(move).toHaveBeenLastCalledWith("k4", expect.objectContaining({ epic_id: null, status: "in-progress" }));
+    expect(said()).toBe("Task k4 moved to Unassigned, In progress, position 1 of 1.");
+    expect(document.activeElement).toBe(card("k4"));
+    press("ArrowDown", altShift);
+    expect(said()).toBe("Task k4 is already in the last lane.");
+    press("ArrowUp", altShift);
+    await moved(3);
+    expect(move).toHaveBeenLastCalledWith("k4", expect.objectContaining({ epic_id: "e2" }));
+  });
+
+  it("says why a failed move didn't happen in the Board's alert, and keeps the focus", async () => {
+    await open();
+    move.mockRejectedValueOnce({ code: "conflict", message: "The task changed" });
+    act(() => card("k1").focus());
+    press("ArrowDown", alt);
+    expect(await screen.findByText("The task changed")).toBeTruthy();
+    expect(said()).toBe("");
+    expect(shown().slice(0, 3)).toEqual(["k1", "k2", "k3"]);
+    expect(document.activeElement).toBe(card("k1"));
+  });
+
+  it("refuses to move archived tasks, and says so", async () => {
+    await open();
+    fireEvent.change(screen.getByLabelText("Planner lifecycle view"), { target: { value: "archived" } });
+    const archived = await screen.findByRole("article", { name: "Task archived-task" });
+    act(() => archived.focus());
+    for (const mods of [alt, altShift]) {
+      expect(press("ArrowDown", mods)).toBe(false);
+      expect(said()).toBe("Can't move Task archived-task: archived and deleted tasks can't be moved.");
+    }
+    press("ArrowRight", alt);
+    expect(said()).toBe("Can't move Task archived-task: archived and deleted tasks can't be moved.");
+    expect(move).not.toHaveBeenCalled();
+    // Nor can they be scheduled.
+    press("s");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("schedules a card with S, asking for the day and time a drop on the calendar would point at", async () => {
+    const create = vi.spyOn(api, "createPlannerWorkSession").mockResolvedValue({ id: "session-1" } as never);
+    const openView = vi.spyOn(useUi.getState(), "openView").mockImplementation(() => {});
+    await open();
+    act(() => card("k2").focus());
+    expect(press("s", { metaKey: true })).toBe(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(press("s")).toBe(false);
+    const dialog = screen.getByRole("dialog", { name: "Schedule “Task k2”" });
+    fireEvent.change(within(dialog).getByLabelText("Day"), { target: { value: "2026-11-05" } });
+    fireEvent.change(within(dialog).getByLabelText("Start time"), { target: { value: "10:00" } });
+    fireEvent.submit(dialog.querySelector("form")!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const input = create.mock.lastCall![0];
+    expect(input).toMatchObject({ task_id: "k2", all_day: false });
+    expect(new Date(input.start_value).getHours()).toBe(10);
+    // As long as the card's estimate of 30 minutes.
+    expect(Date.parse(input.end_value) - Date.parse(input.start_value)).toBe(30 * 60000);
+    const notice = screen.getByText(/^Scheduled “Task k2” for /, { ignore: `#${PLANNER_ANNOUNCER_ID}` });
+    // The same words are said once the dialog has closed.
+    await waitFor(() => expect(said()).toBe(notice.firstChild?.textContent));
+    fireEvent.click(within(notice).getByRole("button", { name: "Open calendar" }));
+    expect(openView).toHaveBeenCalledWith("calendar");
+    fireEvent.click(within(notice).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/^Scheduled “Task k2” for /, { ignore: `#${PLANNER_ANNOUNCER_ID}` })).toBeNull();
+
+    // Cancel schedules nothing; opening the dialog again clears an older notice.
+    act(() => card("k2").focus());
+    press("S", { shiftKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers Schedule… in a card's menu, but not for a task that is done", async () => {
+    vi.spyOn(watch, "watchRunOn").mockImplementation(() => {});
+    useUi.setState({ menu: null });
+    board = [...board, task("k8", "done")];
+    render(
+      <>
+        <BoardView />
+        <ContextMenu />
+      </>,
+    );
+    await screen.findByText("Task k1");
+    fireEvent.contextMenu(card("k3"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Schedule…/ }));
+    expect(screen.getByRole("dialog", { name: "Schedule “Task k3”" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.contextMenu(card("k8"));
+    expect(await screen.findByRole("menuitem", { name: /^Schedule…/ })).toHaveProperty("disabled", true);
+    act(() => useUi.getState().hideMenu());
+    // A subtask is scheduled from its own row of the menu.
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Child of k1" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Schedule…" }));
+    expect(screen.getByRole("dialog", { name: "Schedule “Child of k1”" })).toBeTruthy();
+    useUi.setState({ menu: null });
   });
 });

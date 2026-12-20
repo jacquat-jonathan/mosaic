@@ -57,7 +57,8 @@ Links you click open in your browser.
   open an epic as a canvas of live task cards; schedule multiple work sessions, create recurring local
   events (change or delete one occurrence, that one and the following ones, or the entire series),
   import/export `.ics`, and add read-only iCalendar overlays. Existing Markdown checkboxes stay
-  separate from planner tasks.
+  separate from planner tasks. Both work without a mouse: see
+  [Calendar and Board from the keyboard](#calendar-and-board-from-the-keyboard).
 - **AI workspace:** automatically saved chats per vault, model choices and attachments; manual,
   scheduled or note-created-event workflows with a guided setup, per-workflow models, allowed
   folders, pause controls, safe event chains and run details. Run a workflow on a note, selected text
@@ -79,6 +80,52 @@ Links you click open in your browser.
   tab lists what agents changed, with Undo.
 - **Safe editing:** deletes go to the macOS Trash; renames update links everywhere. When a file
   changes on disk while you're editing it, Mosaic asks you what to do instead of overwriting.
+
+### Calendar and Board from the keyboard
+
+Tab stops once on the Calendar's grid and once per Board column; the arrow keys move inside. Every
+keyboard move is announced to screen readers. The same tables are in **Settings › Shortcuts**
+(**Help › Keyboard Shortcuts**), where the ⌘ shortcuts of commands can also be changed.
+
+In the Calendar, with the focus in the grid:
+
+| Key | What it does |
+| --- | --- |
+| ← → ↑ ↓ | Move between days and hours; ↑ from the first hour reaches the all-day row |
+| Home / End | First or last hour of the day; Monday or Friday in Month view |
+| Page Up / Page Down | Four hours earlier or later; the previous or next month in Month view |
+| T | Go to today |
+| ↵ or N | New event at the focused hour. In Month view ↵ opens the day and N starts an event on it |
+| ⇧↑ / ⇧↓ | Stretch the selection before ↵, to set how long the event lasts |
+| Tab | Go from the focused day to its events and work sessions |
+
+On a focused event or work session:
+
+| Key | What it does |
+| --- | --- |
+| ⌥← / ⌥→ | Move it a day earlier or later |
+| ⌥↑ / ⌥↓ | Move it 15 minutes earlier or later; a week in Month view |
+| ⇧⌥↑ / ⇧⌥↓ | End it 15 minutes earlier or later (Week and Day view) |
+| ↵ | Open it |
+| ⌫ or Delete | Delete it, after asking |
+| Esc | Go back to its day or hour |
+
+One day of a repeating event moves alone, as when it is dragged. Subscribed calendars are read-only:
+their events can be focused and opened, and Mosaic says why they don't move.
+
+On the Board, with the focus on a card:
+
+| Key | What it does |
+| --- | --- |
+| ↑ ↓ | Previous or next card of the column, then of the epic above or below |
+| ← → | Nearest card of the column to the left or right |
+| Home / End | First or last card of the column |
+| ↵ or Space | Open the card |
+| ⌥↑ / ⌥↓ | Move the card up or down in its column |
+| ⌥← / ⌥→ | Move the card to the previous or next status |
+| ⇧⌥↑ / ⇧⌥↓ | Move the card to the epic above or below |
+| S | **Schedule…**: pick a day and time for a work session, as dragging the card into the Calendar does. Also in the card's menu, and on a task in the Calendar's **Open tasks** |
+| ⇧F10 | Open the card's menu |
 
 ## Install on a Mac
 

@@ -29,10 +29,18 @@ to catch accidental quadratic queries.
 
 ## Accessibility and interaction
 
-- Board cards are keyboard-focusable; Enter or Space opens the task editor. Native selects expose
-  status, epic and lifecycle filters with labels.
-- Month cells use grid/gridcell semantics and Enter or Space selects a date. Event and overlay items
-  are buttons rather than nested interactive content.
+- Board cards are keyboard-focusable, one Tab stop per column with the arrow keys moving between
+  cards; Enter or Space opens the task editor. Alt+Up/Down reorders the focused card, Alt+Left/Right
+  changes its status and Alt+Shift+Up/Down moves it to the epic above or below, each through the code
+  a pointer drop runs. Native selects expose status, epic and lifecycle filters with labels.
+- The Calendar's Month, Week and Day views are grids with one Tab stop: arrow keys, Home, End, Page
+  Up and Page Down move a focused day or hour, cells and items are named in full (date, title, time),
+  Enter or N creates an event there and Enter or Space on a Month day selects the date. A focused
+  item moves with Alt+arrows and ends earlier or later with Shift+Alt+Up/Down, through the callbacks
+  a drop calls; Delete asks first. Event and overlay items are buttons rather than nested
+  interactive content.
+- Every keyboard move is announced in one polite live region (`plannerAnnouncer.ts`), the focus
+  stays on what moved, and the keys are listed in Settings › Shortcuts and the README.
 - Read-only subscription occurrences have a visible source/lock treatment and remain keyboard
   reachable. Copying one creates a new local event; it never changes the source feed.
 - Archive and Trash are named views with explicit restore controls. Historical editors disable normal
@@ -41,8 +49,9 @@ to catch accidental quadratic queries.
   Home and End move between bars (and the **No dates** list), Enter opens the task. Lateness is shown
   by a dashed border and a warning icon as well as colour.
 - A card's **Waiting on N** and repeat badges carry text for screen readers. Dragging a Board card
-  into a Calendar pane has a keyboard equivalent in the Calendar's Open tasks tray, where a task's
-  button schedules it.
+  into a Calendar pane has a keyboard equivalent: **Schedule…** in the card's menu, or S on the card,
+  asks for the day and time; in the Calendar's Open tasks tray a task's button schedules it and S
+  asks the same question.
 - Status is never conveyed only by epic color: labels, lifecycle text, task state and event source are
   present in text.
 - Dialogs have accessible names, labelled close buttons and in-app confirmations for destructive or

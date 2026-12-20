@@ -15,13 +15,25 @@ async function openMonth(page: Page) {
   return calendar;
 }
 
-/** The month cell of a day of November 2026, named as the calendar names it. */
+/** The month cell of a day of November 2026, named in full as the calendar names it. */
 const cell = (calendar: Locator, day: number) =>
-  calendar.getByRole("gridcell", { name: new Date(2026, 10, day).toLocaleDateString(), exact: true });
+  calendar.getByRole("gridcell", {
+    name: new Date(2026, 10, day, 12).toLocaleDateString(undefined, {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    }),
+    exact: true,
+  });
+/** An event's button, named with its title and then its time. */
+const named = (title: string) => new RegExp(`^${title}, `);
 
 /** Opens the event shown on a day and returns its editor. */
 async function openEvent(page: Page, calendar: Locator, day: number, title: string) {
-  await cell(calendar, day).getByRole("button", { name: title, exact: true }).click();
+  await cell(calendar, day)
+    .getByRole("button", { name: named(title) })
+    .click();
   await expect(page.getByRole("complementary", { name: `Edit ${title}`, exact: true })).toBeVisible();
   // The editor is named after its title field: find it whatever is typed there.
   return page.getByRole("complementary", { name: /^Edit / });
@@ -42,7 +54,7 @@ test("this and following events are edited and deleted as a new series", async (
   await created.getByRole("button", { name: "Save", exact: true }).click();
   await expect(created).toHaveCount(0);
   for (const day of MONDAYS)
-    await expect(cell(calendar, day).getByRole("button", { name: "Weekly sync", exact: true })).toBeVisible();
+    await expect(cell(calendar, day).getByRole("button", { name: named("Weekly sync") })).toBeVisible();
 
   // The third occurrence and every later one move to the afternoon. The choice sits between
   // "This occurrence" and "Entire series" and is reached from the keyboard.
@@ -84,10 +96,10 @@ test("this and following events are edited and deleted as a new series", async (
   await expect(editor).toHaveCount(0);
   await expect(cell(calendar, 30).getByRole("button")).toHaveCount(0);
   for (const day of [16, 23])
-    await expect(cell(calendar, day).getByRole("button", { name: "Afternoon sync", exact: true })).toBeVisible();
+    await expect(cell(calendar, day).getByRole("button", { name: named("Afternoon sync") })).toBeVisible();
   for (const day of [2, 9])
-    await expect(cell(calendar, day).getByRole("button", { name: "Weekly sync", exact: true })).toBeVisible();
+    await expect(cell(calendar, day).getByRole("button", { name: named("Weekly sync") })).toBeVisible();
   await calendar.getByRole("button", { name: "Next period", exact: true }).click();
   await expect(calendar.getByRole("gridcell").first()).toBeVisible();
-  await expect(calendar.getByRole("button", { name: /^(Weekly|Afternoon) sync$/ })).toHaveCount(0);
+  await expect(calendar.getByRole("button", { name: /^(Weekly|Afternoon) sync, / })).toHaveCount(0);
 });

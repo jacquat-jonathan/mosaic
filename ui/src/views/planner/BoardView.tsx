@@ -51,6 +51,9 @@ import { useBoardDraftGuard } from "./useBoardDraftGuard";
 import { useEpicAutoScroll } from "./useEpicAutoScroll";
 import { isoDay, sessionHours } from "./calendarModel";
 import { BOARD_TASK_DRAG, setBoardTaskDrag } from "./taskDrag";
+import { announce, usePlannerAnnouncer } from "./plannerAnnouncer";
+import { ScheduleTaskDialog } from "./ScheduleTaskDialog";
+import { useBoardKeyboard, type BoardMove } from "./useBoardKeyboard";
 import { describeRepeat } from "./taskRepeat";
 import {
   boardSlices,
@@ -65,6 +68,9 @@ import {
   swimlanes,
   taskChildren,
 } from "./plannerModel";
+
+/** A lane's key for the keyboard: its epic's id, or one name for the lane without an epic. */
+const laneKey = (id: string | null) => id ?? "__unassigned";
 
 const DRAG_TYPE = BOARD_TASK_DRAG;
 const EPIC_DRAG_TYPE = "application/x-mosaic-planner-epic";
@@ -93,6 +99,8 @@ function AvailableBoardView() {
   const [selectedId, setSelectedId] = useState<string | null>(null),
     [historyEpic, setHistoryEpic] = useState<PlannerEpic | null>(null),
     [todoNotice, setTodoNotice] = useState<string | null>(null),
+    [scheduling, setScheduling] = useState<PlannerTask | null>(null),
+    [scheduledNotice, setScheduledNotice] = useState<string | null>(null),
     [columnPick, setColumnPick] = useState<{ title: string; tasks: PlannerTask[] } | null>(null),
     [epicEditor, setEpicEditor] = useState<PlannerEpic | "new" | null>(null);
   const {
@@ -171,7 +179,9 @@ function AvailableBoardView() {
       loadVersion.current++;
     };
   }, []);
+  usePlannerAnnouncer();
   const epicReturn = useRef<HTMLElement | null>(null),
+    scheduleReturn = useRef<HTMLElement | null>(null),
     historyReturn = useRef<HTMLElement | null>(null),
     columnReturn = useRef<HTMLElement | null>(null);
   const retryFocus = useRef(false),
@@ -353,17 +363,25 @@ function AvailableBoardView() {
       return "keep" as const;
     return null;
   };
+  /**
+   * Moves a task, completing or reopening it as its new column asks. True once it is done. A move
+   * made from the keyboard is `quiet`: the focus stays on the card instead of going to its editor.
+   */
   const act = async (
     task: PlannerTask,
     epicId: string | null,
     status: PlannerTaskStatus,
     requestedPosition?: number,
     beforeId?: string,
-  ) => {
-    if (!isCurrent() || busy.has(task.id) || task.archived_at) return;
+    quiet = false,
+  ): Promise<boolean> => {
+    if (!isCurrent() || busy.has(task.id) || task.archived_at) return false;
     // Moving the edited task gives it a new revision, which resets its editor.
-    if (task.id === selectedRef.current && (await keepsEdits())) return endDrag();
-    if (!isCurrent()) return;
+    if (task.id === selectedRef.current && (await keepsEdits())) {
+      endDrag();
+      return false;
+    }
+    if (!isCurrent()) return false;
     setTaskBusy(task.id, true);
     setError(null);
     try {
@@ -371,7 +389,7 @@ function AvailableBoardView() {
       const position = statusMovePlan(tasks, task, epicId, status, requestedPosition);
       if (current.status === "done" && status !== "done")
         current = await api.reopenPlannerTask(current.id, current.revision);
-      if (!mounted.current || root !== useVault.getState().vault?.root) return;
+      if (!mounted.current || root !== useVault.getState().vault?.root) return false;
       if (
         current.epic_id !== epicId ||
         (status !== "done" && current.status !== status) ||
@@ -387,7 +405,7 @@ function AvailableBoardView() {
           // Only into the target's own column: a task that is about to be completed moves in its old one.
           before_id: status !== "done" || current.status === "done" ? beforeId : undefined,
         });
-      if (!mounted.current || root !== useVault.getState().vault?.root) return;
+      if (!mounted.current || root !== useVault.getState().vault?.root) return false;
       if (status === "done" && current.status !== "done") {
         const open = openSubtaskCount(tasks, current.id) > 0;
         if (
@@ -398,35 +416,41 @@ function AvailableBoardView() {
             confirmLabel: "Complete task",
           }))
         )
-          return;
-        if (!mounted.current || root !== useVault.getState().vault?.root) return;
+          return false;
+        if (!mounted.current || root !== useVault.getState().vault?.root) return false;
         const policy = await futurePolicy(current.id);
-        if (!policy || !mounted.current || root !== useVault.getState().vault?.root) return;
+        if (!policy || !mounted.current || root !== useVault.getState().vault?.root) return false;
         current = await api.completePlannerTask(current.id, current.revision, open, policy);
       }
       // The editor stays on a task with unsaved edits.
-      if (!editing()) setSelectedId(current.id);
+      if (!quiet && !editing()) setSelectedId(current.id);
       await load();
+      return true;
     } catch (e) {
       setError(errorMessage(e));
+      return false;
     } finally {
       setTaskBusy(task.id, false);
       setDraggedId(null);
       setDropTarget(null);
     }
   };
-  const dropBefore = async (target: PlannerTask, dragged: PlannerTask) => {
-    if (!isCurrent() || busy.has(dragged.id) || dragged.archived_at) return;
+  /** Puts `dragged` just before `target`, in its column. True once it is done. */
+  const dropBefore = async (target: PlannerTask, dragged: PlannerTask, quiet = false): Promise<boolean> => {
+    if (!isCurrent() || busy.has(dragged.id) || dragged.archived_at) return false;
     const { position, shifted } = dropPlan(tasks, target, dragged);
     // Moving or renumbering the edited task gives it a new revision, which resets its editor. Asked before
     // anything is written, so Cancel leaves the column as it was.
-    if ([dragged, ...shifted].some((item) => item.id === selectedRef.current) && (await keepsEdits())) return endDrag();
+    if ([dragged, ...shifted].some((item) => item.id === selectedRef.current) && (await keepsEdits())) {
+      endDrag();
+      return false;
+    }
     // The core places the task and renumbers the column in one step, unless the drop completes it.
     if (target.status !== "done" || dragged.status === "done")
-      return act(dragged, target.epic_id, target.status, undefined, target.id);
+      return act(dragged, target.epic_id, target.status, undefined, target.id, quiet);
     try {
       for (const item of shifted) {
-        if (!isCurrent()) return;
+        if (!isCurrent()) return false;
         await api.movePlannerTask(item.id, {
           expected_revision: item.revision,
           epic_id: item.epic_id,
@@ -439,9 +463,72 @@ function AvailableBoardView() {
       const message = errorMessage(reason);
       await load();
       if (isCurrent()) setError(message);
-      return;
+      return false;
     }
-    await act(dragged, target.epic_id, target.status, position);
+    return act(dragged, target.epic_id, target.status, position, undefined, quiet);
+  };
+  // The keyboard: what the Board shows, as ids, and how to carry out a move with the code a drop runs.
+  const order = useMemo(
+    () => ({
+      lanes: lanes.map((lane) => laneKey(lane.id)),
+      statuses: PLANNER_STATUSES.map((status) => status.id),
+      columns: lanes
+        .filter((lane) => !collapsed.has(laneKey(lane.id)))
+        .flatMap((lane) =>
+          PLANNER_STATUSES.map((status) => ({
+            lane: laneKey(lane.id),
+            status: status.id,
+            ids: lane.tasks.filter((task) => task.status === status.id).map((task) => task.id),
+          })),
+        ),
+    }),
+    [lanes, collapsed],
+  );
+  const cardElement = (id: string) => {
+    for (const card of document.getElementById(boardId)?.querySelectorAll<HTMLElement>("article[data-task-id]") ?? [])
+      if (card.dataset.taskId === id) return card;
+    return null;
+  };
+  const moveByKey = async (intent: BoardMove<PlannerTaskStatus>): Promise<boolean> => {
+    const task = tasks.find((item) => item.id === intent.id);
+    if (!task) return false;
+    if (intent.kind === "status") return act(task, task.epic_id, intent.status, undefined, undefined, true);
+    if (intent.kind === "lane") {
+      const lane = lanes.find((item) => laneKey(item.id) === intent.lane);
+      if (!lane) return false;
+      // The card stays in sight: a closed lane opens for it.
+      setCollapsed((current) => {
+        if (!current.has(intent.lane)) return current;
+        const next = new Set(current);
+        next.delete(intent.lane);
+        return next;
+      });
+      return act(task, lane.id, task.status, undefined, undefined, true);
+    }
+    const before = tasks.find((item) => item.id === intent.before);
+    return before
+      ? dropBefore(before, task, true)
+      : // Last in its column: a drop can't say that, so the position after its last sibling does.
+        act(task, task.epic_id, task.status, statusMovePlan(tasks, task, task.epic_id, task.status), undefined, true);
+  };
+  const boardElement = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    boardElement.current = document.getElementById(boardId);
+  }, [boardId]);
+  const keyboard = useBoardKeyboard<PlannerTaskStatus>({
+    root: boardElement,
+    order,
+    refusal: lifecycle === "active" ? null : "archived and deleted tasks can't be moved.",
+    cardElement,
+    move: moveByKey,
+    cardTitle: (id) => tasks.find((item) => item.id === id)?.title ?? "The task",
+    statusTitle: (status) => PLANNER_STATUSES.find((item) => item.id === status)?.title ?? status,
+    laneTitle: (lane) => lanes.find((item) => laneKey(item.id) === lane)?.title ?? "another epic",
+  });
+  const schedule = (task: PlannerTask, from: HTMLElement | null) => {
+    scheduleReturn.current = from;
+    setScheduledNotice(null);
+    setScheduling(task);
   };
   const createTask = async (epicId: string | null) => {
     if ((await keepsEdits()) || !isCurrent()) return;
@@ -721,6 +808,17 @@ function AvailableBoardView() {
             </Button>
           </Notice>
         )}
+        {scheduledNotice && (
+          <Notice>
+            {scheduledNotice}
+            <Button variant="secondary" onClick={() => useUi.getState().openView("calendar")}>
+              Open calendar
+            </Button>
+            <Button aria-label="Dismiss" onClick={() => setScheduledNotice(null)}>
+              Dismiss
+            </Button>
+          </Notice>
+        )}
         {loading && !summary && (
           <p className="mds-hint" role="status">
             Loading planner…
@@ -963,7 +1061,10 @@ function AvailableBoardView() {
                                     setDropTarget(null);
                                     setBoardTaskDrag(null);
                                   }}
-                                  onMoveStatus={(nextStatus) => void act(task, task.epic_id, nextStatus)}
+                                  tabStop={keyboard.isTabStop(task.id)}
+                                  onCardFocus={() => keyboard.onCardFocus(task.id)}
+                                  onCardKey={(event) => keyboard.onCardKeyDown(event, task.id, busy.has(task.id))}
+                                  onSchedule={schedule}
                                   selected={selectedId === task.id}
                                   onSelect={(id) => choose(id)}
                                   onToggleDone={(child) =>
@@ -1056,6 +1157,21 @@ function AvailableBoardView() {
       {historyEpic && (
         <EpicHistoryDialog epic={historyEpic} onClose={() => setHistoryEpic(null)} returnFocusRef={historyReturn} />
       )}
+      {scheduling && (
+        <ScheduleTaskDialog
+          key={scheduling.id}
+          task={scheduling}
+          returnFocusRef={scheduleReturn}
+          onClose={() => setScheduling(null)}
+          onScheduled={(when) => {
+            const said = `Scheduled “${scheduling.title}” for ${when}.`;
+            setScheduling(null);
+            setScheduledNotice(said);
+            // Said once the dialog has closed: while it is open, the rest of the page is silent.
+            setTimeout(() => announce(said), 0);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -1073,7 +1189,10 @@ function TaskCard({
   onDropBefore,
   onDragStart,
   onDragEnd,
-  onMoveStatus,
+  tabStop,
+  onCardFocus,
+  onCardKey,
+  onSchedule,
 }: {
   task: PlannerTask;
   allTasks: PlannerTask[];
@@ -1087,7 +1206,13 @@ function TaskCard({
   onDropBefore(target: PlannerTask, dragged: PlannerTask): void;
   onDragStart(event: DragEvent): void;
   onDragEnd(): void;
-  onMoveStatus(status: PlannerTaskStatus): void;
+  /** Tab stops on this card: one card per column does, and the arrow keys reach the others. */
+  tabStop: boolean;
+  onCardFocus(): void;
+  /** The Board's keys: arrows between cards, Alt+arrows to move this one. True when the key was used. */
+  onCardKey(event: KeyboardEvent<HTMLElement>): boolean;
+  /** "Schedule…": a work session for the task, as dragging it into the calendar makes. */
+  onSchedule(task: PlannerTask, from: HTMLElement | null): void;
 }) {
   const nested = descendantsFrom(hierarchy, task.id),
     progress = { done: nested.filter((item) => item.status === "done").length, total: nested.length },
@@ -1095,11 +1220,22 @@ function TaskCard({
   const historical = readOnly || !!task.archived_at || !!task.trashed_at;
   /** Whether the latest mouse press opened the menu. WebKit goes on to click or drag with Control-click. */
   const menuPress = useRef(false);
+  const card = useRef<HTMLElement | null>(null);
   /** `item` is the card's task or one of its subtasks. */
   const showMenu = (item: PlannerTask, x: number, y: number) =>
     void showMenuWhenReady(x, y, async () => [
       { label: "Open", action: () => onSelect(item.id) },
-      ...(historical ? [] : [await runWorkflowItem({ kind: "task", id: item.id, title: item.title })]),
+      ...(historical
+        ? []
+        : [
+            {
+              label: "Schedule…",
+              shortcut: item.id === task.id ? "S" : undefined,
+              disabled: item.status === "done",
+              action: () => onSchedule(item, card.current),
+            },
+            await runWorkflowItem({ kind: "task", id: item.id, title: item.title }),
+          ]),
     ]);
   const onPointerMenu = (event: MouseEvent, item: PlannerTask) => {
     event.preventDefault();
@@ -1156,25 +1292,31 @@ function TaskCard({
       }}
       onContextMenu={(event) => onPointerMenu(event, task)}
       data-task-id={task.id}
-      tabIndex={0}
+      ref={card}
+      tabIndex={tabStop ? 0 : -1}
+      titleTabIndex={-1}
+      aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Alt+Shift+ArrowUp Alt+Shift+ArrowDown S"
+      onFocus={onCardFocus}
       onKeyDown={(event) => {
         onMenuKey(event, task);
-        if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+        const onCard = event.target === event.currentTarget;
+        if (onCard && (event.key === "Enter" || event.key === " ")) {
           event.preventDefault();
           onSelect(task.id);
         }
+        // The card's own keys, also from its title; a subtask's checkbox and button keep theirs.
+        if (!onCard && !(event.target as HTMLElement).closest(".mds-board-card-title")) return;
+        if (onCardKey(event)) return;
         if (
           !historical &&
           !busy &&
-          event.altKey &&
-          ["ArrowLeft", "ArrowRight"].includes(event.key) &&
-          (event.target === event.currentTarget || (event.target as HTMLElement).closest(".mds-board-card-title"))
+          (event.key === "s" || event.key === "S") &&
+          !event.altKey &&
+          !event.metaKey &&
+          !event.ctrlKey
         ) {
           event.preventDefault();
-          event.stopPropagation();
-          const index = PLANNER_STATUSES.findIndex((status) => status.id === task.status);
-          const next = PLANNER_STATUSES[index + (event.key === "ArrowLeft" ? -1 : 1)];
-          if (next) onMoveStatus(next.id);
+          onSchedule(task, event.currentTarget);
         }
       }}
       metadata={
@@ -1224,10 +1366,11 @@ function TaskCard({
                 type="checkbox"
                 checked={child.status === "done"}
                 disabled={busy || historical}
+                tabIndex={tabStop ? 0 : -1}
                 aria-label={`Mark ${child.title} ${child.status === "done" ? "not done" : "done"}`}
                 onChange={() => onToggleDone(child)}
               />
-              <Button data-task-id={child.id} onClick={() => onSelect(child.id)}>
+              <Button data-task-id={child.id} tabIndex={tabStop ? 0 : -1} onClick={() => onSelect(child.id)}>
                 {child.title}
               </Button>
             </li>

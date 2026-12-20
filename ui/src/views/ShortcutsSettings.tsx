@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { Badge, Button, Notice } from "../design-system/components";
 import { commands, formatKeys, keysFor, rebind, reservedBy, type Keys } from "../commands";
 import { useSettings } from "../state/settings";
@@ -13,6 +13,39 @@ const TREE_KEYS = [
   ["⌘⌫", "Move the selection to the Trash"],
   ["⌘A", "Select everything visible"],
   ["esc", "Clear the selection"],
+];
+/** The Calendar's own keys, with the focus in its grid or on one of its items. */
+const CALENDAR_KEYS = [
+  ["← → ↑ ↓", "Move between days and hours (↑ from the first hour reaches the all-day row)"],
+  ["home / end", "First or last hour of the day; Monday or Friday in Month view"],
+  ["page up / page down", "Four hours earlier or later; the previous or next month in Month view"],
+  ["T", "Go to today"],
+  ["↵ or N", "New event at the focused hour; in Month view ↵ opens the day and N starts an event on it"],
+  ["⇧↑ / ⇧↓", "Stretch the selection before ↵, to set how long the event lasts"],
+  ["tab", "Go from the focused day to its events and work sessions"],
+  ["⌥← / ⌥→", "Move the focused event or work session a day earlier or later"],
+  ["⌥↑ / ⌥↓", "Move it 15 minutes earlier or later; a week in Month view"],
+  ["⇧⌥↑ / ⇧⌥↓", "End it 15 minutes earlier or later"],
+  ["↵", "Open the focused event or work session"],
+  ["⌫ or delete", "Delete it, after asking"],
+  ["esc", "Go back from an item to its day or hour"],
+];
+/** The Board's own keys, with the focus on a card. */
+const BOARD_KEYS = [
+  ["↑ ↓", "Previous or next card of the column, then of the epic above or below"],
+  ["← →", "Nearest card of the column to the left or right"],
+  ["home / end", "First or last card of the column"],
+  ["↵ or space", "Open the card"],
+  ["⌥↑ / ⌥↓", "Move the card up or down in its column"],
+  ["⌥← / ⌥→", "Move the card to the previous or next status"],
+  ["⇧⌥↑ / ⇧⌥↓", "Move the card to the epic above or below"],
+  ["S", "Schedule the card: pick a day and time for a work session (also on a task in the Calendar's Open tasks)"],
+  ["⇧F10", "Open the card's menu"],
+];
+const KEY_TABLES = [
+  { title: "In the file tree", label: "File tree shortcuts", keys: TREE_KEYS },
+  { title: "In the Calendar", label: "Calendar shortcuts", keys: CALENDAR_KEYS },
+  { title: "On the Board", label: "Board shortcuts", keys: BOARD_KEYS },
 ];
 export function ShortcutsSettings() {
   const custom = useSettings((state) => state.shortcuts);
@@ -139,19 +172,23 @@ export function ShortcutsSettings() {
           Reset all shortcuts
         </Button>
       )}
-      <h3>In the file tree</h3>
-      <table className="shortcut-settings-table" aria-label="File tree shortcuts">
-        <tbody>
-          {TREE_KEYS.map(([keys, label]) => (
-            <tr key={keys}>
-              <th scope="row">{label}</th>
-              <td>
-                <kbd>{keys}</kbd>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {KEY_TABLES.map((table) => (
+        <Fragment key={table.label}>
+          <h3>{table.title}</h3>
+          <table className="shortcut-settings-table" aria-label={table.label}>
+            <tbody>
+              {table.keys.map(([keys, label]) => (
+                <tr key={keys}>
+                  <th scope="row">{label}</th>
+                  <td>
+                    <kbd>{keys}</kbd>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Fragment>
+      ))}
       <p className="mds-hint shortcut-settings-note">
         Every command, with or without a shortcut, is in the command palette (⌘P).
       </p>

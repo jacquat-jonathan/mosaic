@@ -21,7 +21,7 @@ pub use encrypted::{
     ENCRYPTED_EXTENSION, MIN_PASSPHRASE_CHARS, Passphrase, create_encrypted, is_encrypted,
     preview_encrypted, restore_encrypted,
 };
-pub use staging::remove_staging;
+pub use staging::{Stopped, remove_staging};
 
 const FORMAT: u32 = 1;
 /// Modification times of the content files (ms since the epoch, by bundle path). A sidecar outside
@@ -146,9 +146,14 @@ fn verified_input(root: &Path, entry: &Entry) -> Result<fs::File> {
     file.rewind().map_err(|e| io(root, e))?;
     Ok(file)
 }
+/// Writes a file of a staging folder, making the one folder it is in if needed. Never more than
+/// that one: a staging folder that a stopped process removed must not come back for this file.
 fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| io(parent, e))?;
+        match fs::create_dir(parent) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(io(parent, e)),
+            _ => {}
+        }
     }
     fs::write(path, bytes).map_err(|e| io(path, e))
 }
@@ -284,7 +289,9 @@ fn copy_contents(
         }
         let kind = item.file_type().map_err(|e| io(&path, e))?;
         if kind.is_dir() {
-            fs::create_dir_all(dest.join(rel)).map_err(|e| io(&path, e))?;
+            // One level: the folder above was made a step earlier, and a staging folder that was
+            // removed meanwhile (the process is being stopped) is not made again.
+            fs::create_dir(dest.join(rel)).map_err(|e| io(&path, e))?;
             copy_contents(&path, dest, root, entries, mtimes)?;
         } else {
             regular(&path)?;
@@ -412,7 +419,7 @@ fn create_bundle(
     let stage = Staging::new(staging::BACKUP_PREFIX, destination.parent(), false)
         .map_err(|e| io(&destination, e))?;
     // Every backup begins by clearing what an interrupted one left in the temporary folder.
-    staging::sweep_stale(stage.path());
+    staging::sweep_stale();
     let content = stage.path().join("content");
     fs::create_dir(&content).map_err(|e| io(&content, e))?;
     let mut content_files = Vec::new();
@@ -507,7 +514,10 @@ fn create_bundle(
     manifest.files.sort_by(|a, b| a.path.cmp(&b.path));
     write(&stage.path().join("manifest.json"), &json(&manifest)?)?;
     validate(stage.path())?;
-    publish(stage.path(), &destination)?;
+    // The bundle is complete here unless it is only the inside of an encrypted one.
+    staging::publish(&[stage.path()], !sealed, || {
+        publish(stage.path(), &destination)
+    })?;
     Ok(manifest)
 }
 fn allowed(path: &str, private: bool) -> bool {
@@ -656,14 +666,17 @@ fn restore_staged(
         // Checked before any work: the settings are updated last, after publication.
         Settings::try_load_in(support).map_err(|e| io(support, e))?;
     }
+    // Private while it is filled: it holds the whole vault, which an encrypted bundle protected
+    // until now, under a name nobody expects. It gets a new folder's permissions as it becomes
+    // the vault.
     let stage =
-        Staging::new(staging::RESTORE_PREFIX, dest.parent(), false).map_err(|e| io(&dest, e))?;
+        Staging::new(staging::RESTORE_PREFIX, dest.parent(), true).map_err(|e| io(&dest, e))?;
     let id = uuid::Uuid::new_v4().to_string();
     let state_parent = support.join("vaults");
     let state_stage = if private {
         fs::create_dir_all(&state_parent).map_err(|e| io(&state_parent, e))?;
         Some(
-            Staging::new(".restore-", Some(&state_parent), false)
+            Staging::new(".restore-", Some(&state_parent), true)
                 .map_err(|e| io(&state_parent, e))?,
         )
     } else {
@@ -706,7 +719,15 @@ fn restore_staged(
         };
         if let Some(target) = target {
             if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(|e| io(parent, e))?;
+                // Inside the staging folder it belongs to, which is never made again once a
+                // stopped process removed it.
+                let root = [Some(&stage), state_stage.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .map(Staging::path)
+                    .find(|root| parent.starts_with(root))
+                    .ok_or_else(|| invalid("invalid backup path"))?;
+                staging::create_dirs(root, parent).map_err(|e| io(parent, e))?;
             }
             let mut output = fs::OpenOptions::new()
                 .write(true)
@@ -778,15 +799,27 @@ fn restore_staged(
     drop(ws);
     before_publish()?;
     let state_dest = state_parent.join(&id);
-    if let Some(state) = &state_stage {
-        publish(state.path(), &state_dest)?;
-    }
-    if let Err(e) = publish(stage.path(), &dest) {
-        if private {
+    let staged: Vec<&Path> = [Some(&stage), state_stage.as_ref()]
+        .into_iter()
+        .flatten()
+        .map(Staging::path)
+        .collect();
+    // Both under one lock: a process told to stop removes both stagings or finds the vault and
+    // its state published, never the state of a vault that isn't there.
+    staging::publish(&staged, true, || {
+        if let Some(state) = &state_stage {
+            state.make_ordinary().map_err(|e| io(state.path(), e))?;
+            publish(state.path(), &state_dest)?;
+        }
+        let published = stage
+            .make_ordinary()
+            .map_err(|e| io(stage.path(), e))
+            .and_then(|()| publish(stage.path(), &dest));
+        if published.is_err() && private {
             let _ = fs::remove_dir_all(&state_dest);
         }
-        return Err(e);
-    }
+        published
+    })?;
     if !private {
         // Workflows wait until the person resumes them, as with a private restore.
         let paused = crate::vault_state::VaultState::in_dir(state_parent.join(&id))
@@ -1356,5 +1389,63 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("a\\b.md"), "{err}");
+    }
+    /// While a restore is staged, the whole vault lies beside its destination under a hidden
+    /// name: for its owner alone until it becomes the vault, which is then an ordinary folder.
+    #[test]
+    fn a_restore_is_staged_for_its_owner_alone_and_becomes_an_ordinary_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let temp = tempfile::tempdir().unwrap();
+        // A parent anyone may read, as a folder in a home directory is.
+        fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        let (vault, support) = fixture(temp.path());
+        fs::create_dir_all(vault.join("Deep/Deeper")).unwrap();
+        write(&vault.join("Deep/Deeper/Note.md"), b"nested").unwrap();
+        let bundle = temp.path().join("bundle");
+        let options = BackupOptions {
+            include_private_state: true,
+        };
+        create(&vault, &bundle, &support, options).unwrap();
+
+        let restored = temp.path().join("restored");
+        let staged = |parent: &Path, prefix: &str| -> Vec<PathBuf> {
+            fs::read_dir(parent)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| {
+                    let name = path.file_name().unwrap().to_str().unwrap();
+                    name.starts_with(prefix)
+                })
+                .collect()
+        };
+        restore_staged(&bundle, &restored, &support, true, || {
+            let vault_stage = staged(temp.path(), staging::RESTORE_PREFIX);
+            let state_stage = staged(&support.join("vaults"), ".restore-");
+            assert_eq!((vault_stage.len(), state_stage.len()), (1, 1));
+            assert!(vault_stage[0].join("Deep/Deeper/Note.md").is_file());
+            assert_eq!(mode(&vault_stage[0]), 0o700);
+            assert_eq!(mode(&state_stage[0]), 0o700);
+            Ok(())
+        })
+        .unwrap();
+        let ordinary = folder(temp.path(), "ordinary");
+        assert_eq!(mode(&restored), mode(&ordinary));
+        assert_ne!(
+            mode(&restored),
+            0o700,
+            "the umask of this test leaves more than that"
+        );
+        assert_eq!(
+            read(&restored.join("Deep/Deeper/Note.md")).unwrap(),
+            b"nested"
+        );
+        let state: Vec<_> = fs::read_dir(support.join("vaults"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.join("rules.json").is_file() && !path.starts_with(&vault))
+            .collect();
+        assert!(state.iter().any(|path| mode(path) == mode(&ordinary)));
+        assert!(staged(temp.path(), staging::RESTORE_PREFIX).is_empty());
     }
 }

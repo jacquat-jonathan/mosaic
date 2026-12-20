@@ -149,7 +149,12 @@ fn remove_staging_when_stopped() {
                     _ = hangup.recv() => 129,
                 }
             });
-            backup::remove_staging();
+            if backup::remove_staging() == backup::Stopped::Finished {
+                // Asked to stop when the bundle or the vault already had its name: it is
+                // complete, nothing of it was removed, and the command ends by itself with its
+                // report and its own status.
+                return;
+            }
             eprintln!(
                 "mosaic: stopped before it finished; its unencrypted working copy was removed"
             );

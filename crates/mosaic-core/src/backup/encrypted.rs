@@ -353,7 +353,8 @@ fn extract(file: &Path, into: &Path, passphrase: &Passphrase) -> Result<()> {
     unseal(file, passphrase, |path, content| {
         let target = into.join(path);
         if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| io(parent, e))?;
+            // Never `into` itself: staging that a stopped process removed is not made again.
+            staging::create_dirs(into, parent).map_err(|e| io(parent, e))?;
         }
         let mut output = fs::OpenOptions::new()
             .write(true)
@@ -423,7 +424,7 @@ fn create_sealed(
         .tempfile_in(parent)
         .map_err(|e| io(parent, e))?;
     // An interrupted run takes its unfinished file with it.
-    let _unfinished = staging::watch(sealed.path());
+    let _unfinished = staging::watch(sealed.path()).map_err(|e| io(parent, e))?;
     seal(
         &bundle,
         &manifest,
@@ -437,10 +438,15 @@ fn create_sealed(
         .map_err(|e| io(&destination, e))?;
     drop(stage);
     verify(sealed.path(), &manifest, passphrase)?;
-    // Never replaces a file created at the destination meanwhile.
-    sealed
-        .persist_noclobber(&destination)
-        .map_err(|e| io(&destination, e.error))?;
+    // Never replaces a file created at the destination meanwhile. This completes the backup: a
+    // process told to stop has removed the unfinished file before, or leaves the bundle alone.
+    let unfinished = sealed.path().to_owned();
+    staging::publish(&[&unfinished], true, || {
+        sealed
+            .persist_noclobber(&destination)
+            .map(drop)
+            .map_err(|e| io(&destination, e.error))
+    })?;
     manifest.encrypted = true;
     Ok(manifest)
 }

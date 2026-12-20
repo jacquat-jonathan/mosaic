@@ -142,16 +142,25 @@ Mosaic's tests decrypt a bundle this way, with the `age` library's plain interfa
   your temporary folder (`$TMPDIR`, on your Mac, never beside the destination), then reads the
   encrypted file back and checks every file against the manifest before giving it its name. That
   needs free space for a temporary copy of the vault. A dry run or restore unpacks into a
-  `.mosaic-restore-*` folder beside the destination, where the restored vault goes anyway. Both
-  folders are unencrypted while they exist and can be opened by your user alone (mode 700),
-  whatever the folder around them allows.
+  `.mosaic-restore-*` folder beside the destination, where the restored vault goes anyway, and a
+  restore builds the new vault in a second `.mosaic-restore-*` folder there (its Mosaic state, when
+  you asked for it, in a `.restore-*` folder under Mosaic's own `vaults` folder). All of these
+  are unencrypted while they exist and can be opened by your user alone (mode 700), whatever
+  the folder around them allows. The folder that becomes the restored vault gets an ordinary
+  new folder's permissions at the moment it takes the vault's name.
 - They are removed when the command ends, and also when it is stopped: Ctrl-C, `kill` (a
   termination request) and closing the terminal make `mosaic backup` remove them, and the
-  unfinished encrypted file, before it exits; quitting Mosaic in the middle of a backup made
-  from Settings does the same. What can still leave one behind is a crash, a power loss or
-  `kill -9`. Every later backup removes the `.mosaic-backup-*` folders of yours in the temporary folder that nothing has
-  touched for a day; delete a newer one, or a `.mosaic-restore-*` folder beside a destination, by
-  hand.
+  unfinished encrypted file, before it exits with the signal's status; quitting Mosaic in the
+  middle of a backup made from Settings does the same. Stopping and finishing exclude each
+  other: a backup or restore that is stopped leaves nothing under the final name, and one that
+  had already given the bundle or the vault its name is complete, is left alone, and ends
+  normally. What can still leave a folder behind is a crash, a power loss or `kill -9`.
+- Every later backup removes leftovers from the temporary folder: folders named
+  `.mosaic-backup-*` that belong to the user running it, were last changed more than a day ago,
+  and are not held by a running backup. A backup keeps its folders locked for as long as it
+  runs (the system releases the lock when the process ends, however it ends), so one that takes
+  longer than a day, or sleeps with the Mac, is never taken for a leftover. Delete a newer one,
+  or a `.mosaic-restore-*` folder beside a destination, by hand.
 - Only the databases need that temporary copy (SQLite gives a consistent snapshot only as a
   file). Notes and attachments are staged too, so that the manifest's sizes and checksums describe
   exactly the bytes that get encrypted even if a note changes while the backup runs.

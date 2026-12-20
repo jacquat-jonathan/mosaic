@@ -55,6 +55,19 @@ pub struct Quirks {
     pub well_known: Option<String>,
     /// Paths are written with a raw `@` in some answers and `%40` in others.
     pub mixed_encoding: bool,
+    /// A listing (`PROPFIND` with `Depth: 1`) names at most this many members and marks the
+    /// calendar itself with status 507 when there are more.
+    pub listing_limit: Option<usize>,
+    /// Every ETag is a weak one (`W/"..."`), which no `If-Match` ever matches.
+    pub weak_etags: bool,
+    /// A new event whose UID another item of the calendar has is refused (409), without saying
+    /// which item that is.
+    pub unique_uids: bool,
+    /// Every `sync-collection` report that names a sync position is refused with 400.
+    pub refuse_tokens: bool,
+    /// A `sync-collection` answer that is cut into parts ([`Quirks::sync_page`]) gives back the
+    /// position it was asked with, so the next part never comes.
+    pub stuck_page: bool,
 }
 
 /// One answer that goes wrong, used once.
@@ -280,6 +293,17 @@ fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// The path of the member `name` of `collection`: a slash in a name is written `%2F`.
+fn member(collection: &str, name: &str) -> String {
+    format!("{collection}{}", name.replace('/', "%2F"))
+}
+
+/// A request path decoded, except for the slashes that came percent-encoded.
+fn decode_path(path: &str) -> String {
+    const KEPT: &str = "\u{0}slash\u{0}";
+    percent_decode(&path.replace("%2F", KEPT).replace("%2f", KEPT)).replace(KEPT, "%2F")
+}
+
 fn percent_decode(path: &str) -> String {
     let raw = path.as_bytes();
     let mut bytes = Vec::new();
@@ -368,8 +392,17 @@ impl State {
         )
     }
 
+    /// The ETag as answers show it.
+    fn shown(&self, etag: &str) -> String {
+        if self.quirks.weak_etags {
+            format!("W/{etag}")
+        } else {
+            etag.to_string()
+        }
+    }
+
     fn handle(&mut self, request: &Recorded) -> Reply {
-        let path = percent_decode(&request.path);
+        let path = decode_path(&request.path);
         if path == "/.well-known/caldav" {
             let target = self
                 .quirks
@@ -443,6 +476,12 @@ impl State {
             return self.multistatus(&responses, None);
         }
         let (slug, name) = rest.split_once('/').unwrap_or((rest, ""));
+        if name.contains('/') {
+            // Calendars have no folders: a member's name has its slashes encoded.
+            return Reply::new(404);
+        }
+        let name = name.replace("%2F", "/");
+        let name = name.as_str();
         let slug = slug.to_string();
         if !self.data.calendars.contains_key(&slug) {
             return Reply::new(404);
@@ -462,7 +501,7 @@ impl State {
                     status: 200,
                     headers: vec![
                         ("Content-Type".into(), "text/calendar; charset=utf-8".into()),
-                        ("ETag".into(), resource.etag.clone()),
+                        ("ETag".into(), self.shown(&resource.etag)),
                     ],
                     body: resource.body.clone(),
                 },
@@ -476,10 +515,27 @@ impl State {
                 }
                 if let Some(expected) = request.header("if-match") {
                     match &existing {
-                        Some(resource) if resource.etag == expected => {}
+                        Some(resource) if resource.etag == expected && !self.quirks.weak_etags => {}
                         Some(_) => return Reply::new(412),
                         None => return Reply::new(412),
                     }
+                }
+                let uid_of = |body: &str| {
+                    body.lines()
+                        .find_map(|line| line.trim_end().strip_prefix("UID:").map(str::to_string))
+                };
+                if existing.is_none()
+                    && self.quirks.unique_uids
+                    && let Some(uid) = uid_of(&request.body)
+                    && self.data.calendars[&slug]
+                        .resources
+                        .values()
+                        .any(|resource| uid_of(&resource.body).as_deref() == Some(uid.as_str()))
+                {
+                    return Reply::xml(
+                        409,
+                        "<d:error xmlns:d=\"DAV:\" xmlns:cal=\"urn:ietf:params:xml:ns:caldav\"><cal:no-uid-conflict/></d:error>".into(),
+                    );
                 }
                 let mut stored_as = name.to_string();
                 if existing.is_none() && self.quirks.rename_on_create {
@@ -504,7 +560,7 @@ impl State {
                 };
                 if request
                     .header("if-match")
-                    .is_some_and(|expected| expected != existing.etag)
+                    .is_some_and(|expected| expected != existing.etag || self.quirks.weak_etags)
                 {
                     return Reply::new(412);
                 }
@@ -523,17 +579,28 @@ impl State {
         host: &str,
     ) -> Reply {
         let calendar = &self.data.calendars[slug];
-        let mut responses = vec![Self::propstat(
-            &self.href(collection, host),
-            &Self::collection_props(calendar),
-        )];
-        if request.header("depth") == Some("1") && !calendar.pretend_empty {
-            for (name, resource) in &calendar.resources {
+        let listing = request.header("depth") == Some("1") && !calendar.pretend_empty;
+        let limit = self
+            .quirks
+            .listing_limit
+            .filter(|limit| listing && calendar.resources.len() > *limit);
+        let mut responses = vec![match limit {
+            Some(_) => format!(
+                "<d:response><d:href>{}</d:href><d:status>HTTP/1.1 507 Insufficient Storage</d:status></d:response>",
+                self.href(collection, host)
+            ),
+            None => Self::propstat(
+                &self.href(collection, host),
+                &Self::collection_props(calendar),
+            ),
+        }];
+        if listing {
+            for (name, resource) in calendar.resources.iter().take(limit.unwrap_or(usize::MAX)) {
                 responses.push(Self::propstat(
-                    &self.href(&format!("{collection}{name}"), host),
+                    &self.href(&member(collection, name), host),
                     &format!(
                         "<d:resourcetype/><d:getetag>{}</d:getetag>",
-                        escape(&resource.etag)
+                        escape(&self.shown(&resource.etag))
                     ),
                 ));
             }
@@ -573,6 +640,9 @@ impl State {
                     .into_iter()
                     .next()
                     .unwrap_or_default();
+                if !token.is_empty() && self.quirks.refuse_tokens {
+                    return Reply::new(400);
+                }
                 let since = if token.is_empty() {
                     0
                 } else {
@@ -601,7 +671,7 @@ impl State {
                         if !token.is_empty() {
                             entries.push((
                                 resource.revision.max(since + 1),
-                                Self::gone(&self.href(&format!("{collection}{name}"), host)),
+                                Self::gone(&self.href(&member(collection, name), host)),
                             ));
                         }
                     }
@@ -611,8 +681,11 @@ impl State {
                             entries.push((
                                 resource.revision,
                                 Self::propstat(
-                                    &self.href(&format!("{collection}{name}"), host),
-                                    &format!("<d:getetag>{}</d:getetag>", escape(&resource.etag)),
+                                    &self.href(&member(collection, name), host),
+                                    &format!(
+                                        "<d:getetag>{}</d:getetag>",
+                                        escape(&self.shown(&resource.etag))
+                                    ),
                                 ),
                             ));
                         }
@@ -622,7 +695,7 @@ impl State {
                             if *revision > since {
                                 entries.push((
                                     *revision,
-                                    Self::gone(&self.href(&format!("{collection}{name}"), host)),
+                                    Self::gone(&self.href(&member(collection, name), host)),
                                 ));
                             }
                         }
@@ -633,7 +706,11 @@ impl State {
                 let mut responses: Vec<String> = Vec::new();
                 match self.quirks.sync_page {
                     Some(page) if entries.len() > page && !calendar.pretend_empty => {
-                        next = entries[page - 1].0;
+                        next = if self.quirks.stuck_page {
+                            since
+                        } else {
+                            entries[page - 1].0
+                        };
                         responses.extend(entries.into_iter().take(page).map(|(_, entry)| entry));
                         responses.push(format!(
                             "<d:response><d:href>{}</d:href><d:status>HTTP/1.1 507 Insufficient Storage</d:status></d:response>",
@@ -654,14 +731,19 @@ impl State {
                             .unwrap_or_default(),
                         None => href.clone(),
                     };
-                    let path = percent_decode(&path);
-                    let name = path.strip_prefix(collection).unwrap_or_default();
+                    let path = decode_path(&path);
+                    let name = path
+                        .strip_prefix(collection)
+                        .filter(|name| !name.contains('/'))
+                        .unwrap_or_default()
+                        .replace("%2F", "/");
+                    let name = name.as_str();
                     match calendar.resources.get(name) {
                         Some(resource) => responses.push(Self::propstat(
-                            &self.href(&format!("{collection}{name}"), host),
+                            &self.href(&member(collection, name), host),
                             &format!(
                                 "<d:getetag>{}</d:getetag><cal:calendar-data>{}</cal:calendar-data>",
-                                escape(&resource.etag),
+                                escape(&self.shown(&resource.etag)),
                                 escape(&resource.body)
                             ),
                         )),
@@ -679,16 +761,21 @@ impl State {
                 let responses: Vec<String> = calendar
                     .resources
                     .iter()
+                    // As real servers match text: any UID that contains the one asked for.
                     .filter(|(_, resource)| {
                         resource
                             .body
                             .lines()
-                            .any(|line| line.trim_end() == format!("UID:{uid}"))
+                            .any(|line| line.starts_with("UID:") && line.contains(uid.as_str()))
                     })
                     .map(|(name, resource)| {
                         Self::propstat(
-                            &self.href(&format!("{collection}{name}"), host),
-                            &format!("<d:getetag>{}</d:getetag>", escape(&resource.etag)),
+                            &self.href(&member(collection, name), host),
+                            &format!(
+                                "<d:getetag>{}</d:getetag><cal:calendar-data>{}</cal:calendar-data>",
+                                escape(&self.shown(&resource.etag)),
+                                escape(&resource.body)
+                            ),
                         )
                     })
                     .collect();

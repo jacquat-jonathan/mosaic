@@ -441,6 +441,15 @@ fn read_in_utc(payload: &str) -> HashMap<String, Vec<SyncVevent>> {
     by_uid
 }
 
+/// Whether `payload` has an event whose UID is exactly `uid`.
+pub(super) fn has_uid(payload: &str, uid: &str) -> bool {
+    logical_lines(payload).iter().any(|line| {
+        parsed(&line.text).is_some_and(|field| {
+            field.name.eq_ignore_ascii_case("UID") && field.value.trim() == uid
+        })
+    })
+}
+
 /// Reads an iCalendar item: see [`super::SyncProvider::decode`].
 pub fn decode(payload: &str, context: &DecodeContext) -> Vec<RemoteSeries> {
     let unreadable = || {

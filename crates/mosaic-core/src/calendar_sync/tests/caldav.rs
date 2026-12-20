@@ -1064,3 +1064,550 @@ fn the_password_is_in_the_secret_store_and_nowhere_else() {
         .into()
     );
 }
+
+#[test]
+fn a_listing_the_server_cut_short_never_reads_as_events_being_gone() {
+    let bench = Bench::with(|server| {
+        server.quirks(|quirks| quirks.no_sync_collection = true);
+        fill(server, 100);
+    });
+    bench.sync();
+    assert_eq!(bench.events().len(), 100);
+    // From now on the server lists 92 events at most and says so on the calendar's own entry.
+    // Eight missing events would be few enough to simply be deleted.
+    bench
+        .server
+        .quirks(|quirks| quirks.listing_limit = Some(92));
+    bench
+        .server
+        .put("work", "e000.ics", &on_day("e000", "Event 000 moved", 9));
+    bench.server.take_requests();
+    for _ in 0..2 {
+        let report = bench.run(SyncMode::Apply);
+        assert!(
+            report.outcome != SyncOutcome::Completed
+                || report
+                    .calendars
+                    .iter()
+                    .any(|calendar| calendar.error.is_some()),
+            "{report:?}"
+        );
+        assert_eq!(bench.events().len(), 100, "{report:?}");
+        assert!(actions(&report).is_empty(), "{report:?}");
+        bench.clock.advance(Duration::hours(7));
+    }
+    assert!(kinds(&bench.server.requests()).contains(&"listing"));
+    assert!(bench.writes().is_empty());
+    assert!(
+        bench
+            .planner
+            .events(true, true)
+            .unwrap()
+            .iter()
+            .all(|event| event.trashed_at.is_none())
+    );
+    // Once the server lists everything again, the pass does its work.
+    bench.server.quirks(|quirks| quirks.listing_limit = None);
+    bench.sync();
+    assert_eq!(bench.events().len(), 100);
+    assert!(bench.titles().contains(&"Event 000 moved".to_string()));
+
+    // A calendar's very first listing is no different: nothing is taken from a part of it.
+    let bench = Bench::with(|server| {
+        server.quirks(|quirks| {
+            quirks.no_sync_collection = true;
+            quirks.listing_limit = Some(5);
+        });
+        fill(server, 9);
+    });
+    let report = bench.run(SyncMode::Apply);
+    assert!(
+        report
+            .calendars
+            .iter()
+            .all(|calendar| calendar.error.is_some())
+            || report.outcome != SyncOutcome::Completed
+    );
+    bench.server.quirks(|quirks| quirks.listing_limit = None);
+    bench.clock.advance(Duration::hours(7));
+    bench.sync();
+    assert_eq!(bench.events().len(), 9);
+}
+
+/// A pass in which the client holds only `budget` bytes of event text per answer.
+fn pass_within(bench: &Bench, budget: usize, mode: SyncMode) -> crate::calendar_sync::SyncReport {
+    let provider = bench.provider().with_download_budget(budget);
+    let engine = SyncEngine::new(&bench.planner, &provider).with_clock(&bench.clock);
+    block_on(engine.sync_account(&bench.account.id, mode)).unwrap()
+}
+
+#[test]
+fn a_calendar_too_large_to_hold_at_once_arrives_in_parts() {
+    for no_sync_collection in [false, true] {
+        let label = format!("without sync reports: {no_sync_collection}");
+        let bench = Bench::with(|server| {
+            server.quirks(|quirks| quirks.no_sync_collection = no_sync_collection);
+            fill(server, 130);
+        });
+        // Room for a fraction of the calendar. A dry run shows the first part and keeps nothing.
+        let shown = actions(&pass_within(&bench, 4_000, SyncMode::Plan)).len();
+        assert!(shown > 0 && shown < 130, "{label}: {shown}");
+        assert!(bench.events().is_empty(), "{label}");
+        bench.server.take_requests();
+        let report = pass_within(&bench, 4_000, SyncMode::Apply);
+        assert_eq!(
+            report.outcome,
+            SyncOutcome::Completed,
+            "{label}: {report:?}"
+        );
+        assert_eq!(report.calendars[0].error, None, "{label}");
+        assert_eq!(bench.events().len(), 130, "{label}");
+        let requests = bench.server.take_requests();
+        let downloads = requests
+            .iter()
+            .filter(|request| kind(request) == "multiget")
+            .count();
+        assert_eq!(downloads, 3, "{label}: {:?}", kinds(&requests));
+        // Every event was downloaded once.
+        assert_eq!(requests.iter().map(asked).sum::<usize>(), 130, "{label}");
+        // Then there is nothing left to do.
+        let report = pass_within(&bench, 4_000, SyncMode::Apply);
+        assert!(actions(&report).is_empty(), "{label}: {report:?}");
+        assert!(
+            !kinds(&bench.server.take_requests()).contains(&"multiget"),
+            "{label}"
+        );
+
+        // Many changes and a few deletions at once: the deletions are taken when the last part
+        // is in, never from a part.
+        for index in 0..120 {
+            bench.server.put(
+                "work",
+                &format!("e{index:03}.ics"),
+                &on_day(
+                    &format!("e{index:03}"),
+                    &format!("Changed {index:03}"),
+                    1 + index % 28,
+                ),
+            );
+        }
+        for index in 125..128 {
+            bench.server.remove("work", &format!("e{index:03}.ics"));
+        }
+        let report = pass_within(&bench, 4_000, SyncMode::Apply);
+        assert_eq!(
+            report.outcome,
+            SyncOutcome::Completed,
+            "{label}: {report:?}"
+        );
+        assert_eq!(bench.events().len(), 127, "{label}");
+        assert_eq!(
+            bench
+                .titles()
+                .iter()
+                .filter(|title| title.starts_with("Changed"))
+                .count(),
+            120,
+            "{label}"
+        );
+        assert!(
+            actions(&pass_within(&bench, 4_000, SyncMode::Apply)).is_empty(),
+            "{label}"
+        );
+        assert!(bench.writes().is_empty(), "{label}");
+    }
+}
+
+#[test]
+fn a_pass_stopped_between_two_parts_of_a_large_calendar_is_finished_by_the_next() {
+    for stop_at in [1, 2, 40, 52, 53, 110, 132] {
+        let bench = Bench::with(|server| fill(server, 130));
+        let provider = bench.provider().with_download_budget(4_000);
+        let seen = std::sync::atomic::AtomicUsize::new(0);
+        let interrupt = |_: crate::calendar_sync::engine::SyncStep| {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == stop_at
+        };
+        let engine = SyncEngine::new(&bench.planner, &provider)
+            .with_clock(&bench.clock)
+            .with_interrupt(&interrupt);
+        assert!(
+            block_on(engine.sync_account(&bench.account.id, SyncMode::Apply)).is_err(),
+            "stopped at {stop_at}"
+        );
+        let stored = bench.events().len();
+        assert!(stored < 130, "stopped at {stop_at}");
+        bench.server.take_requests();
+        let report = pass_within(&bench, 4_000, SyncMode::Apply);
+        assert_eq!(report.outcome, SyncOutcome::Completed, "{report:?}");
+        let mut titles = bench.titles();
+        assert_eq!(titles.len(), 130, "stopped at {stop_at}");
+        titles.dedup();
+        assert_eq!(
+            titles.len(),
+            130,
+            "stopped at {stop_at}: an event came twice"
+        );
+        // What the stopped pass had stored was not downloaded again.
+        let again: usize = bench.server.take_requests().iter().map(asked).sum();
+        assert_eq!(again, 130 - stored, "stopped at {stop_at}");
+        assert!(actions(&pass_within(&bench, 4_000, SyncMode::Apply)).is_empty());
+    }
+}
+
+#[test]
+fn an_event_whose_name_has_an_encoded_slash_is_found_under_that_name() {
+    for no_sync_collection in [false, true] {
+        let label = format!("without sync reports: {no_sync_collection}");
+        let bench = Bench::with(|server| {
+            server.quirks(|quirks| quirks.no_sync_collection = no_sync_collection);
+            server.put("work", "team/a.ics", &on_day("a", "Alpha", 2));
+            server.put("work", "b.ics", &on_day("b", "Beta", 3));
+        });
+        bench.sync();
+        assert_eq!(bench.titles(), ["Alpha", "Beta"], "{label}");
+        // Seen again, also when everything is compared: it is there, not gone.
+        assert!(actions(&bench.sync()).is_empty(), "{label}");
+        bench.server.invalidate_sync_tokens("work");
+        bench
+            .server
+            .put("work", "b.ics", &on_day("b", "Beta moved", 4));
+        bench.sync();
+        assert_eq!(bench.titles(), ["Alpha", "Beta moved"], "{label}");
+        // Changes go both ways under that name.
+        bench
+            .server
+            .put("work", "team/a.ics", &on_day("a", "Alpha moved", 5));
+        bench.sync();
+        let id = bench.event("Alpha moved").id;
+        bench.retitle(&id, "Alpha (mine)");
+        bench.server.take_requests();
+        bench.sync();
+        let writes = bench.writes();
+        assert_eq!(writes.len(), 1, "{label}");
+        assert!(
+            writes[0].path.ends_with("/work/team%2Fa.ics"),
+            "{label}: {}",
+            writes[0].path
+        );
+        assert_eq!(
+            values(&bench.server.get("work", "team/a.ics").unwrap(), "SUMMARY"),
+            ["Alpha (mine)"],
+            "{label}"
+        );
+        bench.trash(&id);
+        bench.sync();
+        assert_eq!(bench.server.names("work"), ["b.ics"], "{label}");
+        assert_writes_conditional(&bench.writes());
+    }
+}
+
+#[test]
+fn another_event_whose_identity_contains_ours_is_not_taken_for_ours() {
+    let bench = Bench::with(|server| {
+        // The server stores new events under its own names and doesn't say which.
+        server.quirks(|quirks| quirks.rename_on_create = true);
+    });
+    bench.sync();
+    let mine = bench.create_in(
+        "work",
+        timed(
+            "Mine",
+            "2026-05-04T08:00:00Z",
+            "2026-05-04T09:00:00Z",
+            "Europe/Zurich",
+        ),
+    );
+    // Someone else's event whose identity has ours inside it: a search for ours finds both,
+    // this one first.
+    let decoy = on_day(&format!("copy-of-mosaic-{}@local-2", mine.id), "Decoy", 6);
+    bench.server.put("work", "aaa.ics", &decoy);
+    bench.sync();
+    assert_eq!(bench.titles(), ["Decoy", "Mine"]);
+    let mut names = bench.server.names("work");
+    names.retain(|name| name != "aaa.ics");
+    assert_eq!(names.len(), 1);
+    assert!(names[0].starts_with("server-"), "{names:?}");
+    assert!(actions(&bench.sync()).is_empty());
+    assert_eq!(bench.titles(), ["Decoy", "Mine"]);
+    // A later change goes to our event; the other one is left exactly as it was.
+    bench.retitle(&mine.id, "Mine 2");
+    bench.server.take_requests();
+    bench.sync();
+    let writes = bench.writes();
+    assert_eq!(writes.len(), 1);
+    assert!(writes[0].path.ends_with(&names[0]), "{}", writes[0].path);
+    assert_eq!(bench.server.get("work", "aaa.ics").unwrap(), decoy);
+    assert_eq!(bench.remote_titles("work"), ["Decoy", "Mine 2"]);
+    assert!(bench.planner.sync_conflicts(false).unwrap().is_empty());
+}
+
+#[test]
+fn a_server_whose_versions_never_match_makes_its_events_read_only_instead_of_trying_forever() {
+    let bench = Bench::with(|server| {
+        server.quirks(|quirks| quirks.weak_etags = true);
+        server.put("work", "a.ics", &on_day("a", "Alpha", 2));
+        server.put("work", "b.ics", &on_day("b", "Beta", 3));
+    });
+    bench.sync();
+    assert!(actions(&bench.sync()).is_empty());
+    let (alpha, beta) = (bench.event("Alpha").id, bench.event("Beta").id);
+    bench.retitle(&alpha, "Alpha (mine)");
+    bench.trash(&beta);
+    bench.server.take_requests();
+    bench.sync();
+    // One try each, refused although nothing changed on the server. The events are as the
+    // server has them again, and what was done here is kept to look at.
+    let writes = bench.writes();
+    assert_eq!(writes.len(), 2, "{:?}", kinds(&writes));
+    assert_writes_conditional(&writes);
+    assert_eq!(bench.titles(), ["Alpha", "Beta"]);
+    assert_eq!(bench.remote_titles("work"), ["Alpha", "Beta"]);
+    for id in [&alpha, &beta] {
+        let info = bench.planner.sync_event_info(id).unwrap().unwrap();
+        assert_eq!(
+            info.read_only,
+            Some(crate::calendar_sync::ReadOnlyReason::ConditionalWritesRefused)
+        );
+        assert!(!info.pending);
+    }
+    let conflicts = bench.planner.sync_conflicts(false).unwrap();
+    assert_eq!(conflicts.len(), 2, "{conflicts:#?}");
+    assert!(
+        conflicts
+            .iter()
+            .all(|conflict| conflict.kind == crate::planner::SyncConflictKind::ReadOnlyLocalChange)
+    );
+    assert!(
+        conflicts
+            .iter()
+            .any(|conflict| conflict.local.master.title == "Alpha (mine)")
+    );
+    let log = bench.planner.sync_log(None, 20).unwrap();
+    assert!(
+        log.iter().any(|entry| entry.result == "failed"
+            && entry
+                .detail
+                .as_deref()
+                .is_some_and(|detail| detail.contains("read-only"))),
+        "{log:#?}"
+    );
+    // Nothing is tried again, pass after pass, and a new edit is refused with the reason.
+    assert!(!bench.planner.sync_has_outbound_work().unwrap());
+    bench.server.take_requests();
+    assert!(actions(&bench.sync()).is_empty());
+    assert!(actions(&bench.sync()).is_empty());
+    assert!(bench.writes().is_empty());
+    let refused = bench
+        .planner
+        .update_event(&alpha, {
+            let mut update = super::update_of(&bench.by_id(&alpha));
+            update.title = "Again".into();
+            update
+        })
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("safe kind of change"),
+        "{refused}"
+    );
+    // Once the event has a new version that the server accepts, it can be changed again.
+    bench.server.quirks(|quirks| quirks.weak_etags = false);
+    bench.sync();
+    assert!(
+        bench
+            .planner
+            .sync_event_info(&alpha)
+            .unwrap()
+            .unwrap()
+            .read_only
+            .is_some()
+    );
+    bench.server.put("work", "a.ics", &on_day("a", "Alpha", 2));
+    bench.sync();
+    assert_eq!(
+        bench
+            .planner
+            .sync_event_info(&alpha)
+            .unwrap()
+            .unwrap()
+            .read_only,
+        None
+    );
+    bench.retitle(&alpha, "Alpha 2");
+    bench.sync();
+    assert_eq!(bench.remote_titles("work"), ["Alpha 2", "Beta"]);
+}
+
+#[test]
+fn an_event_the_calendar_already_holds_as_another_entry_is_not_created_at_every_pass() {
+    // A local event was exported to a file and that file imported into the calendar with
+    // another program: under the name Mosaic would use, or under another one on a server that
+    // allows an identity once per calendar.
+    for unique_uids in [false, true] {
+        let label = format!("one identity per calendar: {unique_uids}");
+        let bench = Bench::with(|server| {
+            server.quirks(|quirks| quirks.unique_uids = unique_uids);
+        });
+        let local = bench
+            .planner
+            .create_event(timed(
+                "Dentist",
+                "2026-04-04T10:00:00Z",
+                "2026-04-04T11:00:00Z",
+                "UTC",
+            ))
+            .unwrap();
+        let uid = format!("mosaic-{}@local", local.id);
+        let name = if unique_uids {
+            "imported.ics".to_string()
+        } else {
+            format!("{uid}.ics")
+        };
+        bench.server.put("work", &name, &on_day(&uid, "Dentist", 4));
+        bench.sync();
+        assert_eq!(bench.titles(), ["Dentist", "Dentist"], "{label}");
+        bench
+            .planner
+            .sync_move_event_to_calendar(&local.id, &bench.calendar("work").id)
+            .unwrap();
+        bench.server.take_requests();
+        bench.sync();
+        // Asked once, refused, and settled: the event stays in Mosaic only.
+        assert_eq!(bench.writes().len(), 1, "{label}");
+        assert_eq!(bench.planner.sync_event_info(&local.id).unwrap(), None);
+        assert!(!bench.planner.sync_has_outbound_work().unwrap(), "{label}");
+        let log = bench.planner.sync_log(None, 10).unwrap();
+        assert!(
+            log.iter().any(|entry| entry.action == "push_create"
+                && entry.result == "failed"
+                && entry.event_id.as_deref() == Some(local.id.as_str())),
+            "{label}: {log:#?}"
+        );
+        assert_eq!(bench.titles(), ["Dentist", "Dentist"], "{label}");
+        assert_eq!(
+            bench.server.names("work"),
+            std::slice::from_ref(&name),
+            "{label}"
+        );
+        bench.server.take_requests();
+        assert!(actions(&bench.sync()).is_empty(), "{label}");
+        assert!(bench.writes().is_empty(), "{label}");
+        // Later edits of the local event are nobody else's business.
+        bench.retitle(&local.id, "Dentist (moved)");
+        bench.sync();
+        assert!(bench.writes().is_empty(), "{label}");
+    }
+}
+
+#[test]
+fn a_server_that_refuses_every_sync_position_is_compared_in_full_and_loses_nothing() {
+    let bench = Bench::with(|server| {
+        server.quirks(|quirks| quirks.refuse_tokens = true);
+        fill(server, 12);
+    });
+    bench.sync();
+    for round in 0..3 {
+        bench.server.put(
+            "work",
+            "e001.ics",
+            &on_day("e001", &format!("Round {round}"), 9),
+        );
+        bench
+            .server
+            .remove("work", &format!("e{:03}.ics", 5 + round));
+        bench.server.put(
+            "work",
+            &format!("n{round}.ics"),
+            &on_day(&format!("n{round}"), "New", 7),
+        );
+        bench.server.take_requests();
+        bench.sync();
+        // The refusal is answered by comparing everything, once.
+        let requests = bench.server.take_requests();
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|request| kind(request) == "sync")
+                .count(),
+            2,
+            "{:?}",
+            kinds(&requests)
+        );
+        assert_eq!(bench.events().len(), 12);
+        assert!(bench.titles().contains(&format!("Round {round}")));
+        assert_eq!(requests.iter().map(asked).sum::<usize>(), 2);
+    }
+    assert!(bench.writes().is_empty());
+}
+
+#[test]
+fn a_server_that_repeats_the_same_part_of_an_answer_is_given_up_on() {
+    let bench = Bench::with(|server| fill(server, 12));
+    bench.sync();
+    bench.server.quirks(|quirks| {
+        quirks.sync_page = Some(3);
+        quirks.stuck_page = true;
+    });
+    for index in 0..8 {
+        bench.server.put(
+            "work",
+            &format!("e{index:03}.ics"),
+            &on_day(&format!("e{index:03}"), "Changed", 9),
+        );
+    }
+    bench.server.remove("work", "e010.ics");
+    bench.server.take_requests();
+    let report = bench.run(SyncMode::Apply);
+    assert!(
+        report.outcome != SyncOutcome::Completed
+            || report
+                .calendars
+                .iter()
+                .any(|calendar| calendar.error.is_some()),
+        "{report:?}"
+    );
+    // The answer shows the server is stuck: it isn't asked again, and nothing is taken from it.
+    let requests = bench.server.take_requests();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| kind(request) == "sync")
+            .count(),
+        1
+    );
+    assert!(actions(&report).is_empty(), "{report:?}");
+    assert_eq!(bench.events().len(), 12);
+    assert!(!bench.titles().contains(&"Changed".to_string()));
+    // When the server answers properly again, the pass does its work.
+    bench.server.quirks(|quirks| quirks.stuck_page = false);
+    bench.clock.advance(Duration::hours(7));
+    bench.sync();
+    assert_eq!(bench.events().len(), 11);
+    assert_eq!(
+        bench
+            .titles()
+            .iter()
+            .filter(|title| *title == "Changed")
+            .count(),
+        8
+    );
+}
+
+#[test]
+fn a_server_that_redirects_in_circles_is_followed_a_few_times_and_no_further() {
+    let server = FakeCalDav::start(USER, PASSWORD);
+    server.add_calendar("work", "Work");
+    server.quirks(|quirks| quirks.well_known = Some("/.well-known/caldav".into()));
+    let planner = PlannerService::new(None);
+    let secrets = MemorySecrets::default();
+    let error = connect(&server, &planner, &secrets, &server.url(HOST)).unwrap_err();
+    assert!(!error.to_string().contains(PASSWORD));
+    let circled = server
+        .requests()
+        .iter()
+        .filter(|request| request.path == "/.well-known/caldav")
+        .count();
+    // The first request and five redirects.
+    assert_eq!(circled, 6);
+    assert!(planner.sync_accounts().unwrap().is_empty());
+    assert!(secrets.all().is_empty());
+}

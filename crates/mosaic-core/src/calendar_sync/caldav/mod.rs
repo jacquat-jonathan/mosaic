@@ -37,6 +37,12 @@ const MAX_ITEMS: usize = 50_000;
 /// The most answers a `sync-collection` that the server cuts into pieces is followed for.
 const MAX_SYNC_PAGES: usize = 200;
 const MAX_OWN_ADDRESSES: usize = 20;
+/// How much event text one answer about a calendar's changes holds at most. A calendar with
+/// more to download is taken in several answers ([`ChangeSet::Partial`]), so the memory a pass
+/// needs doesn't grow with the calendar.
+const DOWNLOAD_BUDGET: usize = 32 * 1024 * 1024;
+/// How many items a search by UID looks at.
+const MAX_UID_MATCHES: usize = 20;
 const SYNC_CURSOR: &str = "sync:";
 const CTAG_CURSOR: &str = "ctag:";
 
@@ -70,6 +76,7 @@ pub struct CalDavProvider<A = BasicAuth> {
     transport: Transport<A>,
     home: Url,
     default_timezone: String,
+    download_budget: usize,
 }
 
 /// The file name a new event gets: its UID when that is a plain name, else a hash of it.
@@ -120,7 +127,15 @@ impl<A: Authorizer> CalDavProvider<A> {
             transport: Transport::new(network, auth, &home)?,
             home,
             default_timezone: default_timezone.to_string(),
+            download_budget: DOWNLOAD_BUDGET,
         })
+    }
+
+    /// With another limit on the event text one answer about changes holds (for tests).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_download_budget(mut self, bytes: usize) -> Self {
+        self.download_budget = bytes;
+        self
     }
 
     fn url(&self, path: &str) -> std::result::Result<Url, ProviderError> {
@@ -264,6 +279,15 @@ impl<A: Authorizer> CalDavProvider<A> {
                 .path_of(&answer.url, &response.href)
                 .ok_or_else(|| incomplete("an entry points to another server"))?;
             if collection_path(&path) == calendar {
+                // A server that lists only part of a large calendar says so on the calendar's
+                // own entry (507, as for sync reports). Whatever else the status is, it isn't
+                // "here is everything".
+                if response
+                    .status
+                    .is_some_and(|status| !(200..300).contains(&status))
+                {
+                    return Err(incomplete("the listing is not complete"));
+                }
                 has_itself = true;
                 ctag = response
                     .text(CALENDAR_SERVER, "getctag")
@@ -344,15 +368,17 @@ impl<A: Authorizer> CalDavProvider<A> {
         }
     }
 
-    /// Downloads `paths` of one calendar. Returns the items and the paths that are gone. Every
-    /// path asked for is accounted for, or the call fails.
+    /// Downloads `paths` of one calendar. Returns the items, the paths that are gone, and
+    /// whether every path was asked for: with a `budget`, downloading stops once the items hold
+    /// that much text. Every path that was asked for is accounted for, or the call fails.
     async fn multiget(
         &self,
         calendar: &str,
         paths: &[String],
-    ) -> std::result::Result<(Vec<RemoteItem>, Vec<String>), ProviderError> {
+        budget: Option<usize>,
+    ) -> std::result::Result<(Vec<RemoteItem>, Vec<String>, bool), ProviderError> {
         let url = self.url(calendar)?;
-        let mut items = Vec::new();
+        let mut items: Vec<RemoteItem> = Vec::new();
         let mut missing = Vec::new();
         // Batches that come back too large are split until one item is asked for at a time.
         let mut pending: Vec<Vec<String>> = paths
@@ -361,6 +387,10 @@ impl<A: Authorizer> CalDavProvider<A> {
             .collect();
         pending.reverse();
         while let Some(batch) = pending.pop() {
+            let held: usize = items.iter().map(|item| item.payload.len()).sum();
+            if budget.is_some_and(|budget| held >= budget) {
+                return Ok((items, missing, false));
+            }
             let answer = match self.report(&url, "1", &xml::multiget(&batch)).await {
                 Err(ProviderError::Incomplete(why)) if why == TOO_LARGE => {
                     if batch.len() == 1 {
@@ -414,7 +444,7 @@ impl<A: Authorizer> CalDavProvider<A> {
                 }
             }
         }
-        Ok((items, missing))
+        Ok((items, missing, true))
     }
 
     /// Where the server keeps the event with this UID, if it has one.
@@ -429,7 +459,9 @@ impl<A: Authorizer> CalDavProvider<A> {
             return Ok(None);
         }
         let parsed = xml::multistatus(&answer.body).map_err(ProviderError::Incomplete)?;
-        Ok(parsed
+        // The server's text match finds every UID that contains this one: each candidate's own
+        // text decides whether it is the event.
+        let candidates = parsed
             .responses
             .iter()
             .filter(|response| {
@@ -437,8 +469,28 @@ impl<A: Authorizer> CalDavProvider<A> {
                     .status
                     .is_none_or(|status| (200..300).contains(&status))
             })
-            .filter_map(|response| self.path_of(&answer.url, &response.href))
-            .find(|path| path.starts_with(calendar) && collection_path(path) != calendar))
+            .filter_map(|response| {
+                let path = self.path_of(&answer.url, &response.href)?;
+                (path.starts_with(calendar) && collection_path(&path) != calendar).then(|| {
+                    (
+                        path,
+                        response
+                            .prop(CALDAV, "calendar-data")
+                            .map(|prop| prop.text.clone()),
+                    )
+                })
+            })
+            .take(MAX_UID_MATCHES);
+        for (path, data) in candidates {
+            let data = match data {
+                Some(data) => Some(data),
+                None => self.get(&path).await?.map(|item| item.payload),
+            };
+            if data.is_some_and(|data| ics::has_uid(&data, uid)) {
+                return Ok(Some(path));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -531,7 +583,12 @@ impl<A: Authorizer> SyncProvider for CalDavProvider<A> {
                 .filter(|entry| differs(entry))
                 .map(|(path, _)| path.clone())
                 .collect();
-            let (items, missing) = self.multiget(calendar, &paths).await?;
+            let (items, missing, complete) = self
+                .multiget(calendar, &paths, Some(self.download_budget))
+                .await?;
+            if !complete {
+                return Ok(ChangeSet::Partial { changed: items });
+            }
             removed.extend(missing);
             return Ok(ChangeSet::Delta {
                 changed: items,
@@ -564,7 +621,12 @@ impl<A: Authorizer> SyncProvider for CalDavProvider<A> {
             .filter(|entry| differs(entry))
             .map(|(path, _)| path.clone())
             .collect();
-        let (items, missing) = self.multiget(calendar, &paths).await?;
+        let (items, missing, complete) = self
+            .multiget(calendar, &paths, Some(self.download_budget))
+            .await?;
+        if !complete {
+            return Ok(ChangeSet::Partial { changed: items });
+        }
         // Gone between the listing and the download.
         present.retain(|(path, _)| !missing.contains(path));
         for item in &items {
@@ -584,7 +646,9 @@ impl<A: Authorizer> SyncProvider for CalDavProvider<A> {
         calendar: &str,
         remote_id: &str,
     ) -> std::result::Result<Option<RemoteItem>, ProviderError> {
-        let (mut items, _) = self.multiget(calendar, &[remote_id.to_string()]).await?;
+        let (mut items, _, _) = self
+            .multiget(calendar, &[remote_id.to_string()], None)
+            .await?;
         Ok(items.pop())
     }
 
@@ -628,7 +692,15 @@ impl<A: Authorizer> SyncProvider for CalDavProvider<A> {
                     (412, None) => Err(ProviderError::Conflict {
                         remote_id: Some(path),
                     }),
-                    (status, None) => Err(failure(status)),
+                    // Refused without saying why: a server that allows a UID once per calendar
+                    // does this when it already has the event under another name. Then that
+                    // one decides, as for any event the server already has.
+                    (status, None) => match self.find_by_uid(calendar, uid).await? {
+                        Some(other) => Err(ProviderError::Conflict {
+                            remote_id: Some(other),
+                        }),
+                        None => Err(failure(status)),
+                    },
                 }
             }
             status => Err(failure(status)),

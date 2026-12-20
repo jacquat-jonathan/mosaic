@@ -134,12 +134,64 @@ pub(super) fn related(a: &str, b: &str) -> bool {
         return true;
     }
     let parent = |host: &str| host.split_once('.').map(|(_, parent)| parent.to_string());
-    matches!((parent(&a), parent(&b)), (Some(a), Some(b)) if a == b && a.contains('.'))
+    matches!((parent(&a), parent(&b)),
+        (Some(a), Some(b)) if a == b && a.contains('.') && !shared_suffix(&a))
+}
+
+/// Whether `domain` is one that unrelated organisations register names under, so two hosts
+/// directly below it say nothing about each other: a country's second level (`co.uk`,
+/// `com.au`) or a hosting service's domain. Not the full public suffix list, which Mosaic
+/// doesn't carry: the common cases.
+fn shared_suffix(domain: &str) -> bool {
+    const SECOND_LEVELS: [&str; 22] = [
+        "ac", "co", "com", "edu", "gen", "go", "gob", "gov", "gv", "id", "info", "ltd", "me",
+        "mil", "ne", "net", "nom", "or", "org", "plc", "sch", "web",
+    ];
+    const HOSTING: [&str; 24] = [
+        "amazonaws.com",
+        "appspot.com",
+        "azurewebsites.net",
+        "blogspot.com",
+        "cloudfront.net",
+        "ddns.net",
+        "duckdns.org",
+        "dyndns.org",
+        "fly.dev",
+        "github.io",
+        "gitlab.io",
+        "herokuapp.com",
+        "myqnapcloud.com",
+        "netlify.app",
+        "no-ip.org",
+        "nohost.me",
+        "onrender.com",
+        "pages.dev",
+        "synology.me",
+        "vercel.app",
+        "web.app",
+        "workers.dev",
+        "ynh.fr",
+        "zapto.org",
+    ];
+    if HOSTING
+        .iter()
+        .any(|suffix| domain == *suffix || domain.ends_with(&format!(".{suffix}")))
+    {
+        return true;
+    }
+    match domain.split('.').collect::<Vec<_>>().as_slice() {
+        [second, top] => top.len() == 2 && SECOND_LEVELS.contains(second),
+        _ => false,
+    }
 }
 
 /// A path as Mosaic stores and compares it: every byte that isn't unreserved is percent-encoded,
 /// so `@` and `%40` (which servers use interchangeably) are one path.
+///
+/// A slash that came percent-encoded stays encoded: `a%2Fb.ics` is one name with a slash in it,
+/// not the file `b.ics` in a folder `a`.
 pub(super) fn canonical_path(path: &str) -> String {
+    // Each byte, and whether it is a separator of the path (a slash written as a slash).
     let mut bytes = Vec::with_capacity(path.len());
     let raw = path.as_bytes();
     let mut index = 0;
@@ -147,18 +199,19 @@ pub(super) fn canonical_path(path: &str) -> String {
         let hex = |byte: u8| (byte as char).to_digit(16);
         match (raw[index], raw.get(index + 1), raw.get(index + 2)) {
             (b'%', Some(high), Some(low)) if hex(*high).is_some() && hex(*low).is_some() => {
-                bytes.push((hex(*high).unwrap_or(0) * 16 + hex(*low).unwrap_or(0)) as u8);
+                let byte = (hex(*high).unwrap_or(0) * 16 + hex(*low).unwrap_or(0)) as u8;
+                bytes.push((byte, false));
                 index += 3;
             }
             (byte, _, _) => {
-                bytes.push(byte);
+                bytes.push((byte, byte == b'/'));
                 index += 1;
             }
         }
     }
     let mut canonical = String::with_capacity(bytes.len());
-    for byte in bytes {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
+    for (byte, separator) in bytes {
+        if separator || byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
             canonical.push(byte as char);
         } else {
             canonical.push_str(&format!("%{byte:02X}"));
@@ -216,6 +269,24 @@ pub(super) struct Transport<A> {
     auth: A,
     /// The host the account was connected to; requests only go to its site.
     site: String,
+}
+
+/// Where a redirect from `from` leads, when it may be followed: `followed` redirects were
+/// followed for this request already. Whether the address itself may be reached is checked
+/// before anything is sent to it.
+fn redirected(from: &Url, location: &str, followed: usize) -> Result<Url, ProviderError> {
+    let next = from
+        .join(location)
+        .map_err(|_| ProviderError::Incomplete("an invalid redirect".into()))?;
+    if followed >= MAX_REDIRECTS {
+        return Err(ProviderError::Unavailable("too many redirects".into()));
+    }
+    if from.scheme() == "https" && next.scheme() != "https" {
+        return Err(ProviderError::Rejected(
+            "the calendar server redirected to an insecure address".into(),
+        ));
+    }
+    Ok(next)
 }
 
 fn retry_after(response: &reqwest::Response) -> Option<Duration> {
@@ -333,19 +404,8 @@ impl<A: Authorizer> Transport<A> {
                         "the calendar server moved; connect the account again".into(),
                     ));
                 }
-                let next = url
-                    .join(&location)
-                    .map_err(|_| ProviderError::Incomplete("an invalid redirect".into()))?;
-                if redirects >= MAX_REDIRECTS {
-                    return Err(ProviderError::Unavailable("too many redirects".into()));
-                }
-                if url.scheme() == "https" && next.scheme() != "https" {
-                    return Err(ProviderError::Rejected(
-                        "the calendar server redirected to an insecure address".into(),
-                    ));
-                }
+                url = redirected(&url, &location, redirects)?;
                 redirects += 1;
-                url = next;
                 continue;
             }
             if status == 401 && request.authenticated {
@@ -411,6 +471,14 @@ mod tests {
         assert!(!related("example.com", "example.org"));
         // Two hosts that only share a top-level domain are different sites.
         assert!(!related("one.com", "two.com"));
+        // Nor are two that share a domain anyone can register under.
+        assert!(!related("caldav.one.co.uk", "caldav.two.co.uk"));
+        assert!(!related("one.co.uk", "two.co.uk"));
+        assert!(!related("alice.github.io", "mallory.github.io"));
+        assert!(!related("a.b.herokuapp.com", "c.b.herokuapp.com"));
+        assert!(related("caldav.one.co.uk", "p01.one.co.uk"));
+        assert!(related("one.co.uk", "caldav.one.co.uk"));
+        assert!(related("dav.sbb.ch", "p3.sbb.ch"));
         assert!(!related("127.0.0.1", "localhost"));
         assert!(!related("10.0.0.1", "10.0.0.2"));
     }
@@ -424,6 +492,55 @@ mod tests {
         assert_eq!(canonical_path("/cal/%e2%82%ac.ics"), "/cal/%E2%82%AC.ics");
         assert_eq!(canonical_path("/cal/100%.ics"), "/cal/100%25.ics");
         assert_eq!(canonical_path("/a/b-c_d.e~f/"), "/a/b-c_d.e~f/");
+        // A slash inside a name is not a separator, however its escape is spelled.
+        assert_eq!(canonical_path("/cal/a%2Fb.ics"), "/cal/a%2Fb.ics");
+        assert_eq!(canonical_path("/cal/a%2fb.ics"), "/cal/a%2Fb.ics");
+        assert_ne!(
+            canonical_path("/cal/a%2Fb.ics"),
+            canonical_path("/cal/a/b.ics")
+        );
+    }
+
+    #[test]
+    fn a_redirect_is_followed_a_few_times_and_never_from_https_to_plain_http() {
+        let from = Url::parse("https://dav.example.com/.well-known/caldav").unwrap();
+        assert_eq!(
+            redirected(&from, "/dav/", 0).unwrap().as_str(),
+            "https://dav.example.com/dav/"
+        );
+        assert_eq!(
+            redirected(&from, "https://p12.example.com/1/", MAX_REDIRECTS - 1)
+                .unwrap()
+                .as_str(),
+            "https://p12.example.com/1/"
+        );
+        assert!(matches!(
+            redirected(&from, "/dav/", MAX_REDIRECTS),
+            Err(ProviderError::Unavailable(_))
+        ));
+        for insecure in [
+            "http://dav.example.com/dav/",
+            "//dav.example.com:80/",
+            "ftp://dav.example.com/",
+        ] {
+            let next = redirected(&from, insecure, 0);
+            assert!(
+                matches!(&next, Err(ProviderError::Rejected(_)))
+                    || next.as_ref().is_ok_and(|next| next.scheme() == "https"),
+                "{insecure}: {next:?}"
+            );
+        }
+        assert!(matches!(
+            redirected(&from, "http://dav.example.com/dav/", 0),
+            Err(ProviderError::Rejected(_))
+        ));
+        assert!(matches!(
+            redirected(&from, "https://exa mple.com:99999/", 0),
+            Err(ProviderError::Incomplete(_))
+        ));
+        // The test server speaks plain HTTP: there a redirect may stay on it or go up.
+        let plain = Url::parse("http://caldav.test:8080/").unwrap();
+        assert!(redirected(&plain, "/dav/", 0).is_ok());
     }
 
     fn block_on<T>(future: impl Future<Output = T>) -> T {

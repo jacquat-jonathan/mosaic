@@ -1008,7 +1008,9 @@ describe("calendar accounts in the calendar", () => {
     const timed = calendarRange.events[0];
     await act(async () => invoke(childProps.week, "onEventDelete", timed));
     expect(
-      await screen.findByText("“Planning” wasn't deleted: Mosaic couldn't read whether it can be changed here. Try again."),
+      await screen.findByText(
+        "“Planning” wasn't deleted: Mosaic couldn't read whether it can be changed here. Try again.",
+      ),
     ).toBeTruthy();
     expect(api.archivePlannerEvent).not.toHaveBeenCalled();
     expect(api.trashPlannerEvent).not.toHaveBeenCalled();

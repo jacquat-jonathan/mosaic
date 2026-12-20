@@ -573,9 +573,12 @@ describe("passes that take time", () => {
     await hook("hold_pass", { value: false });
     await calendarSync.confirmDeletions(personal.id, again.at, again.deletions);
     await calendarSync.now();
-    expect((await events()).filter((item) => item.trashed_at).map((item) => item.title).sort()).toEqual(
-      [...again.titles].sort(),
-    );
+    expect(
+      (await events())
+        .filter((item) => item.trashed_at)
+        .map((item) => item.title)
+        .sort(),
+    ).toEqual([...again.titles].sort());
   });
 });
 

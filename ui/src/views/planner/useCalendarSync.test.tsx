@@ -185,4 +185,3 @@ test("an event's sync state that can't be read is not taken for an event that do
   infos.mockResolvedValue([]);
   await expect(result.current.infoNow("any-event")).resolves.toBeNull();
 });
-

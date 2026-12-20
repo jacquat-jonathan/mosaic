@@ -200,9 +200,7 @@ export default function CalendarAccounts() {
   // Also after "no longer waiting": a pass that holds deletions again brings them into the
   // dialog, under the same rules.
   const replaced =
-    !!shown &&
-    !!overview &&
-    (shown.gone ? !!trip : trip?.at !== shown.at || trip?.deletions !== shown.deletions);
+    !!shown && !!overview && (shown.gone ? !!trip : trip?.at !== shown.at || trip?.deletions !== shown.deletions);
   useEffect(() => {
     if (!replaced || !shown) return;
     setAsking(

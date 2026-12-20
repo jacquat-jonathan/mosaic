@@ -146,9 +146,28 @@ useFocusableInteractive. Fixing them changes focus behaviour or rendering, so ea
 violation is suppressed inline with the reason `a11y baseline`, and `ui/a11y-baseline.json` records
 the count per file and rule. `scripts/tests/a11y-baseline.test.mjs` (run by `check-ui.sh`) requires
 the comments to match the record exactly: a new violation fails, and so does a fixed one until its
-count is lowered, so one file's fix cannot pay for another's new violation. It also fails on any
-other a11y suppression reason, on `biome-ignore-all`/`-start`/`-end` for a11y rules, and when
-`ui/biome.json` sets an a11y rule to anything but `error` or touches a11y in `overrides`.
+count is lowered, so one file's fix cannot pay for another's new violation. The count only holds
+if nothing else hides a finding, so the same test also fails on:
+
+- a suppression of the whole `lint` or `lint/a11y` group, in any comment form Biome accepts
+  (`//`, `/* */`, JSX, after code, several categories before the colon);
+- `biome-ignore-all`, `-start` or `-end` naming an a11y rule or group;
+- an a11y suppression with any reason other than `a11y baseline` or a `a11y permanent: <why>`
+  listed in the test, or naming a rule that is off;
+- an a11y suppression Biome reports as unused (its finding was fixed): Biome only warns about
+  those and `biome ci` passes, so the test runs `biome lint` itself and refuses them;
+- `ui/biome.json` not naming exactly the 36 rules that are on, each at `error`; naming either of
+  the two rules that stay off; or the installed Biome having an a11y rule the test does not list
+  (read from Biome's own schema), so a rule a newer Biome adds is reviewed before it is left off;
+- any setting that can switch linting off for a rule, a language or a path: an a11y `preset` or
+  `recommended`, a rules preset other than `recommended`, `linter.enabled` not `true`,
+  `linter.includes`/`domains`, `javascript.linter`, `files` options other than `includes`, a
+  `files.includes` exclusion beyond the WebAssembly files and the generated `bindings.ts`, and
+  top-level `overrides`, `extends`, `root`, `vcs` or other languages;
+- a second Biome config file in or above `ui/`, or a `check:biome` script other than `biome ci .`.
+
+It counts comments, not findings: fixing one finding and adding another of the same rule in the
+same file nets to zero, and that is accepted.
 To regenerate the record after a large rewrite, drop the `a11y baseline` comments, run
 `biome lint --only=a11y/<rule> --suppress --reason="a11y baseline" src e2e` from `ui/` for each of
 the five rules, then `biome format --write`, and rebuild the record from the comments.

@@ -2,11 +2,16 @@
 //! written as Graph bodies, with no server involved.
 
 use crate::calendar_sync::microsoft::codec::{
-    self, CANT_REPEAT, MAX_PAYLOAD_BYTES, Model, Occurrence, Payload, UID_PROPERTY, ZONE_PROPERTY,
+    self, BEYOND_HORIZON, CANT_REPEAT, Envelope, MAX_PAYLOAD_BYTES, MEETING_LINK, Model,
+    Occurrence, OccurrenceOp, Payload, TIMES_FIXED, UID_PROPERTY, ZONE_PROPERTY,
 };
-use crate::calendar_sync::{DecodeContext, EventState, ProviderError, ReadOnlyReason};
+use crate::calendar_sync::{
+    DecodeContext, EncodeRequest, EventState, ProviderError, ReadOnlyReason, SeriesState,
+};
 use chrono::{Duration, NaiveDate, TimeZone, Utc};
+use proptest::prelude::*;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const ME: &str = "me@example.test";
 
@@ -61,6 +66,10 @@ fn payload(master: Value) -> Payload {
 
 fn model(payload: &Payload) -> Model {
     codec::model_of_payload(payload, &context())
+}
+
+fn text(payload: &Payload) -> String {
+    serde_json::to_string(payload).unwrap()
 }
 
 #[test]
@@ -578,4 +587,311 @@ fn edited_and_cancelled_occurrences_are_read_by_their_original_start() {
     assert_ne!(codec::version(&payload, &context()), before);
     let parts = codec::version_parts(&before).unwrap();
     assert_eq!((parts.0, parts.1), ("ck-1", false));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Writing
+
+fn state(title: &str) -> SeriesState {
+    SeriesState {
+        deleted: false,
+        master: EventState {
+            title: title.into(),
+            start: "2026-05-04T07:00:00.000Z".into(),
+            end: "2026-05-04T08:00:00.000Z".into(),
+            timezone: "Europe/Zurich".into(),
+            ..EventState::default()
+        },
+        cancelled: BTreeSet::new(),
+        overrides: BTreeMap::new(),
+    }
+}
+
+fn horizon() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2031, 3, 1).unwrap()
+}
+
+fn encode(
+    base_payload: Option<&str>,
+    base: Option<&SeriesState>,
+    current: &SeriesState,
+) -> Result<Envelope, ProviderError> {
+    let text = codec::encode(
+        &EncodeRequest {
+            uid: "mosaic-e1@local",
+            base_payload,
+            base,
+            current,
+            now: Utc.with_ymd_and_hms(2026, 3, 1, 9, 0, 0).unwrap(),
+        },
+        &context(),
+        horizon(),
+    )?;
+    Ok(serde_json::from_str(&text).unwrap())
+}
+
+/// What the server would answer for `envelope`'s new event.
+fn stored_from(envelope: &Envelope) -> Payload {
+    let create = envelope.create.clone().unwrap();
+    let mut master = single("", "", "");
+    for (key, value) in create.as_object().unwrap() {
+        master[key] = value.clone();
+    }
+    // Graph answers times in UTC with seven decimals.
+    for name in ["start", "end"] {
+        let intended = envelope.intended.master.as_ref().unwrap();
+        let value = if name == "start" {
+            &intended.start
+        } else {
+            &intended.end
+        };
+        if intended.all_day {
+            master[name] =
+                json!({"dateTime": format!("{value}T00:00:00.0000000"), "timeZone": "UTC"});
+        } else {
+            master[name] = json!({"dateTime": format!("{}0000", value.trim_end_matches('Z')), "timeZone": "UTC"});
+        }
+    }
+    master["originalStartTimeZone"] = create["start"]["timeZone"].clone();
+    payload(master)
+}
+
+#[test]
+fn a_new_event_is_written_whole_with_mosaics_identity_and_reads_back_as_intended() {
+    let mut current = state("Planning");
+    current.master.description = "Agenda\r\n- one  ".into();
+    current.master.meeting_url = Some("https://meet.example.test/p".into());
+    let envelope = encode(None, None, &current).unwrap();
+    let create = envelope.create.as_ref().unwrap();
+    assert_eq!(create["subject"], "Planning");
+    assert_eq!(create["start"]["dateTime"], "2026-05-04T09:00:00");
+    assert_eq!(create["start"]["timeZone"], "W. Europe Standard Time");
+    assert_eq!(
+        create["transactionId"],
+        codec::transaction_id("mosaic-e1@local")
+    );
+    assert_eq!(
+        codec::transaction_id("mosaic-e1@local"),
+        codec::transaction_id("mosaic-e1@local")
+    );
+    let properties = create["singleValueExtendedProperties"].to_string();
+    for wanted in [
+        "mosaic-e1@local",
+        "Europe/Zurich",
+        "https://meet.example.test/p",
+    ] {
+        assert!(properties.contains(wanted), "{properties}");
+    }
+    assert!(envelope.occurrences.is_empty() && envelope.master_patch.is_none());
+    // The server's echo reads as what was sent: the description normalised as Graph keeps it.
+    let echo = codec::series_of(&model(&stored_from(&envelope)));
+    let sent = codec::decode(&serde_json::to_string(&envelope).unwrap(), &context());
+    assert_eq!(sent, vec![echo]);
+    assert_eq!(
+        envelope.intended.master.unwrap().description,
+        "Agenda\n- one"
+    );
+}
+
+#[test]
+fn a_change_sends_only_the_fields_that_differ() {
+    let base = state("Planning");
+    let stored = stored_from(&encode(None, None, &base).unwrap());
+    let base_text = text(&stored);
+    let mut current = base.clone();
+    current.master.title = "Planning, moved".into();
+    let envelope = encode(Some(&base_text), Some(&base), &current).unwrap();
+    assert_eq!(
+        envelope.master_patch,
+        Some(json!({"subject": "Planning, moved"}))
+    );
+    assert_eq!(envelope.etag.as_deref(), Some("W/\"ck-1\""));
+    // A new time sends the times and the zone, and nothing else.
+    let mut later = base.clone();
+    later.master.start = "2026-05-04T08:00:00Z".into();
+    later.master.end = "2026-05-04T09:00:00Z".into();
+    let patch = encode(Some(&base_text), Some(&base), &later)
+        .unwrap()
+        .master_patch
+        .unwrap();
+    let mut keys: Vec<&String> = patch.as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        ["end", "isAllDay", "singleValueExtendedProperties", "start"]
+    );
+    // Nothing changed: nothing to send.
+    assert_eq!(
+        encode(Some(&base_text), Some(&base), &base)
+            .unwrap()
+            .master_patch,
+        None
+    );
+}
+
+/// A weekly series Mosaic created, as stored after the create, with its instances listed.
+fn weekly_stored(cancel: Option<usize>, edit: Option<usize>) -> (SeriesState, Payload) {
+    let mut base = state("Review");
+    base.master.rule = Some("FREQ=WEEKLY;BYDAY=MO;COUNT=6".into());
+    let mut stored = stored_from(&encode(None, None, &base).unwrap());
+    stored.master["type"] = json!("seriesMaster");
+    let dates = mondays(NaiveDate::from_ymd_opt(2026, 5, 4).unwrap(), 6);
+    stored.occurrences = instances(&dates, (9, 0), chrono_tz::Europe::Zurich);
+    if let Some(index) = cancel {
+        stored.occurrences.remove(index);
+    }
+    if let Some(index) = edit {
+        stored.occurrences[index].kind = "exception".into();
+        let mut moved = single(
+            "Moved",
+            "2026-05-18T08:00:00.0000000",
+            "2026-05-18T09:00:00.0000000",
+        );
+        moved["type"] = json!("exception");
+        moved["originalStart"] = json!(stored.occurrences[index].start);
+        stored.exceptions.push(moved);
+    }
+    let read = model(&stored);
+    let mut series = base.clone();
+    series.master = read.master.unwrap();
+    (series, stored)
+}
+
+#[test]
+fn skipping_an_occurrence_deletes_it_by_the_id_graph_listed() {
+    let (base, stored) = weekly_stored(None, None);
+    let mut current = base.clone();
+    current.cancelled.insert("2026-05-11".into());
+    let envelope = encode(Some(&text(&stored)), Some(&base), &current).unwrap();
+    assert_eq!(envelope.master_patch, None);
+    assert_eq!(
+        envelope.occurrences,
+        [OccurrenceOp::Delete {
+            id: "AAMk-occ-1".into(),
+            etag: Some("W/\"ck-o-1\"".into()),
+            start: "2026-05-11T07:00:00.000Z".into(),
+        }]
+    );
+    assert_eq!(
+        envelope.intended.cancelled.iter().collect::<Vec<_>>(),
+        ["2026-05-11T07:00:00.000Z"]
+    );
+}
+
+#[test]
+fn a_new_time_and_a_skip_in_one_change_send_the_time_alone() {
+    let (base, stored) = weekly_stored(None, None);
+    let mut current = base.clone();
+    current.master.start = "2026-05-04T08:00:00.000Z".into();
+    current.master.end = "2026-05-04T09:00:00.000Z".into();
+    current.cancelled.insert("2026-05-11".into());
+    let envelope = encode(Some(&text(&stored)), Some(&base), &current).unwrap();
+    assert!(envelope.occurrences.is_empty());
+    let patch = envelope.master_patch.unwrap();
+    assert!(patch.get("start").is_some() && patch.get("recurrence").is_some());
+    // What the server will hold has the new time and no skip yet: the skip follows.
+    assert!(envelope.intended.cancelled.is_empty());
+}
+
+#[test]
+fn the_times_of_a_series_with_exceptions_are_refused_whole() {
+    let (base, stored) = weekly_stored(Some(1), None);
+    let mut current = base.clone();
+    current.master.title = "Renamed too".into();
+    current.master.start = "2026-05-04T08:00:00.000Z".into();
+    current.master.end = "2026-05-04T09:00:00.000Z".into();
+    assert_eq!(
+        encode(Some(&text(&stored)), Some(&base), &current),
+        Err(ProviderError::Unsendable(TIMES_FIXED))
+    );
+    // Its title alone can change.
+    let mut retitled = base.clone();
+    retitled.master.title = "Renamed".into();
+    assert!(encode(Some(&text(&stored)), Some(&base), &retitled).is_ok());
+}
+
+#[test]
+fn an_occurrence_past_the_horizon_and_an_online_meetings_link_are_unsendable() {
+    let (base, stored) = weekly_stored(None, None);
+    let mut current = base.clone();
+    current.master.rule = Some("FREQ=WEEKLY;BYDAY=MO".into());
+    let mut far = stored.clone();
+    far.master["recurrence"]["range"] = json!({"type": "noEnd", "startDate": "2026-05-04", "recurrenceTimeZone": "W. Europe Standard Time"});
+    far.horizon = "2026-06-01".into();
+    let far_base = {
+        let mut series = base.clone();
+        series.master = model(&far).master.unwrap();
+        series
+    };
+    let mut skip = far_base.clone();
+    skip.cancelled.insert("2026-07-06".into());
+    assert_eq!(
+        encode(Some(&text(&far)), Some(&far_base), &skip),
+        Err(ProviderError::Unsendable(BEYOND_HORIZON))
+    );
+    let mut meeting = stored.clone();
+    meeting.master["isOnlineMeeting"] = json!(true);
+    meeting.master["onlineMeeting"] = json!({"joinUrl": "https://teams.example.test/j"});
+    let mut base = base;
+    base.master.meeting_url = Some("https://teams.example.test/j".into());
+    let mut changed = base.clone();
+    changed.master.meeting_url = Some("https://other.example.test/x".into());
+    assert_eq!(
+        encode(Some(&text(&meeting)), Some(&base), &changed),
+        Err(ProviderError::Unsendable(MEETING_LINK))
+    );
+}
+
+#[test]
+fn an_edited_occurrence_sends_only_what_differs_from_the_series() {
+    let (base, stored) = weekly_stored(None, None);
+    let mut current = base.clone();
+    let mut moved = codec::default_occurrence(&base.master, "2026-05-18T07:00:00.000Z").unwrap();
+    moved.title = "Moved".into();
+    current.overrides.insert("2026-05-18".into(), moved);
+    let envelope = encode(Some(&text(&stored)), Some(&base), &current).unwrap();
+    match envelope.occurrences.as_slice() {
+        [OccurrenceOp::Patch { id, body, .. }] => {
+            assert_eq!(id, "AAMk-occ-2");
+            assert_eq!(body, &json!({"subject": "Moved"}));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+fn field_changes() -> impl Strategy<Value = Vec<bool>> {
+    proptest::collection::vec(any::<bool>(), 5)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
+
+    /// A change writes exactly the fields that changed: never one more, so Outlook keeps what
+    /// Mosaic doesn't carry (formatting, reminders, categories, attendees' answers).
+    #[test]
+    fn a_patch_holds_exactly_the_changed_fields(changes in field_changes()) {
+        let base = state("Planning");
+        let stored = stored_from(&encode(None, None, &base).unwrap());
+        let mut current = base.clone();
+        let mut expected = BTreeSet::new();
+        if changes[0] { current.master.title = "Other".into(); expected.insert("subject"); }
+        if changes[1] { current.master.description = "Notes".into(); expected.insert("body"); }
+        if changes[2] { current.master.location = "Room".into(); expected.insert("location"); }
+        if changes[3] {
+            current.master.meeting_url = Some("https://meet.example.test/z".into());
+            expected.insert("singleValueExtendedProperties");
+        }
+        if changes[4] {
+            current.master.start = "2026-05-04T06:00:00.000Z".into();
+            expected.extend(["start", "end", "isAllDay", "singleValueExtendedProperties"]);
+            current.master.end = "2026-05-04T07:30:00.000Z".into();
+        }
+        let envelope = encode(Some(&text(&stored)), Some(&base), &current).unwrap();
+        let keys: BTreeSet<&str> = envelope
+            .master_patch
+            .as_ref()
+            .map(|patch| patch.as_object().unwrap().keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        prop_assert_eq!(keys, expected);
+    }
 }

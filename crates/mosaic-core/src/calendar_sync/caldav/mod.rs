@@ -10,18 +10,21 @@
 mod http;
 mod xml;
 
-pub use http::{Authorizer, BasicAuth, Network};
+pub use super::net::Network;
+pub use super::oauth::Authorizer;
+pub use http::{BasicAuth, CalendarAddress, Dialect, GENERIC, SetupRule};
 
 use super::engine::{SyncEngine, secret_id};
 use super::ics;
 use super::model::{DecodeContext, RemoteCalendar, RemoteItem, RemoteSeries};
+use super::net::Origin;
 use super::provider::{ChangeSet, EncodeRequest, ProviderError, SyncProvider};
 use crate::calendar_subscriptions::SecretStore;
 use crate::error::{Error, Result};
 use crate::planner::{
     NewSyncAccount, PlannerService, SyncAccount, SyncAccountStatus, SyncCalendar,
 };
-use http::{Request, TOO_LARGE, Transport, canonical_path, failure};
+use http::{Request, TOO_LARGE, Transport, canonical_path};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -114,6 +117,16 @@ fn bare_etag(etag: &str) -> &str {
         .unwrap_or(etag)
 }
 
+/// The path of `href` (absolute or relative, as a server writes it) when it names something on
+/// the host that answered; `None` when it points elsewhere.
+///
+/// An href names a resource, never a place inside one: a `#` a server left unescaped (calendar
+/// names such as `addressbook#contacts@...`) is part of the name, not the start of a fragment.
+fn path_of(answered: &Url, href: &str) -> Option<String> {
+    let url = answered.join(&href.replace('#', "%23")).ok()?;
+    (url.host_str() == answered.host_str()).then(|| canonical_path(url.path()))
+}
+
 /// A collection path always ends in a slash.
 fn collection_path(path: &str) -> String {
     let path = canonical_path(path);
@@ -142,6 +155,30 @@ impl<A: Authorizer> CalDavProvider<A> {
         })
     }
 
+    /// A provider that only ever talks to `origins`, however related another host looks, and
+    /// reads the server's refusals as `dialect` says.
+    pub fn exact(
+        network: Network,
+        auth: A,
+        home: &str,
+        default_timezone: &str,
+        origins: Vec<Origin>,
+        dialect: &'static Dialect,
+    ) -> std::result::Result<Self, ProviderError> {
+        let home = Url::parse(home)
+            .map_err(|_| ProviderError::Rejected("the calendar home address is invalid".into()))?;
+        Ok(Self {
+            transport: Transport::exact(network, auth, origins, dialect),
+            home,
+            default_timezone: default_timezone.to_string(),
+            download_budget: DOWNLOAD_BUDGET,
+        })
+    }
+
+    fn failure(&self, status: u16) -> ProviderError {
+        self.transport.dialect().failure(status)
+    }
+
     /// With another limit on the event text one answer about changes holds (for tests).
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_download_budget(mut self, bytes: usize) -> Self {
@@ -161,8 +198,7 @@ impl<A: Authorizer> CalDavProvider<A> {
     /// The path of `href` (absolute or relative, as a server writes it) when it names something
     /// on the host that answered; `None` when it points elsewhere.
     fn path_of(&self, answered: &Url, href: &str) -> Option<String> {
-        let url = answered.join(href).ok()?;
-        (url.host_str() == answered.host_str()).then(|| canonical_path(url.path()))
+        path_of(answered, href)
     }
 
     async fn report(
@@ -207,12 +243,32 @@ impl<A: Authorizer> CalDavProvider<A> {
             let answer = self
                 .report(&url, "0", &xml::sync_collection(&token))
                 .await?;
+            let strict = self.transport.dialect().strict_sync_errors;
             match answer.status {
                 207 => {}
                 404 => return Err(ProviderError::NotFound),
+                // A refusal the service gave no known reason for says nothing about the sync
+                // position, nor that reports aren't supported: only WebDAV's own words for
+                // those two do.
+                403 if self.transport.dialect().forbidden_stops_pass
+                    && !xml::error_names(&answer.body, DAV, "valid-sync-token")
+                    && !xml::error_names(&answer.body, DAV, "supported-report") =>
+                {
+                    return Err(ProviderError::Forbidden);
+                }
+                // Where the server's words are known, only its own "that position is gone"
+                // leads to listing everything again; any other refusal is tried again later.
+                400..=499
+                    if !initial
+                        && strict
+                        && answer.status != 410
+                        && !xml::error_names(&answer.body, DAV, "valid-sync-token") =>
+                {
+                    return Err(ProviderError::ChangesRefused);
+                }
                 400..=499 if !initial => return Err(ProviderError::CursorInvalid),
                 400 | 403 | 405 | 409 | 412 | 415 | 501 => return Ok(None),
-                status => return Err(failure(status)),
+                status => return Err(self.failure(status)),
             }
             let parsed = xml::multistatus(&answer.body).map_err(ProviderError::Incomplete)?;
             let mut truncated = false;
@@ -279,7 +335,7 @@ impl<A: Authorizer> CalDavProvider<A> {
         let url = self.url(calendar)?;
         let answer = self.propfind(&url, "1", xml::LISTING_PROPFIND).await?;
         if answer.status != 207 {
-            return Err(failure(answer.status));
+            return Err(self.failure(answer.status));
         }
         let parsed = xml::multistatus(&answer.body).map_err(ProviderError::Incomplete)?;
         let mut members = Vec::new();
@@ -341,7 +397,7 @@ impl<A: Authorizer> CalDavProvider<A> {
         let url = self.url(calendar)?;
         let answer = self.propfind(&url, "0", xml::CTAG_PROPFIND).await?;
         if answer.status != 207 {
-            return Err(failure(answer.status));
+            return Err(self.failure(answer.status));
         }
         let parsed = xml::multistatus(&answer.body).map_err(ProviderError::Incomplete)?;
         Ok(parsed
@@ -375,7 +431,7 @@ impl<A: Authorizer> CalDavProvider<A> {
                 payload: answer.body,
             })),
             404 | 410 => Ok(None),
-            status => Err(failure(status)),
+            status => Err(self.failure(status)),
         }
     }
 
@@ -419,7 +475,7 @@ impl<A: Authorizer> CalDavProvider<A> {
                 other => other?,
             };
             if answer.status != 207 {
-                return Err(failure(answer.status));
+                return Err(self.failure(answer.status));
             }
             let parsed = xml::multistatus(&answer.body).map_err(ProviderError::Incomplete)?;
             let mut asked: HashSet<&str> = batch.iter().map(String::as_str).collect();
@@ -511,7 +567,7 @@ impl<A: Authorizer> SyncProvider for CalDavProvider<A> {
             .propfind(&self.home, "1", xml::CALENDARS_PROPFIND)
             .await?;
         if answer.status != 207 {
-            return Err(failure(answer.status));
+            return Err(self.failure(answer.status));
         }
         let parsed = xml::multistatus(&answer.body).map_err(ProviderError::Incomplete)?;
         // A listing of the home always has the home itself in it. An answer with nothing in it
@@ -699,6 +755,8 @@ impl<A: Authorizer> SyncProvider for CalDavProvider<A> {
                     .ok_or_else(|| incomplete("the server accepted the event but doesn't list it"))
             }
             403 | 409 | 412 => {
+                let dialect = self.transport.dialect();
+                let collision = xml::error_names(&answer.body, CALDAV, "no-uid-conflict");
                 let other = xml::error_href(&answer.body, CALDAV, "no-uid-conflict")
                     .and_then(|href| self.path_of(&answer.url, &href));
                 match (answer.status, other) {
@@ -708,6 +766,11 @@ impl<A: Authorizer> SyncProvider for CalDavProvider<A> {
                     (412, None) => Err(ProviderError::Conflict {
                         remote_id: Some(path),
                     }),
+                    // At a service where a 403 says nothing about this one event, it is not
+                    // read as "the event is already there" unless the server says so.
+                    (403, None) if dialect.forbidden_stops_pass && !collision => {
+                        Err(ProviderError::Forbidden)
+                    }
                     // Refused without saying why: a server that allows a UID once per calendar
                     // does this when it already has the event under another name. Then that
                     // one decides, as for any event the server already has.
@@ -715,11 +778,17 @@ impl<A: Authorizer> SyncProvider for CalDavProvider<A> {
                         Some(other) => Err(ProviderError::Conflict {
                             remote_id: Some(other),
                         }),
-                        None => Err(failure(status)),
+                        // Refused, and the server has no such event to show: it would be
+                        // refused again at every pass (an identity the server remembers from
+                        // an event in its own trash, say).
+                        None if dialect.give_up_refused_creates => {
+                            Err(ProviderError::CreateRefused)
+                        }
+                        None => Err(self.failure(status)),
                     },
                 }
             }
-            status => Err(failure(status)),
+            status => Err(self.failure(status)),
         }
     }
 
@@ -737,7 +806,7 @@ impl<A: Authorizer> SyncProvider for CalDavProvider<A> {
         let answer = self.transport.send(request).await?;
         match answer.status {
             200 | 201 | 204 => Ok(()),
-            status => Err(failure(status)),
+            status => Err(self.failure(status)),
         }
     }
 
@@ -753,12 +822,29 @@ impl<A: Authorizer> SyncProvider for CalDavProvider<A> {
         let answer = self.transport.send(request).await?;
         match answer.status {
             200 | 202 | 204 => Ok(()),
-            status => Err(failure(status)),
+            status => Err(self.failure(status)),
         }
     }
 
     fn decode(&self, payload: &str, context: &DecodeContext) -> Vec<RemoteSeries> {
         ics::decode(payload, context)
+    }
+
+    fn calendar_addresses(&self, calendar: &str) -> Vec<String> {
+        let Some(rule) = &self.transport.dialect().calendar_address else {
+            return Vec::new();
+        };
+        let address = calendar
+            .strip_prefix(rule.before)
+            .and_then(|rest| rest.strip_suffix(rule.after))
+            .map(percent_decoded)
+            .map(|address| ics::address(&address))
+            .filter(|address| {
+                rule.domains
+                    .iter()
+                    .any(|domain| address.ends_with(&format!("@{domain}")))
+            });
+        address.into_iter().collect()
     }
 
     fn encode(&self, request: &EncodeRequest<'_>) -> std::result::Result<String, ProviderError> {
@@ -793,6 +879,36 @@ impl std::fmt::Debug for ConnectRequest {
 pub struct Discovered {
     pub home: String,
     pub own_addresses: Vec<String>,
+    /// The path of the principal the calendars belong to: who is signed in, in the server's
+    /// own words.
+    pub principal: String,
+    /// The server named the principal itself (`current-user-principal`); `false`: it was taken
+    /// from what the person entered.
+    pub principal_reported: bool,
+}
+
+/// A path with its percent-escapes read.
+fn percent_decoded(path: &str) -> String {
+    let raw = path.as_bytes();
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut index = 0;
+    while index < raw.len() {
+        match path
+            .get(index + 1..index + 3)
+            .filter(|_| raw[index] == b'%')
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+        {
+            Some(byte) => {
+                bytes.push(byte);
+                index += 3;
+            }
+            None => {
+                bytes.push(raw[index]);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// The addresses to try for what the person entered, and whether it was only a domain.
@@ -876,6 +992,17 @@ async fn discover<A: Authorizer + Clone>(
     let Some(start) = start else {
         return Err(refusal.unwrap_or_else(not_found));
     };
+    from_start(&transport, &start, None).await
+}
+
+/// From an address that answers WebDAV to the signed-in principal and its calendar home.
+/// `fallback` is the principal to use when the server doesn't name one at `start`.
+async fn from_start<A: Authorizer>(
+    transport: &Transport<A>,
+    start: &Url,
+    fallback: Option<&Url>,
+) -> std::result::Result<Discovered, ProviderError> {
+    let failure = |status| transport.dialect().failure(status);
     let multistatus = |answer: &http::Answer| {
         if answer.status == 207 {
             xml::multistatus(&answer.body).map_err(ProviderError::Incomplete)
@@ -885,21 +1012,26 @@ async fn discover<A: Authorizer + Clone>(
     };
     let join = |answered: &Url, href: &str| {
         answered
-            .join(href)
+            .join(&href.replace('#', "%23"))
             .map_err(|_| incomplete("the server named an invalid address"))
     };
     let answer = transport
-        .send(Request::new("PROPFIND", &start).xml("0", xml::PRINCIPAL_PROPFIND))
+        .send(Request::new("PROPFIND", start).xml("0", xml::PRINCIPAL_PROPFIND))
         .await?;
-    let principal = multistatus(&answer)?
-        .responses
-        .iter()
-        .find_map(|response| response.prop(DAV, "current-user-principal"))
-        .and_then(|prop| prop.hrefs.first().cloned());
+    let reported = match (answer.status, fallback) {
+        // With somewhere else to look, a server that doesn't answer here is not an error yet.
+        (400..=499, Some(_)) => None,
+        _ => multistatus(&answer)?
+            .responses
+            .iter()
+            .find_map(|response| response.prop(DAV, "current-user-principal"))
+            .and_then(|prop| prop.hrefs.first().cloned()),
+    };
     // A server without that property: the address itself may be the principal, or the home.
-    let principal = match principal {
-        Some(href) => join(&answer.url, &href)?,
-        None => answer.url.clone(),
+    let principal = match (&reported, fallback) {
+        (Some(href), _) => join(&answer.url, href)?,
+        (None, Some(fallback)) => fallback.clone(),
+        (None, None) => answer.url.clone(),
     };
     let answer = transport
         .send(Request::new("PROPFIND", &principal).xml("0", xml::HOME_PROPFIND))
@@ -929,17 +1061,38 @@ async fn discover<A: Authorizer + Clone>(
         home.set_path(&path);
     }
     // The home is where every later request goes: it has to pass the same checks now.
-    let probe = Transport::new(network.clone(), auth.clone(), &entered)?;
-    let answer = probe
+    let answer = transport
         .send(Request::new("PROPFIND", &home).xml("0", xml::CTAG_PROPFIND))
         .await?;
     if answer.status != 207 {
-        return Err(not_found());
+        return Err(ProviderError::Rejected(
+            "no calendar server answered at this address; enter the server's CalDAV address".into(),
+        ));
     }
     Ok(Discovered {
         home: answer.url.to_string(),
         own_addresses,
+        principal: canonical_path(principal.path()),
+        principal_reported: reported.is_some(),
     })
+}
+
+/// Finds the signed-in principal and its calendar home at a service whose addresses are fixed:
+/// from `root`, or from the principal `fallback` when the root doesn't name one. Every request
+/// goes to one of `origins` or nowhere.
+pub(super) async fn discover_exact<A: Authorizer>(
+    network: Network,
+    auth: A,
+    origins: Vec<Origin>,
+    dialect: &'static Dialect,
+    root: &str,
+    fallback: &str,
+) -> std::result::Result<Discovered, ProviderError> {
+    let invalid = || ProviderError::Rejected("the calendar service's address is invalid".into());
+    let root = Url::parse(root).map_err(|_| invalid())?;
+    let fallback = Url::parse(fallback).map_err(|_| invalid())?;
+    let transport = Transport::exact(network, auth, origins, dialect);
+    from_start(&transport, &root, Some(&fallback)).await
 }
 
 fn refused(error: ProviderError) -> Error {

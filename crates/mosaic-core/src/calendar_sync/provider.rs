@@ -8,6 +8,7 @@
 
 use super::model::{DecodeContext, RemoteCalendar, RemoteItem, RemoteSeries, SeriesState};
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::time::Duration;
 
@@ -40,6 +41,41 @@ pub enum ProviderError {
     /// The server couldn't be reached, or answered with an error.
     #[error("the calendar server couldn't be reached: {0}")]
     Unavailable(String),
+    /// Something outside Mosaic has to be set up before the account can sync (an API switched
+    /// on, access granted). Nothing is concluded about any event; the account shows the text.
+    #[error("{1}")]
+    Setup(SetupProblem, &'static str),
+    /// The server refused the request without a reason Mosaic knows, at a service where that
+    /// says nothing about the one event or calendar asked about. The pass stops.
+    #[error("the calendar server refused the request")]
+    Forbidden,
+    /// The server refused to say what changed since the last pass, without saying that it
+    /// forgot the position. To be tried again later; never a reason to list everything again
+    /// unasked.
+    #[error("the calendar server refused to say what changed")]
+    ChangesRefused,
+    /// The server refuses to take a new event and has none with its identity. Trying again
+    /// would be refused again.
+    #[error("the calendar server refused to add the event")]
+    CreateRefused,
+    /// The Keychain couldn't be read, or a renewed sign-in couldn't be saved in it. The pass
+    /// stops; what was in the Keychain is still there.
+    #[error("the account's sign-in couldn't be read from or saved in the Keychain")]
+    Keychain,
+}
+
+/// What has to be set up outside Mosaic before an account can sync.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum SetupProblem {
+    /// The service's calendar API is not switched on for the project the sign-in client
+    /// belongs to.
+    ApiNotEnabled,
+    /// The sign-in doesn't include access to calendars.
+    AccessNotGranted,
+    /// The service no longer accepts the client id or secret.
+    ClientRefused,
 }
 
 /// What changed in one remote calendar.
@@ -135,6 +171,13 @@ pub trait SyncProvider: Sync {
     /// Reads a payload: the event series it holds (normally one) and whether Mosaic may change
     /// them. Never fails: a payload that can't be read gives a series with nothing to show.
     fn decode(&self, payload: &str, context: &DecodeContext) -> Vec<RemoteSeries>;
+
+    /// Addresses that are the account's own in `calendar` beyond the account's
+    /// (`own_addresses` of its settings): where a service organises a calendar's events under
+    /// the calendar's own address, that address. Lower case, without `mailto:`.
+    fn calendar_addresses(&self, _calendar: &str) -> Vec<String> {
+        Vec::new()
+    }
 
     /// The payload to send so the server's item says what Mosaic has now, changing only what
     /// differs from `base` and keeping everything else of `base_payload` as it is.

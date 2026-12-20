@@ -5,6 +5,7 @@ mod caldav;
 mod codec;
 mod compatibility;
 mod fixtures;
+mod oauth;
 mod property;
 mod safety;
 mod scenarios;
@@ -12,7 +13,8 @@ mod storage;
 
 use super::caldav::{self as dav, CalDavProvider, ConnectRequest};
 use super::engine::{Clock, SyncEngine, SyncMode, SyncReport, SyncStep};
-use super::testing::{FakeCalDav, HOST, MemorySecrets, Recorded};
+use super::oauth::{OAuthClient, Secret};
+use super::testing::{CLIENT_ID, CLIENT_SECRET, FakeCalDav, HOST, MemorySecrets, Recorded};
 use crate::planner::{
     CreateEvent, PlannerEvent, PlannerService, SyncAccount, SyncAction, SyncCalendar, UpdateEvent,
 };
@@ -31,6 +33,14 @@ pub(super) fn block_on<T>(future: impl Future<Output = T>) -> T {
         .build()
         .unwrap()
         .block_on(future)
+}
+
+/// The OAuth client the fake sign-in service knows.
+pub(super) fn test_client() -> OAuthClient {
+    OAuthClient {
+        id: CLIENT_ID.into(),
+        secret: Some(Secret::new(CLIENT_SECRET)),
+    }
 }
 
 /// A clock tests move by hand.

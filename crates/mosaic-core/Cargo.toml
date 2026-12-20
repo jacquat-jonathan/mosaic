@@ -33,6 +33,9 @@ encoding_rs = "0.8"
 pdf-extract = "0.12.1"
 # WebDAV multistatus answers for calendar sync (read-only XML tree, MIT OR Apache-2.0; no DTDs).
 roxmltree = "0.21.1"
+# The operating system's random numbers for OAuth state and PKCE verifiers (MIT OR Apache-2.0;
+# already in the tree through uuid and tempfile).
+getrandom = "0.4"
 
 [features]
 # TypeScript types for the app's IPC bindings (src-tauri exports ui/src/ipc/bindings.ts).

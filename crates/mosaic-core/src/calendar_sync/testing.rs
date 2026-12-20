@@ -4,11 +4,16 @@
 //!
 //! The server keeps calendars with ETags, sync tokens and privileges, records every request, and
 //! has switches for the ways real servers differ or fail ([`Quirks`], [`Fault`]).
+//!
+//! [`FakeOAuth`] is the sign-in service next to it: a token endpoint that checks codes, PKCE
+//! verifiers and client secrets as a real one does. [`FakeCalDav::google`] turns the CalDAV server
+//! into one that looks like Google's: bearer tokens from that service, and Google's paths.
 
 pub use crate::calendar_subscriptions::testing::MemorySecrets;
 
 use super::caldav::Network;
-use std::collections::{BTreeMap, VecDeque};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,6 +28,15 @@ pub const HOST: &str = "caldav.example.test";
 pub const PARTITION_HOST: &str = "p42-caldav.example.test";
 /// A host of another site.
 pub const OTHER_SITE_HOST: &str = "dav.elsewhere.test";
+/// The host the Google-like server answers CalDAV on ([`FakeCalDav::google`]).
+pub const GOOGLE_CALDAV_HOST: &str = "apidata.google.test";
+/// The host of its token and revoke endpoints.
+pub const GOOGLE_TOKEN_HOST: &str = "oauth2.google.test";
+/// The OAuth client the fake sign-in service knows.
+pub const CLIENT_ID: &str = "4711-mosaic.apps.example.test";
+pub const CLIENT_SECRET: &str = "GOCSPX-test-client-secret-Kq81";
+/// The scope Google's CalDAV needs.
+pub const CALENDAR_SCOPE: &str = "https://www.googleapis.com/auth/calendar";
 
 /// What a `PUT` answers about the new version.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -73,6 +87,13 @@ pub struct Quirks {
     pub weak_listing_etags: bool,
     /// Every answer shows every event under a version no answer showed before.
     pub restless_etags: bool,
+    /// A `#` in a path is written as it is in answers, not as `%23`.
+    pub raw_hash: bool,
+    /// The address the account starts from doesn't say who is signed in (no
+    /// `current-user-principal`): it answers 404.
+    pub no_root_principal: bool,
+    /// Who the server says is signed in, instead of the user it was started with.
+    pub principal_user: Option<String>,
 }
 
 /// One answer that goes wrong, used once.
@@ -87,12 +108,44 @@ pub enum Fault {
     CutXml,
     /// A well-formed multistatus with nothing in it.
     EmptyMultistatus,
+    /// This status with this body (content type, text), and these headers.
+    Body(u16, String, String, Vec<(String, String)>),
+    /// A redirect (307) to this address.
+    Redirect(String),
+}
+
+impl Fault {
+    /// A refusal as Google's JSON APIs word it, with `reason`.
+    pub fn google_json(status: u16, reason: &str) -> Self {
+        Fault::Body(
+            status,
+            "application/json; charset=UTF-8".into(),
+            format!(
+                "{{\"error\":{{\"errors\":[{{\"domain\":\"usageLimits\",\"reason\":\"{reason}\",\"message\":\"m\"}}],\"code\":{status},\"message\":\"m\"}}}}"
+            ),
+            Vec::new(),
+        )
+    }
+
+    /// The same as Google's older XML answers word it.
+    pub fn google_xml(status: u16, reason: &str) -> Self {
+        Fault::Body(
+            status,
+            "application/vnd.google.gdata.error+xml".into(),
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><errors xmlns=\"http://schemas.google.com/g/2005\"><error><domain>GData</domain><code>{reason}</code><internalReason>{reason}</internalReason></error></errors>"
+            ),
+            Vec::new(),
+        )
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct Recorded {
     pub method: String,
     pub path: String,
+    /// What followed a `?` in the request's address; empty when there was none.
+    pub query: String,
     pub host: String,
     /// Header names in lower case.
     pub headers: Vec<(String, String)>,
@@ -230,6 +283,9 @@ struct State {
     requests: Vec<Recorded>,
     before: Option<Hook>,
     port: u16,
+    layout: Layout,
+    /// The sign-in service whose access tokens this server takes instead of the password.
+    oauth: Option<Arc<FakeOAuth>>,
 }
 
 /// A CalDAV server on a loopback port. Stops when dropped.
@@ -330,13 +386,100 @@ fn percent_decode(path: &str) -> String {
 
 const HOME: &str = "/dav/calendars/user@example.test/";
 const PRINCIPAL: &str = "/dav/principals/user@example.test/";
+/// Where Google's CalDAV starts.
+const GOOGLE_ROOT: &str = "/caldav/v2/";
+
+/// How the server's addresses are laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    /// `/dav/`, principals and calendars below it.
+    Plain,
+    /// Google's: `/caldav/v2/<address>/user` is the principal, `/caldav/v2/<address>/` its
+    /// home, `/caldav/v2/<calendar>/events/` a calendar.
+    Google,
+}
+
+/// What a path names.
+enum Target {
+    Root,
+    Principal,
+    Home,
+    /// A calendar, and the event's name when the path names one.
+    Calendar(String, String),
+    Nothing,
+}
 
 impl State {
+    fn root(&self) -> &'static str {
+        match self.layout {
+            Layout::Plain => "/dav/",
+            Layout::Google => GOOGLE_ROOT,
+        }
+    }
+
+    fn principal(&self) -> String {
+        let user = self
+            .quirks
+            .principal_user
+            .as_deref()
+            .unwrap_or(&self.username);
+        match self.layout {
+            Layout::Plain => PRINCIPAL.replace("user@example.test", user),
+            Layout::Google => format!("{GOOGLE_ROOT}{user}/user"),
+        }
+    }
+
+    fn home(&self) -> String {
+        match self.layout {
+            Layout::Plain => HOME.to_string(),
+            Layout::Google => format!("{GOOGLE_ROOT}{}/", self.username),
+        }
+    }
+
+    fn collection(&self, slug: &str) -> String {
+        match self.layout {
+            Layout::Plain => format!("{HOME}{slug}/"),
+            Layout::Google => format!("{GOOGLE_ROOT}{slug}/events/"),
+        }
+    }
+
+    fn target(&self, path: &str) -> Target {
+        if path == self.root() {
+            return Target::Root;
+        }
+        if path == self.principal() {
+            return Target::Principal;
+        }
+        if path == self.home() {
+            return Target::Home;
+        }
+        let split = match self.layout {
+            Layout::Plain => path
+                .strip_prefix(HOME)
+                .map(|rest| rest.split_once('/').unwrap_or((rest, ""))),
+            Layout::Google => path
+                .strip_prefix(GOOGLE_ROOT)
+                .and_then(|rest| rest.split_once("/events"))
+                .map(|(slug, name)| (slug, name.strip_prefix('/').unwrap_or(name))),
+        };
+        match split {
+            Some((slug, name)) if !slug.contains('/') => {
+                Target::Calendar(slug.to_string(), name.to_string())
+            }
+            _ => Target::Nothing,
+        }
+    }
+
     fn href(&self, path: &str, host: &str) -> String {
         let path = if self.quirks.mixed_encoding {
             path.to_string()
         } else {
             path.replace('@', "%40")
+        };
+        let path = if self.quirks.raw_hash {
+            path
+        } else {
+            path.replace('#', "%23")
         };
         if self.quirks.absolute_hrefs {
             format!("http://{host}{path}")
@@ -431,82 +574,96 @@ impl State {
                 .unwrap_or_else(|| "/dav/".into());
             return Reply::new(301).header("Location", &target);
         }
-        if !path.starts_with("/dav/") {
+        if !path.starts_with(self.root()) {
             return Reply::new(404);
         }
-        let expected = format!(
-            "Basic {}",
-            base64(format!("{}:{}", self.username, self.password).as_bytes())
-        );
-        if request.header("authorization") != Some(expected.as_str()) {
-            return Reply::new(401).header("WWW-Authenticate", "Basic realm=\"fake\"");
+        match &self.oauth {
+            Some(oauth) => {
+                let accepted = request
+                    .header("authorization")
+                    .and_then(|value| value.strip_prefix("Bearer "))
+                    .is_some_and(|token| oauth.accepts(token));
+                if !accepted {
+                    return Reply::new(401)
+                        .header("WWW-Authenticate", "Bearer error=\"invalid_token\"");
+                }
+            }
+            None => {
+                let expected = format!(
+                    "Basic {}",
+                    base64(format!("{}:{}", self.username, self.password).as_bytes())
+                );
+                if request.header("authorization") != Some(expected.as_str()) {
+                    return Reply::new(401).header("WWW-Authenticate", "Basic realm=\"fake\"");
+                }
+            }
         }
         let host = request.host.clone();
         let method = request.method.as_str();
-        if path == "/dav/" {
-            return match method {
-                "PROPFIND" => self.multistatus(
+        let (slug, name) = match self.target(&path) {
+            Target::Root if self.quirks.no_root_principal => return Reply::new(404),
+            Target::Root => {
+                return match method {
+                    "PROPFIND" => self.multistatus(
+                        &[Self::propstat(
+                            &self.href(self.root(), &host),
+                            &format!(
+                                "<d:current-user-principal><d:href>{}</d:href></d:current-user-principal>",
+                                self.href(&self.principal(), &host)
+                            ),
+                        )],
+                        None,
+                    ),
+                    _ => Reply::new(405),
+                };
+            }
+            Target::Principal => {
+                let home = match &self.quirks.home_host {
+                    Some(other) => format!("http://{other}:{}{}", self.port, self.home()),
+                    None => self.href(&self.home(), &host),
+                };
+                return self.multistatus(
                     &[Self::propstat(
-                        &self.href("/dav/", &host),
+                        &self.href(&self.principal(), &host),
                         &format!(
-                            "<d:current-user-principal><d:href>{}</d:href></d:current-user-principal>",
-                            self.href(PRINCIPAL, &host)
+                            "<cal:calendar-home-set><d:href>{home}</d:href></cal:calendar-home-set><cal:calendar-user-address-set><d:href>mailto:{}</d:href><d:href>/dav/principals/user/</d:href></cal:calendar-user-address-set>",
+                            self.username
                         ),
                     )],
                     None,
-                ),
-                _ => Reply::new(405),
-            };
-        }
-        if path == PRINCIPAL {
-            let home = match &self.quirks.home_host {
-                Some(other) => format!("http://{other}:{}{HOME}", self.port),
-                None => self.href(HOME, &host),
-            };
-            return self.multistatus(
-                &[Self::propstat(
-                    &self.href(PRINCIPAL, &host),
-                    &format!(
-                        "<cal:calendar-home-set><d:href>{home}</d:href></cal:calendar-home-set><cal:calendar-user-address-set><d:href>mailto:{}</d:href><d:href>/dav/principals/user/</d:href></cal:calendar-user-address-set>",
-                        self.username
-                    ),
-                )],
-                None,
-            );
-        }
-        let Some(rest) = path.strip_prefix(HOME) else {
-            return Reply::new(404);
-        };
-        if rest.is_empty() {
-            if method != "PROPFIND" {
-                return Reply::new(405);
+                );
             }
-            let mut responses = vec![Self::propstat(
-                &self.href(HOME, &host),
-                "<d:resourcetype><d:collection/></d:resourcetype>",
-            )];
-            if request.header("depth") == Some("1") {
-                for (slug, calendar) in &self.data.calendars {
-                    responses.push(Self::propstat(
-                        &self.href(&format!("{HOME}{slug}/"), &host),
-                        &Self::collection_props(calendar),
-                    ));
+            Target::Home => {
+                if method != "PROPFIND" {
+                    return Reply::new(405);
                 }
+                let mut responses = vec![Self::propstat(
+                    &self.href(&self.home(), &host),
+                    "<d:resourcetype><d:collection/></d:resourcetype>",
+                )];
+                if request.header("depth") == Some("1") {
+                    for (slug, calendar) in &self.data.calendars {
+                        responses.push(Self::propstat(
+                            &self.href(&self.collection(slug), &host),
+                            &Self::collection_props(calendar),
+                        ));
+                    }
+                }
+                return self.multistatus(&responses, None);
             }
-            return self.multistatus(&responses, None);
-        }
-        let (slug, name) = rest.split_once('/').unwrap_or((rest, ""));
+            Target::Calendar(slug, name) => (slug, name),
+            Target::Nothing => return Reply::new(404),
+        };
         if name.contains('/') {
             // Calendars have no folders: a member's name has its slashes encoded.
             return Reply::new(404);
         }
         let name = name.replace("%2F", "/");
         let name = name.as_str();
-        let slug = slug.to_string();
         if !self.data.calendars.contains_key(&slug) {
             return Reply::new(404);
         }
-        let collection = format!("{HOME}{slug}/");
+        let collection = self.collection(&slug);
         if name.is_empty() {
             return match method {
                 "PROPFIND" => self.propfind_collection(&slug, &collection, request, &host),
@@ -846,11 +1003,15 @@ fn read_request(stream: &mut TcpStream) -> Option<Recorded> {
         .find(|(name, _)| name == "host")
         .map(|(_, value)| value.clone())
         .unwrap_or_default();
-    // A request line may carry a query; the fake server has none to serve.
-    let path = path.split('?').next().unwrap_or_default().to_string();
+    // A request line may carry a query; the fake servers have none to serve.
+    let (path, query) = match path.split_once('?') {
+        Some((path, query)) => (path.to_string(), query.to_string()),
+        None => (path, String::new()),
+    };
     Some(Recorded {
         method,
         path,
+        query,
         host,
         headers,
         body: String::from_utf8_lossy(&body).into_owned(),
@@ -864,14 +1025,37 @@ fn reason(status: u16) -> &'static str {
         204 => "No Content",
         207 => "Multi-Status",
         301 => "Moved Permanently",
+        302 => "Found",
+        307 => "Temporary Redirect",
+        400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        405 => "Method Not Allowed",
+        409 => "Conflict",
+        410 => "Gone",
         412 => "Precondition Failed",
         429 => "Too Many Requests",
         503 => "Service Unavailable",
         _ => "Status",
     }
+}
+
+/// Writes a complete answer.
+fn write_reply(stream: &mut TcpStream, reply: Reply) {
+    let mut head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        reply.status,
+        reason(reply.status),
+        reply.body.len()
+    );
+    for (name, value) in &reply.headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str("\r\n");
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(reply.body.as_bytes());
+    let _ = stream.flush();
 }
 
 fn serve(mut stream: TcpStream, state: &Mutex<State>) {
@@ -920,6 +1104,15 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
                 Reply::xml(207, "<d:multistatus xmlns:d=\"DAV:\"/>".into()),
                 None,
             ),
+            Some(Fault::Body(status, content_type, body, headers)) => {
+                let mut reply = Reply::new(status).header("Content-Type", &content_type);
+                reply.headers.extend(headers);
+                reply.body = body;
+                (reply, None)
+            }
+            Some(Fault::Redirect(location)) => {
+                (Reply::new(307).header("Location", &location), None)
+            }
             Some(fault) => (state.handle(&request), Some(fault)),
             None => (state.handle(&request), None),
         }
@@ -969,6 +1162,8 @@ impl FakeCalDav {
             requests: Vec::new(),
             before: None,
             port: address.port(),
+            layout: Layout::Plain,
+            oauth: None,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (shared, stopping) = (state.clone(), stop.clone());
@@ -1005,11 +1200,35 @@ impl FakeCalDav {
         self.address.port()
     }
 
-    /// A network in which [`HOST`], [`PARTITION_HOST`] and [`OTHER_SITE_HOST`] are this server.
+    /// A network in which [`HOST`], [`PARTITION_HOST`] and [`OTHER_SITE_HOST`] are this server,
+    /// and, once it is Google-like, [`GOOGLE_CALDAV_HOST`] too and [`GOOGLE_TOKEN_HOST`] its
+    /// sign-in service.
     pub fn network(&self) -> Network {
-        Network::local(
-            &[HOST, PARTITION_HOST, OTHER_SITE_HOST].map(|host| (host.to_string(), self.address)),
-        )
+        let mut names: Vec<(String, SocketAddr)> =
+            [HOST, PARTITION_HOST, OTHER_SITE_HOST, GOOGLE_CALDAV_HOST]
+                .map(|host| (host.to_string(), self.address))
+                .to_vec();
+        if let Some(oauth) = &self.state().oauth {
+            names.push((GOOGLE_TOKEN_HOST.to_string(), oauth.address));
+        }
+        Network::local(&names)
+    }
+
+    /// Makes this a server that looks like Google's: it takes bearer tokens from its own
+    /// sign-in service (returned; started at the first call) instead of the password, and its
+    /// addresses are laid out as Google's are.
+    pub fn google(&self) -> Arc<FakeOAuth> {
+        let mut state = self.state();
+        state.layout = Layout::Google;
+        state
+            .oauth
+            .get_or_insert_with(|| Arc::new(FakeOAuth::start()))
+            .clone()
+    }
+
+    /// Whether [`FakeCalDav::google`] was called.
+    pub fn is_google(&self) -> bool {
+        self.state().oauth.is_some()
     }
 
     /// Adds a calendar for events at `/dav/calendars/<user>/<slug>/`.
@@ -1111,4 +1330,400 @@ impl Drop for FakeCalDav {
         // Wakes the accept loop so it sees the flag.
         let _ = TcpStream::connect(self.address);
     }
+}
+
+/// Ways the fake sign-in service differs from the usual, or fails.
+#[derive(Debug, Clone, Default)]
+pub struct OAuthQuirks {
+    /// Token answers leave the refresh token out.
+    pub no_refresh_token: bool,
+    /// Every refresh gives a new refresh token, and the one that was sent stops working.
+    pub rotate: bool,
+    /// The scopes token answers name; `None`: the ones that were asked for.
+    pub granted_scopes: Option<String>,
+    /// Token answers name no scopes at all.
+    pub omit_scope: bool,
+    /// How long access tokens say they live, in seconds; `None`: an hour.
+    pub expires_in: Option<u64>,
+    /// Revoking answers this status instead of 200.
+    pub revoke_status: Option<u16>,
+    /// Access tokens don't work from the moment they are given out.
+    pub dead_on_arrival: bool,
+}
+
+struct Code {
+    client_id: String,
+    redirect_uri: String,
+    challenge: String,
+    scope: String,
+    used: bool,
+}
+
+#[derive(Default)]
+struct OAuthState {
+    quirks: OAuthQuirks,
+    codes: HashMap<String, Code>,
+    /// Refresh tokens and whether they still work, with the scopes they were granted for.
+    refresh: HashMap<String, (bool, String)>,
+    /// Access tokens and whether they still work.
+    access: HashMap<String, bool>,
+    /// Everything secret this service handed out or was sent, for tests that look for leaks.
+    secrets: Vec<String>,
+    requests: Vec<Recorded>,
+    faults: VecDeque<(u16, String)>,
+    counter: u64,
+}
+
+impl OAuthState {
+    fn mint(&mut self, kind: &str) -> String {
+        self.counter += 1;
+        // Shaped like the real ones, with characters that change when a URL or a form encodes
+        // them, so a leak in either spelling is found.
+        let token = match kind {
+            "code" => format!("4/0Acode~{}+z/Q=", self.counter),
+            "access" => format!("ya29.access~{}+z/Q=", self.counter),
+            _ => format!("1//0refresh~{}+z/Q=", self.counter),
+        };
+        self.secrets.push(token.clone());
+        token
+    }
+
+    fn grant(&mut self, scope: &str, refresh: Option<String>) -> Reply {
+        let access = self.mint("access");
+        self.access
+            .insert(access.clone(), !self.quirks.dead_on_arrival);
+        let mut fields = vec![
+            format!("\"access_token\":\"{access}\""),
+            format!("\"expires_in\":{}", self.quirks.expires_in.unwrap_or(3600)),
+            "\"token_type\":\"Bearer\"".to_string(),
+        ];
+        if !self.quirks.omit_scope {
+            let scope = self
+                .quirks
+                .granted_scopes
+                .clone()
+                .unwrap_or(scope.to_string());
+            fields.push(format!("\"scope\":\"{scope}\""));
+        }
+        if let Some(refresh) = refresh {
+            fields.push(format!("\"refresh_token\":\"{refresh}\""));
+        }
+        Reply {
+            status: 200,
+            headers: vec![(
+                "Content-Type".into(),
+                "application/json; charset=utf-8".into(),
+            )],
+            body: format!("{{{}}}", fields.join(",")),
+        }
+    }
+
+    fn refuse(status: u16, code: &str) -> Reply {
+        Reply {
+            status,
+            headers: vec![(
+                "Content-Type".into(),
+                "application/json; charset=utf-8".into(),
+            )],
+            body: format!(
+                "{{\"error\":\"{code}\",\"error_description\":\"a description nobody should see\"}}"
+            ),
+        }
+    }
+
+    fn handle(&mut self, request: &Recorded) -> Reply {
+        if let Some((status, body)) = self.faults.pop_front() {
+            let mut reply = Reply::new(status);
+            reply.body = body;
+            return reply;
+        }
+        if request.method != "POST" {
+            return Reply::new(405);
+        }
+        let form: HashMap<String, String> =
+            reqwest::Url::parse(&format!("http://form.test/?{}", request.body))
+                .map(|url| url.query_pairs().into_owned().collect())
+                .unwrap_or_default();
+        let field = |name: &str| form.get(name).cloned().unwrap_or_default();
+        match request.path.as_str() {
+            "/token" => {
+                if field("client_id") != CLIENT_ID || field("client_secret") != CLIENT_SECRET {
+                    return Self::refuse(401, "invalid_client");
+                }
+                match field("grant_type").as_str() {
+                    "authorization_code" => {
+                        let verifier = field("code_verifier");
+                        let challenge = crate::calendar_sync::oauth::base64url(&Sha256::digest(
+                            verifier.as_bytes(),
+                        ));
+                        let redirect = field("redirect_uri");
+                        let Some(code) = self.codes.get_mut(&field("code")) else {
+                            return Self::refuse(400, "invalid_grant");
+                        };
+                        // A code works once, for the client and the redirect it was made for,
+                        // and only with the verifier its challenge was made from.
+                        if code.used
+                            || code.client_id != CLIENT_ID
+                            || code.redirect_uri != redirect
+                            || code.challenge != challenge
+                        {
+                            code.used = true;
+                            return Self::refuse(400, "invalid_grant");
+                        }
+                        code.used = true;
+                        let scope = code.scope.clone();
+                        self.secrets.push(verifier);
+                        let refresh = (!self.quirks.no_refresh_token).then(|| {
+                            let token = self.mint("refresh");
+                            self.refresh.insert(token.clone(), (true, scope.clone()));
+                            token
+                        });
+                        self.grant(&scope, refresh)
+                    }
+                    "refresh_token" => {
+                        let sent = field("refresh_token");
+                        let Some((true, scope)) = self.refresh.get(&sent).cloned() else {
+                            return Self::refuse(400, "invalid_grant");
+                        };
+                        let rotated = self.quirks.rotate.then(|| {
+                            self.refresh.insert(sent.clone(), (false, scope.clone()));
+                            let token = self.mint("refresh");
+                            self.refresh.insert(token.clone(), (true, scope.clone()));
+                            token
+                        });
+                        self.grant(&scope, rotated)
+                    }
+                    _ => Self::refuse(400, "unsupported_grant_type"),
+                }
+            }
+            "/revoke" => {
+                if let Some(status) = self.quirks.revoke_status {
+                    return Self::refuse(status, "invalid_token");
+                }
+                let token = field("token");
+                if let Some(entry) = self.refresh.get_mut(&token) {
+                    entry.0 = false;
+                    // Revoking a refresh token ends the access tokens that came from it.
+                    self.access.values_mut().for_each(|valid| *valid = false);
+                } else if let Some(valid) = self.access.get_mut(&token) {
+                    *valid = false;
+                } else {
+                    return Self::refuse(400, "invalid_token");
+                }
+                Reply::new(200)
+            }
+            _ => Reply::new(404),
+        }
+    }
+}
+
+/// An OAuth sign-in service on a loopback port: the token and revoke endpoints, and the consent
+/// page's decision as a method a test calls in the browser's place. Stops when dropped.
+pub struct FakeOAuth {
+    address: SocketAddr,
+    state: Arc<Mutex<OAuthState>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl FakeOAuth {
+    pub fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+        let address = listener.local_addr().expect("the listener's address");
+        let state = Arc::new(Mutex::new(OAuthState::default()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (shared, stopping) = (state.clone(), stop.clone());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if stopping.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = stream else { continue };
+                let state = shared.clone();
+                std::thread::spawn(move || {
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+                    let Some(request) = read_request(&mut stream) else {
+                        return;
+                    };
+                    let reply = {
+                        let mut state = state.lock().unwrap_or_else(|lock| lock.into_inner());
+                        state.requests.push(request.clone());
+                        state.handle(&request)
+                    };
+                    write_reply(&mut stream, reply);
+                });
+            }
+        });
+        Self {
+            address,
+            state,
+            stop,
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, OAuthState> {
+        self.state.lock().unwrap_or_else(|lock| lock.into_inner())
+    }
+
+    pub fn port(&self) -> u16 {
+        self.address.port()
+    }
+
+    /// The service's address under [`GOOGLE_TOKEN_HOST`], or another name.
+    pub fn url(&self, host: &str) -> String {
+        format!("http://{host}:{}", self.address.port())
+    }
+
+    pub fn quirks(&self, change: impl FnOnce(&mut OAuthQuirks)) {
+        change(&mut self.state().quirks);
+    }
+
+    /// The consent page, agreed to: checks the authorization request as the service would and
+    /// returns the address the browser is sent back to, with a code.
+    pub fn consent(&self, authorization_url: &str) -> String {
+        let url = reqwest::Url::parse(authorization_url).expect("an authorization address");
+        let query: HashMap<String, String> = url.query_pairs().into_owned().collect();
+        let field = |name: &str| query.get(name).cloned().unwrap_or_default();
+        assert_eq!(url.path(), "/authorize");
+        assert_eq!(field("response_type"), "code");
+        assert_eq!(field("client_id"), CLIENT_ID);
+        assert_eq!(field("code_challenge_method"), "S256");
+        assert_eq!(field("code_challenge").len(), 43);
+        assert!(field("state").len() >= 43);
+        let redirect_uri = field("redirect_uri");
+        assert!(
+            redirect_uri.starts_with("http://127.0.0.1:") && redirect_uri.ends_with('/'),
+            "{redirect_uri}"
+        );
+        assert!(!authorization_url.contains(CLIENT_SECRET));
+        let mut state = self.state();
+        let code = state.mint("code");
+        state.codes.insert(
+            code.clone(),
+            Code {
+                client_id: field("client_id"),
+                redirect_uri: redirect_uri.clone(),
+                challenge: field("code_challenge"),
+                scope: field("scope"),
+                used: false,
+            },
+        );
+        let mut back = reqwest::Url::parse(&redirect_uri).expect("a redirect address");
+        back.query_pairs_mut()
+            .append_pair("state", &field("state"))
+            .append_pair("code", &code)
+            .append_pair("scope", &field("scope"));
+        back.into()
+    }
+
+    /// The consent page, refused: the address the browser is sent back to, with the error.
+    pub fn deny(&self, authorization_url: &str) -> String {
+        let url = reqwest::Url::parse(authorization_url).expect("an authorization address");
+        let query: HashMap<String, String> = url.query_pairs().into_owned().collect();
+        let mut back = reqwest::Url::parse(&query["redirect_uri"]).expect("a redirect address");
+        back.query_pairs_mut()
+            .append_pair("error", "access_denied")
+            .append_pair("state", &query["state"]);
+        back.into()
+    }
+
+    /// The parameters of an authorization address.
+    pub fn parameters(authorization_url: &str) -> HashMap<String, String> {
+        reqwest::Url::parse(authorization_url)
+            .expect("an authorization address")
+            .query_pairs()
+            .into_owned()
+            .collect()
+    }
+
+    /// Whether `token` is an access token that still works.
+    pub fn accepts(&self, token: &str) -> bool {
+        self.state().access.get(token).copied().unwrap_or(false)
+    }
+
+    /// Every access token stops working, as when its hour is over.
+    pub fn expire_access_tokens(&self) {
+        self.state()
+            .access
+            .values_mut()
+            .for_each(|valid| *valid = false);
+    }
+
+    /// Every refresh token stops working, as when the person removes the app's access.
+    pub fn withdraw_refresh_tokens(&self) {
+        self.state()
+            .refresh
+            .values_mut()
+            .for_each(|entry| entry.0 = false);
+    }
+
+    /// The refresh tokens that still work.
+    pub fn live_refresh_tokens(&self) -> Vec<String> {
+        let mut live: Vec<String> = self
+            .state()
+            .refresh
+            .iter()
+            .filter(|(_, (valid, _))| *valid)
+            .map(|(token, _)| token.clone())
+            .collect();
+        live.sort();
+        live
+    }
+
+    /// The next request gets this status and body instead of its answer.
+    pub fn fail_next(&self, status: u16, body: &str) {
+        self.state().faults.push_back((status, body.to_string()));
+    }
+
+    pub fn requests(&self) -> Vec<Recorded> {
+        self.state().requests.clone()
+    }
+
+    /// How many requests of `grant_type` the token endpoint received.
+    pub fn token_calls(&self, grant_type: &str) -> usize {
+        self.requests()
+            .iter()
+            .filter(|request| {
+                request.path == "/token"
+                    && request.body.contains(&format!("grant_type={grant_type}"))
+            })
+            .count()
+    }
+
+    /// Every code, token and verifier this service handed out or was sent.
+    pub fn secrets(&self) -> Vec<String> {
+        self.state().secrets.clone()
+    }
+}
+
+impl Drop for FakeOAuth {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(self.address);
+    }
+}
+
+/// What a browser does with an address: one `GET`, with the `Host` header a browser sends (or
+/// `host`). Returns the status and the whole answer; `None` when nothing listens there.
+pub fn browse(address: &str, host: Option<&str>) -> Option<(u16, String)> {
+    let url = reqwest::Url::parse(address).ok()?;
+    let port = url.port_or_known_default()?;
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+    let target = match url.query() {
+        Some(query) => format!("{}?{query}", url.path()),
+        None => url.path().to_string(),
+    };
+    let host = host
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{}:{port}", url.host_str().unwrap_or_default()));
+    stream
+        .write_all(
+            format!("GET {target} HTTP/1.1\r\nHost: {host}\r\nAccept: text/html\r\n\r\n")
+                .as_bytes(),
+        )
+        .ok()?;
+    let mut answer = String::new();
+    let _ = stream.read_to_string(&mut answer);
+    let status = answer.split(' ').nth(1)?.parse().ok()?;
+    Some((status, answer))
 }

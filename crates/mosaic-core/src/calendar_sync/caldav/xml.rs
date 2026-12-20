@@ -236,6 +236,12 @@ pub(super) fn error_href(body: &str, namespace: &str, name: &str) -> Option<Stri
         .filter(|href| !href.is_empty())
 }
 
+/// Whether a `DAV:error` body names the precondition `name`.
+pub(super) fn error_names(body: &str, namespace: &str, name: &str) -> bool {
+    roxmltree::Document::parse_with_options(body, options())
+        .is_ok_and(|document| document.descendants().any(|node| is(node, namespace, name)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2881,6 +2881,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "encoding_rs",
+ "getrandom 0.4.3",
  "libc",
  "localzone",
  "notify",

@@ -519,6 +519,105 @@ mod encrypted {
         }
     }
 
+    /// The same for a restore of an encrypted bundle, which unpacks the vault unencrypted beside
+    /// the place it is restored to and builds the new vault in a second hidden folder there.
+    /// The vault holds a large file after the note, so the restore is still unpacking, checking
+    /// and copying it for seconds after the note is on disk: that is when it is stopped.
+    #[test]
+    fn a_restore_that_is_stopped_leaves_no_unencrypted_copy_and_no_vault() {
+        let bench = Bench::new();
+        let large = vec![0x5a_u8; 48 * 1024 * 1024];
+        fs::write(bench.path("vault/zz-large.bin"), &large).unwrap();
+        drop(large);
+        let file = bench.at("passphrase");
+        let bundle = "vault.mosaic-backup.age";
+        let made = bench.create(bundle, &["--encrypt", "--passphrase-file", &file], None);
+        assert!(made.status.success(), "{}", err(&made));
+        fs::create_dir(bench.path("restores")).unwrap();
+        let restoring = |name: &str| -> Vec<PathBuf> {
+            fs::read_dir(bench.path("restores"))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| {
+                    path.file_name()
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                        .starts_with(name)
+                })
+                .collect()
+        };
+
+        for (signal, status) in [("INT", 130), ("TERM", 143)] {
+            let mut child = bench
+                .command()
+                .args(["backup", "restore", &bench.at(bundle)])
+                .args([&bench.at("restores/vault"), "--apply", "--passphrase-file"])
+                .arg(&file)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let started = std::time::Instant::now();
+            let stage = loop {
+                let unpacked = restoring(".mosaic-restore-")
+                    .into_iter()
+                    .find(|stage| stage.join("mosaic-backup/content/Note.md").is_file());
+                if let Some(stage) = unpacked {
+                    break stage;
+                }
+                assert!(
+                    child.try_wait().unwrap().is_none(),
+                    "{signal}: it finished before its staging was seen"
+                );
+                assert!(started.elapsed().as_secs() < 60, "{signal}: no staging");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            };
+            // What the passphrase protected is on disk again, and only its owner can open it.
+            assert_eq!(
+                fs::read(stage.join("mosaic-backup/content/Note.md")).unwrap(),
+                b"persisted"
+            );
+            let mode = fs::metadata(&stage).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{signal}");
+
+            let sent = Command::new("kill")
+                .args([format!("-{signal}"), child.id().to_string()])
+                .status()
+                .unwrap();
+            assert!(sent.success());
+            let out = child.wait_with_output().unwrap();
+            assert_eq!(out.status.code(), Some(status), "{signal}: {}", err(&out));
+            assert!(
+                err(&out).contains("working copy was removed"),
+                "{}",
+                err(&out)
+            );
+            // Neither staging folder, no vault, and no state for a vault that isn't there.
+            assert_eq!(restoring(""), Vec::<PathBuf>::new(), "{signal}");
+            let state: Vec<_> = fs::read_dir(bench.path("settings/vaults"))
+                .map(|entries| entries.map(|entry| entry.unwrap().path()).collect())
+                .unwrap_or_default();
+            assert_eq!(state, Vec::<PathBuf>::new(), "{signal}");
+            bench.outputs.borrow_mut().push(out);
+        }
+        // The bundle is untouched: it still restores.
+        let out = bench.restore(
+            bundle,
+            "restores/vault",
+            &["--apply", "--passphrase-file", &file],
+            None,
+        );
+        assert!(out.status.success(), "{}", err(&out));
+        assert_eq!(
+            fs::read(bench.path("restores/vault/Note.md")).unwrap(),
+            b"persisted"
+        );
+        assert_eq!(restoring(".mosaic-restore-"), Vec::<PathBuf>::new());
+        bench.assert_passphrase_was_never_written();
+    }
+
     #[test]
     fn a_backup_clears_the_staging_an_earlier_one_left_behind_long_ago() {
         let bench = Bench::new();

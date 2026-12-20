@@ -940,9 +940,12 @@ Google accounts added no table and no column: an account's provider and settings
 free-form, "cannot read changes" is worked out from the log, and the planner's version is
 still 7. The one change to a table is the list of statuses `sync_accounts` allows, which now
 includes `needs_setup`. No released Mosaic has created that table, so there is no vault with
-the shorter list outside a development build of this branch; in such a vault a Google account
-that needs setting up would fail to store its status (the pass reports an error) until the
-sync tables are made anew.
+the shorter list outside a development build of this branch, and nothing migrates the table
+(`CREATE TABLE IF NOT EXISTS` leaves an existing one as it is). In such a vault a Google
+account that needs setting up cannot store that state: the pass ends with an error that says
+the database was made by an earlier development build, the failure and the wait before the
+next pass are recorded all the same, and the account syncs normally again once the setup is
+done. Listing the calendars of such an account reports the same error and changes nothing.
 
 **Backups.** A backup bundle contains the planner database and therefore the accounts (server
 address and user name, or Google address and OAuth client id; no password, no token, no client

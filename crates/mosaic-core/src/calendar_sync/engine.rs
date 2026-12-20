@@ -290,13 +290,12 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                     self.needs_credentials(account_id)?;
                 }
                 if matches!(error, ProviderError::Setup(..)) {
-                    // The account says what to set up; when the next pass is due stays as it is.
-                    let account = self.planner.store()?.sync_account(account_id)?;
-                    self.planner.write_store()?.sync_account_result(
+                    // The account says what to set up, unless it is paused or waits for new
+                    // credentials; when the next pass is due and how often one failed stay as
+                    // they are.
+                    self.planner.write_store()?.sync_account_needs_setup(
                         account_id,
-                        Some(&error.to_string()),
-                        account.backoff_until.as_deref(),
-                        true,
+                        &error.to_string(),
                         &self.at(),
                     )?;
                 }

@@ -702,6 +702,16 @@ pub(crate) const CREATE_REFUSED: &str =
 /// What the sync log says when such an event is given up on.
 pub(crate) const CREATE_GIVEN_UP: &str = "the calendar refuses this event and has none like it; it stays in Mosaic only until it is changed";
 
+/// What a pass reports when the planner database cannot record an account's state: its
+/// calendar-sync tables were made by a development build from before the state existed (no
+/// released Mosaic made such tables, so nothing migrates them).
+pub(crate) const STATUS_NOT_STORABLE: &str = "this planner database was made by an earlier development build of calendar sync and cannot record that the account needs setting up";
+
+/// Whether a write was refused by the list of states a table accepts.
+fn cannot_hold_status(error: &rusqlite::Error) -> bool {
+    error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation)
+}
+
 fn json<T: Serialize>(value: &T) -> Result<String> {
     serde_json::to_string(value).map_err(|error| Error::Invalid(error.to_string()))
 }
@@ -1572,8 +1582,8 @@ impl PlannerStore {
         at: &str,
     ) -> Result<()> {
         require(&self.conn)?;
-        self.conn
-            .execute(
+        let write = |needs_setup: bool| {
+            self.conn.execute(
                 "UPDATE sync_accounts SET
                   last_sync_at = CASE WHEN ?2 IS NULL THEN ?4 ELSE last_sync_at END,
                   last_error = ?2,
@@ -1587,10 +1597,44 @@ impl PlannerStore {
                     WHEN ?2 IS NULL AND status = 'needs_setup' THEN 'active'
                     ELSE status END,
                   backoff_until = ?3, updated_at = ?4 WHERE id = ?1",
-                params![id, error, backoff_until, at, needs_setup && error.is_some()],
+                params![id, error, backoff_until, at, needs_setup],
             )
-            .map(drop)
-            .map_err(sql_error)
+        };
+        match write(needs_setup && error.is_some()) {
+            Ok(_) => Ok(()),
+            // A database whose table cannot hold "needs setup": the failure and the wait are
+            // still recorded, so the account is not tried again at once, and the pass says why
+            // the state is missing.
+            Err(refused) if cannot_hold_status(&refused) => {
+                write(false).map_err(sql_error)?;
+                Err(Error::Invalid(STATUS_NOT_STORABLE.into()))
+            }
+            Err(other) => Err(sql_error(other)),
+        }
+    }
+
+    /// Records that the account waits for something to be set up outside Mosaic, found while
+    /// its calendars were listed rather than in a pass: the account says what, and nothing
+    /// else about it changes (when the next pass is due, how often it failed). An account
+    /// that is paused or waits for new credentials keeps saying that.
+    pub(crate) fn sync_account_needs_setup(
+        &mut self,
+        id: &str,
+        message: &str,
+        at: &str,
+    ) -> Result<()> {
+        require(&self.conn)?;
+        match self.conn.execute(
+            "UPDATE sync_accounts SET status = 'needs_setup', status_detail = ?2, updated_at = ?3
+             WHERE id = ?1 AND status IN ('active', 'needs_setup')",
+            params![id, message, at],
+        ) {
+            Ok(_) => Ok(()),
+            Err(refused) if cannot_hold_status(&refused) => {
+                Err(Error::Invalid(STATUS_NOT_STORABLE.into()))
+            }
+            Err(other) => Err(sql_error(other)),
+        }
     }
 
     /// Has everything in a calendar listed again at the next pass, by forgetting where the

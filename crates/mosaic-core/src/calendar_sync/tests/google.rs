@@ -542,6 +542,148 @@ fn a_google_account_that_needs_setting_up_says_what_and_recovers_by_itself() {
 }
 
 #[test]
+fn listing_calendars_says_what_needs_setting_up_only_for_an_account_that_is_running() {
+    let api_off = "Enable the CalDAV API in your Google Cloud project";
+    let refresh = |bench: &Bench| {
+        bench.server.fail_next(
+            Some("PROPFIND"),
+            Fault::google_json(403, "accessNotConfigured"),
+        );
+        let provider = bench.provider();
+        let engine = SyncEngine::new(&bench.planner, &provider).with_clock(&bench.clock);
+        block_on(engine.refresh_calendars(&bench.account.id))
+            .unwrap_err()
+            .to_string()
+    };
+    // A running account says what to set up. How often a pass failed and when the next one
+    // is due are a pass's to change, not a listing's.
+    let bench = events(2);
+    bench.sync();
+    bench
+        .server
+        .fail_next(Some("PROPFIND"), Fault::Status(503, None));
+    bench.run(SyncMode::Apply);
+    let before = account(&bench);
+    assert_eq!(before.failures, 1);
+    assert!(before.backoff_until.is_some());
+    assert!(refresh(&bench).contains(api_off));
+    let after = account(&bench);
+    assert_eq!(after.status, SyncAccountStatus::NeedsSetup);
+    assert!(after.status_detail.as_deref().unwrap().contains(api_off));
+    assert_eq!(
+        (after.failures, &after.backoff_until, &after.last_error),
+        (1, &before.backoff_until, &before.last_error)
+    );
+
+    // An account that is paused, or waits for a new sign-in, keeps saying that.
+    for (status, detail) in [
+        (SyncAccountStatus::NeedsCredentials, Some("sign in again")),
+        (SyncAccountStatus::Disabled, None),
+    ] {
+        let bench = events(2);
+        bench.sync();
+        bench
+            .planner
+            .sync_set_account_status(&bench.account.id, status, detail)
+            .unwrap();
+        let before = account(&bench);
+        assert!(refresh(&bench).contains(api_off));
+        let after = account(&bench);
+        assert_eq!(after.status, status);
+        assert_eq!(after.status_detail.as_deref(), detail);
+        assert_eq!(
+            (after.failures, after.backoff_until, after.last_error),
+            (before.failures, before.backoff_until, before.last_error)
+        );
+    }
+}
+
+/// A vault whose planner database has the accounts table as development builds made it
+/// before "needs setup" existed. `CREATE TABLE IF NOT EXISTS` leaves such a table as it is.
+fn vault_with_the_first_accounts_table() -> tempfile::TempDir {
+    let vault = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(vault.path().join(".mosaic")).unwrap();
+    rusqlite::Connection::open(vault.path().join(".mosaic/planner.sqlite3"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE sync_accounts (
+                id TEXT PRIMARY KEY,
+                provider TEXT NOT NULL,
+                name TEXT NOT NULL,
+                config_json TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('active', 'needs_credentials', 'disabled')),
+                status_detail TEXT,
+                failures INTEGER NOT NULL DEFAULT 0,
+                backoff_until TEXT,
+                last_sync_at TEXT,
+                last_error TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );",
+        )
+        .unwrap();
+    vault
+}
+
+#[test]
+fn a_database_that_cannot_hold_needs_setup_reports_it_and_still_waits_before_the_next_pass() {
+    let bench = as_google(|| {
+        Bench::build(
+            Arc::new(FakeCalDav::start(USER, super::PASSWORD)),
+            Some(vault_with_the_first_accounts_table()),
+            true,
+        )
+    });
+    bench.sync();
+    let old = "made by an earlier development build of calendar sync";
+    let pass = |bench: &Bench| {
+        let provider = bench.provider();
+        let engine = SyncEngine::new(&bench.planner, &provider).with_clock(&bench.clock);
+        block_on(engine.sync_account(&bench.account.id, SyncMode::Apply))
+    };
+    bench.server.fail_next(
+        Some("PROPFIND"),
+        Fault::google_json(403, "accessNotConfigured"),
+    );
+    let error = pass(&bench).unwrap_err().to_string();
+    assert!(error.contains(old), "{error}");
+    // The failure and the wait were recorded all the same: the next pass sends nothing.
+    let stored = account(&bench);
+    assert_eq!(stored.status, SyncAccountStatus::Active);
+    assert_eq!(stored.failures, 1);
+    assert!(stored.backoff_until.is_some());
+    assert!(
+        stored
+            .last_error
+            .as_deref()
+            .unwrap()
+            .contains("Enable the CalDAV API")
+    );
+    bench.server.take_requests();
+    assert!(matches!(
+        pass(&bench).unwrap().outcome,
+        SyncOutcome::Waiting { .. }
+    ));
+    assert!(bench.server.take_requests().is_empty());
+    // Listing the calendars says the same, and changes nothing.
+    bench.server.fail_next(
+        Some("PROPFIND"),
+        Fault::google_json(403, "accessNotConfigured"),
+    );
+    let provider = bench.provider();
+    let engine = SyncEngine::new(&bench.planner, &provider).with_clock(&bench.clock);
+    let error = block_on(engine.refresh_calendars(&bench.account.id))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains(old), "{error}");
+    assert_eq!(account(&bench).failures, 1);
+    // Once the setup is done, sync simply works again.
+    bench.clock.advance(Duration::hours(7));
+    bench.sync();
+    assert_eq!(account(&bench).failures, 0);
+}
+
+#[test]
 fn a_refusal_google_gives_no_known_reason_for_stops_the_pass_and_concludes_nothing() {
     let bench = events(12);
     bench.sync();

@@ -70,7 +70,8 @@ export default function CalendarAccounts() {
     // dialog is gone once it closes.
     headings = useRef(new Map<string, HTMLHeadingElement>()),
     focusAfter = useRef<HTMLElement | null>(null);
-  const passwordForm = useId();
+  const passwordForm = useId(),
+    guardList = useId();
   const [overview, setOverview] = useState<SyncOverview | null>(null),
     [conflicts, setConflicts] = useState<SyncConflictView[]>([]),
     [log, setLog] = useState<SyncLogEntry[] | null>(null),
@@ -641,14 +642,21 @@ export default function CalendarAccounts() {
                 did not expect it, keep the events and look at the calendar account first: they stay held back until you
                 decide.
               </p>
-              <ul className="calendar-account-guard" aria-label="Events that would be deleted">
-                {trip.titles.map((title, index) => (
-                  <li key={`${title}:${index}`}>{title || "(no title)"}</li>
-                ))}
-                {trip.deletions > trip.titles.length && (
-                  <li className="mds-hint">and {trip.deletions - trip.titles.length} more</li>
-                )}
-              </ul>
+              {/* A long list scrolls in its box. Its summary is the box's focusable part, so the
+                  arrow keys scroll it from the keyboard without a tabindex on a list. */}
+              <div className="calendar-account-guard">
+                <details open>
+                  <summary id={guardList}>Events that would be deleted</summary>
+                  <ul aria-labelledby={guardList}>
+                    {trip.titles.map((title, index) => (
+                      <li key={`${title}:${index}`}>{title || "(no title)"}</li>
+                    ))}
+                    {trip.deletions > trip.titles.length && (
+                      <li className="mds-hint">and {trip.deletions - trip.titles.length} more</li>
+                    )}
+                  </ul>
+                </details>
+              </div>
             </>
           )}
         </Dialog>

@@ -262,6 +262,11 @@ test("a sync that would delete a calendar's events stops, and keeping them is th
   ).toHaveText(["Dentist", "Lunch with Sam", "Trip to Lisbon"]);
   const keep = dialog.getByRole("button", { name: "Keep the events", exact: true });
   await expect(keep).toBeFocused();
+  // The box the list scrolls in is reached from the keyboard (its summary, before the buttons).
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(dialog.locator(".calendar-account-guard summary")).toBeFocused();
+  await keep.focus();
   await expect(dialog.getByRole("button", { name: "Move 3 events to Trash", exact: true })).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(dialog).toHaveCount(0);
@@ -281,6 +286,8 @@ test("a sync that would delete a calendar's events stops, and keeping them is th
   await dialog.getByRole("button", { name: "Move 3 events to Trash", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(review).toHaveCount(0);
+  // "Review…" went with the deletions: focus is on the account's card.
+  await expect(account.getByRole("heading", { name: "iCloud", exact: true })).toBeFocused();
   await expect(account.getByText(/^0 events · synced /)).toBeVisible();
   expect((await trashed(page)).sort()).toEqual(["Dentist", "Lunch with Sam", "Trip to Lisbon"]);
 });

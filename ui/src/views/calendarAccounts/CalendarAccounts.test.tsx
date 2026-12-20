@@ -478,9 +478,13 @@ describe("the account list", () => {
     ).toBeTruthy();
     await user.click(within(card).getByRole("button", { name: "Review…" }));
     const dialog = await screen.findByRole("dialog", { name: "3 events would be deleted" });
-    expect(
-      within(within(dialog).getByRole("list", { name: "Events that would be deleted" })).getAllByRole("listitem"),
-    ).toHaveLength(3);
+    const list = within(dialog).getByRole("list", { name: "Events that would be deleted" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    // The box the list scrolls in can be reached from the keyboard: its open summary is focusable.
+    const summary = dialog.querySelector(".calendar-account-guard summary") as HTMLElement;
+    expect(summary.closest(".calendar-account-guard")?.contains(list)).toBe(true);
+    expect(summary.closest("details")?.open).toBe(true);
+    expect(summary.tabIndex).toBe(0);
     const keep = within(dialog).getByRole("button", { name: "Keep the events" });
     await waitFor(() => expect(document.activeElement).toBe(keep));
     // Enter on the focused default keeps everything.

@@ -135,11 +135,22 @@
   max-height: 14em;
   overflow: auto;
   margin-top: var(--mds-space-5);
-  padding: var(--mds-space-4) var(--mds-space-6);
+  padding: 0 var(--mds-space-6) var(--mds-space-4);
   border: 1px solid var(--mds-border);
   border-radius: var(--mds-radius-control);
 }
-.mosaic-ds.calendar-accounts .calendar-account-guard > li {
+.mosaic-ds.calendar-accounts .calendar-account-guard summary {
+  position: sticky;
+  top: 0;
+  padding-block: var(--mds-space-4) var(--mds-space-2);
+  color: var(--mds-text-muted);
+  background: var(--mds-surface);
+  cursor: default;
+}
+.mosaic-ds.calendar-accounts .calendar-account-guard ul {
+  margin: 0;
+}
+.mosaic-ds.calendar-accounts .calendar-account-guard li {
   padding-block: var(--mds-space-2);
   overflow-wrap: anywhere;
 }

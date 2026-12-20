@@ -55,7 +55,7 @@ pub static DIALECT: Dialect = Dialect {
             reasons: &["accessNotConfigured", "SERVICE_DISABLED"],
             challenges: &[],
             problem: SetupProblem::ApiNotEnabled,
-            message: "Enable the CalDAV API in your Google Cloud project",
+            message: "Enable the CalDAV API and the Google Calendar API in your Google Cloud project",
         },
         SetupRule {
             reasons: &["insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"],

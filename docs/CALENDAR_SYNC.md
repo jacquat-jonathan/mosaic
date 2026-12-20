@@ -685,14 +685,17 @@ Mosaic has no Google client of its own; each owner makes one, once, at
 not match it word for word.**
 
 1. Make a project (or pick one).
-2. **APIs & Services › Library**: enable the **CalDAV API**. The "Google Calendar API" is a
-   different one and, as far as known, is not needed (if sync is refused with the CalDAV API
-   on, enabling it as well costs nothing). Without the CalDAV API, every request is expected
-   to be refused and the account then says "Enable the CalDAV API in your Google Cloud
-   project".
+2. **APIs & Services › Library**: enable **both** the **CalDAV API** and the **Google Calendar
+   API**. Mosaic talks to Google's CalDAV endpoint, and **it is not verified which of the two
+   Google requires for it** (the Library is believed to list both). Enabling both costs
+   nothing. While the one Google
+   requires is off, every request is expected to be refused and the account then says "Enable
+   the CalDAV API and the Google Calendar API in your Google Cloud project".
 3. **OAuth consent screen** (Google Auth Platform): user type **External**; fill in the app
    name and your address.
-4. **Data access**: add the scope `https://www.googleapis.com/auth/calendar`.
+4. **Data access › Add or remove scopes**: add the scope
+   `https://www.googleapis.com/auth/calendar`. If the list doesn't offer it, paste it under
+   **Manually add scopes**.
 5. **Clients**: create a client of type **Desktop app**. **Download its JSON at once**: the
    secret is believed to be shown only when the client is made (if it was missed, make
    another client). Mosaic reads that file
@@ -805,7 +808,7 @@ within the size limit, never logged) is searched for the values of the fields `r
 | Google says | Mosaic does |
 | --- | --- |
 | 403 with `rateLimitExceeded`, `userRateLimitExceeded`, `quotaExceeded`, `dailyLimitExceeded`, `RATE_LIMIT_EXCEEDED` or `RESOURCE_EXHAUSTED`; or 429 | `Busy`: the pass stops there and the account waits (`Retry-After` if longer than Mosaic's own wait). No listing, no conclusion about any event. |
-| 403 with `accessNotConfigured` or `SERVICE_DISABLED` | `needs_setup`: "Enable the CalDAV API in your Google Cloud project". |
+| 403 with `accessNotConfigured` or `SERVICE_DISABLED` | `needs_setup`: "Enable the CalDAV API and the Google Calendar API in your Google Cloud project" (both are named: it is not verified which one the refusal is about). |
 | 403 with `insufficientPermissions` or `ACCESS_TOKEN_SCOPE_INSUFFICIENT`, or a challenge with `error="insufficient_scope"` | `needs_setup`: "Calendar access was not granted". |
 | 403 with anything else, or a body that is neither JSON nor XML | `Forbidden`: the pass stops and the account waits. Never read as a forgotten sync position, as "the event is already there" or as a deletion. |
 | 401 | One renewal of the token and one more try; a second 401 is `needs_credentials`. |
@@ -903,7 +906,7 @@ anything not on these lists is: the pass stops, the account waits, nothing is co
 | Revoking a refresh token ends the access tokens made from it; revoking one refresh token may end others of the same client and account. | Access remains until the person removes it in their Google account. |
 | Refresh tokens of a project in "Testing" end after 7 days; in production they last until revoked or unused for months. | The account asks to be signed in more or less often than documented. |
 | Two addresses that differ only in letter case are one Google account. | Signing in again could be accepted for an account whose address differs from the stored one in letter case only. |
-| The CalDAV endpoint works with the **CalDAV API** enabled in the Cloud project; the "Google Calendar API" is not needed. | Every request is refused; if the reason is recognised the account says what to enable, otherwise "the calendar server refused the request". Enable the other API too. |
+| The CalDAV endpoint works once the **CalDAV API** and the **Google Calendar API** are both enabled in the Cloud project. Which of the two it needs is not verified, so the owner is told to enable both. | Every request is refused; if the reason is recognised the account says to enable both, otherwise "the calendar server refused the request". |
 | A Desktop client's secret can be downloaded as JSON when the client is made, and is not shown again later. | The owner makes another client. Nothing in Mosaic depends on it. |
 | A project "In production" without verification shows an "unverified app" screen that can be passed, and is limited to 100 users. | The owner cannot sign in until the project is set up as Google then requires; Mosaic shows a refusal or a timeout. |
 | A Workspace whose administrator blocks unverified apps shows Google's own page and does not redirect. | If it does redirect with `error=access_denied`, Mosaic says "access was refused in the browser" at once instead of timing out after five minutes. |
@@ -918,9 +921,10 @@ calendar, and these on top:
    include permission to stay signed in, the sign-in assumptions are wrong: stop.
 2. Look at the stored account (`sync_accounts`): `principal_source` should be `reported` and
    `address` your address.
-3. Disable the CalDAV API in the Cloud project for a minute and sync: the account must say
-   "Enable the CalDAV API in your Google Cloud project", and recover by itself after you
-   enable it again. If it says "the calendar server refused the request" instead, the reason
+3. Disable the CalDAV API in the Cloud project for a minute and sync, then the same with the
+   Google Calendar API: note which of the two stops sync (it is not known). The account must
+   say "Enable the CalDAV API and the Google Calendar API in your Google Cloud project", and
+   recover by itself after you enable it again. If it says "the calendar server refused the request" instead, the reason
    names are wrong; note what Google sent (with a network tool, not from Mosaic's log, which
    never holds it).
 4. Make an event in a **secondary** calendar at Google: it must be editable in Mosaic.
@@ -1106,7 +1110,8 @@ Sentences the core produces, to show as they are:
   then sign in again"; "this calendar account's sign-in is not in this Mac's Keychain; sign in
   again"; and for a password account "this calendar account's password is not in this Mac's
   Keychain; enter it again".
-- From a pass: "Enable the CalDAV API in your Google Cloud project"; "Calendar access was not
+- From a pass: "Enable the CalDAV API and the Google Calendar API in your Google Cloud
+  project"; "Calendar access was not
   granted"; "the OAuth client id or secret was refused; check them in Settings"; "the calendar
   server refused the request"; "the calendar server is busy"; "the calendar server refused to
   say what changed" (per calendar); "the account's sign-in couldn't be read from or saved in

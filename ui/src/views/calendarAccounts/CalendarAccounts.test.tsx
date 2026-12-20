@@ -138,7 +138,13 @@ describe("adding an account", () => {
     await user.click(screen.getByRole("button", { name: "Add account…" }));
     await user.click(await screen.findByRole("button", { name: /Google/ }));
     const setup = await screen.findByRole("dialog", { name: "Set up Google sign-in" });
-    expect(within(setup).getByText(/enable the “CalDAV API”/)).toBeTruthy();
+    // Both APIs, since it is not known which one Google wants; and where a scope is typed in.
+    expect(
+      within(setup).getByText(
+        /enable both the “CalDAV API” and the “Google Calendar API”\. It is not verified which of the two Google requires/,
+      ),
+    ).toBeTruthy();
+    expect(within(setup).getByText(/paste it under “Manually add scopes”/)).toBeTruthy();
     expect(within(setup).getByText(/Desktop app/)).toBeTruthy();
     expect(within(setup).getByText(/written without access to Google's console/)).toBeTruthy();
     const save = within(setup).getByRole("button", { name: "Save client" }) as HTMLButtonElement;
@@ -556,7 +562,7 @@ describe("the account list", () => {
     await hook("account", {
       set: {
         status: "needs_setup",
-        status_detail: "the CalDAV API is not enabled in the Google Cloud project",
+        status_detail: "Enable the CalDAV API and the Google Calendar API in your Google Cloud project",
         retry_at: new Date(Date.now() - 1000).toISOString(),
       },
     });
@@ -565,7 +571,7 @@ describe("the account list", () => {
     expect(within(card).getByText("Waiting for setup")).toBeTruthy();
     expect(
       within(card).getByText(
-        /The CalDAV API is not enabled in the Google Cloud project\. Mosaic tries again by itself, next at/,
+        /Enable the CalDAV API and the Google Calendar API in your Google Cloud project\. Mosaic tries again by itself, next at/,
       ),
     ).toBeTruthy();
     await user.click(within(card).getByRole("button", { name: "Try now" }));

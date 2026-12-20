@@ -563,7 +563,7 @@ fn a_rate_limited_google_pass_waits_and_lists_nothing_again() {
 fn a_google_account_that_needs_setting_up_says_what_and_recovers_by_itself() {
     let bench = events(4);
     bench.sync();
-    let api_off = "Enable the CalDAV API in your Google Cloud project";
+    let api_off = "Enable the CalDAV API and the Google Calendar API in your Google Cloud project";
     let no_access = "Calendar access was not granted";
     for (fault, problem, message) in [
         (
@@ -668,7 +668,7 @@ fn a_google_account_that_needs_setting_up_says_what_and_recovers_by_itself() {
 
 #[test]
 fn listing_calendars_says_what_needs_setting_up_only_for_an_account_that_is_running() {
-    let api_off = "Enable the CalDAV API in your Google Cloud project";
+    let api_off = "Enable the CalDAV API and the Google Calendar API in your Google Cloud project";
     let refresh = |bench: &Bench| {
         bench.server.fail_next(
             Some("PROPFIND"),
@@ -2265,7 +2265,7 @@ fn no_token_code_verifier_or_client_secret_is_ever_said_or_stored() {
     for expected in [
         "Event 001",
         "the calendar server is busy",
-        "Enable the CalDAV API in your Google Cloud project",
+        "Enable the CalDAV API and the Google Calendar API in your Google Cloud project",
         "Calendar access was not granted",
         "That is a different Google account",
         "the sign-in service refused the sign-in",

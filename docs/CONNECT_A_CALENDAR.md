@@ -70,11 +70,14 @@ once, in a Google Cloud project of your own. It costs nothing.
 
 1. At [console.cloud.google.com](https://console.cloud.google.com), make a project (or pick
    one).
-2. Under **APIs & Services › Library**, enable the **CalDAV API**. (It is not the "Google
-   Calendar API".)
+2. Under **APIs & Services › Library**, enable **both** the **CalDAV API** and the **Google
+   Calendar API**. It has not been verified which of the two Google requires for what Mosaic
+   does; enabling both costs nothing.
 3. Set up the **OAuth consent screen**: user type **External**, an app name such as
    "Mosaic", and your own address.
-4. Under **Data access**, add the scope `https://www.googleapis.com/auth/calendar`.
+4. Under **Data access**, choose **Add or remove scopes** and add
+   `https://www.googleapis.com/auth/calendar`. If the list doesn't offer it, paste it into
+   the box under **Manually add scopes**.
 5. Under **Clients**, create a client of type **Desktop app** and **download its JSON file
    straight away**: the secret in it is shown only then. If you missed it, make another
    client.
@@ -94,8 +97,8 @@ If the browser shows a page that says the app is **blocked** or not allowed (an 
 of a Google Workspace can do that), Google does not tell Mosaic, and Mosaic would wait for
 five minutes: press **Cancel sign-in**. Nothing is connected.
 
-If the account later says **Waiting for setup** with "Enable the CalDAV API in your Google
-Cloud project", do step 2; Mosaic tries again by itself. If it says **Needs you to sign in
+If the account later says **Waiting for setup** with "Enable the CalDAV API and the Google
+Calendar API in your Google Cloud project", do step 2 for both; Mosaic tries again by itself. If it says **Needs you to sign in
 again**, choose **Reconnect**.
 
 To end Mosaic's access, remove the account in Mosaic. If Mosaic says that Google didn't

@@ -23,9 +23,9 @@ type Step =
 /** What the owner sets up at Google, once (docs/CALENDAR_SYNC.md). */
 const GOOGLE_STEPS = [
   "At console.cloud.google.com, make a project (or pick one).",
-  "Under “APIs & Services”, open the Library and enable the “CalDAV API”.",
+  "Under “APIs & Services”, open the Library and enable both the “CalDAV API” and the “Google Calendar API”. It is not verified which of the two Google requires; enabling both costs nothing.",
   "Set up the OAuth consent screen: user type “External”, an app name and your address.",
-  "Under “Data access”, add the scope https://www.googleapis.com/auth/calendar.",
+  "Under “Data access”, choose “Add or remove scopes” and add https://www.googleapis.com/auth/calendar. If the list doesn't offer it, paste it under “Manually add scopes”.",
   "Under “Clients”, create a client of type “Desktop app” and download its JSON file straight away: the secret is shown only then.",
   "Under “Audience”, set the publishing status to “In production” for your own use. If it stays in “Testing”, add your address as a test user and expect to sign in again every 7 days.",
 ];

@@ -162,6 +162,29 @@ export async function runNativeSmoke() {
     );
     assert(canvas && canvas.width > 0, "packaged PDF viewer failed to render");
     await mark("WKWebView image decode, PDF asset fetch and packaged PDF viewer");
+    const wav = await fetch(await fileUrl("chime.wav"), { headers: { Range: "bytes=0-1" } });
+    const wavPrefix = await wav.text();
+    assert(
+      wav.status === 206 &&
+        wavPrefix === "RI" &&
+        wav.headers.get("Content-Type") === "audio/wav" &&
+        wav.headers.get("Content-Range") === "bytes 0-1/4044",
+      "media asset did not answer WebKit's two-byte range probe",
+    );
+    await mark("media range probe verified; opening packaged media viewer");
+    await useWorkspace.getState().open("chime.wav");
+    const audioDeadline = Date.now() + 15000;
+    let audio: HTMLAudioElement | null = null;
+    while (Date.now() < audioDeadline) {
+      audio = document.querySelector<HTMLAudioElement>(".media-viewer audio");
+      if (audio && audio.readyState >= HTMLMediaElement.HAVE_METADATA) break;
+      await sleep(100);
+    }
+    assert(
+      audio && audio.readyState >= HTMLMediaElement.HAVE_METADATA && Math.abs(audio.duration - 0.5) < 0.01,
+      `packaged media viewer did not load the clip's details (duration ${audio?.duration}, error ${audio?.error?.code})`,
+    );
+    await mark("WKWebView media playback metadata through the asset protocol");
     await useWorkspace.getState().open("Smoke.md");
     await useWorkspace.getState().reload("Smoke.md");
     await invoke("smoke_report", {

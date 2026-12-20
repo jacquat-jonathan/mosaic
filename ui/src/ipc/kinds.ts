@@ -1,10 +1,40 @@
 import type { FileKind } from "./types";
 
+/** The audio and video Mosaic plays, by extension, with the type they are served with: mosaic-core's
+ *  `kind::MEDIA`, repeated here (kinds.test.ts checks they match). */
+export const MEDIA: Readonly<Record<string, readonly ["audio" | "video", string]>> = {
+  mp3: ["audio", "audio/mpeg"],
+  m4a: ["audio", "audio/mp4"],
+  aac: ["audio", "audio/aac"],
+  wav: ["audio", "audio/wav"],
+  aif: ["audio", "audio/aiff"],
+  aiff: ["audio", "audio/aiff"],
+  flac: ["audio", "audio/flac"],
+  ogg: ["audio", "audio/ogg"],
+  oga: ["audio", "audio/ogg"],
+  opus: ["audio", "audio/ogg"],
+  mp4: ["video", "video/mp4"],
+  m4v: ["video", "video/x-m4v"],
+  mov: ["video", "video/quicktime"],
+  webm: ["video", "video/webm"],
+};
+
+/** The lowercase extension of the file name `path` ends with ("" when it has none). */
+const extensionOf = (path: string) => {
+  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+  return name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "";
+};
+
+/** The `Content-Type` of an audio or video file Mosaic plays (`kind::media_type`). */
+export const mediaType = (path: string): string | null => MEDIA[extensionOf(path)]?.[1] ?? null;
+
 /** Same rules as mosaic-core `FileKind::of`. */
 export function kindOf(path: string): FileKind {
   const name = path.toLowerCase();
   if (name.endsWith(".vl.json")) return "json";
   const ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "";
+  const media = MEDIA[extensionOf(path)];
+  if (media) return media[0];
   const map: Record<string, FileKind> = {
     md: "markdown",
     markdown: "markdown",
@@ -43,4 +73,5 @@ export function kindOf(path: string): FileKind {
   return map[ext] ?? "other";
 }
 
-export const isTextKind = (k: FileKind) => !["image", "pdf", "other"].includes(k);
+export const isMediaKind = (k: FileKind | null): k is "audio" | "video" => k === "audio" || k === "video";
+export const isTextKind = (k: FileKind) => !["image", "pdf", "other"].includes(k) && !isMediaKind(k);

@@ -10,6 +10,8 @@ import {
   File,
   FileCode,
   FileImage,
+  FileMusic,
+  FileVideoCamera,
   FileJson,
   FileSpreadsheet,
   FileText,
@@ -77,6 +79,10 @@ export function kindIcon(kind: FileKind | null, size = 15) {
       return <Globe {...p} />;
     case "image":
       return <FileImage {...p} />;
+    case "audio":
+      return <FileMusic {...p} />;
+    case "video":
+      return <FileVideoCamera {...p} />;
     case "csv":
       return <FileSpreadsheet {...p} />;
     case "json":

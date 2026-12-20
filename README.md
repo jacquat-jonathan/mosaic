@@ -4,7 +4,7 @@ A local-first knowledge base for macOS: very readable for humans, very accessibl
 
 Mosaic opens any folder of plain files (including an existing **Obsidian vault**) and lets you
 write, link and visualise your notes: Markdown with live preview, canvases, drawings, charts,
-diagrams, HTML pages, PDFs and data files. AI agents (Claude Code, Claude Desktop, any shell agent)
+diagrams, HTML pages, PDFs, audio, video and data files. AI agents (Claude Code, Claude Desktop, any shell agent)
 get the same abilities through an **MCP server** and a **`mosaic` command-line tool**, and whatever
 they change appears in the app within a second.
 
@@ -46,8 +46,10 @@ Links you click open in your browser.
 - **Visuals:** JSON Canvas boards (`.canvas`, Obsidian's format), Excalidraw drawings
   (`.excalidraw`), charts (`.vl.json`) and graphs (`.dot`).
 - **Other files:** sandboxed HTML preview and source editing, with separate per-vault script/internet
-  defaults and per-page session overrides; a PDF viewer, an editable CSV/TSV table, and a
-  syntax-highlighted editor for JSON, YAML, code and text.
+  defaults and per-page session overrides; a PDF viewer, an audio and video player (MP3, M4A,
+  AAC, WAV, AIFF, FLAC, Ogg, Opus, MP4, M4V, MOV, WebM; streamed, so large videos open at once,
+  and embeddable in notes like images), an editable CSV/TSV table, and a syntax-highlighted
+  editor for JSON, YAML, code and text.
 - **Navigation:** a left bar you can reorder and trim, with Files, Find and AI sidebars and Board,
   To-do list, Calendar, Graph view and Notifications buttons; full-text search (`tag:`, `path:`,
   `"phrases"`) that also finds the text of PDFs and opens them at the matching page, bookmarks, tags, the ⌘O quick switcher and the ⌘P command palette. Notes and feature

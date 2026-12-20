@@ -211,6 +211,22 @@ describe("storage format", () => {
     expect(result.attachments).toEqual(["pic.png", "chart 1.png"]);
   });
 
+  test("audio and video are attachment links, never images; a clip on the web stays a link", () => {
+    const resolve = (t: string, md: boolean) => (md && t === "Media/talk 1.mov" ? "Media/talk 1.mov" : null);
+    const md = "![[voice.m4a]] ![Talk|300](Media/talk%201.mov) ![](https://example.com/x.mp4)";
+    const result = toConfluence(md, "storage", { resolve });
+    expect(result.html).toContain(
+      '<ac:link><ri:attachment ri:filename="voice.m4a"/><ac:plain-text-link-body><![CDATA[voice.m4a]]>',
+    );
+    expect(result.html).toContain(
+      '<ac:link><ri:attachment ri:filename="talk 1.mov"/><ac:plain-text-link-body><![CDATA[Talk]]>',
+    );
+    expect(result.html).toContain('<a href="https://example.com/x.mp4">https://example.com/x.mp4</a>');
+    expect(result.html).not.toContain("ac:image");
+    expect(result.attachments).toEqual(["voice.m4a", "talk 1.mov"]);
+    expect(paste(md, resolve)).toContain("voice.m4a Talk");
+  });
+
   test("embedded notes are Include Page macros; other embeds link to their attachment", () => {
     const result = toConfluence("![[Meeting notes]]\n\nInline ![[Meeting notes]] and ![[Report.pdf]]", "storage");
     const include =

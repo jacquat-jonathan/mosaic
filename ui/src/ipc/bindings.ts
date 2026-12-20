@@ -775,7 +775,7 @@ export type FileContent_Serialize = {
  *  What a file is, decided by extension. Front ends pick a viewer from this; AI tools use it to know
  *  how to read and write the file.
  */
-export type FileKind = "markdown" | "canvas" | "excalidraw" | "html" | "image" | "pdf" | "csv" | "json" | "yaml" | "graphviz" | "code" | "text" | "other";
+export type FileKind = "markdown" | "canvas" | "excalidraw" | "html" | "image" | "pdf" | "audio" | "video" | "csv" | "json" | "yaml" | "graphviz" | "code" | "text" | "other";
 
 export type FutureSessionPolicy = "cancel" | "keep";
 

@@ -95,3 +95,14 @@ test("wikilinks, aliases, headings and embeds still render as link spans", () =>
   expect(renderMarkdown("> [!note] Title\n> See [[Missing]]", resolve)).toContain("md-wikilink unresolved");
   expect(markdownToHtml("> [!note] Title\n> Area $x^2$")).toContain('class="katex"');
 });
+
+test("a Markdown image of an audio or video file renders as a link to it, loading nothing", () => {
+  const html = renderMarkdown(
+    "![Talk|400](rec/talk%20one.mov) ![](voice.m4a?t=3) ![far](https://example.test/x.mp4) ![pic](a.png)",
+  );
+  expect(html).toContain('<a class="md-media-link" href="rec/talk%20one.mov">Talk</a>');
+  expect(html).toContain('<a class="md-media-link" href="voice.m4a?t=3">voice.m4a</a>');
+  expect(html).toContain('<a class="md-media-link" href="https://example.test/x.mp4">far</a>');
+  expect(html).toContain('<img src="a.png" alt="pic">');
+  expect(html).not.toMatch(/<(audio|video)/);
+});

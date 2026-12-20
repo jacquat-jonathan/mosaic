@@ -1,0 +1,38 @@
+/* The media viewer: the file name above WebKit's own player, centred in the tab. */
+.mosaic-ds.media-viewer {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  justify-content: center;
+  padding: var(--mds-space-8);
+  color: var(--mds-text);
+  background: var(--mds-surface);
+}
+.media-viewer-stage {
+  display: grid;
+  align-content: start;
+  gap: var(--mds-space-6);
+  width: 100%;
+  max-width: 960px;
+  min-width: 0;
+}
+.media-viewer-name {
+  margin: 0;
+  font: var(--mds-weight-strong) var(--mds-text-title) / var(--mds-leading) var(--mds-font-ui);
+  overflow-wrap: anywhere;
+}
+.media-viewer-player {
+  display: block;
+  width: 100%;
+  border-radius: var(--mds-radius-group);
+}
+.media-viewer--video .media-viewer-player {
+  max-height: calc(100vh - 220px);
+  background: var(--mds-surface-subtle);
+}
+.media-viewer-player:focus-visible {
+  outline: var(--mds-focus-width) solid var(--mds-accent);
+  outline-offset: var(--mds-focus-offset);
+}

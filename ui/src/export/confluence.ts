@@ -18,7 +18,7 @@
 import { Marked, type Token, type TokenizerAndRendererExtension, type Tokens } from "marked";
 import { parse as parseYaml } from "yaml";
 import { type CalloutHeader, type CalloutKind, parseCalloutHeader } from "../callouts";
-import { kindOf } from "../ipc/kinds";
+import { isMediaKind, kindOf } from "../ipc/kinds";
 import { linkLabel, parseWikiLink } from "../links";
 import { aiNote, footnoteDef, footnoteRef, highlight, mathBlock, mathInline } from "../markdown";
 import { decodeLinkUrl, splitFrontmatter as splitNoteFrontmatter } from "../markdownSource";
@@ -488,6 +488,18 @@ class Writer {
     const sized = /^(.*?)\|\s*(\d+)(?:x\d+)?\s*$/.exec(img.text);
     const alt = sized ? sized[1].trim() : img.text;
     const width = sized ? sized[2] : "";
+    const media = isMediaKind(kindOf(img.href.replace(/[?#].*$/, "")));
+    if (media && isExternal(img.href)) {
+      // A clip on the web: a link to it, as Confluence has no player for it.
+      return `<a href="${escapeAttr(img.href)}">${escapeText(alt || img.href)}</a>`;
+    }
+    if (media) {
+      // A clip from the vault: attached to the page and linked, like a PDF.
+      const name = baseName(this.resolve(safeDecode(img.href), true) ?? safeDecode(img.href));
+      this.attach(name);
+      if (!this.storage) return escapeText(alt || name);
+      return this.attachmentLink(name, alt || name);
+    }
     if (isExternal(img.href)) {
       if (!this.storage) return `<img src="${escapeAttr(img.href)}" alt="${escapeAttr(alt)}">`;
       return `${this.imageOpen(alt, width)}<ri:url ri:value="${escapeAttr(img.href)}"/></ac:image>`;

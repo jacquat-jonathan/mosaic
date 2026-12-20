@@ -245,6 +245,9 @@ describe("file actions", () => {
     expect(embedsFor(["Images/photo.png", "Doc.pdf", "Only.md"], "From.md")).toBe(
       "![[photo.png]]\n![[Doc.pdf]]\n[[Only]]",
     );
+    expect(embedsFor(["Media/memo.m4a", "clip.mov", "film.mkv"], "From.md")).toBe(
+      "![[memo.m4a]]\n![[clip.mov]]\n[[film.mkv]]",
+    );
   });
 
   it("writes links Mosaic's own reader resolves back, whatever the name holds", () => {

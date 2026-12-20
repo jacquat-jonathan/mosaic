@@ -8,6 +8,7 @@ import { renderMath } from "./editor/render";
 import { CALLOUT_KINDS, parseCalloutHeader } from "./callouts";
 import { openExternal } from "./ipc/api";
 import { decodeLinkUrl } from "./markdownSource";
+import { isMediaKind, kindOf } from "./ipc/kinds";
 import { unescapeAiNote } from "./aiNotes";
 
 /**
@@ -267,6 +268,13 @@ const marked = new Marked({
     checkbox: ({ checked }) =>
       `<input ${checked ? 'checked="" ' : ""}disabled="" type="checkbox" ${TASK_BOX_ATTR}=""> `,
     html: ({ text }) => text.replace(TASK_BOX_IN_HTML, "data-html-task"),
+    // Rendered HTML has no player: `![](clip.mp4)` is a link that opens the file (and loads nothing).
+    image: ({ href, text }) => {
+      const file = href.replace(/[?#].*$/, "");
+      if (!isMediaKind(kindOf(file))) return false;
+      const label = text.replace(/\|\s*\d+(?:x\d+)?\s*$/, "").trim() || decodeLinkUrl(file).split("/").pop() || file;
+      return `<a class="md-media-link" href="${escapeAttr(href)}">${escapeAttr(label)}</a>`;
+    },
   },
   extensions: [aiNote, footnoteDef, mathBlock, mathInline, highlight, footnoteRef, wikiLink, callout],
   walkTokens(token) {

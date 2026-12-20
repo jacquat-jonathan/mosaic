@@ -2,7 +2,7 @@
 
 import type { FileContent, TemplateConfig, TemplateRequest } from "../../types";
 import type { commands } from "../../bindings";
-import { kindOf } from "../../kinds";
+import { isMediaKind, isTextKind, kindOf } from "../../kinds";
 import { linkTextFor, parseWikiLink, resolveLink } from "../../../links";
 import { defaultTemplateConfig, inFolder, templateDefault } from "../../../templates";
 import { fillTemplate } from "../../../daily";
@@ -178,7 +178,7 @@ export const filesCommands = {
       size: content.length,
       mtime: 0,
       hash: hash(content),
-      content: ["image", "pdf"].includes(kind) ? null : content,
+      content: ["image", "pdf"].includes(kind) || isMediaKind(kind) ? null : content,
     };
     return out;
   },
@@ -190,7 +190,7 @@ export const filesCommands = {
       if (!f) throw err("not_found", `not found: ${p}`);
       if (f.unreadable) throw err("io", "Indexed file became a directory");
       const kind = kindOf(p);
-      const text = !["image", "pdf", "other"].includes(kind);
+      const text = isTextKind(kind);
       const out: FileContent = {
         path: p,
         kind,

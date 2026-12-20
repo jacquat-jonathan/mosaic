@@ -412,7 +412,9 @@ export async function importDropped(items: (FileSystemEntry | File)[], dir: stri
   return out;
 }
 
-/** Text that embeds (images, PDFs) or links (anything else) each imported file in a note. */
+/** Text that embeds (images, PDFs, audio, video) or links (anything else) each imported file in a note. */
 export function embedsFor(paths: string[], from?: string): string {
-  return paths.map((p) => (["image", "pdf"].includes(kindOf(p)) ? "!" : "") + wikilinkFor(p, from)).join("\n");
+  return paths
+    .map((p) => (["image", "pdf", "audio", "video"].includes(kindOf(p)) ? "!" : "") + wikilinkFor(p, from))
+    .join("\n");
 }

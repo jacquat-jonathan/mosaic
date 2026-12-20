@@ -11,7 +11,7 @@ import type { commands } from "../../bindings";
 import { M } from "../state";
 import { err, checkGeneration } from "../files";
 import { mockInvoke } from "../invoke";
-import { mockSyncEdited } from "../calendarSync";
+import { mockSyncEditable, mockSyncEdited } from "../calendarSync";
 import {
   plannerNow,
   nextPlannerId,
@@ -34,10 +34,12 @@ import {
 
 /** Rewrites an event with `input` as `planner_update_event` does, without announcing it. */
 export function mockUpdateEvent(event: PlannerEvent, input: UpdatePlannerEvent) {
-  plannerConflict(event, input.expected_revision);
-  mockSyncEdited(event.id);
+  // In the core's order: the input, the revision, then whether a synced event may be changed.
   if (!input.title.trim()) throw err("invalid", "Event title cannot be empty");
   const range = mockRange(input.all_day, input.start_value, input.end_value, input.timezone, true);
+  plannerConflict(event, input.expected_revision);
+  mockSyncEditable(event.id);
+  mockSyncEdited(event.id);
   Object.assign(event, structuredClone(input), range, {
     title: input.title.trim(),
     revision: event.revision + 1,
@@ -172,9 +174,12 @@ export const eventsCommands = {
       const event = M.plannerEvents.find((item) => item.id === a.id);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
-      mockSyncEdited(event.id);
       if (event.series_id)
         throw err("invalid", "this is one occurrence of a series: cancel or edit it through the series");
+      // Like core: archiving only hides an event in Mosaic; Trash deletes it, also in a synced
+      // calendar, so only Trash and the way back out of it ask whether the event may be changed.
+      if (cmd === "planner_trash_event" || (cmd === "planner_restore_event" && event.trashed_at))
+        mockSyncEditable(event.id);
       const at = plannerNow();
       if (cmd === "planner_archive_event") event.archived_at ??= at;
       else if (cmd === "planner_restore_event") {
@@ -184,6 +189,7 @@ export const eventsCommands = {
         if (!event.archived_at) throw err("invalid", "Archive an event before moving it to Trash");
         event.trashed_at = at;
       }
+      mockSyncEdited(event.id);
       event.revision++;
       event.updated_at = at;
       plannerRecord(
@@ -208,9 +214,12 @@ export const eventsCommands = {
       const event = M.plannerEvents.find((item) => item.id === a.id);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
-      mockSyncEdited(event.id);
       if (event.series_id)
         throw err("invalid", "this is one occurrence of a series: cancel or edit it through the series");
+      // Like core: archiving only hides an event in Mosaic; Trash deletes it, also in a synced
+      // calendar, so only Trash and the way back out of it ask whether the event may be changed.
+      if (cmd === "planner_trash_event" || (cmd === "planner_restore_event" && event.trashed_at))
+        mockSyncEditable(event.id);
       const at = plannerNow();
       if (cmd === "planner_archive_event") event.archived_at ??= at;
       else if (cmd === "planner_restore_event") {
@@ -220,6 +229,7 @@ export const eventsCommands = {
         if (!event.archived_at) throw err("invalid", "Archive an event before moving it to Trash");
         event.trashed_at = at;
       }
+      mockSyncEdited(event.id);
       event.revision++;
       event.updated_at = at;
       plannerRecord(
@@ -244,9 +254,12 @@ export const eventsCommands = {
       const event = M.plannerEvents.find((item) => item.id === a.id);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
-      mockSyncEdited(event.id);
       if (event.series_id)
         throw err("invalid", "this is one occurrence of a series: cancel or edit it through the series");
+      // Like core: archiving only hides an event in Mosaic; Trash deletes it, also in a synced
+      // calendar, so only Trash and the way back out of it ask whether the event may be changed.
+      if (cmd === "planner_trash_event" || (cmd === "planner_restore_event" && event.trashed_at))
+        mockSyncEditable(event.id);
       const at = plannerNow();
       if (cmd === "planner_archive_event") event.archived_at ??= at;
       else if (cmd === "planner_restore_event") {
@@ -256,6 +269,7 @@ export const eventsCommands = {
         if (!event.archived_at) throw err("invalid", "Archive an event before moving it to Trash");
         event.trashed_at = at;
       }
+      mockSyncEdited(event.id);
       event.revision++;
       event.updated_at = at;
       plannerRecord(
@@ -279,7 +293,7 @@ export const eventsCommands = {
       const event = M.plannerEvents.find((item) => item.id === a.seriesId);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
-      mockSyncEdited(event.id);
+      mockSyncEditable(event.id);
       if (scope === "following") {
         // Like core's cancel_event_following: the series ends before that occurrence, or is
         // archived when nothing of it shows before.
@@ -300,6 +314,7 @@ export const eventsCommands = {
           cut.whole ? "archived" : "following-cancelled",
           cut.whole ? "Archived event" : `Cancelled occurrence ${cut.day} and every later one`,
         );
+        mockSyncEdited(event.id);
         plannerChanged([event.id]);
         return structuredClone(event);
       }
@@ -310,6 +325,7 @@ export const eventsCommands = {
       mockRetireReplacements(event.id, at);
       event.revision++;
       event.updated_at = at;
+      mockSyncEdited(event.id);
       plannerChanged([event.id]);
       return structuredClone(event);
     }
@@ -321,7 +337,7 @@ export const eventsCommands = {
       const event = M.plannerEvents.find((item) => item.id === a.seriesId);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
-      mockSyncEdited(event.id);
+      mockSyncEditable(event.id);
       if (scope === "following") {
         // Like core's replace_event_following: the series keeps its earlier occurrences and the
         // input continues as a new event, or rewrites the series when nothing of it shows before.
@@ -338,6 +354,7 @@ export const eventsCommands = {
             if (exception.day < cut.day || !recurrence_rule) M.plannerEventExceptions.delete(exception.id);
           if (!recurrence_rule) mockRetireReplacements(event.id, at);
           plannerRecord("event", event.id, "updated", "Updated event");
+          mockSyncEdited(event.id);
           plannerChanged([event.id]);
           return structuredClone(event);
         }
@@ -360,6 +377,7 @@ export const eventsCommands = {
           "following-replaced",
           `Edited occurrence ${cut.day} and every later one, which continue as event ${continued.id}`,
         );
+        mockSyncEdited(event.id);
         plannerChanged([event.id, continued.id]);
         return structuredClone(continued);
       }
@@ -399,6 +417,7 @@ export const eventsCommands = {
       mockRetireReplacements(event.id, at);
       event.revision++;
       event.updated_at = at;
+      mockSyncEdited(event.id);
       plannerChanged([event.id, replacement.id]);
       return structuredClone(replacement);
     }

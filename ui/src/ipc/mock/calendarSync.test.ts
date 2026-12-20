@@ -269,8 +269,42 @@ describe("calendars and passes", () => {
       "invalid",
       /^this event is read-only in Mosaic: someone else organizes it$/,
     );
-    await refuses(api.archivePlannerEvent(holiday.id, holiday.revision), "invalid", /read-only in Mosaic/);
     expect((await titled("Sprint planning")).revision).toBe(planning.revision);
+    // Archiving only hides an event in Mosaic, so it is allowed; Trash would delete it on the server.
+    const archived = await api.archivePlannerEvent(holiday.id, holiday.revision);
+    await refuses(api.trashPlannerEvent(holiday.id, archived.revision), "invalid", /read-only in Mosaic/);
+    const back = await api.restorePlannerEvent(holiday.id, archived.revision);
+    expect(back).toMatchObject({ archived_at: null, trashed_at: null });
+    // Nothing of a read-only event waits to be sent.
+    expect((await calendarSync.eventInfos()).filter((info) => info.pending)).toEqual([]);
+  });
+
+  test("a refused change leaves a synced event not waiting, and the planner's own checks answer first", async () => {
+    await connect();
+    await calendarSync.setCalendar((await calendarNamed("Personal")).id, { enabled: true });
+    await calendarSync.setCalendar((await calendarNamed("Work")).id, { enabled: true });
+    const dentist = await titled("Dentist"),
+      planning = await titled("Sprint planning"),
+      waiting = async () =>
+        (await calendarSync.eventInfos()).filter((info) => info.pending).map((info) => info.event_id),
+      edit = (title: string, revision: number) => ({ ...event(title), expected_revision: revision });
+    // As in core: the input, then the revision, then whether the event may be changed.
+    await refuses(api.updatePlannerEvent(dentist.id, edit(" ", dentist.revision)), "invalid", /title cannot be empty/);
+    await refuses(api.updatePlannerEvent(dentist.id, edit("Late", dentist.revision - 1)), "conflict");
+    await refuses(api.trashPlannerEvent(dentist.id, dentist.revision), "invalid", /^Archive an event before/);
+    await refuses(api.archivePlannerEvent(dentist.id, dentist.revision - 1), "conflict");
+    expect(await waiting()).toEqual([]);
+    await refuses(
+      api.updatePlannerEvent(planning.id, edit(" ", planning.revision)),
+      "invalid",
+      /title cannot be empty/,
+    );
+    await refuses(api.updatePlannerEvent(planning.id, edit("Mine", planning.revision - 1)), "conflict");
+    await refuses(api.updatePlannerEvent(planning.id, edit("Mine", planning.revision)), "invalid", /read-only/);
+    expect(await waiting()).toEqual([]);
+    // What is saved waits, and only that.
+    await api.archivePlannerEvent(dentist.id, dentist.revision);
+    expect(await waiting()).toEqual([dentist.id]);
   });
 
   test("a change made in Mosaic waits, and the next pass sends it", async () => {

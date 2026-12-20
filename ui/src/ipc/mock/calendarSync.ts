@@ -538,14 +538,23 @@ export function mockSyncFree(account: MockSyncAccount) {
 }
 
 /**
- * An event is about to be changed in Mosaic. Like the planner, this refuses a read-only synced
- * event with the core's sentence; any other synced event now waits to be sent.
+ * Refuses a change to a read-only synced event with the core's sentence, as the planner's
+ * `ensure_writable` does. It changes nothing: the planner asks it after its own checks (the
+ * input, the revision, "this is one occurrence of a series") and before it writes.
+ */
+export function mockSyncEditable(eventId: string) {
+  const link = M.sync.links.find((candidate) => candidate.event_id === eventId),
+    reason = link && readOnly(link);
+  if (reason) throw err("invalid", `this event is read-only in Mosaic: ${EXPLANATIONS[reason]}`);
+}
+
+/**
+ * An event was changed in Mosaic: a synced one now waits to be sent, as the core's triggers queue
+ * it when its row is written. Nothing of a read-only event is ever sent.
  */
 export function mockSyncEdited(eventId: string) {
   const link = M.sync.links.find((candidate) => candidate.event_id === eventId);
-  if (!link) return;
-  const reason = readOnly(link);
-  if (reason) throw err("invalid", `this event is read-only in Mosaic: ${EXPLANATIONS[reason]}`);
+  if (!link || readOnly(link)) return;
   // Deleted on both sides and brought back: it is created on the server again.
   if (link.state === "gone") link.state = "pending_create";
   link.pending = true;

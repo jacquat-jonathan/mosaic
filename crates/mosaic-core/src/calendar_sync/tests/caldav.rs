@@ -1149,11 +1149,21 @@ fn a_calendar_too_large_to_hold_at_once_arrives_in_parts() {
             server.quirks(|quirks| quirks.no_sync_collection = no_sync_collection);
             fill(server, 130);
         });
-        // Room for a fraction of the calendar. A dry run shows the first part and keeps nothing.
+        // Room for a fraction of the calendar. A dry run goes through every part, shows all
+        // of it and keeps nothing.
         let shown = actions(&pass_within(&bench, 4_000, SyncMode::Plan)).len();
-        assert!(shown > 0 && shown < 130, "{label}: {shown}");
+        assert_eq!(shown, 130, "{label}");
         assert!(bench.events().is_empty(), "{label}");
-        bench.server.take_requests();
+        assert_eq!(
+            bench
+                .server
+                .take_requests()
+                .iter()
+                .map(asked)
+                .sum::<usize>(),
+            130,
+            "{label}: the dry run downloaded each event once"
+        );
         let report = pass_within(&bench, 4_000, SyncMode::Apply);
         assert_eq!(
             report.outcome,
@@ -1194,6 +1204,21 @@ fn a_calendar_too_large_to_hold_at_once_arrives_in_parts() {
         for index in 125..128 {
             bench.server.remove("work", &format!("e{index:03}.ics"));
         }
+        // A dry run shows all of it too, the deletions included, and changes nothing.
+        let planned = actions(&pass_within(&bench, 4_000, SyncMode::Plan));
+        let count = |action| planned.iter().filter(|(done, _)| *done == action).count();
+        assert_eq!(
+            (count(SyncAction::PullUpdate), count(SyncAction::PullDelete)),
+            (120, 3),
+            "{label}: {planned:?}"
+        );
+        assert_eq!(bench.events().len(), 130, "{label}");
+        assert!(
+            !bench
+                .titles()
+                .iter()
+                .any(|title| title.starts_with("Changed"))
+        );
         let report = pass_within(&bench, 4_000, SyncMode::Apply);
         assert_eq!(
             report.outcome,
@@ -1610,4 +1635,122 @@ fn a_server_that_redirects_in_circles_is_followed_a_few_times_and_no_further() {
     assert_eq!(circled, 6);
     assert!(planner.sync_accounts().unwrap().is_empty());
     assert!(secrets.all().is_empty());
+}
+
+#[test]
+fn a_dry_run_of_a_large_calendar_counts_every_deletion_before_it_asks() {
+    // The deletion guard is what a dry run is shown for: it has to see the whole calendar.
+    let bench = Bench::with(|server| fill(server, 130));
+    assert_eq!(
+        pass_within(&bench, 4_000, SyncMode::Apply).outcome,
+        SyncOutcome::Completed
+    );
+    for index in 0..60 {
+        bench.server.put(
+            "work",
+            &format!("e{index:03}.ics"),
+            &on_day(&format!("e{index:03}"), &format!("Changed {index:03}"), 3),
+        );
+    }
+    for index in 60..100 {
+        bench.server.remove("work", &format!("e{index:03}.ics"));
+    }
+    // Forgotten sync positions: the calendar is compared in full, in parts.
+    bench.server.invalidate_sync_tokens("work");
+    let report = pass_within(&bench, 4_000, SyncMode::Plan);
+    let trip = report.calendars[0]
+        .needs_confirmation
+        .as_ref()
+        .unwrap_or_else(|| panic!("the dry run asks: {report:?}"));
+    assert_eq!((trip.deletions, trip.total), (40, 130));
+    assert_eq!(bench.events().len(), 130);
+    assert!(bench.calendar("work").needs_confirmation.is_none());
+}
+
+#[test]
+fn versions_written_weak_in_listings_and_plain_in_downloads_are_the_same_version() {
+    for no_sync_collection in [false, true] {
+        let label = format!("without sync reports: {no_sync_collection}");
+        let bench = Bench::with(|server| {
+            server.quirks(|quirks| {
+                quirks.no_sync_collection = no_sync_collection;
+                quirks.weak_listing_etags = true;
+            });
+            fill(server, 130);
+        });
+        let report = pass_within(&bench, 4_000, SyncMode::Apply);
+        assert_eq!(
+            report.outcome,
+            SyncOutcome::Completed,
+            "{label}: {report:?}"
+        );
+        assert_eq!(report.calendars[0].error, None, "{label}");
+        assert_eq!(bench.events().len(), 130, "{label}");
+        // Each event was downloaded once, and a second look downloads nothing.
+        let downloaded: usize = bench.server.take_requests().iter().map(asked).sum();
+        assert_eq!(downloaded, 130, "{label}");
+        bench.server.invalidate_sync_tokens("work");
+        bench
+            .server
+            .put("work", "e000.ics", &on_day("e000", "Changed", 5));
+        let report = pass_within(&bench, 4_000, SyncMode::Apply);
+        assert_eq!(
+            actions(&report),
+            vec![(SyncAction::PullUpdate, "Changed".to_string())]
+        );
+        let downloaded: usize = bench.server.take_requests().iter().map(asked).sum();
+        assert_eq!(downloaded, 1, "{label}");
+        // And an edit goes out under the version the download gave.
+        let event = bench.event("Event 001");
+        bench.retitle(&event.id, "Renamed");
+        bench.sync();
+        assert!(
+            bench.remote_titles("work").contains(&"Renamed".to_string()),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn a_server_whose_versions_change_with_every_answer_is_given_up_on_and_left_alone_for_a_while() {
+    let bench = Bench::with(|server| {
+        server.quirks(|quirks| {
+            quirks.no_sync_collection = true;
+            quirks.restless_etags = true;
+        });
+        fill(server, 130);
+    });
+    let report = pass_within(&bench, 4_000, SyncMode::Apply);
+    let SyncOutcome::Failed { retry_at, .. } = &report.outcome else {
+        panic!("the pass gives up: {report:?}");
+    };
+    assert!(retry_at.is_some());
+    assert!(
+        report.calendars[0]
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("didn't come to an end")),
+        "{report:?}"
+    );
+    // Each event once, and one more part that showed nothing new: not part after part.
+    let requests = bench.server.take_requests();
+    let downloads = requests
+        .iter()
+        .filter(|request| kind(request) == "multiget")
+        .count();
+    assert_eq!(downloads, 4, "{:?}", kinds(&requests));
+    // What came is kept, nothing is taken for deleted, and the next pass waits.
+    assert_eq!(bench.events().len(), 130);
+    let report = pass_within(&bench, 4_000, SyncMode::Apply);
+    assert!(
+        matches!(report.outcome, SyncOutcome::Waiting { .. }),
+        "{report:?}"
+    );
+    assert!(bench.server.take_requests().is_empty());
+    // A server that behaves again is synced again.
+    bench.server.quirks(|quirks| quirks.restless_etags = false);
+    bench.clock.advance(Duration::hours(7));
+    let report = pass_within(&bench, 4_000, SyncMode::Apply);
+    assert_eq!(report.outcome, SyncOutcome::Completed, "{report:?}");
+    assert_eq!(bench.events().len(), 130);
 }

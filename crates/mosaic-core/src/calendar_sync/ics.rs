@@ -8,6 +8,7 @@
 
 use super::model::{
     DecodeContext, EventState, ReadOnlyReason, RemoteContent, RemoteOverride, RemoteSeries,
+    SeriesState,
 };
 use super::provider::EncodeRequest;
 use crate::planner::{
@@ -897,14 +898,42 @@ fn zones_named(calendar: &Component, written: bool) -> Vec<String> {
     zones
 }
 
+/// The years `state` itself names: its start, its end and the end of its repeat rule.
+fn years_named(state: &EventState) -> Vec<i32> {
+    let year = |value: &str| {
+        instant(value)
+            .map(|at| at.year())
+            .or_else(|_| NaiveDate::parse_from_str(value, "%Y-%m-%d").map(|date| date.year()))
+            .ok()
+    };
+    let until = state.rule.as_deref().and_then(|rule| {
+        rule.split(';').find_map(|part| {
+            let (name, value) = part.split_once('=')?;
+            name.trim()
+                .eq_ignore_ascii_case("UNTIL")
+                .then(|| value.trim().get(..4)?.parse::<i32>().ok())?
+        })
+    });
+    [year(&state.start), year(&state.end), until]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
 /// Adds a `VTIMEZONE` for every zone Mosaic wrote a time in that is new to the item and that the
 /// item doesn't define, so a server or client that doesn't know the zone by name still places
 /// the event at its hour. `known` are the zones the item named before Mosaic changed it: an item
 /// that used a zone without defining it stays as its author made it.
+///
+/// A definition covers the year before the series' earliest time through
+/// [`super::vtimezone::YEARS_AHEAD`] years after the latest of today, the series' last time and
+/// the end of its rule: a series that began long ago is still happening now, under the zone's
+/// rules of now.
 fn define_zones(
     calendar: &mut Component,
-    master: &EventState,
+    series: &SeriesState,
     known: &[String],
+    now: DateTime<Utc>,
 ) -> Result<(), String> {
     let defined: HashSet<String> = calendar
         .nodes
@@ -914,10 +943,12 @@ fn define_zones(
             _ => None,
         })
         .collect();
-    let year = instant(&master.start)
-        .map(|start| start.year())
-        .or_else(|_| NaiveDate::parse_from_str(&master.start, "%Y-%m-%d").map(|date| date.year()))
-        .unwrap_or(1970);
+    let years: Vec<i32> = std::iter::once(&series.master)
+        .chain(series.overrides.values())
+        .flat_map(years_named)
+        .collect();
+    let first = years.iter().min().copied().unwrap_or(now.year()) - 1;
+    let last = years.iter().copied().fold(now.year(), i32::max) + super::vtimezone::YEARS_AHEAD;
     let mut definitions = BTreeMap::new();
     for id in zones_named(calendar, true) {
         let Ok(zone) = id.parse::<Tz>() else {
@@ -926,8 +957,7 @@ fn define_zones(
         if defined.contains(&id) || known.contains(&id) || zone == Tz::UTC {
             continue;
         }
-        // From the year before, so the definition has begun when the event does.
-        let lines = super::vtimezone::definition(&id, zone, year - 1);
+        let lines = super::vtimezone::definition(&id, zone, first, now.year(), last);
         if lines.is_empty() {
             continue;
         }
@@ -1091,6 +1121,6 @@ pub fn encode(request: &EncodeRequest<'_>, default_timezone: &str) -> Result<Str
             touched.significant && request.base_payload.is_some(),
         );
     }
-    define_zones(calendar, &current.master, &known_zones)?;
+    define_zones(calendar, current, &known_zones, request.now)?;
     Ok(document.serialize())
 }

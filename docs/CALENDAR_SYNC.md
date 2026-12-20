@@ -59,7 +59,8 @@ is read-only) and are never sent: people noted on an event in Mosaic do not beco
 
 `SyncMode::Plan` (or `engine.plan(..)`) is a dry run: it reads from the server, writes nothing
 anywhere (not the server, not the planner, not the log; a test compares every row of the
-database before and after) and returns the same report. Use it to show what a held-back
+database before and after) and returns the same report, deletions and the deletion guard's
+question included, also for a calendar that arrives in parts. Use it to show what a held-back
 deletion would do. `engine.preview(account_id, &[calendar_id, ..])` is the same dry run with
 the named calendars looked at as if they were switched on: the first-connection preview, before
 the person switches anything on.
@@ -316,8 +317,13 @@ pub trait SyncProvider: Sync {
   carries no cursor. The engine stores the items and calls `changes` again with the same cursor
   and the grown `known` list, until a `Delta` or `Full` comes. Each `Partial` must contain an
   item (remote id and version) that no earlier answer of the pass contained; otherwise the
-  engine stops with `Incomplete`. At most 1000 answers per calendar and pass. A dry run stops
-  after the first part, since it stores nothing and would get the same part again.
+  engine stops with `Incomplete`. Only a new item counts, not a known one under another
+  version: a server whose versions change with every answer is given up on after one answer
+  that shows nothing new, and the account then waits like after any failed pass (the other
+  calendars of the pass are still synced first). At most 64 answers per calendar and pass
+  (`MAX_PULL_ROUNDS`); a calendar that needs more is finished by the following passes. A dry
+  run, which stores nothing, adds what the earlier answers of the pass brought to `known`
+  itself, so it gets every part too.
 - `ProviderError::CursorInvalid` makes the engine ask again without a cursor.
 - `Auth` pauses the account; `Busy` and `Unavailable` stop the pass and wait; `Incomplete` and
   `Rejected` fail one calendar or one event. No error carries an address, a user name or a
@@ -401,6 +407,9 @@ The colour is Apple's `calendar-color`. An empty answer is an error, not "no cal
 **Pull.**
 - With a cursor `sync:<token>`: a `sync-collection` REPORT (RFC 6578), following 507-truncated
   answers; then `calendar-multiget` for what changed, 50 items at a time.
+- ETags are compared without the weak mark and the quotes (`"abc"`, `W/"abc"` and `abc` are
+  one version), since servers write them differently in listings and in downloads. Items
+  Mosaic doesn't hold yet are downloaded before items it holds in another version.
 - A token the server no longer accepts (403/409 `valid-sync-token`, 410, and any other 4xx on
   the report except 401, 404 and 429): everything is listed again and compared with the stored ETags;
   only items whose ETag differs are downloaded. This is the path the deletion guard matters
@@ -470,10 +479,36 @@ removed. Times are written in the form the item already used (UTC, zone, floatin
   defines it. When an edit gives an existing item a zone it did not name before, the
   `VTIMEZONE` for that zone is added before the first component. Zones the item already named
   are left as the item had them, defined or not: Mosaic does not add to what another program
-  wrote. The definition comes from the time zone database built into Mosaic
-  (`calendar_sync/vtimezone.rs`): yearly rules when the zone's changes follow one from the
-  year before the event on, a single fixed offset for a zone without changes, and otherwise
-  the individual changes of the following ten years. UTC needs none.
+  wrote. UTC needs none. The definition comes from the time zone database built into Mosaic
+  (`calendar_sync/vtimezone.rs`) and covers **from the year before the series' first time
+  through ten years after the latest of today, the series' last time and the end of its
+  repeat rule** (`YEARS_AHEAD`), because some programs place an event by the definition even
+  when they know the zone's name:
+  - The **yearly rule the zone follows now** is taken from the database's latest years, never
+    from the year the event started in, and written from the first year since which every
+    year followed it (New York: from 2007). It runs on after the years covered. A rule of
+    the kind "the first Sunday on or after the 2nd" (Chile, Israel) is written with
+    `BYMONTHDAY`.
+  - The **clock changes before that** are written one by one (New York for a 2005 series:
+    2004 to 2006). A zone that stopped changing its clock gets its changes one by one and no
+    rule (Mexico: until October 2022), so its summer time is not carried on.
+  - A zone whose changes follow **no rule that can be stated** (Morocco, whose changes follow
+    Ramadan; Egypt, whose summer time ends at the midnight after the last Thursday of
+    October, which can be the 1st of November) gets every change through the last year
+    covered, one by one. After that year the definition keeps the last offset.
+  - A zone without changes in those years is one fixed offset.
+  - At most **40 single changes** are written (`MAX_SINGLE_CHANGES`; a definition of some 250
+    lines). When a span needs more (a series that started before about 2000 in a zone whose
+    rule changed since, or one that runs far into the future in a zone without a rule), the
+    changes of its first two years are written and then as many as fit of the others: the
+    latest ones, or the ones from three years before today on when the latest would start
+    later than that. So the start of the series and the years from shortly before today for
+    about fifteen years are right; for the years between or after, a program that goes by
+    the definition may show an occurrence an hour off.
+
+  Tests read the written definition back with the reader `.ics` import uses, under a name no
+  program knows, and compare it with the database for every day covered: for a 2005 New
+  York, a 2009 Mexico City and a 2015 Cairo series, and for 36 zones with nine start years.
 - A skipped or edited occurrence whose time can't be written makes the send fail for that
   event (logged, tried again later) instead of being left out.
 
@@ -599,15 +634,22 @@ Things that are known, decided and not done, with the reason.
   an item that did not change, that event is read-only until its next change on the server.
   The alternative, retrying, is what made such a server loop at every pass.
 - **Which hosts belong to one site** is decided by a simple rule and a short list of shared
-  suffixes, not by the public suffix list, which Mosaic doesn't carry. Under a shared suffix
+  suffixes, not by the public suffix list, which Mosaic doesn't carry. (`web.de`, which looks
+  like a country's second level and is one calendar service, is listed as an exception.) Under a shared suffix
   that is not on the list, two unrelated hosts directly below it count as one site. What this
   rule guards: a server's answer steering requests (with the password) to another host. An
   account's own host is always the one the person entered.
-- **A dry run of a calendar that arrives in parts shows the first part** (up to 32 MB of event
-  text) and no deletions for it, since it stores nothing and can't ask for the next part.
+- **A time zone definition is right for the years it was written for.** It is not rewritten
+  later: an event Mosaic created in 2026 in a zone without a statable rule (Morocco, Egypt)
+  has a definition that ends in 2036, and a definition written before a country changes its
+  rules keeps the old ones. Mosaic itself reads its items by the zone's name and is not
+  affected; programs that go by the definition are. The cap on single changes is described
+  under [Writing an item](#the-caldav-provider).
 - **A server that reports changed items without ETags** has them downloaded again in every
   answer. With more than 32 MB of such items changed at once, the pass can't make progress
-  and fails for that calendar with "the calendar's changes didn't come to an end".
+  and fails for that calendar with "the calendar's changes didn't come to an end". The same
+  happens with a server that shows an item under another version in every answer. After
+  such a pass the account waits (1 minute, doubling, at most 6 hours) before the next.
 - **Open conflict records are never removed** on their own, however many there are: each is a
   version of an event the person has not decided about.
 - **"This and following" done by a Mosaic that has that command but not sync** (no released

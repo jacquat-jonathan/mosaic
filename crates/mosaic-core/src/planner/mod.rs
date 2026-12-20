@@ -27,6 +27,8 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
+pub(crate) use ical::sync_vtimezone_onsets;
 pub use ical::{
     IcalImportCandidate, IcalImportPreview, IcalImportResult, OverlayOccurrence, ParsedFeed,
     ical_calendar_color, ical_warnings, overlay_occurrences, validate_ical,

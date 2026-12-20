@@ -728,11 +728,15 @@ fn utc_offset(value: &str) -> Option<i32> {
     Some(sign * seconds)
 }
 
-/// The IANA zone that keeps the same UTC offsets as a `VTIMEZONE` definition this year, for
-/// custom zones such as Outlook's "Customized Time Zone" or `tzone://Microsoft/Utc`. A fixed
-/// offset of whole hours maps to `UTC` or an `Etc/GMT±N` zone. `None` when nothing matches.
-fn vtimezone_zone(block: &[String]) -> Option<String> {
-    use chrono::Offset as _;
+/// The clock changes a `VTIMEZONE` definition states between the start of `after_year` and the
+/// start of `before_year`, as the definition's lines say and nothing else: the offset in force
+/// before its first observance, and every onset (as a UTC time, with the offset from then on)
+/// in order. `None` when the definition can't be read.
+fn vtimezone_onsets(
+    block: &[String],
+    after_year: i32,
+    before_year: i32,
+) -> Option<(i32, Vec<(NaiveDateTime, i32)>)> {
     struct Observance {
         start: NaiveDateTime,
         from: i32,
@@ -779,14 +783,10 @@ fn vtimezone_zone(block: &[String]) -> Option<String> {
         }
     }
     let first = observances.first()?;
-    let year = Utc::now().year();
-    let window = |y: i32| {
-        NaiveDate::from_ymd_opt(y, 1, 1)
-            .unwrap()
-            .and_hms_opt(0, 0, 0)
-            .unwrap()
-    };
-    // Every onset (UTC instant, offset after it) from last year to next year.
+    let window = |y: i32| NaiveDate::from_ymd_opt(y, 1, 1)?.and_hms_opt(0, 0, 0);
+    let (after, before) = (window(after_year)?, window(before_year)?);
+    // Real zones change offset a few times a year.
+    let most = 64.max(usize::try_from(before_year.saturating_sub(after_year)).ok()? * 4);
     let mut onsets = Vec::new();
     for observance in &observances {
         let mut local_onsets = observance.dates.clone();
@@ -800,13 +800,11 @@ fn vtimezone_zone(block: &[String]) -> Option<String> {
             .parse::<rrule::RRuleSet>()
             .ok()?;
             // Walk the rule step by step with a bound: the library would walk every step from
-            // DTSTART to the window, which for a sub-daily rule from year 0 never ends. Real
-            // zones change offset a few times a year.
-            let (after, before) = (window(year - 1), window(year + 2));
+            // DTSTART to the window, which for a sub-daily rule from year 0 never ends.
             let mut generated = Vec::new();
             for (steps, date) in (&set).into_iter().enumerate() {
                 let local = date.naive_utc();
-                if local >= before || generated.len() >= 64 {
+                if local >= before || generated.len() >= most {
                     break;
                 }
                 if steps >= 100_000 {
@@ -826,12 +824,55 @@ fn vtimezone_zone(block: &[String]) -> Option<String> {
         }));
     }
     onsets.sort();
+    onsets.dedup();
+    Some((first.from, onsets))
+}
+
+/// The clock changes the definition of `tzid` in an iCalendar text states for the years from
+/// `after_year` to before `before_year`: see [`vtimezone_onsets`]. For tests that check a
+/// definition Mosaic wrote by what it says, with the reader import uses.
+#[cfg(test)]
+pub(crate) fn sync_vtimezone_onsets(
+    content: &str,
+    tzid: &str,
+    after_year: i32,
+    before_year: i32,
+) -> Option<(i32, Vec<(NaiveDateTime, i32)>)> {
+    let lines = unfolded(content);
+    let mut block: Option<Vec<String>> = None;
+    for line in &lines {
+        if line.eq_ignore_ascii_case("BEGIN:VTIMEZONE") {
+            block = Some(Vec::new());
+        } else if line.eq_ignore_ascii_case("END:VTIMEZONE") {
+            let lines = block.take()?;
+            if lines.iter().any(|line| {
+                property(line).is_some_and(|field| {
+                    field.0.eq_ignore_ascii_case("TZID") && field.2.trim() == tzid
+                })
+            }) {
+                return vtimezone_onsets(&lines, after_year, before_year);
+            }
+        } else if let Some(block) = &mut block {
+            block.push(line.clone());
+        }
+    }
+    None
+}
+
+/// The IANA zone that keeps the same UTC offsets as a `VTIMEZONE` definition this year, for
+/// custom zones such as Outlook's "Customized Time Zone" or `tzone://Microsoft/Utc`. A fixed
+/// offset of whole hours maps to `UTC` or an `Etc/GMT±N` zone. `None` when nothing matches.
+fn vtimezone_zone(block: &[String]) -> Option<String> {
+    use chrono::Offset as _;
+    let year = Utc::now().year();
+    // Every onset (UTC instant, offset after it) from last year to next year.
+    let (initial, onsets) = vtimezone_onsets(block, year - 1, year + 2)?;
     let offset_at = |at: NaiveDateTime| {
         onsets
             .iter()
             .rev()
             .find(|(onset, _)| *onset <= at)
-            .map_or(first.from, |(_, to)| *to)
+            .map_or(initial, |(_, to)| *to)
     };
     let mut samples = vec![
         NaiveDate::from_ymd_opt(year, 1, 15)

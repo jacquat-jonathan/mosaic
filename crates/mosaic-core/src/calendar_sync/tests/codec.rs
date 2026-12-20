@@ -2,11 +2,13 @@
 
 use super::fixtures::{self, lines, untouched, values};
 use crate::calendar_sync::ics::{decode, encode, planner_event};
+use crate::calendar_sync::vtimezone::written::Written;
 use crate::calendar_sync::{
     DecodeContext, EncodeRequest, EventState, ReadOnlyReason, RemoteSeries, SeriesState,
 };
 use crate::planner::sync_occurrence_key;
-use chrono::{TimeZone, Utc};
+use chrono::{NaiveDate, TimeZone, Utc};
+use chrono_tz::Tz;
 
 fn context() -> DecodeContext {
     DecodeContext {
@@ -887,4 +889,69 @@ fn a_zone_that_is_new_to_an_item_comes_with_its_definition() {
     });
     assert!(moved.contains("DTSTART;TZID=Europe/Zurich:20260302T100000\r\n"));
     assert!(!moved.contains("VTIMEZONE"));
+}
+
+#[test]
+fn a_series_that_began_years_ago_gets_a_zone_definition_that_is_right_today() {
+    // The United States changed their rule in 2007, Mexico stopped changing its clock in 2022,
+    // Egypt stopped in 2015 and started again in 2023. `created` writes on 5 March 2026.
+    let (today, ahead) = (2026, 10);
+    for (id, year, rule, last) in [
+        ("America/New_York", 2005, "FREQ=WEEKLY", today + ahead),
+        ("America/Mexico_City", 2009, "FREQ=WEEKLY", today + ahead),
+        ("Africa/Cairo", 2015, "FREQ=WEEKLY", today + ahead),
+        // A series with an end after today: through ten years after its end.
+        (
+            "America/New_York",
+            2005,
+            "FREQ=WEEKLY;UNTIL=20300101T000000Z",
+            2030 + ahead,
+        ),
+    ] {
+        let zone: Tz = id.parse().unwrap();
+        let at = |year: i32, month: u32, day: u32| {
+            NaiveDate::from_ymd_opt(year, month, day)
+                .unwrap()
+                .and_hms_opt(9, 0, 0)
+                .unwrap()
+        };
+        let instant = |local: chrono::NaiveDateTime| {
+            zone.from_local_datetime(&local)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        let text = |local| instant(local).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let written = created(|state| {
+            state.master.start = text(at(year, 6, 6));
+            state.master.end = text(at(year, 6, 6) + chrono::Duration::hours(1));
+            state.master.timezone = id.into();
+            state.master.rule = Some(rule.into());
+        });
+        assert!(written.contains(&format!("DTSTART;TZID={id}:{year}0606T090000\r\n")));
+        // Under a name no program knows, so that nothing below can go by the name: only by
+        // what the definition says, read with the reader import uses.
+        let unnamed = written.replace(id, "Zone Nobody Knows");
+        let definition = Written::read(&unnamed, "Zone Nobody Knows", year - 1, last);
+        // Occurrences in the year the series began, this year and the last year covered, in
+        // winter and in summer.
+        for occurrence in [year, today, last]
+            .into_iter()
+            .flat_map(|year| [at(year, 1, 12), at(year, 7, 13)])
+        {
+            assert_eq!(
+                definition.instants(occurrence),
+                vec![instant(occurrence)],
+                "{id} from {year}: {occurrence}"
+            );
+        }
+        // And every month from the year before it began through the last year covered.
+        for (year, month) in (year - 1..=last).flat_map(|year| (1..=12).map(move |m| (year, m))) {
+            let occurrence = at(year, month, 15);
+            assert_eq!(
+                definition.instants(occurrence),
+                vec![instant(occurrence)],
+                "{id} from {year}: {occurrence}"
+            );
+        }
+    }
 }

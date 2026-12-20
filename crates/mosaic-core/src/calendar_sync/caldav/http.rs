@@ -173,11 +173,17 @@ fn shared_suffix(domain: &str) -> bool {
         "ynh.fr",
         "zapto.org",
     ];
+    // Domains that look like a country's second level and belong to one organisation, which
+    // runs a calendar service on hosts below them.
+    const ONE_ORGANISATION: [&str; 1] = ["web.de"];
     if HOSTING
         .iter()
         .any(|suffix| domain == *suffix || domain.ends_with(&format!(".{suffix}")))
     {
         return true;
+    }
+    if ONE_ORGANISATION.contains(&domain) {
+        return false;
     }
     match domain.split('.').collect::<Vec<_>>().as_slice() {
         [second, top] => top.len() == 2 && SECOND_LEVELS.contains(second),
@@ -479,6 +485,12 @@ mod tests {
         assert!(related("caldav.one.co.uk", "p01.one.co.uk"));
         assert!(related("one.co.uk", "caldav.one.co.uk"));
         assert!(related("dav.sbb.ch", "p3.sbb.ch"));
+        // web.de is a mail and calendar service, not a second level of `.de`; `web` is one
+        // under other countries.
+        assert!(related("caldav.web.de", "p07-caldav.web.de"));
+        assert!(related("web.de", "caldav.web.de"));
+        assert!(!related("one.web.za", "two.web.za"));
+        assert!(!related("caldav.web.de", "caldav.gmx.de"));
         assert!(!related("127.0.0.1", "localhost"));
         assert!(!related("10.0.0.1", "10.0.0.2"));
     }

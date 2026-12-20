@@ -103,6 +103,17 @@ fn incomplete(why: &str) -> ProviderError {
     ProviderError::Incomplete(why.to_string())
 }
 
+/// An ETag as it is compared with the one Mosaic stored: without the weak mark and the quotes.
+/// Servers write the same version as `"abc"` in one answer and `W/"abc"` or `abc` in another;
+/// read as different versions, every item would be downloaded again at every listing.
+fn bare_etag(etag: &str) -> &str {
+    let etag = etag.trim();
+    let etag = etag.strip_prefix("W/").unwrap_or(etag);
+    etag.strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(etag)
+}
+
 /// A collection path always ends in a slash.
 fn collection_path(path: &str) -> String {
     let path = canonical_path(path);
@@ -571,18 +582,27 @@ impl<A: Authorizer> SyncProvider for CalDavProvider<A> {
             .map(|(id, version)| (id.as_str(), version.as_str()))
             .collect();
         let differs = |(path, etag): &(String, String)| {
-            etag.is_empty() || known.get(path.as_str()) != Some(&etag.as_str())
+            etag.is_empty()
+                || known
+                    .get(path.as_str())
+                    .is_none_or(|known| bare_etag(known) != bare_etag(etag))
+        };
+        // What to download of `entries`: what Mosaic doesn't hold at all first, so that an
+        // answer cut off by the download budget always brings something new.
+        let wanted = |entries: &[(String, String)]| {
+            let (new, changed): (Vec<_>, Vec<_>) = entries
+                .iter()
+                .filter(|entry| differs(entry))
+                .map(|(path, _)| path.clone())
+                .partition(|path| !known.contains_key(path.as_str()));
+            [new, changed].concat()
         };
         if let Some(token) = cursor.and_then(|cursor| cursor.strip_prefix(SYNC_CURSOR)) {
             let Some((changed, mut removed, next)) = self.sync_collection(calendar, token).await?
             else {
                 return Err(ProviderError::CursorInvalid);
             };
-            let paths: Vec<String> = changed
-                .iter()
-                .filter(|entry| differs(entry))
-                .map(|(path, _)| path.clone())
-                .collect();
+            let paths = wanted(&changed);
             let (items, missing, complete) = self
                 .multiget(calendar, &paths, Some(self.download_budget))
                 .await?;
@@ -616,11 +636,7 @@ impl<A: Authorizer> SyncProvider for CalDavProvider<A> {
                 }
             },
         };
-        let paths: Vec<String> = present
-            .iter()
-            .filter(|entry| differs(entry))
-            .map(|(path, _)| path.clone())
-            .collect();
+        let paths = wanted(&present);
         let (items, missing, complete) = self
             .multiget(calendar, &paths, Some(self.download_budget))
             .await?;

@@ -31,8 +31,10 @@ const MAX_ACCOUNT_BACKOFF: Duration = Duration::hours(6);
 const MAX_RETRY_AFTER: Duration = Duration::hours(24);
 /// How often one queued event is looked at again within a pass (after a conflict was settled).
 const PUSH_ROUNDS: usize = 3;
-/// How many answers a provider may split one calendar's changes into.
-const MAX_PULL_ROUNDS: usize = 1000;
+/// How many answers a provider may split one calendar's changes into within one pass. Each is
+/// stored before the next is asked for, so a calendar that needs more (over 2 GB of event text
+/// at the CalDAV provider's 32 MB an answer) is finished by the following passes.
+const MAX_PULL_ROUNDS: usize = 64;
 
 /// The time a pass works with. Tests pass their own.
 pub trait Clock: Sync {
@@ -431,6 +433,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             .map(|calendar| (calendar.remote_id.as_str(), calendar))
             .collect();
         let calendars = self.planner.store()?.sync_calendars(Some(&account.id))?;
+        let mut wait = None;
         for calendar in calendars {
             let wanted = calendar.enabled || (dry_run && also.contains(&calendar.id));
             if !wanted || !listed.contains_key(calendar.remote_id.as_str()) {
@@ -448,7 +451,14 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                 .await;
             let failure = match result {
                 Ok(()) => None,
-                Err(Stop::Provider(error)) if !stops_account(&error) => Some(error.to_string()),
+                Err(Stop::Provider(error)) if !stops_account(&error) => {
+                    if error == endless() {
+                        // The other calendars still get their turn; then the account waits,
+                        // longer each time, before this is downloaded again.
+                        wait = Some(error.clone());
+                    }
+                    Some(error.to_string())
+                }
                 Err(stop) => {
                     report.calendars.push(entry);
                     return Err(stop);
@@ -479,7 +489,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                 .retain(|change| change.action != SyncAction::Unchanged);
             report.calendars.push(entry);
         }
-        Ok(())
+        match wait {
+            Some(error) => Err(Stop::Provider(error)),
+            None => Ok(()),
+        }
     }
 
     async fn calendar(
@@ -511,7 +524,8 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         entry: &mut CalendarSyncReport,
     ) -> std::result::Result<bool, Stop> {
         let mut cursor = self.planner.store()?.sync_calendar_cursor(&calendar.id)?;
-        let mut seen = HashSet::new();
+        // The items earlier answers of this pass brought, with their versions.
+        let mut seen = HashMap::new();
         for _ in 0..MAX_PULL_ROUNDS {
             match self
                 .pull_round(calendar, context, dry_run, &mut cursor, &mut seen, entry)
@@ -532,20 +546,35 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         context: &DecodeContext,
         dry_run: bool,
         cursor: &mut Option<String>,
-        seen: &mut HashSet<(String, String)>,
+        seen: &mut HashMap<String, String>,
         entry: &mut CalendarSyncReport,
     ) -> std::result::Result<PullRound, Stop> {
         let known = self.planner.store()?.sync_known_items(&calendar.id)?;
+        // A dry run stores nothing, so it tells the provider itself what the earlier answers of
+        // this pass brought: then the next part comes, and at the end what is gone.
+        let held: Vec<(String, String)> = if dry_run && !seen.is_empty() {
+            known
+                .iter()
+                .filter(|(id, _)| !seen.contains_key(id))
+                .cloned()
+                .chain(
+                    seen.iter()
+                        .map(|(id, version)| (id.clone(), version.clone())),
+                )
+                .collect()
+        } else {
+            known.clone()
+        };
         let mut changes = self
             .provider
-            .changes(&calendar.remote_id, cursor.as_deref(), &known)
+            .changes(&calendar.remote_id, cursor.as_deref(), &held)
             .await;
         if cursor.is_some() && changes == Err(ProviderError::CursorInvalid) {
             // The server forgot where the last pass stopped: compare everything instead.
             *cursor = None;
             changes = self
                 .provider
-                .changes(&calendar.remote_id, None, &known)
+                .changes(&calendar.remote_id, None, &held)
                 .await;
         }
         let changes = match changes {
@@ -580,7 +609,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             }
         };
         if partial {
-            // Each part must bring something new, or the parts would never come to an end.
+            // Each part must bring an item no earlier part of this pass brought, or the parts
+            // would never come to an end. An item that only comes again under another version
+            // doesn't count: a server whose versions change with every answer would be
+            // downloaded from for as long as it is asked.
             let before = seen.len();
             seen.extend(
                 changed
@@ -737,13 +769,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             self.checkpoint(SyncStep::RemovalReconciled)?;
         }
         if partial {
-            // A dry run changed nothing, so asking again would bring the same part: what it
-            // shows of a very large calendar is the beginning.
-            return Ok(if dry_run {
-                PullRound::Done
-            } else {
-                PullRound::More
-            });
+            return Ok(PullRound::More);
         }
         if !dry_run {
             let at = self.at();

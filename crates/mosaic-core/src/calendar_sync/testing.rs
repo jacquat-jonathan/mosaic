@@ -68,6 +68,11 @@ pub struct Quirks {
     /// A `sync-collection` answer that is cut into parts ([`Quirks::sync_page`]) gives back the
     /// position it was asked with, so the next part never comes.
     pub stuck_page: bool,
+    /// Listings and sync reports mark every ETag as weak (`W/"..."`), while downloads show it
+    /// plain and `If-Match` takes the plain one.
+    pub weak_listing_etags: bool,
+    /// Every answer shows every event under a version no answer showed before.
+    pub restless_etags: bool,
 }
 
 /// One answer that goes wrong, used once.
@@ -394,10 +399,25 @@ impl State {
 
     /// The ETag as answers show it.
     fn shown(&self, etag: &str) -> String {
+        let etag = if self.quirks.restless_etags {
+            format!("\"{}-{}\"", etag.trim_matches('"'), self.requests.len())
+        } else {
+            etag.to_string()
+        };
         if self.quirks.weak_etags {
             format!("W/{etag}")
         } else {
-            etag.to_string()
+            etag
+        }
+    }
+
+    /// The ETag as a listing or a sync report shows it.
+    fn listed(&self, etag: &str) -> String {
+        let shown = self.shown(etag);
+        if self.quirks.weak_listing_etags && !shown.starts_with("W/") {
+            format!("W/{shown}")
+        } else {
+            shown
         }
     }
 
@@ -600,7 +620,7 @@ impl State {
                     &self.href(&member(collection, name), host),
                     &format!(
                         "<d:resourcetype/><d:getetag>{}</d:getetag>",
-                        escape(&self.shown(&resource.etag))
+                        escape(&self.listed(&resource.etag))
                     ),
                 ));
             }
@@ -684,7 +704,7 @@ impl State {
                                     &self.href(&member(collection, name), host),
                                     &format!(
                                         "<d:getetag>{}</d:getetag>",
-                                        escape(&self.shown(&resource.etag))
+                                        escape(&self.listed(&resource.etag))
                                     ),
                                 ),
                             ));

@@ -24,6 +24,7 @@ import { useVault } from "../../state/vault";
 import { DesignSystemScope } from "../DesignSystemScope";
 import { AddAccountDialog } from "./AddAccountDialog";
 import {
+  OUTLOOK_READ_ONLY,
   accountStatus,
   signInOf,
   unsendableCount,
@@ -150,9 +151,16 @@ export default function CalendarAccounts() {
     setTrash(false);
   };
 
+  /** Whether the calendar belongs to an Outlook account: those are switched on read-only in Mosaic. */
+  const outlook = (calendar: SyncCalendarView) =>
+    overview?.accounts.find((account) => account.id === calendar.account_id)?.kind === "microsoft";
+  /** Switches a calendar on: an Outlook calendar read-only in Mosaic, until the owner's first run has passed. */
+  const switchOn = (calendar: SyncCalendarView) =>
+    run(() => calendarSync.setCalendar(calendar.id, { enabled: true, readOnly: outlook(calendar) ? true : undefined }));
   /** A calendar that has never synced is looked into first; the person then switches it on. */
   const toggle = (calendar: SyncCalendarView, enabled: boolean, from: HTMLElement) => {
-    if (!enabled || calendar.last_sync_at) return void run(() => calendarSync.setCalendar(calendar.id, { enabled }));
+    if (!enabled) return void run(() => calendarSync.setCalendar(calendar.id, { enabled }));
+    if (calendar.last_sync_at) return void switchOn(calendar);
     void run(async () => {
       let report: SyncReport | null = null;
       try {
@@ -375,6 +383,9 @@ export default function CalendarAccounts() {
                         {t("Read-only in Mosaic: changes made here are not sent")}
                       </label>
                     )}
+                    {calendar.enabled && !calendar.server_read_only && account.kind === "microsoft" && (
+                      <p className="mds-hint calendar-account-readonly-note">{t(OUTLOOK_READ_ONLY)}</p>
+                    )}
                     {calendar.needs_confirmation && (
                       <Notice tone="warning">
                         {t("{guardSentence} Nothing was deleted.", {
@@ -510,6 +521,21 @@ export default function CalendarAccounts() {
         </SettingsGroup>
       )}
 
+      {overview?.microsoft_client.client_id && (
+        <SettingsGroup title={t("Microsoft app registration")} description={t("App-wide")}>
+          <p className="mds-hint">
+            {tx(
+              "Application (client) ID <code>{client_id}</code>, signing in to <code>{tenant}</code>. It has no secret.",
+              { code: (text) => <code>{text}</code> },
+              { client_id: overview.microsoft_client.client_id, tenant: overview.microsoft_client.tenant ?? "" },
+            )}
+          </p>
+          <Button disabled={busy} onClick={() => void run(() => calendarSync.forgetMicrosoftClient())}>
+            {t("Forget this registration")}
+          </Button>
+        </SettingsGroup>
+      )}
+
       {!!overview?.accounts.length && (
         <SettingsGroup title={t("Recent sync activity")} description={t("What sync sent, changed or held back")}>
           {log === null ? (
@@ -579,9 +605,9 @@ export default function CalendarAccounts() {
                 variant="primary"
                 disabled={busy}
                 onClick={() => {
-                  const id = asking.calendar.id;
+                  const { calendar } = asking;
                   close();
-                  void run(() => calendarSync.setCalendar(id, { enabled: true }));
+                  void switchOn(calendar);
                 }}
               >
                 {t("Switch on and sync")}
@@ -591,6 +617,7 @@ export default function CalendarAccounts() {
         >
           {error && <Notice tone="error">{error}</Notice>}
           <Preview report={asking.report} calendar={asking.calendar.id} />
+          {outlook(asking.calendar) && <p className="mds-hint">{t(OUTLOOK_READ_ONLY)}</p>}
         </Dialog>
       )}
       {shown && guarded && (trip || shown.gone || replaced) && (
@@ -757,9 +784,15 @@ export default function CalendarAccounts() {
         <Dialog
           open
           title={t("Waiting for your browser")}
-          description={t("Sign in to {value} on Google's page, then come back here.", {
-            value: asking.account.user || asking.account.name,
-          })}
+          description={
+            asking.account.kind === "microsoft"
+              ? t("Sign in to {value} on Microsoft's page, then come back here.", {
+                  value: asking.account.user || asking.account.name,
+                })
+              : t("Sign in to {value} on Google's page, then come back here.", {
+                  value: asking.account.user || asking.account.name,
+                })
+          }
           onClose={close}
           dismissible={false}
           returnFocusRef={opener}
@@ -772,9 +805,13 @@ export default function CalendarAccounts() {
           <div role="status">
             <p>{t("Mosaic waits up to five minutes. The account's calendars and events stay as they are.")}</p>
             <p>
-              {t(
-                "If the page in your browser says that the app is blocked or not allowed, Google doesn't tell Mosaic. Press Cancel: the wait ends and nothing changes.",
-              )}
+              {asking.account.kind === "microsoft"
+                ? t(
+                    "If Microsoft says “Need admin approval”, your organisation's administrator has to approve the app first; Mosaic can't get past that page. Cancel ends the wait.",
+                  )
+                : t(
+                    "If the page in your browser says that the app is blocked or not allowed, Google doesn't tell Mosaic. Press Cancel: the wait ends and nothing changes.",
+                  )}
             </p>
           </div>
         </Dialog>
@@ -794,6 +831,10 @@ const REMOVING: Record<string, MessageKey> = {
   ),
   google: msg(
     "Mosaic stops syncing this account, asks Google to end its access and deletes the sign-in from your Keychain. The Google sign-in client stays, with its secret in your Keychain, until you choose Forget this client. Nothing changes in the calendars on the server.",
+  ),
+  // Microsoft has no way for an app to end its own access (docs/CALENDAR_SYNC.md, A26).
+  microsoft: msg(
+    "Mosaic stops syncing this account and deletes its sign-in from your Keychain. Microsoft has no way for an app to end its own access: Microsoft keeps Mosaic's permission until you remove it on your Microsoft account's privacy page (personal accounts) or in My Apps (work or school). The app registration stays in Settings until you choose Forget this registration. Nothing changes in the calendars on the server.",
   ),
 };
 

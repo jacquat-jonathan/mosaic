@@ -9,17 +9,23 @@ import type {
   SyncGuardTrip,
   SyncSignIn,
 } from "../../ipc/calendarSync";
-import { t, tn } from "../../i18n";
+import { msg, t, tn } from "../../i18n";
 import { date as formatDate, dateTime } from "../../i18n/format";
 
 /** How an account signs in, from its kind in the host's list: in the browser or with a password.
  *  A kind the list doesn't name (an overview read before the kinds were) is read as this version
- *  always has: Google in the browser, anything else with a password. */
+ *  always has: Google and Outlook in the browser, anything else with a password. */
 export function signInOf(kinds: readonly SyncAccountKind[], account: Pick<SyncAccountView, "kind">): SyncSignIn {
   return (
-    kinds.find((kind) => kind.id === account.kind)?.sign_in ?? (account.kind === "google" ? "browser" : "password")
+    kinds.find((kind) => kind.id === account.kind)?.sign_in ??
+    (account.kind === "google" || account.kind === "microsoft" ? "browser" : "password")
   );
 }
+
+/** Why an Outlook calendar is switched on read-only in Mosaic (the first-run gate), shown with it. */
+export const OUTLOOK_READ_ONLY = msg(
+  "Outlook calendars start read-only in Mosaic. Mosaic's Outlook support has not yet been checked against a real Microsoft account. Leave this on until the checks in Connect a calendar › Outlook › Before Mosaic changes an Outlook calendar have passed.",
+);
 
 /** How many changes made in Mosaic an account's service can't take, as a sentence; "" for none. */
 export function unsendableCount(account: SyncAccountView, kindName: string): string {
@@ -181,3 +187,18 @@ export const additions = (count: number) =>
   count
     ? t("{events} would be added to Mosaic.", { events: events(count) })
     : t("Nothing would be added: Mosaic already has its events.");
+
+/** Which accounts the registration signs in: Microsoft's three names, or one organisation's tenant. */
+export type TenantChoice = "common" | "organizations" | "consumers" | "one";
+
+/** The tenant a choice signs in to: the choice itself, or the tenant entered for one organisation. */
+export function tenantOf(choice: TenantChoice, tenantId: string): string {
+  return choice === "one" ? tenantId.trim() : choice;
+}
+
+/** The choice and tenant field for a tenant Settings already has. */
+export function choiceOf(tenant: string | null): { choice: TenantChoice; tenantId: string } {
+  if (tenant === "common" || tenant === "organizations" || tenant === "consumers")
+    return { choice: tenant, tenantId: "" };
+  return tenant ? { choice: "one", tenantId: tenant } : { choice: "common", tenantId: "" };
+}

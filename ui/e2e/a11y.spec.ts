@@ -457,6 +457,40 @@ test("add account: Google sign-in", async ({ page }, info) => {
   await checkA11y(page, info, "add-account-google");
 });
 
+/** The Outlook registration form, with Settings' registration filled in when `saved`. */
+async function outlookForm(page: Page, saved = false) {
+  const kinds = await addAccount(page, () =>
+    saved
+      ? page.evaluate(() =>
+          window.__mosaic.mockInvoke("calendar_sync_save_microsoft_client", {
+            clientId: "00000000-0000-4000-8000-0000000005ca",
+            tenant: "contoso.example",
+          }),
+        )
+      : Promise.resolve(),
+  );
+  await kinds.getByRole("button", { name: /^Outlook/ }).click();
+  const form = page.getByRole("dialog", { name: "Sign in with Microsoft", exact: true });
+  await expect(form.getByLabel("Application (client) ID", { exact: true })).toBeFocused();
+  return form;
+}
+
+test("add account: Outlook registration and sign-in", async ({ page }, info) => {
+  const form = await outlookForm(page, true);
+  await expect(form.getByLabel("Directory (tenant) ID", { exact: true })).toHaveValue("contoso.example");
+  await checkA11y(page, info, "add-account-microsoft");
+});
+
+test("add account: waiting for Microsoft's page", async ({ page }, info) => {
+  const form = await outlookForm(page, true);
+  await page.evaluate(() => window.__mosaic.mockInvoke("mock_calendar_sync", { op: "hold_sign_in" }));
+  await form.getByRole("button", { name: "Sign in with Microsoft", exact: true }).click();
+  const waiting = page.getByRole("dialog", { name: "Waiting for your browser", exact: true });
+  await expect(waiting.getByText(/If Microsoft says “Need admin approval”/)).toBeVisible();
+  await expect(waiting.getByRole("button", { name: "Cancel sign-in", exact: true })).toBeVisible();
+  await checkA11y(page, info, "add-account-microsoft-waiting");
+});
+
 test("add account: choose the calendars to sync", async ({ page }, info) => {
   const kinds = await addAccount(page);
   await kinds.getByRole("button", { name: /^CalDAV/ }).click();
@@ -589,6 +623,43 @@ test("calendar accounts: changes the service can't take", async ({ page }, info)
       .getByText("1 change CalDAV can't take was not sent. Open the event to see why; changing it tries again."),
   ).toBeVisible();
   await checkA11y(page, info, "calendar-accounts-unsendable", 'article[aria-label="iCloud"]');
+});
+
+/** An Outlook account with its "Calendar" switched on, read-only in Mosaic as the setup leaves it. */
+const connectOutlook = (page: Page) =>
+  page.evaluate(async () => {
+    const { mockInvoke } = window.__mosaic;
+    await mockInvoke("calendar_sync_save_microsoft_client", {
+      clientId: "00000000-0000-4000-8000-0000000005ca",
+      tenant: "organizations",
+    });
+    const account = await mockInvoke<{ calendars: { id: string }[] }>("calendar_sync_sign_in_microsoft", {
+      name: "Outlook",
+      timezone: "UTC",
+    });
+    const first = account.calendars[0];
+    if (first) await mockInvoke("calendar_sync_set_calendar", { calendarId: first.id, enabled: true, readOnly: true });
+  });
+
+// The section without Settings' tabs: the card, its read-only note and the app registration.
+test("calendar accounts: an Outlook account starts read-only", async ({ page }, info) => {
+  const section = await openAccounts(page, () => connectOutlook(page));
+  const card = section.getByRole("article", { name: "Outlook", exact: true });
+  await expect(card.getByText(/^Outlook calendars start read-only in Mosaic\./)).toBeVisible();
+  await expect(section.getByRole("region", { name: "Microsoft app registration", exact: true })).toBeVisible();
+  await checkA11y(page, info, "calendar-accounts-outlook", '[role="group"][aria-label="Calendar accounts"]');
+});
+
+test("calendar accounts: removing an Outlook account", async ({ page }, info) => {
+  const section = await openAccounts(page, () => connectOutlook(page));
+  await section
+    .getByRole("article", { name: "Outlook", exact: true })
+    .getByRole("button", { name: "More", exact: true })
+    .click();
+  await page.getByRole("menuitem", { name: "Remove account…", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Remove Outlook?", exact: true });
+  await expect(dialog.getByText(/Microsoft has no way for an app to end its own access/)).toBeVisible();
+  await checkA11y(page, info, "remove-account-microsoft");
 });
 
 test("dialogs", async ({ page }, info) => {

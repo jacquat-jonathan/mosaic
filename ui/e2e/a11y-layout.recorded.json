@@ -111,12 +111,12 @@
   },
   "command-palette": {
     "light": {
-      "color-contrast": ["#_r_6_-0 > kbd"],
+      "color-contrast": ["#useId > kbd"],
       "target-size": [],
       "scrollable-region-focusable": []
     },
     "dark": {
-      "color-contrast": ["#_r_6_-0 > kbd"],
+      "color-contrast": ["#useId > kbd"],
       "target-size": [],
       "scrollable-region-focusable": []
     }
@@ -209,18 +209,12 @@
   },
   "history": {
     "light": {
-      "color-contrast": [
-        "li:nth-child(1) > .mds-button--quiet.mds-button[role=\"option\"] > span",
-        "time[datetime=\"2026-12-20T10:21:53.616Z\"]"
-      ],
+      "color-contrast": ["li:nth-child(1) > .mds-button--quiet.mds-button[role=\"option\"] > span", "time[datetime]"],
       "target-size": [],
       "scrollable-region-focusable": []
     },
     "dark": {
-      "color-contrast": [
-        "li:nth-child(1) > .mds-button--quiet.mds-button[role=\"option\"] > span",
-        "time[datetime=\"2026-12-20T10:21:53.616Z\"]"
-      ],
+      "color-contrast": ["li:nth-child(1) > .mds-button--quiet.mds-button[role=\"option\"] > span", "time[datetime]"],
       "target-size": [],
       "scrollable-region-focusable": []
     }
@@ -239,12 +233,12 @@
   },
   "quick-switcher": {
     "light": {
-      "color-contrast": ["#_r_3_-0 > .search-overlay-main > .search-overlay-detail"],
+      "color-contrast": ["#useId > .search-overlay-main > .search-overlay-detail"],
       "target-size": [],
       "scrollable-region-focusable": []
     },
     "dark": {
-      "color-contrast": ["#_r_3_-0 > .search-overlay-main > .search-overlay-detail"],
+      "color-contrast": ["#useId > .search-overlay-main > .search-overlay-detail"],
       "target-size": [],
       "scrollable-region-focusable": []
     }

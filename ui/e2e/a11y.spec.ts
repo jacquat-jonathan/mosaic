@@ -284,6 +284,8 @@ test("settings", async ({ page }, info) => {
 });
 
 test("dialogs", async ({ page }, info) => {
+  // History lists versions by time: a fixed clock keeps the layout record's selectors the same.
+  await freezeCalendarTime(page);
   await start(page);
   await ui(page, "history", "Ideas.md");
   await expect(page.getByRole("dialog", { name: "History of Ideas", exact: true })).toBeVisible();

@@ -64,6 +64,14 @@ export async function checkA11y(page: Page, info: TestInfo, state: string) {
   await reportLayout(page, info, state);
 }
 
+/**
+ * axe's selector without what changes from run to run: React `useId` ids (`#_r_6_-0`) and
+ * timestamps in `datetime` attributes. Keeps the report-only layout diff quiet when nothing changed.
+ */
+export function stableTarget(target: string) {
+  return target.replace(/#_r_[\w-]*/g, "#useId").replace(/\[datetime="[^"]*"\]/g, "[datetime]");
+}
+
 async function reportLayout(page: Page, info: TestInfo, state: string) {
   const recorded = JSON.parse(readFileSync(layoutFile, "utf8")) as Layout;
   const current: Record<string, Record<string, string[]>> = {};
@@ -74,7 +82,7 @@ async function reportLayout(page: Page, info: TestInfo, state: string) {
     current[scheme] = Object.fromEntries(
       LAYOUT_RULES.map((rule) => [
         rule,
-        (result.violations.find((v) => v.id === rule)?.nodes ?? []).map((n) => n.target.join(" ")).sort(),
+        (result.violations.find((v) => v.id === rule)?.nodes ?? []).map((n) => stableTarget(n.target.join(" "))).sort(),
       ]),
     );
   }

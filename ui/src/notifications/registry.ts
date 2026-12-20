@@ -1,5 +1,6 @@
 import type { AgentRun, PlannerTask, PlannerTodo, Proposal } from "../ipc/types";
 import type { ReminderSubject } from "./reminders";
+import { t, type MessageKey } from "../i18n";
 
 export type NotificationSeverity = "info" | "warning" | "error";
 
@@ -48,8 +49,8 @@ export interface NotificationSnapshot {
 /** A typed producer of one kind of notification. Register one to add a new notification type. */
 export interface NotificationSource {
   kind: string;
-  /** Human name of the type, shown in the list. */
-  label: string;
+  /** Human name of the type, shown in the list (a `msg` key). */
+  label: MessageKey;
   derive(snapshot: NotificationSnapshot): Notification[];
 }
 
@@ -64,7 +65,10 @@ export function registerNotificationSource(source: NotificationSource): () => vo
 }
 
 export const notificationSources = (): NotificationSource[] => [...sources.values()];
-export const notificationLabel = (kind: string) => sources.get(kind)?.label ?? kind;
+export const notificationLabel = (kind: string) => {
+  const label = sources.get(kind)?.label;
+  return label ? t(label) : kind;
+};
 
 /** Runs every source; a source that throws is skipped so one bad source can't hide the rest. */
 export function deriveNotifications(snapshot: NotificationSnapshot): Notification[] {

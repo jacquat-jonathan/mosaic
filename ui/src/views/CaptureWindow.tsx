@@ -86,7 +86,12 @@ export function CaptureWindow({ now = () => new Date() }: { now?: () => Date }) 
         }}
       />
       <div className="capture-footer">
-        <SegmentedControl label={t("Capture to")} value={target} options={CAPTURE_TARGETS} onChange={pick} />
+        <SegmentedControl
+          label={t("Capture to")}
+          value={target}
+          options={CAPTURE_TARGETS.map((target) => ({ ...target, label: t(target.label) }))}
+          onChange={pick}
+        />
         <span
           className="mds-hint capture-keys"
           title={tc("keyboard hint", "↵ save · ⇧↵ new line · ⌘1–3 where it goes · esc close")}

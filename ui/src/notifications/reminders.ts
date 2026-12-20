@@ -4,6 +4,8 @@
 import type { PlannerTask, PlannerTodo } from "../ipc/types";
 import type { Notification } from "./registry";
 import { vaultStorageKey } from "../state/vaultStorage";
+import { t, tc } from "../i18n";
+import { date as formatDate, time as formatTime } from "../i18n/format";
 
 export const REMINDER_KIND = "reminder";
 
@@ -19,29 +21,28 @@ const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(),
 const dayDifference = (from: Date, to: Date) =>
   Math.round((startOfDay(to).getTime() - startOfDay(from).getTime()) / 86_400_000);
 
-export const reminderClock = (date: Date) => date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+export const reminderClock = (date: Date) => formatTime(date, { hour: "numeric", minute: "2-digit" }, []);
 
 /** "Today 18:00", "Tomorrow 9:00", "Mon 9:00", "15 Dec 9:00" or "15 Dec 2027 9:00", in local time. */
 export function formatReminder(value: string | Date, now = new Date()): string {
   const date = typeof value === "string" ? new Date(value) : value;
   if (Number.isNaN(date.getTime())) return "";
   const days = dayDifference(now, date);
+  const time = reminderClock(date);
+  if (days === 0) return t("Today {time}", { time });
+  if (days === 1) return t("Tomorrow {time}", { time });
+  if (days === -1) return t("Yesterday {time}", { time });
   const day =
-    days === 0
-      ? "Today"
-      : days === 1
-        ? "Tomorrow"
-        : days === -1
-          ? "Yesterday"
-          : days > 1 && days < 7
-            ? date.toLocaleDateString([], { weekday: "short" })
-            : date.toLocaleDateString(
-                [],
-                date.getFullYear() === now.getFullYear()
-                  ? { day: "numeric", month: "short" }
-                  : { day: "numeric", month: "short", year: "numeric" },
-              );
-  return `${day} ${reminderClock(date)}`;
+    days > 1 && days < 7
+      ? formatDate(date, { weekday: "short" }, [])
+      : formatDate(
+          date,
+          date.getFullYear() === now.getFullYear()
+            ? { day: "numeric", month: "short" }
+            : { day: "numeric", month: "short", year: "numeric" },
+          [],
+        );
+  return tc("reminder day and time", "{day} {time}", { day, time });
 }
 
 /** Whether a stored reminder time has passed. */
@@ -64,10 +65,10 @@ export function reminderPresets(now = new Date()): ReminderPreset[] {
   // Monday after today: a week from now when today is Monday.
   const untilMonday = (1 - now.getDay() + 7) % 7 || 7;
   return [
-    { id: "hour", label: "In 1 hour", at: inAnHour },
-    ...(evening.getTime() > now.getTime() ? [{ id: "evening", label: "This evening", at: evening }] : []),
-    { id: "tomorrow", label: "Tomorrow morning", at: at(1, 9) },
-    { id: "monday", label: "Next Monday", at: at(untilMonday, 9) },
+    { id: "hour", label: t("In 1 hour"), at: inAnHour },
+    ...(evening.getTime() > now.getTime() ? [{ id: "evening", label: t("This evening"), at: evening }] : []),
+    { id: "tomorrow", label: t("Tomorrow morning"), at: at(1, 9) },
+    { id: "monday", label: t("Next Monday"), at: at(untilMonday, 9) },
   ];
 }
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Settings › Calendar accounts against the in-memory backend: every state the section shows, and
 // that nothing secret outlives the form it was typed into.
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../../ipc/api";
@@ -139,6 +139,25 @@ describe("adding an account", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect((await calendarSync.overview()).accounts).toEqual([]);
+  });
+
+  test("a form sent twice before the page redraws makes one request", async () => {
+    const user = userEvent.setup();
+    await show();
+    await user.click(screen.getByRole("button", { name: "Add account…" }));
+    await user.click(await screen.findByRole("button", { name: /CalDAV/ }));
+    await user.type(field("User name"), "ada@example.com");
+    await user.type(field("App password"), PASSWORD);
+    const sent = vi.spyOn(calendarSync, "connectCaldav");
+    const form = field("App password").closest("form")!;
+    // A double click, or Enter held down: both arrive before React has drawn "Connecting…".
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    await screen.findByRole("dialog", { name: "Choose calendars to sync" });
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect((await calendarSync.overview()).accounts).toHaveLength(1);
   });
 
   test("no secret field keeps what was typed: after an error, Back, Cancel and opening the form again", async () => {

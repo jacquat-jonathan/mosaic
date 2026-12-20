@@ -55,6 +55,7 @@ export function AddAccountDialog({
   const form = useId();
   const live = useRef(true),
     first = useRef<HTMLButtonElement>(null),
+    lock = useRef(false),
     waiting = useRef(false);
   const [step, setStep] = useState<Step>(clientOnly ? { at: "client" } : { at: "kind" }),
     [busy, setBusy] = useState(false),
@@ -81,7 +82,9 @@ export function AddAccountDialog({
 
   /** Runs one request of the flow: one at a time, with its failure shown as a sentence. */
   const run = async (action: () => Promise<void>) => {
-    if (busy) return;
+    // A ref, not the `busy` state: two submits before the next render both see the old state.
+    if (lock.current) return;
+    lock.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -89,6 +92,7 @@ export function AddAccountDialog({
     } catch (reason) {
       if (live.current) setError(sentence(errorMessage(reason)));
     } finally {
+      lock.current = false;
       if (live.current) setBusy(false);
     }
   };

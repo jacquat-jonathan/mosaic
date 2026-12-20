@@ -623,6 +623,16 @@ impl PlannerStore {
         })
     }
 
+    /// [`PlannerStore::open`] of a vault whose `.mosaic` folder is already there, making no
+    /// folder above it: a restore's staging that a stopped process removed stays removed.
+    pub(crate) fn open_existing(vault_root: &Path) -> Result<Self> {
+        let (conn, path) = schema::open_existing(vault_root)?;
+        Ok(Self {
+            conn,
+            path: Some(path),
+        })
+    }
+
     pub fn in_memory() -> Result<Self> {
         Ok(Self {
             conn: schema::in_memory()?,

@@ -15,6 +15,23 @@ const DAILY_BACKUPS_KEPT: usize = 7;
 pub(super) fn open(vault_root: &Path) -> Result<(Connection, PathBuf)> {
     let directory = vault_root.join(DIRECTORY);
     fs::create_dir_all(&directory).map_err(|e| Error::io(directory.display().to_string(), e))?;
+    open_in(&directory)
+}
+
+/// [`open`] of a vault whose `.mosaic` folder is already there: it makes no folder above it, and
+/// fails when that folder is gone (SQLite makes no folder either).
+pub(super) fn open_existing(vault_root: &Path) -> Result<(Connection, PathBuf)> {
+    let directory = vault_root.join(DIRECTORY);
+    if !directory.is_dir() {
+        return Err(Error::io(
+            directory.display().to_string(),
+            std::io::Error::from(std::io::ErrorKind::NotFound),
+        ));
+    }
+    open_in(&directory)
+}
+
+fn open_in(directory: &Path) -> Result<(Connection, PathBuf)> {
     let path = directory.join(DATABASE);
     let existed = path.metadata().is_ok_and(|meta| meta.len() > 0);
     let mut conn = Connection::open(&path).map_err(sql_error)?;
@@ -22,7 +39,7 @@ pub(super) fn open(vault_root: &Path) -> Result<(Connection, PathBuf)> {
     ensure_integrity(&conn, &path)?;
     migrate(&mut conn, existed, &directory.join(BACKUP))?;
     // A missed daily copy must not keep the planner closed: the next open tries again.
-    let _ = daily_backup(&conn, &directory);
+    let _ = daily_backup(&conn, directory);
     Ok((conn, path))
 }
 
@@ -36,7 +53,13 @@ fn daily_backup(conn: &Connection, directory: &Path) -> Result<()> {
     if path.exists() {
         return Ok(());
     }
-    fs::create_dir_all(&folder).map_err(|e| Error::io(folder.display().to_string(), e))?;
+    // One level only: the `.mosaic` folder is there, and nothing above it is made again.
+    match fs::create_dir(&folder) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+            return Err(Error::io(folder.display().to_string(), e));
+        }
+        _ => {}
+    }
     backup(conn, &path)?;
     let mut daily: Vec<PathBuf> = daily_backups(&folder);
     daily.sort();

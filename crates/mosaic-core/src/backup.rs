@@ -146,15 +146,10 @@ fn verified_input(root: &Path, entry: &Entry) -> Result<fs::File> {
     file.rewind().map_err(|e| io(root, e))?;
     Ok(file)
 }
-/// Writes a file of a staging folder, making the one folder it is in if needed. Never more than
-/// that one: a staging folder that a stopped process removed must not come back for this file.
+/// Writes a file of a staging folder. It makes no folder, not even the one the file is in: a
+/// staging folder that a stopped process removed must not come back for this file. A folder inside
+/// a staging is made first with [`staging::create_dirs`].
 fn write(path: &Path, bytes: &[u8]) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        match fs::create_dir(parent) {
-            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(io(parent, e)),
-            _ => {}
-        }
-    }
     fs::write(path, bytes).map_err(|e| io(path, e))
 }
 fn json<T: Serialize>(value: &T) -> Result<Vec<u8>> {
@@ -647,6 +642,16 @@ pub fn restore(
     })
 }
 
+/// Gives the vault staged in `stage` its new identity, making its `.mosaic` folder inside the
+/// staging if the bundle had none (never the staging itself).
+fn write_identity(stage: &Path, id: &str, dest: &Path) -> Result<()> {
+    let file = stage.join(crate::vault_id::FILE);
+    if let Some(parent) = file.parent() {
+        staging::create_dirs(stage, parent).map_err(|e| io(parent, e))?;
+    }
+    write(&file, &json(&serde_json::json!({"id":id,"root":dest}))?)
+}
+
 fn restore_staged(
     bundle: &Path,
     destination: &Path,
@@ -783,13 +788,11 @@ fn restore_staged(
             write(&runs_file, &json(&runs)?)?;
         }
     }
-    write(
-        &stage.path().join(crate::vault_id::FILE),
-        &json(&serde_json::json!({"id":id,"root":dest}))?,
-    )?;
+    write_identity(stage.path(), &id, &dest)?;
     // Migrations and a complete derived-index rebuild happen in isolation before publication.
     if manifest.planner_schema.is_some() {
-        drop(crate::planner::PlannerStore::open(stage.path())?);
+        // Its `.mosaic` folder is there by now: opened without making a folder above the file.
+        drop(crate::planner::PlannerStore::open_existing(stage.path())?);
     }
     let ws = crate::Workspace::new(
         crate::Vault::open(stage.path())?,
@@ -1447,5 +1450,37 @@ mod tests {
             .collect();
         assert!(state.iter().any(|path| mode(path) == mode(&ordinary)));
         assert!(staged(temp.path(), staging::RESTORE_PREFIX).is_empty());
+    }
+
+    /// A stop removes the staging while the thread filling it still runs: what that thread writes
+    /// next fails, and no staging folder comes back for it, in a backup or in a restore.
+    #[test]
+    fn nothing_written_after_a_stop_brings_a_staging_back() {
+        use staging::{Live, Staging, Stopped};
+        let live = Live::default();
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp.path();
+        let backup = Staging::new_in(&live, staging::BACKUP_PREFIX, Some(parent), false).unwrap();
+        let vault = Staging::new_in(&live, staging::RESTORE_PREFIX, Some(parent), true).unwrap();
+        let state = Staging::new_in(&live, ".restore-", Some(parent), true).unwrap();
+        // Before the stop, the same steps work.
+        let control = folder(parent, "control");
+        write_identity(&control, "id", &control).unwrap();
+        assert!(control.join(crate::vault_id::FILE).is_file());
+
+        assert_eq!(live.remove_all(), Stopped::Unfinished);
+        // A backup's last files, at the root of its staging.
+        assert!(write(&backup.path().join(MTIMES), b"{}").is_err());
+        assert!(write(&backup.path().join("manifest.json"), b"{}").is_err());
+        // A restore's: the vault's state, its identity in a folder of its own, its planner.
+        assert!(write(&state.path().join("rules.json"), b"[]").is_err());
+        assert!(write_identity(vault.path(), "id", vault.path()).is_err());
+        assert!(crate::planner::PlannerStore::open_existing(vault.path()).is_err());
+
+        let left: Vec<_> = fs::read_dir(parent)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["control"], "no staging came back");
     }
 }

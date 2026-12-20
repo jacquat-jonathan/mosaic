@@ -212,7 +212,7 @@ impl Staging<'static> {
 }
 
 impl<'a> Staging<'a> {
-    fn new_in(
+    pub(super) fn new_in(
         live: &'a Live,
         prefix: &str,
         parent: Option<&Path>,

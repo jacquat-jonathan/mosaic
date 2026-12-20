@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { inlineMarkdownToHtml, markdownToHtml, renderMarkdown } from "./markdown";
+import { inlineMarkdownToHtml, markdownToHtml, mediaLinkTo, renderMarkdown } from "./markdown";
 
 test("inline and display math render with KaTeX, like in notes", () => {
   expect(markdownToHtml("Area: $\\pi r^2$")).toContain('class="katex"');
@@ -105,4 +105,32 @@ test("a Markdown image of an audio or video file renders as a link to it, loadin
   expect(html).toContain('<a class="md-media-link" href="https://example.test/x.mp4">far</a>');
   expect(html).toContain('<img src="a.png" alt="pic">');
   expect(html).not.toMatch(/<(audio|video)/);
+});
+
+test("a clip that is neither in the vault nor on the web is its name as text, never a link", () => {
+  const unsafe = [
+    "javascript:alert(1)//a.mp3",
+    "JaVaScRiPt:alert(1)//a.mp4",
+    "data:text/html,<script>alert(1)</script>//a.mov",
+    "file:///Users/me/secret.m4a",
+    "vbscript:x//a.wav",
+    "mosaic-asset://localhost/a.mp4",
+  ];
+  for (const href of unsafe) {
+    const src = `![clip](<${href}>)`;
+    // Before sanitising too: the renderer itself writes no link.
+    for (const html of [markdownToHtml(src), renderMarkdown(src)]) {
+      expect(html, href).not.toMatch(/<a\b|href=|src=/);
+      expect(html, href).toContain("clip");
+    }
+    expect(mediaLinkTo(href), href).toBeNull();
+  }
+  // What a browser drops from a URL doesn't hide the scheme.
+  expect(mediaLinkTo(" java\tscript:x//a.mp3")).toBeNull();
+  expect(mediaLinkTo("\u0001javascript:x//a.mp3")).toBeNull();
+  expect(mediaLinkTo("Media/a:b/clip.mp4")).toBe("vault");
+  expect(mediaLinkTo("HTTPS://example.test/a.mp4")).toBe("web");
+  expect(mediaLinkTo("//example.test/a.mp4")).toBe("web");
+  // Without a label it is the file's name.
+  expect(markdownToHtml("![](file:///Users/me/secret.m4a)")).toContain("<p>secret.m4a</p>");
 });

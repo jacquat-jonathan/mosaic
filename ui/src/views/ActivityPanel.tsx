@@ -7,7 +7,10 @@ import {
   FolderInput,
   History as HistoryIcon,
   Inbox,
+  Layers,
+  Replace,
   Tags,
+  Trash2,
   Undo2,
 } from "lucide-react";
 import { Button, Notice } from "../design-system/components";
@@ -25,6 +28,24 @@ import { what, who } from "./history";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "../design-system/patterns.css";
 import "./activityPanel.css";
+
+/**
+ * How an operation's row looks and reads, from the summary the core gave it ("Renamed #a to #b",
+ * "Merged #a into #b", "Replaced “a” with “b”", "Removed “a”", "Moved 3 items to the Trash", each
+ * also as "Undid: …" or "Redid: …"; see `summary` in the core's api/tags.rs, replace.rs, api/trash.rs):
+ * its icon, what its changes are counted in, and what its Undo does. One it doesn't know is
+ * counted in changes.
+ */
+function operationLook(summary: string) {
+  const did = summary.replace(/^(Undid|Redid): /, "");
+  if (/^Moved .* to the Trash$/.test(did))
+    return { Icon: Trash2, one: "file", many: "files", undo: "Undo it for every file it moved" };
+  if (/^(Replaced|Removed) /.test(did))
+    return { Icon: Replace, one: "file", many: "files", undo: "Undo it in every file it changed" };
+  if (/^(Renamed|Merged) #/.test(did))
+    return { Icon: Tags, one: "note", many: "notes", undo: "Undo it in every note it changed" };
+  return { Icon: Layers, one: "change", many: "changes", undo: "Undo all of it" };
+}
 
 const noteName = (path: string) => path.split("/").pop()!.replace(/\.md$/, "");
 const folder = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
@@ -197,7 +218,7 @@ function Activity({ root, onHistory }: { root?: string; onHistory(version: Versi
     setBusy(version.id);
     setProblem(null);
     try {
-      // An operation (a tag renamed across the vault) is undone whole: every note it changed.
+      // An operation (a tag rename, a replace, a move to the Trash) is undone whole.
       const whole = version.operation ? await api.undoOperation(version.operation.id) : null;
       if (!whole) await api.undoChange(version.id);
       if (!current()) return;
@@ -248,23 +269,24 @@ function Activity({ root, onHistory }: { root?: string; onHistory(version: Versi
             const gone = version.action === "deleted",
               Icon = changeIcon(version.action);
             const operation = version.operation;
-            if (operation)
+            if (operation) {
+              const look = operationLook(operation.summary);
               return (
                 <ChangeRow
                   key={version.id}
                   rowProps={{ role: "listitem" }}
-                  icon={<Tags size={16} aria-hidden="true" />}
+                  icon={<look.Icon size={16} aria-hidden="true" />}
                   name={operation.summary}
                   path=""
                   actor={who(version)}
-                  action={`${operation.changes} ${operation.changes === 1 ? "note" : "notes"}`}
+                  action={`${operation.changes} ${operation.changes === 1 ? look.one : look.many}`}
                   time={stamp(version.time)}
                   notice={problem?.id === version.id && <Notice tone="error">{problem.message}</Notice>}
                 >
                   <Button
                     variant="secondary"
                     disabled={busy !== null || undone.has(version.id)}
-                    title={undone.has(version.id) ? "Undone" : "Undo it in every note it changed"}
+                    title={undone.has(version.id) ? "Undone" : look.undo}
                     onClick={(event) => void undo(version, event.currentTarget)}
                   >
                     <Undo2 aria-hidden="true" />
@@ -272,6 +294,7 @@ function Activity({ root, onHistory }: { root?: string; onHistory(version: Versi
                   </Button>
                 </ChangeRow>
               );
+            }
             return (
               <ChangeRow
                 key={version.id}

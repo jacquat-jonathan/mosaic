@@ -73,6 +73,64 @@ test("several items are one Undo", async () => {
   expect(message()?.text).toBe("Brought back 3 items. The Trash keeps a copy.");
 });
 
+test("a move that stopped partway says what stayed and why, and Undo is for what went", async () => {
+  announceTrash(
+    {
+      deleted: ["A.md", "B"],
+      proposed: [],
+      operation: 5,
+      failed: { path: "Notes/C.md", error: "the Trash refused it" },
+    },
+    ["A.md"],
+  );
+  expect(message()).toMatchObject({
+    text: "Moved 2 items to the Trash. “C” stayed: the Trash refused it.",
+    tone: "error",
+    action: { label: "Undo" },
+  });
+  const undo = vi.spyOn(api, "undoOperation").mockResolvedValue(undone(["A.md", "B/x.md"]));
+  await press();
+  expect(undo).toHaveBeenCalledWith(5);
+  expect(open).toHaveBeenCalledWith("A.md", { newTab: true });
+  // Too large to undo and stopped partway: both are said.
+  announceTrash(
+    { deleted: ["Videos"], proposed: [], operation: null, failed: { path: "C.md", error: "the Trash refused it" } },
+    [],
+  );
+  expect(message()).toMatchObject({ text: expect.stringMatching(/it is in the Trash.*“C” stayed/), tone: "error" });
+  expect(message()?.action).toBeUndefined();
+});
+
+test("Redo leaves what changed since it was brought back, and says so", async () => {
+  const changed = { path: "Notes/Plan.md", error: "it changed since it was brought back" };
+  const undo = vi.spyOn(api, "undoOperation").mockResolvedValue(undone(["Notes/Plan.md", "Other.md"]));
+  announceTrash({ deleted: ["Notes/Plan.md", "Other.md"], proposed: [], operation: 4, failed: null }, []);
+  await press();
+  undo.mockResolvedValueOnce({ ...undone(["Other.md"], 11), skipped: [changed] });
+  await press();
+  expect(message()).toMatchObject({
+    text: "Moved “Other” to the Trash again. “Plan” stayed: it changed since it was brought back.",
+    tone: "error",
+    action: { label: "Undo" },
+  });
+  expect(deleted).toHaveBeenCalledExactlyOnceWith("Other.md");
+  // Nothing went: no "Moved", no Undo, and the tabs stay.
+  deleted.mockClear();
+  undo.mockResolvedValueOnce(undone(["Other.md"]));
+  await press();
+  undo.mockResolvedValueOnce({
+    ...undone([], null),
+    skipped: [{ path: "Other.md", error: changed.error }, changed],
+  });
+  await press();
+  expect(message()).toMatchObject({
+    text: "Nothing was moved to the Trash. 2 items stayed (the first, “Other”: it changed since it was brought back).",
+    tone: "error",
+  });
+  expect(message()?.action).toBeUndefined();
+  expect(deleted).not.toHaveBeenCalled();
+});
+
 test("a deletion too large to keep offers no Undo and says it is in the Trash", () => {
   announceTrash({ deleted: ["Videos"], proposed: [], operation: null, failed: null }, []);
   expect(message()).toMatchObject({ text: expect.stringContaining("it is in the Trash"), tone: "info" });

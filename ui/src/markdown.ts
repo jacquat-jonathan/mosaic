@@ -12,6 +12,18 @@ import { isMediaKind, kindOf } from "./ipc/kinds";
 import { unescapeAiNote } from "./aiNotes";
 
 /**
+ * Where `![](href)` to an audio or video file points: a file of the vault, an http(s) address, or
+ * (`null`) neither, which no renderer turns into a link. Read as a browser reads a URL: spaces and
+ * control characters don't hide its scheme (`java\tscript:`).
+ */
+export function mediaLinkTo(href: string): "vault" | "web" | null {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: the characters a URL parser drops.
+  const url = href.replace(/[\u0000-\u0020]/g, "");
+  if (/^https?:/i.test(url) || url.startsWith("//")) return "web";
+  return /^[a-z][a-z0-9+.-]*:/i.test(url) ? null : "vault";
+}
+
+/**
  * Inline math `$…$`, as in notes: no space inside the dollars, and `$5` prices don't count. No regex
  * lookbehind: WKWebView before macOS 13.3 rejects it, and this module loads at startup. The closing
  * guard is the last content character's class; the opening one (not after `\` or `$`) is checked in exec,
@@ -269,10 +281,12 @@ const marked = new Marked({
       `<input ${checked ? 'checked="" ' : ""}disabled="" type="checkbox" ${TASK_BOX_ATTR}=""> `,
     html: ({ text }) => text.replace(TASK_BOX_IN_HTML, "data-html-task"),
     // Rendered HTML has no player: `![](clip.mp4)` is a link that opens the file (and loads nothing).
+    // Only a file of the vault or a web address is linked: anything else is its name, as text.
     image: ({ href, text }) => {
       const file = href.replace(/[?#].*$/, "");
       if (!isMediaKind(kindOf(file))) return false;
       const label = text.replace(/\|\s*\d+(?:x\d+)?\s*$/, "").trim() || decodeLinkUrl(file).split("/").pop() || file;
+      if (mediaLinkTo(href) === null) return escapeAttr(label);
       return `<a class="md-media-link" href="${escapeAttr(href)}">${escapeAttr(label)}</a>`;
     },
   },

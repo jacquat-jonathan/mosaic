@@ -129,14 +129,19 @@ test("a pattern puts groups back, a bad one says why, and a note that changed si
   await panel.getByRole("button", { name: "Match case", exact: true }).click();
   const summary = panel.locator(".replace-summary").getByRole("status");
   await expect(summary).toHaveText("3 replacements in 2 notes");
-  await page.evaluate(
-    ([p, c]) => window.__mosaic.mockInvoke("write_file", { path: p, content: c, expectedHash: null }),
-    ["Replace/Log.txt", "quokka seen again\n"],
-  );
   await panel.getByRole("button", { name: "Remove 3 in 2 notes…", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Remove in 2 notes?", exact: true });
   await expect(dialog).toContainText("Removes “quokka” 3 times in 2 notes. Nothing is put in its place.");
-  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+  // The note changes while the question is open and the answer follows at once, in one step: the
+  // list is made again about 100 ms after a change, and no engine's speed may decide which is first.
+  await page.evaluate(
+    async ([p, c]) => {
+      await window.__mosaic.mockInvoke("write_file", { path: p, content: c, expectedHash: null });
+      const buttons = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')];
+      buttons.find((button) => button.textContent?.trim() === "Remove")!.click();
+    },
+    ["Replace/Log.txt", "quokka seen again\n"],
+  );
   await expect(page.getByRole("status").filter({ hasText: "Removed" })).toHaveText(
     "Removed 2 in 1 note. 1 note was left as it is: Replace/Log.txt (it changed since the preview).",
   );

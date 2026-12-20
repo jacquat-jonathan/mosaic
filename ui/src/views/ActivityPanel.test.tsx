@@ -158,3 +158,37 @@ test("an operation is one row, undone whole with one Undo, and says what it left
   const again = screen.getByText("Undid: Renamed #draft to #idea").closest(".mds-change-row")! as HTMLElement;
   expect(document.activeElement).toBe(within(again).getByRole("button", { name: "Undo" }));
 });
+
+test("each kind of operation has its own icon, count and Undo wording", async () => {
+  const operation = (id: number, summary: string, changes: number): Version => ({
+    ...version(id),
+    source: "app",
+    actor: null,
+    operation: { id, summary, changes },
+  });
+  vi.spyOn(ipc.api, "aiActivity").mockResolvedValue([
+    operation(1, "Renamed #draft to #idea", 2),
+    operation(2, "Merged #draft into #idea", 1),
+    operation(3, "Replaced “old” with “new”", 3),
+    operation(4, "Removed /o+ld/", 1),
+    operation(5, "Moved “Plan.md” to the Trash", 1),
+    operation(6, "Undid: Moved 3 items to the Trash", 4),
+    operation(7, "Redid: Replaced “old” with “new”", 2),
+    operation(8, "Something a newer Mosaic did", 5),
+  ]);
+  render(<ActivityPanel />);
+  const shows = async (summary: string, icon: string, count: string, undo: RegExp) => {
+    const row = (await screen.findByText(summary)).closest(".mds-change-row") as HTMLElement;
+    expect(row.querySelector(`svg.lucide-${icon}`), summary).not.toBeNull();
+    expect(row.textContent, summary).toContain(`You · ${count}`);
+    expect(within(row).getByRole("button", { name: "Undo" }).title, summary).toMatch(undo);
+  };
+  await shows("Renamed #draft to #idea", "tags", "2 notes", /every note/);
+  await shows("Merged #draft into #idea", "tags", "1 note", /every note/);
+  await shows("Replaced “old” with “new”", "replace", "3 files", /every file it changed/);
+  await shows("Removed /o+ld/", "replace", "1 file", /every file it changed/);
+  await shows("Moved “Plan.md” to the Trash", "trash-2", "1 file", /every file it moved/);
+  await shows("Undid: Moved 3 items to the Trash", "trash-2", "4 files", /every file it moved/);
+  await shows("Redid: Replaced “old” with “new”", "replace", "2 files", /every file it changed/);
+  await shows("Something a newer Mosaic did", "layers", "5 changes", /all of it/);
+});

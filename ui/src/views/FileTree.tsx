@@ -50,7 +50,7 @@ import {
 } from "../actions";
 import { api, openInDefaultApp, revealInFinder } from "../ipc/api";
 import { shortcutOf } from "../commands";
-import { kindOf } from "../ipc/kinds";
+import { displayName, kindOf } from "../ipc/kinds";
 import { copyNoteForConfluence, exportNoteForConfluence } from "../export/confluenceNote";
 import { endTreeDrag, startTreeDrag, treeDragActive } from "../dragOut";
 import { saveVaultPreferences, useVaultPreferences } from "../state/vaultPreferences";
@@ -97,10 +97,7 @@ export function kindIcon(kind: FileKind | null, size = 15) {
   }
 }
 
-/** Display name: Markdown notes are shown without their extension, like Obsidian. */
-export function displayName(e: { name: string; kind: FileKind | null }) {
-  return e.kind === "markdown" ? e.name.replace(/\.(md|markdown)$/i, "") : e.name;
-}
+export { displayName };
 
 /** A drag from the tree, even one whose own data is hidden by the files it carries back from outside. */
 const isTreeDrag = (dt: DataTransfer) => dt.types.includes(DRAG_TYPE) || treeDragActive();

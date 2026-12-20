@@ -326,25 +326,30 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
     }
   };
 
+  // How far a search or a replace has got, shown beside the status but not part of it: the status
+  // is read out when it changes, which is at the start and the end, not at every page or batch.
+  const progress = busy
+    ? ` ${applying.done.toLocaleString("en-US")} of ${count(applying.of, "note")}`
+    : request.find && !invalid && !problem && found && searching && !found.done
+      ? ` ${found.searched.toLocaleString("en-US")} of ${count(found.total, "file")}`
+      : "";
   const summary = busy
-    ? `Replacing… ${applying.done.toLocaleString("en-US")} of ${count(applying.of, "note")}`
+    ? "Replacing…"
     : !request.find
       ? "Type the text to find above."
       : invalid || problem
         ? ""
-        : !found
+        : !found || (searching && !found.done)
           ? "Looking for matches…"
-          : searching && !found.done
-            ? `Looking for matches… ${found.searched.toLocaleString("en-US")} of ${count(found.total, "file")}`
-            : !changes
-              ? stopped
-                ? `Stopped after ${found.searched.toLocaleString("en-US")} of ${count(found.total, "file")}. No matches so far.`
-                : "No matches."
-              : `${count(changes, "replacement")} in ${count(found.files.length, "note")}` +
-                (chosen < changes ? ` · ${chosen.toLocaleString("en-US")} selected` : "") +
-                (stopped
-                  ? ` · stopped after ${found.searched.toLocaleString("en-US")} of ${count(found.total, "file")}`
-                  : "");
+          : !changes
+            ? stopped
+              ? `Stopped after ${found.searched.toLocaleString("en-US")} of ${count(found.total, "file")}. No matches so far.`
+              : "No matches."
+            : `${count(changes, "replacement")} in ${count(found.files.length, "note")}` +
+              (chosen < changes ? ` · ${chosen.toLocaleString("en-US")} selected` : "") +
+              (stopped
+                ? ` · stopped after ${found.searched.toLocaleString("en-US")} of ${count(found.total, "file")}`
+                : "");
   const left = found ? skippedText(found.skipped, "are") : "";
   return (
     <>
@@ -407,8 +412,9 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
         </Notice>
       )}
       <div className="replace-summary">
-        <p className="mds-hint" role="status">
-          {summary}
+        <p className="mds-hint">
+          <span role="status">{summary}</span>
+          {progress}
         </p>
         {searching && found && !found.done && <Button onClick={stopSearch}>Stop</Button>}
         {stopped && !busy && <Button onClick={() => setAttempt((value) => value + 1)}>Search again</Button>}

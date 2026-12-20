@@ -50,7 +50,12 @@ const fileEntry = (path: string, is_dir = false): Entry => ({
   mtime: 0,
 });
 
-const trashed = (deleted: string[], operation: number | null = 1) => ({ deleted, proposed: [], operation });
+const trashed = (deleted: string[], operation: number | null = 1) => ({
+  deleted,
+  proposed: [],
+  operation,
+  failed: null as { path: string; error: string } | null,
+});
 
 const buffer = (path: string, dirty = false) => ({
   path,
@@ -197,6 +202,19 @@ describe("file actions", () => {
     deleted.mockClear();
     await deletePaths(["B.md", "C.md"]);
     expect(deleted).not.toHaveBeenCalled();
+    // A move that stopped partway: the tabs of what went close, the rest stay, and Undo is offered.
+    removeAll.mockResolvedValueOnce({ ...trashed(["B.md"], 7), failed: { path: "C.md", error: "it is in use" } });
+    useWorkspace.setState({ buffers: { "B.md": buffer("B.md", true), "C.md": buffer("C.md", true) } });
+    clearSelection.mockClear();
+    await deletePaths(["B.md", "C.md"]);
+    expect(deleted).toHaveBeenCalledExactlyOnceWith("B.md");
+    expect(useWorkspace.getState().buffers["C.md"].dirty).toBe(true);
+    expect(clearSelection).toHaveBeenCalled();
+    expect(useUi.getState().message).toMatchObject({
+      text: "Moved “B” to the Trash. “C” stayed: it is in use.",
+      tone: "error",
+      action: { label: "Undo" },
+    });
 
     useWorkspace.setState({ buffers: {} });
     ask.mockClear().mockResolvedValue(false);

@@ -142,6 +142,23 @@ test("files dropped on one vault are imported there or not at all", async () => 
   expect(imported.mock.calls.map((call) => call[2])).toEqual(["1", "1"]);
 });
 
+test("a move to the Trash that fails lists the tree again before it shows the error", async () => {
+  const refresh = vi.mocked(useVault.getState().refresh);
+  vi.spyOn(api, "removeAll").mockRejectedValue({ code: "io", message: "the Trash refused it" });
+  expect(await useVault.getState().removeAll(["A.md", "B.md"])).toBeNull();
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(useVault.getState().error).toBe("the Trash refused it");
+  // A tree that can't be listed doesn't hide the failure.
+  refresh.mockRejectedValueOnce(new Error("offline"));
+  useVault.setState({ error: null });
+  expect(await useVault.getState().removeAll(["A.md", "B.md"])).toBeNull();
+  expect(useVault.getState().error).toBe("the Trash refused it");
+  // A partial move comes back as it is, for the caller to show.
+  const partial = { deleted: ["A.md"], proposed: [], operation: 3, failed: { path: "B.md", error: "in use" } };
+  vi.mocked(api.removeAll).mockResolvedValueOnce(partial);
+  expect(await useVault.getState().removeAll(["A.md", "B.md"])).toEqual(partial);
+});
+
 test("a deletion, move, bookmark or link fix keeps the vault it was started in", async () => {
   const remove = vi.spyOn(api, "remove").mockImplementation(async () => {
     useVault.setState({ vault: vaultB });

@@ -4,11 +4,10 @@ import { treeDragActive } from "./dragOut";
 import { useUi } from "./state/ui";
 import { useVault } from "./state/vault";
 import { useWorkspace } from "./state/workspace";
-import { kindOf } from "./ipc/kinds";
+import { displayName, kindOf } from "./ipc/kinds";
 import { api, pickFolder } from "./ipc/api";
 import { errorMessage } from "./ipc/types";
 import { sessionGeneration, vaultOperation } from "./state/vaultSession";
-import { displayName } from "./views/FileTree";
 import { prefs } from "./state/settings";
 import { vaultPrefs } from "./state/vaultPreferences";
 import { ensureDailyNote } from "./daily";
@@ -113,10 +112,12 @@ export async function deletePaths(paths: string[]) {
           danger: true,
         });
   if (!ok || !current()) return;
-  // One deletion, so one Undo puts all of it back.
-  const tabs = tabsUnder(targets);
+  // One deletion, so one Undo puts all of it back. A move that stopped partway comes back as what
+  // went (`deleted`) and where it stopped: only the tabs of what went close, and Undo is for those.
+  const open = tabsUnder(targets);
   const trashed = await useVault.getState().removeAll(targets);
   if (!trashed || !current()) return;
+  const tabs = open.filter((tab) => trashed.deleted.some((p) => isSameOrInside(tab, p)));
   for (const p of trashed.deleted) closeDeleted(p);
   useVault.getState().clearSelection();
   announceTrash(trashed, tabs);

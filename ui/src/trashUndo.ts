@@ -4,14 +4,13 @@
 // ⌘Z in the file tree does the same for the last deletion. The copies in the Trash stay there.
 
 import { api } from "./ipc/api";
-import { kindOf } from "./ipc/kinds";
-import { errorMessage, type Trashed } from "./ipc/types";
+import { displayName, kindOf } from "./ipc/kinds";
+import { errorMessage, type FailedLink, type Trashed } from "./ipc/types";
 import { useUi } from "./state/ui";
 import { useVault } from "./state/vault";
 import { useWorkspace } from "./state/workspace";
 import { sessionGeneration, vaultOperation } from "./state/vaultSession";
 import { baseName, isSameOrInside } from "./paths";
-import { displayName } from "./views/FileTree";
 
 /** The last deletion that can be undone, in the vault activation it was made in. */
 let last: { operation: number; generation: string; tabs: string[] } | null = null;
@@ -35,23 +34,37 @@ export function tabsUnder(paths: string[]): string[] {
   return [...new Set(open.filter((t) => paths.some((p) => isSameOrInside(t, p))))];
 }
 
-/** Says what a deletion moved to the Trash, with Undo when the core kept what it needs. */
-export function announceTrash(trashed: Trashed, tabs: string[], again = false) {
+/** What a move to the Trash left where it was: the item it stopped at, or what changed since an undo. */
+const leftText = (left: FailedLink[]) =>
+  left.length === 0
+    ? ""
+    : left.length === 1
+      ? ` ${what([left[0].path])} stayed: ${left[0].error}.`
+      : ` ${left.length} items stayed (the first, ${what([left[0].path])}: ${left[0].error}).`;
+
+/**
+ * Says what a deletion moved to the Trash, with Undo when the core kept what it needs. A move that
+ * stopped partway says where and why (`trashed.failed`), and Undo is for the part that went;
+ * `left` is what a redo didn't move again.
+ */
+export function announceTrash(trashed: Trashed, tabs: string[], again = false, left: FailedLink[] = []) {
   if (!trashed.deleted.length) return;
+  const stayed = leftText(trashed.failed ? [trashed.failed, ...left] : left);
   const moved = `Moved ${what(trashed.deleted)} to the Trash${again ? " again" : ""}.`;
+  const tone = stayed ? "error" : "info";
   const operation = trashed.operation;
   if (operation === null) {
     last = null;
     useUi.getState().showMessage({
-      text: `${moved} It's too large to undo here; it is in the Trash if you need it back.`,
-      tone: "info",
+      text: `${moved} It's too large to undo here; it is in the Trash if you need it back.${stayed}`,
+      tone,
     });
     return;
   }
   last = { operation, generation: sessionGeneration(), tabs };
   useUi.getState().showMessage({
-    text: moved,
-    tone: "info",
+    text: `${moved}${stayed}`,
+    tone,
     action: { label: "Undo", run: () => void undoTrash(operation, tabs) },
   });
 }
@@ -117,7 +130,19 @@ async function redoTrash(operation: number) {
     for (const path of redone.restored) closeDeleted(path);
     await useVault.getState().refresh();
     if (!current()) return;
-    announceTrash({ deleted: redone.restored, proposed: [], operation: redone.operation, failed: null }, closing, true);
+    if (!redone.restored.length && redone.skipped.length) {
+      // Everything changed since it came back: nothing went, and nothing is hidden about why.
+      useUi
+        .getState()
+        .showMessage({ text: `Nothing was moved to the Trash.${leftText(redone.skipped)}`, tone: "error" });
+      return;
+    }
+    announceTrash(
+      { deleted: redone.restored, proposed: [], operation: redone.operation, failed: null },
+      closing,
+      true,
+      redone.skipped,
+    );
   } catch (cause) {
     if (current()) useUi.getState().showMessage({ text: `Couldn't redo: ${errorMessage(cause)}`, tone: "error" });
   }

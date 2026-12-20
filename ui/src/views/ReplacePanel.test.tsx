@@ -28,7 +28,9 @@ const scrollToEnd = (box: HTMLElement) => {
   fireEvent.scroll(box);
 };
 /** The line that says how much was found (a notice beside it is a status too). */
-const summary = () => document.querySelector(".replace-summary [role=status]")!.textContent;
+const summary = () => document.querySelector(".replace-summary .mds-hint")!.textContent;
+/** What is read out: the same line without how far the search or the replace has got. */
+const announced = () => document.querySelector(".replace-summary [role=status]")!.textContent;
 const box = (name: string | RegExp) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
 const page = (over: Partial<ReplacePreview>): ReplacePreview => ({
   files: [],
@@ -209,6 +211,8 @@ test("a long search shows how far it is and can be stopped; too many matches are
   expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   await act(async () => pages[0](page({ files: [file("A.md", 2)], searched: 500, total: 20000, next: "A.md" })));
   expect(summary()).toBe("Looking for matches… 500 of 20,000 files");
+  // Progress is shown, not read out page by page: the status says the search runs, then its result.
+  expect(announced()).toBe("Looking for matches…");
   // Not replaceable while the search runs.
   expect((screen.getByRole("button", { name: "Replace 2 in 1 note…" }) as HTMLButtonElement).disabled).toBe(true);
   await waitFor(() => expect(pages.length).toBe(2));
@@ -280,6 +284,7 @@ test("a replace under way shows its progress and can be stopped; a file's name o
   fireEvent.click(screen.getByRole("button", { name: "Replace 4 in 2 notes…" }));
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Replace" }));
   await waitFor(() => expect(summary()).toBe("Replacing… 0 of 2 notes"));
+  expect(announced()).toBe("Replacing…");
   expect(box("Notes/A.md: 3 replacements").disabled).toBe(true);
   expect((screen.getByRole("textbox", { name: "Replace with" }) as HTMLInputElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));

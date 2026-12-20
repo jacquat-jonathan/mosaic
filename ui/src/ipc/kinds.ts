@@ -75,3 +75,8 @@ export function kindOf(path: string): FileKind {
 
 export const isMediaKind = (k: FileKind | null): k is "audio" | "video" => k === "audio" || k === "video";
 export const isTextKind = (k: FileKind) => !["image", "pdf", "other"].includes(k) && !isMediaKind(k);
+
+/** Display name: Markdown notes are shown without their extension, like Obsidian. */
+export function displayName(e: { name: string; kind: FileKind | null }) {
+  return e.kind === "markdown" ? e.name.replace(/\.(md|markdown)$/i, "") : e.name;
+}

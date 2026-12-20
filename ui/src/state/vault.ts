@@ -218,6 +218,11 @@ export const useVault = create<VaultState>((set, get) => {
       await get().refresh();
       return current() ? trashed : null;
     } catch (e) {
+      if (!current()) return null;
+      // Whatever the failed move left behind, the tree shows it.
+      await get()
+        .refresh()
+        .catch(() => {});
       return current() ? fail(e) : null;
     }
   };

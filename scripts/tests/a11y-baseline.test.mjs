@@ -80,21 +80,35 @@ const LINTED = ['src', 'e2e', 'perf'];
  * Every Biome suppression comment in `text` that names a lint category: `{ line, kind, category,
  * rule, reason }`. Biome accepts the comment in `//`, `/* *\/` and JSX `{/* *\/}` form, on its own
  * line or after code, with any whitespace, several categories before the colon and a `(value)`
- * after a rule, so the parse accepts all of that rather than one spelling.
+ * after a rule, so the parse accepts all of that rather than one spelling. A block comment is read
+ * whole, so a suppression spread over several lines (`/* biome-ignore` on one, the rule on the
+ * next, a leading `*` on each) is seen too; `line` is the line of `biome-ignore`.
  */
 export function parseSuppressions(text) {
   const found = [];
-  text.split('\n').forEach((source, index) => {
-    for (const m of source.matchAll(/biome-ignore(-all|-start|-end)?\b([^:\n]*?)(?::|\*\/|$)(.*)$/g)) {
-      const reason = m[3].replace(/\*\/\s*\}?\s*$/, '').trim();
-      const categories = m[2].replace(/\([^)]*\)/g, ' ').split(/\s+/).filter(Boolean);
-      for (const category of categories) {
-        if (category !== 'lint' && !category.startsWith('lint/')) continue;
-        const rule = category.match(/^lint\/a11y\/(\w+)$/)?.[1] ?? null;
-        found.push({ line: index + 1, kind: m[1] ?? '', category, rule, reason });
-      }
+  for (const at of text.matchAll(/biome-ignore/g)) {
+    const start = at.index;
+    const open = text.lastIndexOf('/*', start);
+    // A `//` before it on its own line makes it a line comment, whatever `/*` came earlier.
+    const before = text.slice(text.lastIndexOf('\n', start) + 1, start);
+    const inBlock =
+      before.lastIndexOf('//') <= before.lastIndexOf('/*') && open >= 0 && open > text.lastIndexOf('*/', start);
+    let end = text.indexOf(inBlock ? '*/' : '\n', start);
+    if (end < 0) end = text.length;
+    // The comment from `biome-ignore` to its end, on one line: line breaks and a block comment's
+    // leading `*` are whitespace to Biome's parse.
+    const comment = text.slice(start, end).replace(/\r?\n[ \t]*(\*(?!\/))?/g, ' ');
+    const m = comment.match(/^biome-ignore(-all|-start|-end)?\b([^:]*?)(?::|\*\/|$)(.*)$/s);
+    if (!m) continue;
+    const reason = m[3].replace(/\*\/\s*\}?\s*$/, '').trim();
+    const categories = m[2].replace(/\([^)]*\)/g, ' ').split(/\s+/).filter(Boolean);
+    const line = text.slice(0, start).split('\n').length;
+    for (const category of categories) {
+      if (category !== 'lint' && !category.startsWith('lint/')) continue;
+      const rule = category.match(/^lint\/a11y\/(\w+)$/)?.[1] ?? null;
+      found.push({ line, kind: m[1] ?? '', category, rule, reason });
     }
-  });
+  }
   return found;
 }
 
@@ -167,6 +181,13 @@ const sorted = (counts) =>
       .map((file) => [file, Object.fromEntries(Object.keys(counts[file]).sort().map((rule) => [rule, counts[file][rule]]))]),
   );
 
+/**
+ * The options a11y rules carry in ui/biome.json, exactly. An option can narrow a rule (a component
+ * counted as a labelled control, an attribute counted as a name), so a new or changed one is
+ * reviewed here first. `noLabelWithoutControl` learns that `CalendarDateInput` renders an `<input>`.
+ */
+export const RULE_OPTIONS = { noLabelWithoutControl: { inputComponents: ['CalendarDateInput'] } };
+
 const ruleLevel = (value) => (typeof value === 'string' ? value : value?.level);
 const sameSet = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 
@@ -198,8 +219,17 @@ export function configProblems(config, schemaRules) {
   if (a11y.recommended !== false) problems.push('ui/biome.json: a11y.recommended must be false: rules are named one by one');
   if ('preset' in a11y) problems.push('ui/biome.json: a11y.preset must not be set: rules are named one by one');
   const on = [...BASELINE_RULES, ...CLEAN_RULES];
-  for (const rule of on)
-    if (ruleLevel(a11y[rule]) !== 'error') problems.push(`ui/biome.json: a11y.${rule} must be "error" (now ${JSON.stringify(a11y[rule])})`);
+  for (const rule of on) {
+    const value = a11y[rule];
+    if (ruleLevel(value) !== 'error') problems.push(`ui/biome.json: a11y.${rule} must be "error" (now ${JSON.stringify(value)})`);
+    const object = typeof value === 'object' && value !== null ? value : {};
+    for (const key of keys(object))
+      if (key !== 'level' && key !== 'options') problems.push(`ui/biome.json: a11y.${rule}.${key} must not be set`);
+    const options = JSON.stringify(object.options ?? null);
+    const expected = JSON.stringify(RULE_OPTIONS[rule] ?? null);
+    if (options !== expected)
+      problems.push(`ui/biome.json: a11y.${rule} options must be ${expected} (now ${options}): an option can narrow the rule; review it in this test`);
+  }
   for (const rule of keys(a11y))
     if (rule !== 'recommended' && rule !== 'preset' && !on.includes(rule))
       problems.push(`ui/biome.json: a11y.${rule} must not be set: ${OFF.includes(rule) ? 'it stays off (docs/COVERAGE.md)' : 'list it in this test first'}`);
@@ -231,6 +261,11 @@ test('the suppression parse sees every form Biome honours, and group suppression
     '// biome-ignore lint/style/noNonNullAssertion lint/a11y: x',
     '// biome-ignore lint/a11y/useKeyWithClickEvents: because',
     '// biome-ignore lint/a11y/noAutofocus: a11y baseline',
+    '{/* biome-ignore\n    lint/a11y: x */}',
+    '{/*\n  biome-ignore lint/a11y: x\n*/}',
+    '/**\n * biome-ignore lint: x\n */',
+    '/* biome-ignore\n   lint/a11y/useKeyWithClickEvents: because */',
+    '/* biome-ignore-all\n   lint/a11y/useKeyWithClickEvents: a11y baseline */',
   ];
   for (const form of forms) {
     const found = parseSuppressions(form).filter(touchesA11y);
@@ -247,6 +282,22 @@ test('the suppression parse sees every form Biome honours, and group suppression
   assert.deepEqual(
     parseSuppressions('// biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: a11y baseline').map((s) => s.rule),
     ['useKeyWithClickEvents', 'noStaticElementInteractions'],
+  );
+  // Spread over lines: every category, the reason, and the line of `biome-ignore`.
+  const spread = parseSuppressions(
+    'const a = 1;\n{/* biome-ignore lint/a11y/useKeyWithClickEvents\n     lint/a11y/noStaticElementInteractions:\n     a11y baseline */}\n<span />',
+  );
+  assert.deepEqual(
+    spread.map(({ line, rule, reason }) => ({ line, rule, reason })),
+    [
+      { line: 2, rule: 'useKeyWithClickEvents', reason: 'a11y baseline' },
+      { line: 2, rule: 'noStaticElementInteractions', reason: 'a11y baseline' },
+    ],
+  );
+  // A `//` comment ends at its line: the next line is code, not part of the suppression.
+  assert.deepEqual(
+    parseSuppressions('const g = "src/**/*.ts";\n// biome-ignore lint/a11y/useKeyWithClickEvents: a11y baseline\nconst b = 2; // lint/a11y: x */').map((s) => s.category),
+    ['lint/a11y/useKeyWithClickEvents'],
   );
 });
 
@@ -286,14 +337,17 @@ test('no a11y suppression is left over after its finding was fixed', () => {
   const leftOver = report.diagnostics
     .filter((d) => d.category === 'suppressions/unused')
     .filter((d) => {
-      const line = readFileSync(join(ui, d.location.path), 'utf8').split('\n')[d.location.start.line - 1] ?? '';
-      return parseSuppressions(line).some(touchesA11y);
+      // The diagnostic spans the whole comment, which may cover several lines.
+      const { start, end = start } = d.location;
+      return parseSuppressions(readFileSync(join(ui, d.location.path), 'utf8')).some(
+        (s) => touchesA11y(s) && s.line >= start.line && s.line <= end.line,
+      );
     })
     .map((d) => `${d.location.path}:${d.location.start.line}`);
   assert.deepEqual(leftOver, [], 'remove these a11y suppressions (and lower ui/a11y-baseline.json): they no longer hide anything');
 });
 
-test('ui/biome.json names all 36 a11y rules at error and leaves only the two listed rules off', () => {
+test('ui/biome.json names all 36 a11y rules at error, with only the listed options, and leaves only the two listed rules off', () => {
   const config = JSON.parse(readFileSync(join(ui, 'biome.json'), 'utf8'));
   const rules = schemaA11yRules();
   assert.equal(BASELINE_RULES.length + CLEAN_RULES.length, 36);
@@ -322,6 +376,14 @@ test('ui/biome.json names all 36 a11y rules at error and leaves only the two lis
     extends: (c) => (c.extends = ['./other.json']),
     'not root': (c) => (c.root = false),
     'vcs ignore file': (c) => (c.vcs = { enabled: true, useIgnoreFile: true }),
+    'options on a rule that has none': (c) =>
+      (c.linter.rules.a11y.useValidAutocomplete = { level: 'error', options: { inputComponents: ['TextField'] } }),
+    'a listed rule option widened': (c) =>
+      c.linter.rules.a11y.noLabelWithoutControl.options.inputComponents.push('TextField'),
+    'another option on a listed rule': (c) =>
+      (c.linter.rules.a11y.noLabelWithoutControl.options.labelAttributes = ['data-label']),
+    'a listed rule option removed': (c) => (c.linter.rules.a11y.noLabelWithoutControl = 'error'),
+    'a fix setting': (c) => (c.linter.rules.a11y.useAltText = { level: 'error', fix: 'none' }),
   };
   for (const [name, edit] of Object.entries(bypasses)) assert.notDeepEqual(changed(edit), [], name);
   assert.notDeepEqual(configProblems(config, [...rules, 'useSomethingNew']), [], 'a rule a newer Biome adds');

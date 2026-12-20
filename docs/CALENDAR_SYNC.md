@@ -1276,9 +1276,23 @@ a read-only status. Connecting, signing in, removing, confirming deletions and l
 are a person's decisions, and a status tool alone did not earn its place in the tool list
 (115 tools, 93,820 of 94,200 bytes): its description would not fit without raising the
 budget, to answer a question the person sees in Settings.
-All twenty-three rows in [MCP_COVERAGE.md](MCP_COVERAGE.md) are exclusions. Agents keep
-working on events through the planner tools; a synced event they change is sent by the next
-pass, and a read-only one is refused by the planner with its reason.
+All twenty-three rows in [MCP_COVERAGE.md](MCP_COVERAGE.md) are exclusions.
+
+**Agents can't ask for a pass, but they cause one.** They keep working on events through the
+planner tools and the `mosaic` command. A synced event they edit or move to the Trash is
+queued like a person's change; the app's watcher sees the planner database change on disk,
+`planner_changed` starts the debounce, and the pass that follows sends it (when the app is
+not running, the first pass of the next launch does). A read-only event is refused by the
+planner with its reason, and an agent can't link an event to a calendar. The
+[deletion guard](#deletion-guard) is the only limit on what is sent: it holds back the
+deletions queued for one calendar in one pass when they are more than 10 and more than 20 %
+of the calendar's events (or all of at least 3), and nothing below that, and never an edit.
+Ten deletions per calendar and pass therefore go out without a question, pass after pass.
+There is no rate limit and no per-agent switch; the owner's levers are "Read-only in
+Mosaic" per calendar and pausing the account. The owner's guide says so
+([CONNECT_A_CALENDAR.md](CONNECT_A_CALENDAR.md#what-ai-apps-and-the-command-line-can-change)),
+and `what_an_agent_changes_on_disk_is_sent_and_only_many_deletions_wait_for_the_person` in the
+host's tests pins it.
 
 ### When a pass runs
 

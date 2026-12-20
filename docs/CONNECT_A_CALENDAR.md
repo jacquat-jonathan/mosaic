@@ -32,8 +32,10 @@ throwaway calendar, and keep a calendar that matters **read-only in Mosaic** for
 - Passwords and sign-ins are stored in your macOS Keychain and nowhere else. They are not in
   the vault, so a vault opened on another Mac has its accounts but not their passwords: see
   [On another Mac](#on-another-mac-or-when-the-keychain-entry-is-gone).
-- AI apps connected to Mosaic can't connect, remove or sync accounts, and can't confirm
-  deletions.
+- AI apps connected to Mosaic, and the `mosaic` command, can't connect or remove accounts,
+  can't ask for a sync and can't confirm deletions. **They can still change your calendar
+  account through its events:** see
+  [What AI apps and the command line can change](#what-ai-apps-and-the-command-line-can-change).
 
 ## iCloud
 
@@ -104,6 +106,33 @@ again**, choose **Reconnect**.
 To end Mosaic's access, remove the account in Mosaic. If Mosaic says that Google didn't
 confirm it, open your Google account, **Security**, and remove Mosaic from the third-party
 apps with access.
+
+## What AI apps and the command line can change
+
+An AI app connected to Mosaic, or the `mosaic` command, works on events through the planner,
+and a synced event is an event like any other there. So:
+
+- When one of them **edits** a synced event or **moves it to the Trash**, that change is sent
+  to the calendar account like a change of your own: a few seconds later while Mosaic is
+  open, otherwise the next time it runs. Nobody is asked first.
+- They can't put a new event, or one of Mosaic's own, into an account: only the **Calendar**
+  field of the event editor does that. Read-only events (with guests, or organized by
+  someone else) refuse their changes as they refuse yours.
+- They are not told which events are synced.
+
+What the stop-and-ask for deletions does here: it counts the deletions that are waiting to be
+sent for one calendar at one sync. More than 10 events that are also more than a fifth of the
+calendar, or every event of a calendar that has at least 3, are held back, all of them, until
+you confirm in Settings; edits made at the same time are still sent.
+
+What it does not do: it does not stop fewer deletions than that. Up to 10 events of a
+calendar can be deleted from the account at one sync without a question, and 10 more at the
+next. It never stops edits, however many. Events deleted this way are still in Mosaic's
+Trash.
+
+If that is more than you want an AI app to be able to do, make the calendar **Read-only in
+Mosaic** (its events then can't be changed or deleted in Mosaic by anyone, you included), or
+pause the account while the app works: what was changed meanwhile is sent when you resume.
 
 ## Removing an account
 

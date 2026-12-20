@@ -942,6 +942,94 @@ fn many_deletions_wait_for_the_person_and_are_made_only_after_they_confirm() {
     );
 }
 
+/// What the guide tells the owner about AI apps and the `mosaic` command: they can't ask for a
+/// pass, but what they change in a synced event is sent like the owner's own change, and only
+/// many deletions at once wait for the owner.
+#[test]
+fn what_an_agent_changes_on_disk_is_sent_and_only_many_deletions_wait_for_the_person() {
+    let (bench, account) = Bench::synced(30);
+    // The CLI or an AI app: another process on the vault's planner database.
+    let agent = planner_in(bench.vault.path());
+    let found = |title: &str| {
+        agent
+            .events(false, false)
+            .unwrap()
+            .into_iter()
+            .find(|event| event.title == title)
+            .unwrap()
+    };
+    let trash = |title: &str| {
+        let event = found(title);
+        let archived = agent.archive_event(&event.id, event.revision).unwrap();
+        agent.trash_event(&event.id, archived.revision).unwrap();
+    };
+    let rename = |title: &str, to: &str| {
+        let event = found(title);
+        let mut input = serde_json::to_value(&event).unwrap();
+        input["title"] = to.into();
+        input["expected_revision"] = event.revision.into();
+        agent
+            .update_event(&event.id, serde_json::from_value(input).unwrap())
+            .unwrap();
+    };
+    let on_server = || {
+        let texts: Vec<String> = bench
+            .server
+            .data(|data| data.events("work"))
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect();
+        texts
+    };
+    let waiting = || {
+        bench.account(&account.id).calendars[0]
+            .needs_confirmation
+            .clone()
+    };
+
+    // Ten deletions and an edit: a third of the calendar, but not more than ten events.
+    for index in 0..10 {
+        trash(&format!("Event {index:02}"));
+    }
+    rename("Event 29", "Renamed by an agent");
+    // No command of the app was used: the change on disk is what a pass is started for.
+    assert_eq!(
+        service::outbound_accounts(bench.planner(), &bench.shared),
+        [account.id.clone()]
+    );
+    assert_eq!(
+        *outcome(&bench.sync(&account.id)[0]),
+        SyncOutcome::Completed
+    );
+    // Sent without a question.
+    assert_eq!(waiting(), None);
+    assert_eq!(on_server().len(), 20);
+    assert!(
+        on_server()
+            .iter()
+            .any(|text| text.contains("Renamed by an agent"))
+    );
+
+    // Eleven more of the twenty: more than ten and more than a fifth. None of them is sent
+    // until the person confirms; an edit made with them still goes out.
+    for index in 10..21 {
+        trash(&format!("Event {index:02}"));
+    }
+    rename("Event 28", "Renamed again");
+    bench.sync(&account.id);
+    let trip = waiting().unwrap();
+    assert_eq!(
+        (trip.direction, trip.deletions, trip.total),
+        (SyncDirection::Push, 11, 20)
+    );
+    assert_eq!(on_server().len(), 20, "no deletion was sent");
+    assert!(
+        on_server()
+            .iter()
+            .any(|text| text.contains("Renamed again"))
+    );
+}
+
 #[test]
 fn a_confirmation_of_three_deletions_does_not_delete_the_thirty_a_later_pass_found() {
     let (bench, account) = Bench::synced(30);

@@ -2692,6 +2692,7 @@ fn every_planner_write_goes_through_write_store() {
         "sync_accounts",
         "sync_calendars",
         "sync_has_outbound_work",
+        "sync_outbound_accounts",
         "sync_event_info",
         "sync_event_infos",
         "sync_log",

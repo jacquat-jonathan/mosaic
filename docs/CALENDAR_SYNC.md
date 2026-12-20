@@ -1078,7 +1078,7 @@ Besides `SyncEngine`, the CalDAV functions and `Google`, on `PlannerService`:
 | `sync_conflicts(include_resolved)`, `sync_restore_conflict`, `sync_dismiss_conflict` | Conflict records. |
 | `sync_log(before_id, limit)` | The log, newest first, in pages. |
 | `SyncEngine::plan(account)`, `SyncEngine::preview(account, calendars)` | Dry runs: of the calendars that are on, or of named ones before they are. |
-| `sync_has_outbound_work` | Whether a pass has something to send now. |
+| `sync_has_outbound_work`, `sync_outbound_accounts` | Whether a pass has something to send now, and for which accounts. |
 | `sync_vault_is_copy`, `sync_in_home_vault`, `sync_adopt_vault` | Copies of a vault. |
 
 Report and record types derive `specta::Type` under the `specta` feature.
@@ -1327,7 +1327,8 @@ host's tests pins it.
   wait (`retry_at`) is over, and the last pass the app started for it is at least
   **15 minutes** ago. A paused account and one that needs credentials are never due.
 - **After a change in Mosaic**: five seconds after the last `planner-changed`, the accounts
-  that have something to send (`sync_has_outbound_work` per account) get a pass, under the
+  that have something to send (`sync_outbound_accounts`: no other account is asked because
+  one has work) get a pass, under the
   same `retry_at`.
 - **The engine's waits are kept by everything the app starts by itself.** The timer and a
   change never ask the engine sooner than `retry_at` allows. "Sync now" (and "Try now") is a

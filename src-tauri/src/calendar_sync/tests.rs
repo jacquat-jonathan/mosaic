@@ -783,6 +783,48 @@ fn a_change_made_in_mosaic_names_its_account_for_a_pass() {
     assert_eq!(bench.server.names("work").len(), 4);
 }
 
+#[test]
+fn only_an_account_that_has_something_to_send_is_asked_after_a_change() {
+    let (bench, account) = Bench::synced(2);
+    let planner = bench.planner();
+    // A second account in the vault, switched on, with nothing to send.
+    let other = planner
+        .sync_add_account(NewSyncAccount {
+            provider: "caldav".into(),
+            name: "Other account".into(),
+            config: serde_json::json!({ "username": "other@example.test" }),
+        })
+        .unwrap();
+    assert_eq!(other.status, SyncAccountStatus::Active);
+    let outbound = || service::outbound_accounts(planner, &bench.shared);
+    assert!(outbound().is_empty());
+
+    // A change for the first account names the first account, and only it.
+    service::create_event(planner, new_event("Waits"), &account.calendars[0].id).unwrap();
+    assert_eq!(outbound(), std::slice::from_ref(&account.id));
+    assert_eq!(
+        planner.sync_outbound_accounts().unwrap(),
+        std::slice::from_ref(&account.id)
+    );
+
+    // While that account waits after a failed pass, its change starts no pass: not of itself,
+    // and not of the other account, which has nothing to do with it.
+    bench
+        .server
+        .fail_next(Some("PROPFIND"), Fault::Status(503, None));
+    assert!(matches!(
+        outcome(&bench.sync(&account.id)[0]),
+        SyncOutcome::Failed { .. }
+    ));
+    assert!(planner.sync_has_outbound_work().unwrap());
+    assert!(outbound().is_empty(), "{:?}", outbound());
+
+    // Once it is sent, nothing is named.
+    bench.sync_now(&account.id);
+    assert!(planner.sync_outbound_accounts().unwrap().is_empty());
+    assert!(outbound().is_empty());
+}
+
 // Password accounts.
 
 #[test]

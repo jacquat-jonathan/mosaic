@@ -2500,20 +2500,32 @@ impl PlannerStore {
     /// Whether changes made in Mosaic are waiting to be sent at `at`: queued for a calendar that
     /// is synced, in an account that is active, and not waiting after a failed attempt.
     pub fn sync_has_outbound_work(&self, at: &str) -> Result<bool> {
+        Ok(!self.sync_outbound_accounts(at)?.is_empty())
+    }
+
+    /// The accounts [`PlannerStore::sync_has_outbound_work`] is true for at `at`, by id: each
+    /// has a change to send now. An account whose queued changes all wait for a later attempt
+    /// is not among them.
+    pub fn sync_outbound_accounts(&self, at: &str) -> Result<Vec<String>> {
         if !present(&self.conn)? {
-            return Ok(false);
+            return Ok(Vec::new());
         }
-        self.conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sync_outbox o
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT a.id FROM sync_outbox o
                    JOIN sync_links l ON l.event_id = o.event_id
                    JOIN sync_calendars c ON c.id = l.calendar_id
                    JOIN sync_accounts a ON a.id = c.account_id
                    WHERE (o.next_attempt_at IS NULL OR o.next_attempt_at <= ?1)
-                     AND c.enabled = 1 AND c.missing = 0 AND a.status = 'active')",
-                [at],
-                |row| row.get(0),
+                     AND c.enabled = 1 AND c.missing = 0 AND a.status = 'active'
+                   ORDER BY a.id",
             )
+            .map_err(sql_error)?;
+        statement
+            .query_map([at], |row| row.get(0))
+            .map_err(sql_error)?
+            .collect::<std::result::Result<_, _>>()
             .map_err(sql_error)
     }
 
@@ -3035,10 +3047,17 @@ impl PlannerService {
     /// Whether a pass has something to send now. `false` in a copy of the vault that doesn't
     /// sync (see [`PlannerService::sync_in_home_vault`]).
     pub fn sync_has_outbound_work(&self) -> Result<bool> {
-        if !self.store()?.sync_has_outbound_work(&super::now())? {
-            return Ok(false);
+        Ok(!self.sync_outbound_accounts()?.is_empty())
+    }
+
+    /// The accounts that have something to send now, by id. None in a copy of the vault that
+    /// doesn't sync.
+    pub fn sync_outbound_accounts(&self) -> Result<Vec<String>> {
+        let accounts = self.store()?.sync_outbound_accounts(&super::now())?;
+        if accounts.is_empty() || self.home_vault()?.0.unwrap_or(true) {
+            return Ok(accounts);
         }
-        Ok(self.home_vault()?.0.unwrap_or(true))
+        Ok(Vec::new())
     }
 
     pub fn sync_event_info(&self, event_id: &str) -> Result<Option<EventSyncInfo>> {

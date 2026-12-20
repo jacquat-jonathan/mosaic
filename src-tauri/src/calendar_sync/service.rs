@@ -446,38 +446,20 @@ pub(crate) fn outbound_accounts(planner: &PlannerService, shared: &SyncShared) -
         .collect()
 }
 
-/// The accounts that have a change made in Mosaic to send now and may run.
+/// The accounts that have a change made in Mosaic to send now and may run: the core names
+/// them, and no other account is asked because one of them has work.
 fn unsent_accounts(planner: &PlannerService) -> Vec<String> {
-    if !planner.sync_has_outbound_work().unwrap_or(false) {
-        return Vec::new();
+    let unsent = planner.sync_outbound_accounts().unwrap_or_default();
+    if unsent.is_empty() {
+        return unsent;
     }
-    let Ok(accounts) = planner.sync_accounts() else {
-        return Vec::new();
-    };
     let now = Utc::now();
-    let waiting: Vec<String> = planner
-        .sync_event_infos()
+    planner
+        .sync_accounts()
         .unwrap_or_default()
-        .into_iter()
-        .filter(|info| info.pending)
-        .map(|info| info.account_id)
-        .collect();
-    let may_run = |account: &&SyncAccount| {
-        account.status == SyncAccountStatus::Active && Scheduler::may_run(account, now)
-    };
-    let named: Vec<String> = accounts
         .iter()
-        .filter(may_run)
-        .filter(|account| waiting.contains(&account.id))
-        .map(|account| account.id.clone())
-        .collect();
-    if !named.is_empty() {
-        return named;
-    }
-    // Work the list of events doesn't name (a deletion of an event that is gone for good).
-    accounts
-        .iter()
-        .filter(may_run)
+        .filter(|account| account.status == SyncAccountStatus::Active)
+        .filter(|account| Scheduler::may_run(account, now) && unsent.contains(&account.id))
         .map(|account| account.id.clone())
         .collect()
 }

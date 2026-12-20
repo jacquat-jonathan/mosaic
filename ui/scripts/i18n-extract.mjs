@@ -166,7 +166,9 @@ export function extractFile(code, file) {
       const valuesArg = fn === 'tn' ? args[3] : fn === 'tx' ? args[2] : withContext ? args[2] : args[1];
       const texts = textArgs.map(literals);
       if (texts.some((t) => t === null)) {
-        // A branded MessageKey from msg()/msgc(): extracted where it was written.
+        // A branded MessageKey from msg()/msgc(): extracted where it was written. A literal held in a
+        // variable (`const label = "Save"; t(label)`) is not read here; tsc refuses it unless keys.ts
+        // holds it (`Key` in ui/src/i18n/index.ts), so no text reaches the screen unextracted.
         const arg = textArgs[0];
         if ((fn === 't' || fn === 'tc') && texts[0] === null && arg && arg.type !== 'TemplateLiteral' && arg.type !== 'StringLiteral') return;
         return problem('the text must be a string literal (whole sentences, extracted as written)');

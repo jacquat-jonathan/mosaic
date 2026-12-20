@@ -1445,7 +1445,11 @@ host's tests pins it.
   at most thirty seconds after its first (edits that never pause, such as an agent working
   through a list, are not held back until they stop), the accounts that have something to send
   (`sync_outbound_accounts`: no other account is asked because one has work) get a pass, under
-  the same `retry_at`. The pass is for the vault that is open when that time comes: the wait
+  the same `retry_at`. A change counts wherever it was made: the main window, a note window or
+  quick capture (which reach the planner's event commands, never calendar sync's), an AI app
+  through the MCP server, or the `mosaic` command. Each is queued by the planner's triggers in
+  the same write, a read-only event refuses it with the same reason, and the same wait sends
+  it. The pass is for the vault that is open when that time comes: the wait
   keeps no vault of its own, so changes in a vault opened during a burst are sent with it, and
   no pass is started for a vault that was closed meanwhile (its changes go out the next time it
   is open).

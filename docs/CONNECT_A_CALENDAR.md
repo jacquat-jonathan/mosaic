@@ -128,6 +128,10 @@ and a synced event is an event like any other there. So:
   someone else) refuse their changes as they refuse yours.
 - They are not told which events are synced.
 
+A change you make to an event from a note window or quick capture is a change of your own like
+one made in the main window: it is sent the same way, a few seconds later, and a read-only
+event refuses it there too.
+
 What the stop-and-ask for deletions does here: it counts the deletions that are waiting to be
 sent for one calendar at one sync, yours and theirs together. When they are more than 10
 events **and** more than a fifth of the calendar, or every event of a calendar that has at

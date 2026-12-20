@@ -56,11 +56,14 @@ to catch accidental quadratic queries.
 - A Board column over its work-in-progress limit says **Over limit** with an icon as well as the
   error colours, and its name says it ("In progress, 6 tasks, limit 5, over limit"); a keyboard move
   that takes a column over adds that to its announcement. A limit never blocks a move.
-- On a Board of thousands of tasks, cards off screen skip layout and painting (`content-visibility`,
-  as in the file tree) but stay in the page, so the arrow keys, drops, **Select…** and screen readers
-  reach every card; each card says its place in its column (`aria-posinset` / `aria-setsize`).
-  Dragging a card to the top or bottom edge scrolls the Board. Tested in
-  `BoardView.behavior.test.tsx` ("a Board of thousands of tasks") and `ui/e2e/board-large.spec.ts`.
+- A Board of thousands of tasks draws every card, so the arrow keys, drops, **Select…** and screen
+  readers reach each one; each card says its place in its column (`aria-posinset` / `aria-setsize`).
+  Cards are not skipped with `content-visibility: auto` as the file tree's rows are: cards have
+  different heights, and WebKit shifts what is on screen when cards above it are drawn for the first
+  time. What a card needs from the rest of the Board (its blockers, whether it is its column's Tab
+  stop) is looked up in maps made once per load. Dragging a card to the top or bottom edge scrolls
+  the Board. Tested in `BoardView.behavior.test.tsx` ("a Board of thousands of tasks") and
+  `ui/e2e/board-large.spec.ts`.
 - Status is never conveyed only by epic color: labels, lifecycle text, task state and event source are
   present in text.
 - Dialogs have accessible names, labelled close buttons and in-app confirmations for destructive or

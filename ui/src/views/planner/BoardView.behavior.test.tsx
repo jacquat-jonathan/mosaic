@@ -1622,8 +1622,8 @@ describe("work-in-progress limits on the Board's columns", () => {
 });
 
 describe("a Board of thousands of tasks", () => {
-  // Off-screen cards skip layout and painting in CSS (`content-visibility`), but every card stays in the
-  // page: the keyboard, drops, selection and screen readers work from the data, wherever the card is.
+  // Every card is in the page: the keyboard, drops, selection and screen readers work from the data,
+  // wherever the card is, and a card's place in its column is said with it.
   const statuses = ["new", "blocked", "in-progress", "in-qa", "done"] as const;
   const sixEpics = Array.from({ length: 6 }, (_, index) => epic(`e${index + 1}`, (index + 1) * 1024));
   let board: PlannerTask[];

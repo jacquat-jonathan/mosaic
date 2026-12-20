@@ -1,9 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openMockVault } from "./mock-vault";
 
-// A Board with hundreds of cards in one column: cards far off screen skip layout and painting
-// (`content-visibility`), yet the keyboard reaches them and moves them, and a card scrolled to in the
-// middle of the column is dragged to another column.
+// A Board with hundreds of cards in one column: the keyboard reaches a card far down the column and
+// moves it, and a card scrolled to in the middle of the column is dragged to another column.
 
 const CARDS = 600;
 
@@ -36,18 +35,10 @@ async function openLargeBoard(page: Page) {
   return board;
 }
 
-/** Whether the browser skips laying out what is inside the card, as it does far off screen. */
-const skipped = (page: Page, name: string) =>
-  page
-    .locator(`article[aria-label="${name}"] .mds-board-card-title`)
-    .evaluate((title) => !title.checkVisibility({ contentVisibilityAuto: true }));
-
 test("the keyboard reaches a card far down a long column and moves it", async ({ page }) => {
   test.setTimeout(120_000);
   const board = await openLargeBoard(page);
   const card = (index: number) => board.getByRole("article", { name: `Card ${index}`, exact: true });
-  await expect.poll(() => skipped(page, `Card ${CARDS}`)).toBe(true);
-  expect(await skipped(page, "Card 1")).toBe(false);
 
   await card(1).focus();
   await page.keyboard.press("End");
@@ -55,7 +46,6 @@ test("the keyboard reaches a card far down a long column and moves it", async ({
   await expect(card(CARDS)).toBeInViewport({ ratio: 1 });
   await expect(card(CARDS)).toHaveAttribute("aria-posinset", `${CARDS}`);
   await expect(card(CARDS)).toHaveAttribute("aria-setsize", `${CARDS}`);
-  expect(await skipped(page, `Card ${CARDS}`)).toBe(false);
 
   await page.keyboard.press("Alt+ArrowUp");
   await expect(page.locator("#mosaic-planner-announcer")).toHaveText(

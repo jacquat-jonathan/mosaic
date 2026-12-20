@@ -65,6 +65,7 @@ fn reopened(bench: &Bench) -> Bench {
         account: bench.account.clone(),
         clock: super::TestClock::new(),
         vault: None,
+        tokens: crate::calendar_sync::oauth::TokenCache::new(),
     }
 }
 

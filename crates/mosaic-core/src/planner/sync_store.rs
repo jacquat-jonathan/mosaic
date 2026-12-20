@@ -39,7 +39,8 @@ CREATE TABLE IF NOT EXISTS sync_accounts (
     provider TEXT NOT NULL,
     name TEXT NOT NULL,
     config_json TEXT NOT NULL,
-    status TEXT NOT NULL CHECK(status IN ('active', 'needs_credentials', 'disabled')),
+    status TEXT NOT NULL
+        CHECK(status IN ('active', 'needs_credentials', 'needs_setup', 'disabled')),
     status_detail TEXT,
     failures INTEGER NOT NULL DEFAULT 0,
     backoff_until TEXT,
@@ -263,8 +264,13 @@ fn require(conn: &Connection) -> Result<()> {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SyncAccountStatus {
     Active,
-    /// The server refused the stored credentials: nothing is sent until new ones are saved.
+    /// The server refused the stored credentials: nothing is sent until new ones are saved
+    /// (a new password, or signing in again).
     NeedsCredentials,
+    /// Something outside Mosaic has to be set up first (`status_detail` says what). Passes
+    /// are still tried, further and further apart; the first one that works makes the account
+    /// active again.
+    NeedsSetup,
     /// Switched off by the person.
     Disabled,
 }
@@ -274,15 +280,19 @@ impl SyncAccountStatus {
         match self {
             Self::Active => "active",
             Self::NeedsCredentials => "needs_credentials",
+            Self::NeedsSetup => "needs_setup",
             Self::Disabled => "disabled",
         }
     }
 
+    /// A status this Mosaic doesn't know (written by a newer one) reads as switched off:
+    /// nothing is synced for an account whose state isn't understood.
     fn parse(value: &str) -> Self {
         match value {
+            "active" => Self::Active,
             "needs_credentials" => Self::NeedsCredentials,
-            "disabled" => Self::Disabled,
-            _ => Self::Active,
+            "needs_setup" => Self::NeedsSetup,
+            _ => Self::Disabled,
         }
     }
 }
@@ -358,6 +368,10 @@ pub struct SyncCalendar {
     pub needs_confirmation: Option<SyncGuardTrip>,
     /// Events of this calendar shown in Mosaic.
     pub events: u32,
+    /// The server has refused several passes in a row to say what changed in this calendar,
+    /// without saying why. The person can have everything listed again
+    /// ([`PlannerService::sync_relist_calendar`]).
+    pub cannot_read_changes: bool,
 }
 
 impl SyncCalendar {
@@ -658,14 +672,27 @@ fn row_to_calendar(row: &Row<'_>) -> rusqlite::Result<SyncCalendar> {
         last_error: row.get(10)?,
         needs_confirmation: guard.and_then(|value| serde_json::from_str(&value).ok()),
         events: row.get(12)?,
+        cannot_read_changes: row.get(13)?,
     })
 }
 
 const CALENDAR_SELECT: &str = "SELECT c.id, c.account_id, c.remote_id, c.name, c.color, c.enabled,
     c.server_read_only, c.user_read_only, c.missing, c.last_sync_at, c.last_error, c.guard_json,
     (SELECT COUNT(*) FROM sync_links l JOIN events e ON e.id = l.event_id
-      WHERE l.calendar_id = c.id AND e.trashed_at IS NULL)
+      WHERE l.calendar_id = c.id AND e.trashed_at IS NULL),
+    (SELECT COUNT(*) FROM sync_log g
+      WHERE g.calendar_id = c.id AND g.action = 'calendar' AND g.result = 'failed'
+        AND g.detail = 'the calendar server refused to say what changed'
+        AND g.at > COALESCE(c.last_sync_at, '')
+        AND g.id > COALESCE((SELECT MAX(r.id) FROM sync_log r
+              WHERE r.calendar_id = c.id AND r.action = 'calendar' AND r.result = 'relist'), 0)
+    ) >= 3
     FROM sync_calendars c";
+
+/// How many passes in a row a calendar's changes must have been refused before the calendar
+/// says so ([`SyncCalendar::cannot_read_changes`]). The number and the message are also in
+/// [`CALENDAR_SELECT`].
+pub const SYNC_CHANGES_REFUSED_PASSES: u32 = 3;
 
 fn json<T: Serialize>(value: &T) -> Result<String> {
     serde_json::to_string(value).map_err(|error| Error::Invalid(error.to_string()))
@@ -1524,13 +1551,16 @@ impl PlannerStore {
         self.sync_account(id)
     }
 
-    /// Records how a pass ended: success clears the error and the wait; a failure keeps the
-    /// message and waits until `backoff_until` before the next pass.
+    /// Records how a pass ended: success clears the error and the wait, and ends "needs
+    /// setup"; a failure keeps the message and waits until `backoff_until` before the next
+    /// pass. With `needs_setup`, the failure is something to set up outside Mosaic: the account
+    /// says so until a pass works.
     pub(crate) fn sync_account_result(
         &mut self,
         id: &str,
         error: Option<&str>,
         backoff_until: Option<&str>,
+        needs_setup: bool,
         at: &str,
     ) -> Result<()> {
         require(&self.conn)?;
@@ -1540,11 +1570,47 @@ impl PlannerStore {
                   last_sync_at = CASE WHEN ?2 IS NULL THEN ?4 ELSE last_sync_at END,
                   last_error = ?2,
                   failures = CASE WHEN ?2 IS NULL THEN 0 ELSE failures + 1 END,
+                  status_detail = CASE
+                    WHEN ?5 THEN ?2
+                    WHEN ?2 IS NULL AND status = 'needs_setup' THEN NULL
+                    ELSE status_detail END,
+                  status = CASE
+                    WHEN ?5 AND status = 'active' THEN 'needs_setup'
+                    WHEN ?2 IS NULL AND status = 'needs_setup' THEN 'active'
+                    ELSE status END,
                   backoff_until = ?3, updated_at = ?4 WHERE id = ?1",
-                params![id, error, backoff_until, at],
+                params![id, error, backoff_until, at, needs_setup && error.is_some()],
             )
             .map(drop)
             .map_err(sql_error)
+    }
+
+    /// Has everything in a calendar listed again at the next pass, by forgetting where the
+    /// last one stopped. The listing is compared with what Mosaic holds as any other, so the
+    /// deletion guard applies to what it finds missing.
+    pub fn sync_relist_calendar(&mut self, calendar_id: &str, at: &str) -> Result<SyncCalendar> {
+        require(&self.conn)?;
+        let calendar = self.sync_calendar(calendar_id)?;
+        self.conn
+            .execute(
+                "UPDATE sync_calendars SET cursor = NULL, last_error = NULL WHERE id = ?1",
+                [calendar_id],
+            )
+            .map_err(sql_error)?;
+        write_log(
+            &self.conn,
+            at,
+            &LogEntry {
+                account_id: Some(&calendar.account_id),
+                calendar_id: Some(calendar_id),
+                title: &calendar.name,
+                action: "calendar",
+                result: "relist",
+                detail: Some("everything in the calendar is listed again at the next pass"),
+                ..LogEntry::default()
+            },
+        )?;
+        self.sync_calendar(calendar_id)
     }
 
     /// Forgets the account, its calendars, links, queue entries and conflicts. Its events stay in
@@ -2197,10 +2263,13 @@ impl PlannerStore {
     /// earlier, say). Creating it can never succeed: the event leaves the calendar and stays in
     /// Mosaic, instead of being tried at every pass. `false`: nothing here holds that item, so
     /// the create can be tried again.
+    ///
+    /// Without a `remote_id` the server refused the event and has no item for it at all: it
+    /// leaves the calendar the same way.
     pub(crate) fn sync_create_refused(
         &mut self,
         link_id: i64,
-        remote_id: &str,
+        remote_id: Option<&str>,
         at: &str,
     ) -> Result<bool> {
         let tx = write_transaction(&mut self.conn)?;
@@ -2211,14 +2280,17 @@ impl PlannerStore {
         else {
             return Ok(false);
         };
-        let held: bool = tx
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sync_links
-                 WHERE calendar_id = ?1 AND remote_id = ?2 AND id <> ?3)",
-                params![link.calendar_id, remote_id, link_id],
-                |row| row.get(0),
-            )
-            .map_err(sql_error)?;
+        let held: bool = match remote_id {
+            Some(remote_id) => tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sync_links
+                     WHERE calendar_id = ?1 AND remote_id = ?2 AND id <> ?3)",
+                    params![link.calendar_id, remote_id, link_id],
+                    |row| row.get(0),
+                )
+                .map_err(sql_error)?,
+            None => true,
+        };
         if !held {
             return Ok(false);
         }
@@ -2816,6 +2888,14 @@ impl PlannerService {
         self.write_store()?.sync_confirm_deletions(calendar_id)
     }
 
+    /// Has everything in a calendar listed again at the next pass: for a calendar whose changes
+    /// the server keeps refusing to tell ([`SyncCalendar::cannot_read_changes`]). What the
+    /// listing finds missing is held back by the deletion guard like any other deletions.
+    pub fn sync_relist_calendar(&self, calendar_id: &str) -> Result<SyncCalendar> {
+        self.write_store()?
+            .sync_relist_calendar(calendar_id, &super::now())
+    }
+
     /// Whether a pass has something to send now. `false` in a copy of the vault that doesn't
     /// sync (see [`PlannerService::sync_in_home_vault`]).
     pub fn sync_has_outbound_work(&self) -> Result<bool> {
@@ -2867,5 +2947,38 @@ impl PlannerService {
     pub fn sync_dismiss_conflict(&self, conflict_id: i64) -> Result<()> {
         self.write_store()?
             .sync_dismiss_conflict(conflict_id, &super::now())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_account_status_this_mosaic_doesnt_know_reads_as_paused() {
+        for status in [
+            SyncAccountStatus::Active,
+            SyncAccountStatus::NeedsCredentials,
+            SyncAccountStatus::NeedsSetup,
+            SyncAccountStatus::Disabled,
+        ] {
+            assert_eq!(SyncAccountStatus::parse(status.as_str()), status);
+            // What is stored is what the table allows.
+            assert!(SCHEMA.contains(&format!("'{}'", status.as_str())));
+        }
+        for unknown in ["", "needs_something_new", "ACTIVE", "active "] {
+            assert_eq!(
+                SyncAccountStatus::parse(unknown),
+                SyncAccountStatus::Disabled
+            );
+        }
+    }
+
+    #[test]
+    fn the_query_that_counts_refused_passes_uses_the_engines_message_and_the_named_number() {
+        let message = crate::calendar_sync::ProviderError::ChangesRefused.to_string();
+        assert!(!message.contains('\''));
+        assert!(CALENDAR_SELECT.contains(&format!("g.detail = '{message}'")));
+        assert!(CALENDAR_SELECT.contains(&format!(") >= {SYNC_CHANGES_REFUSED_PASSES}\n")));
     }
 }

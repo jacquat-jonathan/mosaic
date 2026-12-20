@@ -1,10 +1,15 @@
 //! Calendar sync against the in-process CalDAV server: the real engine, the real CalDAV client
 //! and real HTTP, with only the server faked.
+//!
+//! A [`Bench`] connects a password account, or, inside [`as_google`], a Google account: the
+//! same server made to look like Google's, signed in to through the fake sign-in service. The
+//! scenario and safety suites run both ways (`google.rs`).
 
 mod caldav;
 mod codec;
 mod compatibility;
 mod fixtures;
+mod google;
 mod oauth;
 mod property;
 mod safety;
@@ -13,8 +18,16 @@ mod storage;
 
 use super::caldav::{self as dav, CalDavProvider, ConnectRequest};
 use super::engine::{Clock, SyncEngine, SyncMode, SyncReport, SyncStep};
-use super::oauth::{OAuthClient, Secret};
-use super::testing::{CLIENT_ID, CLIENT_SECRET, FakeCalDav, HOST, MemorySecrets, Recorded};
+use super::google::{Google, Service};
+use super::oauth::{OAuthBearer, OAuthClient, Secret, TokenCache};
+use super::testing::{
+    CLIENT_ID, CLIENT_SECRET, FakeCalDav, GOOGLE_CALDAV_HOST, GOOGLE_TOKEN_HOST, HOST,
+    MemorySecrets, Recorded, browse,
+};
+use super::{
+    ChangeSet, DecodeContext, EncodeRequest, ProviderError, RemoteCalendar, RemoteItem,
+    RemoteSeries, SyncProvider,
+};
 use crate::planner::{
     CreateEvent, PlannerEvent, PlannerService, SyncAccount, SyncAction, SyncCalendar, UpdateEvent,
 };
@@ -35,12 +48,162 @@ pub(super) fn block_on<T>(future: impl Future<Output = T>) -> T {
         .block_on(future)
 }
 
+thread_local! {
+    /// Whether the benches of this test connect Google accounts.
+    static GOOGLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs a test with every [`Bench`] it makes connected as a Google account: OAuth bearer
+/// tokens instead of the password, Google's addresses, Google's dialect, exact origins.
+pub(super) fn as_google<T>(test: impl FnOnce() -> T) -> T {
+    GOOGLE.set(true);
+    let result = test();
+    GOOGLE.set(false);
+    result
+}
+
+pub(super) fn is_google() -> bool {
+    GOOGLE.get()
+}
+
+/// The provider of a bench's account, whichever kind it is.
+#[derive(Debug)]
+pub(super) enum TestProvider<'a> {
+    Password(CalDavProvider),
+    Google(CalDavProvider<OAuthBearer<'a, MemorySecrets>>),
+}
+
+impl TestProvider<'_> {
+    pub(super) fn with_download_budget(self, bytes: usize) -> Self {
+        match self {
+            Self::Password(provider) => Self::Password(provider.with_download_budget(bytes)),
+            Self::Google(provider) => Self::Google(provider.with_download_budget(bytes)),
+        }
+    }
+}
+
+macro_rules! either {
+    ($self:ident, $provider:ident => $call:expr) => {
+        match $self {
+            TestProvider::Password($provider) => $call,
+            TestProvider::Google($provider) => $call,
+        }
+    };
+}
+
+impl SyncProvider for TestProvider<'_> {
+    async fn calendars(&self) -> Result<Vec<RemoteCalendar>, ProviderError> {
+        either!(self, provider => provider.calendars().await)
+    }
+
+    async fn changes(
+        &self,
+        calendar: &str,
+        cursor: Option<&str>,
+        known: &[(String, String)],
+    ) -> Result<ChangeSet, ProviderError> {
+        either!(self, provider => provider.changes(calendar, cursor, known).await)
+    }
+
+    async fn fetch(
+        &self,
+        calendar: &str,
+        remote_id: &str,
+    ) -> Result<Option<RemoteItem>, ProviderError> {
+        either!(self, provider => provider.fetch(calendar, remote_id).await)
+    }
+
+    async fn create(
+        &self,
+        calendar: &str,
+        uid: &str,
+        payload: &str,
+    ) -> Result<String, ProviderError> {
+        either!(self, provider => provider.create(calendar, uid, payload).await)
+    }
+
+    async fn update(
+        &self,
+        calendar: &str,
+        remote_id: &str,
+        version: &str,
+        payload: &str,
+    ) -> Result<(), ProviderError> {
+        either!(self, provider => provider.update(calendar, remote_id, version, payload).await)
+    }
+
+    async fn delete(
+        &self,
+        calendar: &str,
+        remote_id: &str,
+        version: &str,
+    ) -> Result<(), ProviderError> {
+        either!(self, provider => provider.delete(calendar, remote_id, version).await)
+    }
+
+    fn decode(&self, payload: &str, context: &DecodeContext) -> Vec<RemoteSeries> {
+        either!(self, provider => provider.decode(payload, context))
+    }
+
+    fn encode(&self, request: &EncodeRequest<'_>) -> Result<String, ProviderError> {
+        either!(self, provider => provider.encode(request))
+    }
+
+    fn calendar_addresses(&self, calendar: &str) -> Vec<String> {
+        either!(self, provider => provider.calendar_addresses(calendar))
+    }
+}
+
+/// The Google accounts of a test: `server` as Google's service, with its sign-in service.
+pub(super) fn google_of<'a>(
+    server: &FakeCalDav,
+    secrets: &'a MemorySecrets,
+    tokens: &Arc<TokenCache>,
+) -> Google<'a, MemorySecrets> {
+    let oauth = server.google();
+    Google::with(
+        Service::at(
+            &server.url(GOOGLE_CALDAV_HOST),
+            &format!("{}/authorize", oauth.url(GOOGLE_TOKEN_HOST)),
+            &oauth.url(GOOGLE_TOKEN_HOST),
+        ),
+        server.network(),
+        secrets,
+        tokens.clone(),
+    )
+}
+
 /// The OAuth client the fake sign-in service knows.
 pub(super) fn test_client() -> OAuthClient {
     OAuthClient {
         id: CLIENT_ID.into(),
         secret: Some(Secret::new(CLIENT_SECRET)),
     }
+}
+
+/// Connects a Google account as a person would: starts the sign-in, agrees in the "browser",
+/// which comes back to the loopback listener, and lets Mosaic finish.
+pub(super) fn connect_google(
+    server: &FakeCalDav,
+    planner: &PlannerService,
+    secrets: &MemorySecrets,
+    tokens: &Arc<TokenCache>,
+) -> crate::Result<(SyncAccount, Vec<SyncCalendar>)> {
+    let oauth = server.google();
+    let google = google_of(server, secrets, tokens);
+    google.save_client(&test_client())?;
+    let sign_in = google.begin_sign_in(CLIENT_ID)?;
+    let back = oauth.consent(sign_in.url());
+    assert_eq!(browse(&back, None).map(|(status, _)| status), Some(200));
+    block_on(google.connect(
+        planner,
+        sign_in,
+        super::google::ConnectRequest {
+            name: "Test account".into(),
+            address: USER.into(),
+            default_timezone: "Europe/Zurich".into(),
+        },
+    ))
 }
 
 /// A clock tests move by hand.
@@ -77,6 +240,8 @@ pub(super) struct Bench {
     pub clock: TestClock,
     /// Keeps a file-backed vault alive.
     pub vault: Option<tempfile::TempDir>,
+    /// The access tokens of this Mosaic "process" (a Google account's).
+    pub tokens: Arc<TokenCache>,
 }
 
 impl Bench {
@@ -113,17 +278,41 @@ impl Bench {
         }
         let planner = PlannerService::new(vault.as_ref().map(|dir| dir.path().to_path_buf()));
         let secrets = MemorySecrets::default();
-        let (account, _) = connect(&server, &planner, &secrets, &server.url(HOST)).unwrap();
-        let bench = Self {
+        // A Google account keeps the access token of its sign-in, as the app does.
+        let tokens = TokenCache::new();
+        let (account, _) = if is_google() {
+            connect_google(&server, &planner, &secrets, &tokens)
+        } else {
+            connect(&server, &planner, &secrets, &server.url(HOST))
+        }
+        .unwrap();
+        let mut bench = Self::around(server, planner, secrets, account);
+        bench.tokens = tokens;
+        bench.vault = vault;
+        bench.enable("work");
+        bench
+    }
+
+    /// A bench around an account that is connected already.
+    pub(super) fn around(
+        server: Arc<FakeCalDav>,
+        planner: PlannerService,
+        secrets: MemorySecrets,
+        account: SyncAccount,
+    ) -> Self {
+        Self {
             server,
             planner,
             secrets,
             account,
             clock: TestClock::new(),
-            vault,
-        };
-        bench.enable("work");
-        bench
+            vault: None,
+            tokens: TokenCache::new(),
+        }
+    }
+
+    pub(super) fn google(&self) -> Google<'_, MemorySecrets> {
+        google_of(&self.server, &self.secrets, &self.tokens)
     }
 
     pub(super) fn calendar(&self, slug: &str) -> SyncCalendar {
@@ -131,7 +320,10 @@ impl Bench {
             .sync_calendars(Some(&self.account.id))
             .unwrap()
             .into_iter()
-            .find(|calendar| calendar.remote_id.ends_with(&format!("/{slug}/")))
+            .find(|calendar| {
+                calendar.remote_id.ends_with(&format!("/{slug}/"))
+                    || calendar.remote_id.ends_with(&format!("/{slug}/events/"))
+            })
             .unwrap_or_else(|| panic!("no calendar {slug}"))
     }
 
@@ -142,14 +334,20 @@ impl Bench {
             .unwrap()
     }
 
-    pub(super) fn provider(&self) -> CalDavProvider {
+    pub(super) fn provider(&self) -> TestProvider<'_> {
         let account = self
             .planner
             .store()
             .unwrap()
             .sync_account(&self.account.id)
             .unwrap();
-        dav::provider(&account, &self.secrets, self.server.network()).unwrap()
+        if account.provider == super::google::PROVIDER {
+            TestProvider::Google(self.google().provider(&account).unwrap())
+        } else {
+            TestProvider::Password(
+                dav::provider(&account, &self.secrets, self.server.network()).unwrap(),
+            )
+        }
     }
 
     pub(super) fn run(&self, mode: SyncMode) -> SyncReport {
@@ -314,6 +512,9 @@ pub(super) fn connect(
     secrets: &MemorySecrets,
     address: &str,
 ) -> crate::Result<(SyncAccount, Vec<SyncCalendar>)> {
+    if is_google() {
+        return connect_google(server, planner, secrets, &TokenCache::new());
+    }
     block_on(dav::connect(
         planner,
         secrets,

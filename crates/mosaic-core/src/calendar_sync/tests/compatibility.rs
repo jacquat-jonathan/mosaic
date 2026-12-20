@@ -184,6 +184,7 @@ fn a_synced_vault_reopens_where_it_left_off() {
         account: bench.account.clone(),
         clock: super::TestClock::new(),
         vault: None,
+        tokens: crate::calendar_sync::oauth::TokenCache::new(),
     };
     for (id, secret) in bench.secrets.all() {
         crate::calendar_subscriptions::SecretStore::set(&reopened.secrets, &id, &secret).unwrap();
@@ -323,6 +324,7 @@ fn mosaic_at(bench: &Bench, root: &Path) -> Bench {
         account: bench.account.clone(),
         clock: super::TestClock::new(),
         vault: None,
+        tokens: crate::calendar_sync::oauth::TokenCache::new(),
     }
 }
 

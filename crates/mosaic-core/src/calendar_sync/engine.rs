@@ -7,7 +7,7 @@
 //! lost connection, the app quitting) is simply run again.
 
 use super::model::{DecodeContext, RemoteCalendar, RemoteItem};
-use super::provider::{ChangeSet, EncodeRequest, ProviderError, SyncProvider};
+use super::provider::{ChangeSet, EncodeRequest, ProviderError, SetupProblem, SyncProvider};
 use crate::calendar_subscriptions::SecretStore;
 use crate::error::{Error, Result};
 use crate::planner::{
@@ -96,6 +96,14 @@ pub enum SyncOutcome {
     /// duplicated): nothing is synced here until the person chooses to
     /// ([`PlannerService::sync_adopt_vault`]).
     VaultCopy,
+    /// Something outside Mosaic has to be set up before the account can sync; `message` says
+    /// what. Nothing was concluded about any event. Passes are tried again, the next not
+    /// before `retry_at`, and the first that works ends this.
+    NeedsSetup {
+        problem: SetupProblem,
+        message: String,
+        retry_at: Option<String>,
+    },
     /// Earlier passes failed or the server asked to wait: no pass before `until`.
     Waiting {
         until: String,
@@ -205,7 +213,12 @@ impl From<Error> for Stop {
 fn stops_account(error: &ProviderError) -> bool {
     matches!(
         error,
-        ProviderError::Auth | ProviderError::Busy { .. } | ProviderError::Unavailable(_)
+        ProviderError::Auth
+            | ProviderError::Busy { .. }
+            | ProviderError::Unavailable(_)
+            | ProviderError::Setup(..)
+            | ProviderError::Forbidden
+            | ProviderError::Keychain
     )
 }
 
@@ -276,6 +289,17 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                 if error == ProviderError::Auth {
                     self.needs_credentials(account_id)?;
                 }
+                if matches!(error, ProviderError::Setup(..)) {
+                    // The account says what to set up; when the next pass is due stays as it is.
+                    let account = self.planner.store()?.sync_account(account_id)?;
+                    self.planner.write_store()?.sync_account_result(
+                        account_id,
+                        Some(&error.to_string()),
+                        account.backoff_until.as_deref(),
+                        true,
+                        &self.at(),
+                    )?;
+                }
                 return Err(Error::Invalid(error.to_string()));
             }
         }
@@ -316,7 +340,9 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                 report.outcome = SyncOutcome::NeedsCredentials;
                 return Ok(report);
             }
-            SyncAccountStatus::Active => {}
+            // An account that waits for something to be set up is tried again like one whose
+            // last pass failed: once it is done, the next pass simply works.
+            SyncAccountStatus::Active | SyncAccountStatus::NeedsSetup => {}
         }
         // A dry run records nothing, not even which vault this is.
         if self.planner.sync_vault_is_copy()? || (!dry_run && !self.planner.sync_in_home_vault()?) {
@@ -339,6 +365,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                         &account.id,
                         None,
                         None,
+                        false,
                         &self.at(),
                     )?;
                 }
@@ -352,6 +379,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             }
             Err(Stop::Provider(error)) => {
                 let message = error.to_string();
+                let setup = match &error {
+                    ProviderError::Setup(problem, _) => Some(*problem),
+                    _ => None,
+                };
                 let mut retry_at = None;
                 if !dry_run {
                     let failures = account.failures.saturating_add(1);
@@ -369,7 +400,13 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                     let until = stamp(self.clock.now() + wait);
                     let at = self.at();
                     let mut store = self.planner.write_store()?;
-                    store.sync_account_result(&account.id, Some(&message), Some(&until), &at)?;
+                    store.sync_account_result(
+                        &account.id,
+                        Some(&message),
+                        Some(&until),
+                        setup.is_some(),
+                        &at,
+                    )?;
                     store.sync_write_log(
                         &at,
                         &LogEntry {
@@ -383,7 +420,14 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                     )?;
                     retry_at = Some(until);
                 }
-                report.outcome = SyncOutcome::Failed { message, retry_at };
+                report.outcome = match setup {
+                    Some(problem) => SyncOutcome::NeedsSetup {
+                        problem,
+                        message,
+                        retry_at,
+                    },
+                    None => SyncOutcome::Failed { message, retry_at },
+                };
             }
         }
         Ok(report)
@@ -420,7 +464,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         also: &[String],
         report: &mut SyncReport,
     ) -> std::result::Result<(), Stop> {
-        let context = decode_context(account);
+        let account_context = decode_context(account);
         let listed = self.provider.calendars().await.map_err(Stop::Provider)?;
         if !dry_run {
             self.planner
@@ -446,6 +490,15 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                 needs_confirmation: None,
                 error: None,
             };
+            // Where a service organises a calendar's events under the calendar's own address,
+            // that address is the account's own in this calendar.
+            let mut context = account_context.clone();
+            context.own_addresses.extend(
+                self.provider
+                    .calendar_addresses(&calendar.remote_id)
+                    .iter()
+                    .map(|address| super::ics::address(address)),
+            );
             let result = self
                 .calendar(&calendar, &context, dry_run, &mut entry)
                 .await;
@@ -979,6 +1032,24 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         )
     }
 
+    /// A send was refused in a way that stops the pass. Where the refusal may be about this one
+    /// event after all (a 403 without a reason, or one that names a missing permission, which a
+    /// service may also say of a single calendar), the event also waits before its next try, so
+    /// the passes in between reach the events queued behind it.
+    fn write_stopped(
+        &self,
+        calendar: &SyncCalendar,
+        event_id: &str,
+        local: (&str, &str),
+        action: &str,
+        error: ProviderError,
+    ) -> Result<Stop> {
+        if matches!(error, ProviderError::Forbidden | ProviderError::Setup(..)) {
+            self.event_failed(calendar, event_id, local, action, &error)?;
+        }
+        Ok(Stop::Provider(error))
+    }
+
     /// A send failed for this event only: it stays queued and waits before the next try.
     fn event_failed(
         &self,
@@ -1144,7 +1215,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                             .await?;
                         if self.planner.write_store()?.sync_create_refused(
                             link.id,
-                            &remote_id,
+                            Some(&remote_id),
                             &self.at(),
                         )? {
                             // The server's item is another event here already: asking again
@@ -1164,7 +1235,33 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                         self.checkpoint(SyncStep::ReadBack)?;
                         Ok(true)
                     }
-                    Err(error) if stops_account(&error) => Err(Stop::Provider(error)),
+                    Err(ProviderError::CreateRefused) => {
+                        // Refused, and the server has no event with this identity to read
+                        // instead: asking again would be refused again, at every pass.
+                        self.planner.write_store()?.sync_create_refused(
+                            link.id,
+                            None,
+                            &self.at(),
+                        )?;
+                        self.log_write(
+                            calendar,
+                            event_id,
+                            (title, time),
+                            "push_create",
+                            "failed",
+                            Some(
+                                "the calendar refuses this event and has none like it; it stays in Mosaic only",
+                            ),
+                        )?;
+                        Ok(false)
+                    }
+                    Err(error) if stops_account(&error) => Err(self.write_stopped(
+                        calendar,
+                        event_id,
+                        (title, time),
+                        "push_create",
+                        error,
+                    )?),
                     Err(error) => {
                         self.event_failed(
                             calendar,
@@ -1254,7 +1351,13 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                         self.checkpoint(SyncStep::ReadBack)?;
                         Ok(true)
                     }
-                    Err(error) if stops_account(&error) => Err(Stop::Provider(error)),
+                    Err(error) if stops_account(&error) => Err(self.write_stopped(
+                        calendar,
+                        event_id,
+                        (title, time),
+                        "push_update",
+                        error,
+                    )?),
                     Err(error) => {
                         self.event_failed(
                             calendar,
@@ -1322,7 +1425,13 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                         self.checkpoint(SyncStep::ReadBack)?;
                         Ok(true)
                     }
-                    Err(error) if stops_account(&error) => Err(Stop::Provider(error)),
+                    Err(error) if stops_account(&error) => Err(self.write_stopped(
+                        calendar,
+                        event_id,
+                        (title, time),
+                        "push_delete",
+                        error,
+                    )?),
                     Err(error) => {
                         self.event_failed(
                             calendar,

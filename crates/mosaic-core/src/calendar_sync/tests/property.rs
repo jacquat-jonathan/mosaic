@@ -9,7 +9,7 @@ use proptest::prelude::*;
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone)]
-enum Op {
+pub(super) enum Op {
     /// The person edits the `n`-th event in Mosaic and moves it to a day.
     LocalEdit(usize, u32),
     LocalTrash(usize),
@@ -22,7 +22,7 @@ enum Op {
     Sync,
 }
 
-fn op() -> impl Strategy<Value = Op> {
+pub(super) fn op() -> impl Strategy<Value = Op> {
     prop_oneof![
         4 => (0..8usize, 1..28u32).prop_map(|(event, day)| Op::LocalEdit(event, day)),
         2 => (0..8usize).prop_map(Op::LocalTrash),
@@ -298,7 +298,7 @@ fn remote_state(body: &str) -> (String, u32) {
     (title, start[6..8].parse().unwrap())
 }
 
-fn check(ops: &[Op]) -> Result<(), TestCaseError> {
+pub(super) fn check(ops: &[Op]) -> Result<(), TestCaseError> {
     let mut world = World::new();
     for op in ops {
         world.apply(op);
@@ -388,7 +388,7 @@ proptest! {
 }
 
 #[test]
-fn the_interleavings_that_matter_most_converge() {
+pub(super) fn the_interleavings_that_matter_most_converge() {
     use Op::*;
     for ops in [
         vec![LocalEdit(0, 5), RemoteEdit(0, 6)],

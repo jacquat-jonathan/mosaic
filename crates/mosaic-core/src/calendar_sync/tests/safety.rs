@@ -20,7 +20,7 @@ fn one_event() -> (Bench, String) {
 }
 
 #[test]
-fn changed_on_both_sides_the_servers_version_wins_and_mosaics_is_kept_to_restore() {
+pub(super) fn changed_on_both_sides_the_servers_version_wins_and_mosaics_is_kept_to_restore() {
     let (bench, id) = one_event();
     bench.edit(&id, |update| {
         update.title = "Alpha (my edit)".into();
@@ -88,7 +88,7 @@ fn changed_on_both_sides_the_servers_version_wins_and_mosaics_is_kept_to_restore
 }
 
 #[test]
-fn a_conflict_can_be_dismissed_and_the_servers_version_stays() {
+pub(super) fn a_conflict_can_be_dismissed_and_the_servers_version_stays() {
     let (bench, id) = one_event();
     bench.retitle(&id, "Mine");
     bench.server.put("work", "a.ics", &on_day("a", "Theirs", 2));
@@ -104,7 +104,7 @@ fn a_conflict_can_be_dismissed_and_the_servers_version_stays() {
 }
 
 #[test]
-fn changed_here_and_deleted_there_the_event_is_kept_and_created_again() {
+pub(super) fn changed_here_and_deleted_there_the_event_is_kept_and_created_again() {
     let (bench, id) = one_event();
     bench.retitle(&id, "Alpha (still needed)");
     bench.server.remove("work", "a.ics");
@@ -132,7 +132,7 @@ fn changed_here_and_deleted_there_the_event_is_kept_and_created_again() {
 }
 
 #[test]
-fn deleted_here_and_changed_there_the_event_comes_back() {
+pub(super) fn deleted_here_and_changed_there_the_event_comes_back() {
     let (bench, id) = one_event();
     bench.trash(&id);
     bench.server.put(
@@ -159,7 +159,7 @@ fn deleted_here_and_changed_there_the_event_comes_back() {
 }
 
 #[test]
-fn deleted_on_both_sides_is_simply_gone() {
+pub(super) fn deleted_on_both_sides_is_simply_gone() {
     let (bench, id) = one_event();
     bench.trash(&id);
     bench.server.remove("work", "a.ics");
@@ -174,7 +174,7 @@ fn deleted_on_both_sides_is_simply_gone() {
 }
 
 #[test]
-fn a_change_that_lands_on_the_server_during_the_pass_is_not_overwritten() {
+pub(super) fn a_change_that_lands_on_the_server_during_the_pass_is_not_overwritten() {
     let (bench, id) = one_event();
     bench.retitle(&id, "Alpha (my edit)");
     // Someone saves the event on their phone after the pass pulled and before it sends.
@@ -222,7 +222,7 @@ fn a_change_that_lands_on_the_server_during_the_pass_is_not_overwritten() {
 }
 
 #[test]
-fn an_event_changed_on_the_server_just_before_its_deletion_is_not_deleted() {
+pub(super) fn an_event_changed_on_the_server_just_before_its_deletion_is_not_deleted() {
     let (bench, id) = one_event();
     bench.trash(&id);
     let done = Arc::new(AtomicBool::new(false));
@@ -247,7 +247,7 @@ fn an_event_changed_on_the_server_just_before_its_deletion_is_not_deleted() {
 }
 
 #[test]
-fn an_event_deleted_on_the_server_just_before_its_update_is_created_again() {
+pub(super) fn an_event_deleted_on_the_server_just_before_its_update_is_created_again() {
     let (bench, id) = one_event();
     bench.retitle(&id, "Alpha (my edit)");
     let done = Arc::new(AtomicBool::new(false));
@@ -266,7 +266,7 @@ fn an_event_deleted_on_the_server_just_before_its_update_is_created_again() {
 }
 
 #[test]
-fn a_server_side_change_mosaic_does_not_show_never_costs_an_edit_or_the_change() {
+pub(super) fn a_server_side_change_mosaic_does_not_show_never_costs_an_edit_or_the_change() {
     let bench = Bench::new();
     bench.server.put("work", "dentist.ics", &fixtures::icloud());
     bench.sync();
@@ -290,7 +290,8 @@ fn a_server_side_change_mosaic_does_not_show_never_costs_an_edit_or_the_change()
 }
 
 #[test]
-fn what_the_server_stores_differently_from_what_was_sent_is_shown_and_the_sent_version_kept() {
+pub(super) fn what_the_server_stores_differently_from_what_was_sent_is_shown_and_the_sent_version_kept()
+ {
     let (bench, id) = one_event();
     bench.retitle(&id, "Alpha (exactly as I typed it)");
     // The server normalises the event while storing it.
@@ -332,7 +333,7 @@ fn what_the_server_stores_differently_from_what_was_sent_is_shown_and_the_sent_v
 }
 
 #[test]
-fn invitations_and_meetings_with_guests_cannot_be_changed_and_say_why() {
+pub(super) fn invitations_and_meetings_with_guests_cannot_be_changed_and_say_why() {
     let bench = Bench::new();
     bench.server.put("work", "review.ics", &fixtures::google());
     bench
@@ -420,7 +421,7 @@ fn invitations_and_meetings_with_guests_cannot_be_changed_and_say_why() {
 }
 
 #[test]
-fn a_read_only_event_changed_by_an_older_mosaic_is_put_back_and_the_change_kept() {
+pub(super) fn a_read_only_event_changed_by_an_older_mosaic_is_put_back_and_the_change_kept() {
     let bench = Bench::on_disk();
     bench.server.put("work", "review.ics", &fixtures::google());
     bench.sync();
@@ -473,7 +474,7 @@ fn a_read_only_event_changed_by_an_older_mosaic_is_put_back_and_the_change_kept(
 }
 
 #[test]
-fn a_calendar_can_be_read_only_by_the_servers_word_or_by_the_persons_choice() {
+pub(super) fn a_calendar_can_be_read_only_by_the_servers_word_or_by_the_persons_choice() {
     let bench = Bench::with(|server| {
         server.add_calendar("team", "Team");
         server.calendar("team", |calendar| calendar.read_only = true);
@@ -551,7 +552,7 @@ fn a_calendar_can_be_read_only_by_the_servers_word_or_by_the_persons_choice() {
 }
 
 #[test]
-fn the_deletion_guard_has_documented_limits() {
+pub(super) fn the_deletion_guard_has_documented_limits() {
     // More than 10 events and more than a fifth of the calendar.
     assert!(!deletion_guard_trips(10, 30));
     assert!(deletion_guard_trips(11, 30));
@@ -589,7 +590,8 @@ fn with_events(count: u32) -> Bench {
 }
 
 #[test]
-fn many_deletions_from_the_server_wait_for_confirmation_and_nothing_is_deleted_meanwhile() {
+pub(super) fn many_deletions_from_the_server_wait_for_confirmation_and_nothing_is_deleted_meanwhile()
+ {
     let bench = with_events(30);
     bench.server.data(|data| {
         for index in 0..12 {
@@ -660,7 +662,7 @@ fn many_deletions_from_the_server_wait_for_confirmation_and_nothing_is_deleted_m
 }
 
 #[test]
-fn a_confirmation_does_not_cover_more_deletions_than_were_shown() {
+pub(super) fn a_confirmation_does_not_cover_more_deletions_than_were_shown() {
     let bench = with_events(30);
     bench.server.data(|data| {
         for index in 0..12 {
@@ -686,7 +688,7 @@ fn a_confirmation_does_not_cover_more_deletions_than_were_shown() {
 }
 
 #[test]
-fn many_events_cancelled_on_the_server_wait_for_confirmation_like_deleted_ones() {
+pub(super) fn many_events_cancelled_on_the_server_wait_for_confirmation_like_deleted_ones() {
     let bench = with_events(30);
     bench.server.data(|data| {
         for index in 0..12 {
@@ -736,7 +738,8 @@ fn made_unreadable(bench: &Bench, name: &str, enormous: bool) {
 }
 
 #[test]
-fn an_event_whose_item_can_no_longer_be_read_stays_and_is_read_only_until_it_reads_again() {
+pub(super) fn an_event_whose_item_can_no_longer_be_read_stays_and_is_read_only_until_it_reads_again()
+ {
     for enormous in [false, true] {
         let bench = with_events(4);
         let id = bench.event("Event 01").id;
@@ -790,7 +793,8 @@ fn an_event_whose_item_can_no_longer_be_read_stays_and_is_read_only_until_it_rea
 }
 
 #[test]
-fn an_edit_waiting_when_the_item_becomes_unreadable_is_kept_aside_and_never_sent_over_it() {
+pub(super) fn an_edit_waiting_when_the_item_becomes_unreadable_is_kept_aside_and_never_sent_over_it()
+ {
     let bench = with_events(4);
     let id = bench.event("Event 01").id;
     bench.retitle(&id, "Event 01 (mine)");
@@ -818,7 +822,7 @@ fn an_edit_waiting_when_the_item_becomes_unreadable_is_kept_aside_and_never_sent
 }
 
 #[test]
-fn a_few_deletions_from_the_server_just_happen() {
+pub(super) fn a_few_deletions_from_the_server_just_happen() {
     let bench = with_events(30);
     bench.server.data(|data| {
         for index in 0..6 {
@@ -831,7 +835,7 @@ fn a_few_deletions_from_the_server_just_happen() {
 }
 
 #[test]
-fn a_calendar_that_suddenly_reports_no_events_is_not_emptied() {
+pub(super) fn a_calendar_that_suddenly_reports_no_events_is_not_emptied() {
     for no_sync_collection in [false, true] {
         let bench = Bench::new();
         bench
@@ -890,7 +894,7 @@ fn a_calendar_that_suddenly_reports_no_events_is_not_emptied() {
 }
 
 #[test]
-fn many_deletions_made_in_mosaic_wait_for_confirmation_before_any_is_sent() {
+pub(super) fn many_deletions_made_in_mosaic_wait_for_confirmation_before_any_is_sent() {
     let bench = with_events(30);
     let ids: Vec<String> = bench
         .events()
@@ -1008,7 +1012,7 @@ fn busy() -> (Bench, String) {
 }
 
 #[test]
-fn a_pass_stopped_between_any_two_steps_is_finished_by_running_it_again() {
+pub(super) fn a_pass_stopped_between_any_two_steps_is_finished_by_running_it_again() {
     let (reference, _) = busy();
     reference.sync();
     let expected = state(&reference);
@@ -1071,7 +1075,7 @@ fn a_pass_stopped_between_any_two_steps_is_finished_by_running_it_again() {
 }
 
 #[test]
-fn a_pass_cut_off_by_the_network_at_any_request_is_finished_by_running_it_again() {
+pub(super) fn a_pass_cut_off_by_the_network_at_any_request_is_finished_by_running_it_again() {
     let (reference, _) = busy();
     reference.sync();
     let expected = state(&reference);
@@ -1120,7 +1124,7 @@ fn a_pass_cut_off_by_the_network_at_any_request_is_finished_by_running_it_again(
 }
 
 #[test]
-fn the_sync_log_names_every_write_and_decision_without_addresses_or_secrets() {
+pub(super) fn the_sync_log_names_every_write_and_decision_without_addresses_or_secrets() {
     let (bench, created) = busy();
     bench.sync();
     let log = bench.planner.sync_log(None, 100).unwrap();
@@ -1160,7 +1164,7 @@ fn the_sync_log_names_every_write_and_decision_without_addresses_or_secrets() {
 }
 
 #[test]
-fn the_sync_log_keeps_the_newest_entries_and_drops_the_oldest() {
+pub(super) fn the_sync_log_keeps_the_newest_entries_and_drops_the_oldest() {
     let bench = Bench::new();
     let limit = usize::try_from(crate::planner::SYNC_LOG_LIMIT).unwrap();
     {
@@ -1225,7 +1229,7 @@ fn one_event_on_disk() -> (Bench, String) {
 }
 
 #[test]
-fn an_event_put_in_the_trash_while_its_change_is_being_sent_stays_there() {
+pub(super) fn an_event_put_in_the_trash_while_its_change_is_being_sent_stays_there() {
     let (bench, id) = one_event_on_disk();
     bench.retitle(&id, "Alpha (mine)");
     let trashed = id.clone();
@@ -1266,7 +1270,7 @@ fn an_event_put_in_the_trash_while_its_change_is_being_sent_stays_there() {
 }
 
 #[test]
-fn what_is_changed_in_mosaic_while_a_pass_runs_is_sent_by_the_next_and_is_no_conflict() {
+pub(super) fn what_is_changed_in_mosaic_while_a_pass_runs_is_sent_by_the_next_and_is_no_conflict() {
     // Changed again while its own change is on the way to the server.
     let (bench, id) = one_event_on_disk();
     bench.retitle(&id, "Alpha (mine)");
@@ -1330,7 +1334,7 @@ fn what_is_changed_in_mosaic_while_a_pass_runs_is_sent_by_the_next_and_is_no_con
 
 /// A provider whose answer about what changed is always the same part.
 struct Stuck<'a> {
-    inner: &'a crate::calendar_sync::caldav::CalDavProvider,
+    inner: &'a super::TestProvider<'a>,
     part: Vec<crate::calendar_sync::RemoteItem>,
     asked: std::sync::atomic::AtomicUsize,
 }
@@ -1410,7 +1414,7 @@ impl crate::calendar_sync::SyncProvider for Stuck<'_> {
 }
 
 #[test]
-fn a_provider_whose_parts_never_end_is_stopped_and_nothing_is_concluded() {
+pub(super) fn a_provider_whose_parts_never_end_is_stopped_and_nothing_is_concluded() {
     use crate::calendar_sync::{ChangeSet, SyncEngine, SyncProvider};
     let bench = with_events(6);
     bench.server.remove("work", "e03.ics");

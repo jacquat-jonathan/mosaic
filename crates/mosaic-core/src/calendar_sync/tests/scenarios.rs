@@ -6,7 +6,8 @@ use crate::calendar_sync::ReadOnlyReason;
 use crate::planner::{CreateEvent, SyncAction, SyncLinkState};
 
 #[test]
-fn connecting_imports_nothing_until_a_calendar_is_switched_on_and_a_dry_run_changes_nothing() {
+pub(super) fn connecting_imports_nothing_until_a_calendar_is_switched_on_and_a_dry_run_changes_nothing()
+ {
     let bench = Bench::with(|server| {
         server.add_calendar("home", "Home");
         server.put("work", "a.ics", &on_day("a", "Alpha", 2));
@@ -52,7 +53,7 @@ fn connecting_imports_nothing_until_a_calendar_is_switched_on_and_a_dry_run_chan
 }
 
 #[test]
-fn remote_changes_and_deletions_arrive_with_the_next_pass() {
+pub(super) fn remote_changes_and_deletions_arrive_with_the_next_pass() {
     let bench = Bench::new();
     bench.server.put("work", "a.ics", &on_day("a", "Alpha", 2));
     bench.server.put("work", "b.ics", &on_day("b", "Beta", 3));
@@ -88,7 +89,8 @@ fn remote_changes_and_deletions_arrive_with_the_next_pass() {
 }
 
 #[test]
-fn an_event_made_in_a_synced_calendar_is_created_on_the_server_then_updated_then_deleted() {
+pub(super) fn an_event_made_in_a_synced_calendar_is_created_on_the_server_then_updated_then_deleted()
+ {
     let bench = Bench::new();
     bench.sync();
     let event = bench.create_in(
@@ -166,7 +168,7 @@ fn an_event_made_in_a_synced_calendar_is_created_on_the_server_then_updated_then
 }
 
 #[test]
-fn archiving_an_event_hides_it_in_mosaic_only() {
+pub(super) fn archiving_an_event_hides_it_in_mosaic_only() {
     let bench = Bench::new();
     bench.server.put("work", "a.ics", &on_day("a", "Alpha", 2));
     bench.sync();
@@ -182,7 +184,7 @@ fn archiving_an_event_hides_it_in_mosaic_only() {
 }
 
 #[test]
-fn events_that_were_in_mosaic_before_connecting_are_never_uploaded_unless_moved() {
+pub(super) fn events_that_were_in_mosaic_before_connecting_are_never_uploaded_unless_moved() {
     let server = std::sync::Arc::new(crate::calendar_sync::testing::FakeCalDav::start(
         super::USER,
         super::PASSWORD,
@@ -200,14 +202,7 @@ fn events_that_were_in_mosaic_before_connecting_are_never_uploaded_unless_moved(
     let secrets = crate::calendar_sync::testing::MemorySecrets::default();
     let (account, _) =
         super::connect(&server, &planner, &secrets, &server.url(super::HOST)).unwrap();
-    let bench = Bench {
-        server,
-        planner,
-        secrets,
-        account,
-        clock: super::TestClock::new(),
-        vault: None,
-    };
+    let bench = Bench::around(server, planner, secrets, account);
     bench.enable("work");
     bench.sync();
     // Edited after connecting, still local: it has no calendar on the server.
@@ -249,7 +244,7 @@ fn events_that_were_in_mosaic_before_connecting_are_never_uploaded_unless_moved(
 }
 
 #[test]
-fn a_repeating_event_with_skipped_and_edited_occurrences_goes_both_ways() {
+pub(super) fn a_repeating_event_with_skipped_and_edited_occurrences_goes_both_ways() {
     let bench = Bench::new();
     bench.server.put("work", "series.ics", &fixtures::series());
     bench.sync();
@@ -345,7 +340,7 @@ fn a_repeating_event_with_skipped_and_edited_occurrences_goes_both_ways() {
 }
 
 #[test]
-fn this_and_following_becomes_an_update_of_the_series_and_a_new_item() {
+pub(super) fn this_and_following_becomes_an_update_of_the_series_and_a_new_item() {
     let bench = Bench::new();
     bench.server.put("work", "series.ics", &fixtures::series());
     bench.sync();
@@ -392,7 +387,7 @@ fn this_and_following_becomes_an_update_of_the_series_and_a_new_item() {
 }
 
 #[test]
-fn all_day_zoned_and_clock_change_events_survive_the_trip_to_another_mosaic() {
+pub(super) fn all_day_zoned_and_clock_change_events_survive_the_trip_to_another_mosaic() {
     let bench = Bench::new();
     bench.sync();
     let mut holiday = timed("Holiday", "2026-07-01", "2026-07-04", "Europe/Zurich");
@@ -457,7 +452,7 @@ fn all_day_zoned_and_clock_change_events_survive_the_trip_to_another_mosaic() {
 }
 
 #[test]
-fn the_same_identity_in_two_calendars_is_two_events() {
+pub(super) fn the_same_identity_in_two_calendars_is_two_events() {
     let bench = Bench::with(|server| {
         server.add_calendar("home", "Home");
         server.put(
@@ -494,7 +489,7 @@ fn the_same_identity_in_two_calendars_is_two_events() {
 }
 
 #[test]
-fn two_events_in_one_item_are_both_shown_read_only_and_the_item_is_never_rewritten() {
+pub(super) fn two_events_in_one_item_are_both_shown_read_only_and_the_item_is_never_rewritten() {
     let first = on_day("first", "First", 2);
     let second = on_day("second", "Second", 3);
     let both = first.replace(
@@ -535,7 +530,7 @@ fn two_events_in_one_item_are_both_shown_read_only_and_the_item_is_never_rewritt
 }
 
 #[test]
-fn an_event_imported_from_a_file_before_is_flagged_when_the_account_brings_it_too() {
+pub(super) fn an_event_imported_from_a_file_before_is_flagged_when_the_account_brings_it_too() {
     let bench = Bench::new();
     let preview = bench
         .planner
@@ -557,7 +552,7 @@ fn an_event_imported_from_a_file_before_is_flagged_when_the_account_brings_it_to
 }
 
 #[test]
-fn the_first_pass_of_a_calendar_only_brings_its_events_in() {
+pub(super) fn the_first_pass_of_a_calendar_only_brings_its_events_in() {
     let bench = Bench::with(|server| {
         server.add_calendar("home", "Home");
         server.put("work", "a.ics", &on_day("a", "Alpha", 2));
@@ -620,7 +615,7 @@ fn the_first_pass_of_a_calendar_only_brings_its_events_in() {
 }
 
 #[test]
-fn a_first_pass_that_failed_is_still_a_first_pass_the_next_time() {
+pub(super) fn a_first_pass_that_failed_is_still_a_first_pass_the_next_time() {
     let bench = Bench::with(|server| {
         server.put("work", "a.ics", &on_day("a", "Alpha", 2));
     });
@@ -652,7 +647,7 @@ fn a_first_pass_that_failed_is_still_a_first_pass_the_next_time() {
 }
 
 #[test]
-fn a_calendar_can_be_looked_at_before_it_is_switched_on() {
+pub(super) fn a_calendar_can_be_looked_at_before_it_is_switched_on() {
     let bench = Bench::with(|server| {
         server.add_calendar("home", "Home");
         server.put("work", "a.ics", &on_day("a", "Alpha", 2));

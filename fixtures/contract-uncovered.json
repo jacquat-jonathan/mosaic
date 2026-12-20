@@ -110,9 +110,9 @@
     "calendar_sync_preview": "A dry run of a pass against a calendar server over the network; src-tauri/src/calendar_sync/tests.rs checks it against the core's fake server and that it writes nothing.",
     "calendar_sync_sign_in_google": "Needs the system browser, Google's token endpoint and the Keychain; the mock completes a sign-in without a browser. Host tests use the core's fake OAuth server.",
     "calendar_sync_sign_in_microsoft": "Needs the system browser, Microsoft's token endpoint, Graph and the Keychain; the mock completes a sign-in without a browser. Host tests use the core's fake Microsoft sign-in and Graph servers.",
-    "calendar_sync_reauthorize": "Needs the system browser, Google's token endpoint and the Keychain, and an account to sign in to again; host tests use the core's fake OAuth server.",
+    "calendar_sync_reauthorize": "Needs the system browser, Google's or Microsoft's token endpoint and the Keychain, and an account to sign in to again; host tests use the core's fake OAuth server and fake Microsoft service.",
     "calendar_sync_set_account_enabled": "Needs an account, which only a calendar server over the network gives; pausing and resuming are checked in src-tauri/src/calendar_sync/tests.rs and in the mock's tests.",
-    "calendar_sync_remove_account": "Needs an account, which only a calendar server over the network gives, and ends its sign-in in the Keychain and at Google; host tests cover keeping and trashing its events.",
+    "calendar_sync_remove_account": "Needs an account, which only a calendar server over the network gives, and ends its sign-in in the Keychain and at Google (an Outlook account's access stays with Microsoft, which the notice says); host tests cover keeping and trashing its events, and an Outlook account's removal.",
     "calendar_sync_adopt_vault": "Needs a vault that is a copy of one with accounts, on disk; the mock plays that state through its test hook. Host test: a_copy_of_a_vault_syncs_nothing_until_the_person_chooses_it in src-tauri/src/calendar_sync/tests.rs."
   }
 }

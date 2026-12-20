@@ -1166,8 +1166,10 @@ browser; the address is never sent to the webview or logged. `connect` then:
 If anything after the sign-in fails, the account and its Keychain entry are removed again and
 the tokens dropped: nothing is left behind.
 
-**Signing in again** (`reauthorize`) uses the registration in Settings, or the one the account
-was connected with when Settings has none. `/me` is asked before anything is stored: the same
+**Signing in again** (`reauthorize`) uses the registration the account was connected with: with
+the tenant in Settings when Settings holds that same registration, else with the account's own
+tenant. Another registration in Settings is not used, since it may be for a tenant this account
+can't sign in to (AADSTS50020). `/me` is asked before anything is stored: the same
 `id` writes the Keychain entry, then replaces the slot, and the account is `active` with
 everything else as it was; another `id` is refused with "That is a different Microsoft account"
 and the new tokens are dropped. A `/me` or Keychain failure leaves the account, its stored

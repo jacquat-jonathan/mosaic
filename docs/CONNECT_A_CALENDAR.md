@@ -274,8 +274,8 @@ entry comes back, from a restored Keychain say, the account syncs again by itsel
   again…** also does the first half on its own; on a Mac that has never had the client, that
   group is not shown and Reconnect is the way.
 - An **Outlook** account shows **Needs you to sign in again**. **Reconnect** opens the browser;
-  it signs in with the app registration in Settings, or the one the account was connected
-  with.
+  it signs in with the app registration the account was connected with, even when Settings
+  now holds another one.
 
 Reconnecting keeps the account as it is: the same calendars are switched on, the events that
 were synced stay the same events, and nothing is imported a second time. A vault that was

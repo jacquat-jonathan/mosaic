@@ -861,8 +861,10 @@ pub(crate) fn reauthorize<S: SecretStore>(
     account_id: &str,
 ) -> CmdResult<SyncAccountView> {
     let account = account(planner, account_id)?;
-    // Which service, and the registration to sign in with: the one in the app's settings (the
-    // newest); else the one the account signed in with.
+    // Which service, and the registration to sign in with. Google: the client in the app's
+    // settings (the newest); else the one the account signed in with. Microsoft: the account's
+    // own registration, with the tenant in the settings only when they hold that same
+    // registration; another one may be for another tenant, where this account can't sign in.
     enum Service {
         Google(String),
         Microsoft(String, String),
@@ -872,6 +874,8 @@ pub(crate) fn reauthorize<S: SecretStore>(
             let config = microsoft::MicrosoftConfig::of(&account)?;
             let (id, tenant) = backend
                 .microsoft_client_id()
+                .ok()
+                .filter(|(id, _)| id.eq_ignore_ascii_case(&config.client_id))
                 .unwrap_or((config.client_id, config.tenant));
             Service::Microsoft(id, tenant)
         }

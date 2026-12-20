@@ -918,6 +918,7 @@ describe("calendar accounts in the calendar", () => {
         person_retry_at: null,
         running: false,
         needs_client: false,
+        unsendable: 0,
         calendars,
       },
     ],
@@ -937,6 +938,7 @@ describe("calendar accounts in the calendar", () => {
     read_only_explanation: null,
     pending: false,
     create_refused: false,
+    unsendable: null,
     ...over,
   });
 

@@ -230,8 +230,14 @@ fn view<S: SecretStore>(
             let client = backend.google_client_id().unwrap_or(config.client_id);
             !backend.google().has_client(&client)
         });
+    let unsendable = planner
+        .sync_event_infos()?
+        .iter()
+        .filter(|info| info.account_id == account.id && info.unsendable.is_some())
+        .count();
     let mut view = SyncAccountView::new(account, calendars, running, Utc::now());
     view.needs_client = needs_client;
+    view.unsendable = u32::try_from(unsendable).unwrap_or(u32::MAX);
     if let Some(error) = error {
         view.last_error = Some(error);
     }

@@ -1803,6 +1803,11 @@ export type SyncAccountView = {
 	 *  not in the Keychain: the client is set up first.
 	 */
 	needs_client: boolean,
+	/**
+	 *  Changes made in Mosaic that the account's service can't take as they are, so they were
+	 *  not sent (each event says why).
+	 */
+	unsendable: number,
 	calendars: SyncCalendarView[],
 };
 
@@ -1913,6 +1918,11 @@ export type SyncEventView = {
 	 *  is changed.
 	 */
 	create_refused: boolean,
+	/**
+	 *  The calendar service can't take the change made in Mosaic as it is, so none of it was
+	 *  sent: its fixed sentence saying why. Changing the event again retries it.
+	 */
+	unsendable: string | null,
 };
 
 /**

@@ -26,6 +26,7 @@ const account = (over: Partial<SyncAccountView> = {}): SyncAccountView => ({
   person_retry_at: null,
   running: false,
   needs_client: false,
+  unsendable: 0,
   calendars: [],
   ...over,
 });

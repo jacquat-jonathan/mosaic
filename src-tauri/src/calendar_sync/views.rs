@@ -169,6 +169,9 @@ pub(crate) struct SyncAccountView {
     /// The account waits to be signed in again, and the Google sign-in client that needs is
     /// not in the Keychain: the client is set up first.
     pub needs_client: bool,
+    /// Changes made in Mosaic that the account's service can't take as they are, so they were
+    /// not sent (each event says why).
+    pub unsendable: u32,
     pub calendars: Vec<SyncCalendarView>,
 }
 
@@ -218,6 +221,7 @@ impl SyncAccountView {
             retry_at,
             running,
             needs_client: false,
+            unsendable: 0,
         }
     }
 }
@@ -305,6 +309,9 @@ pub(crate) struct SyncEventView {
     /// The calendar refused this new event and has none like it: it is in Mosaic only until it
     /// is changed.
     pub create_refused: bool,
+    /// The calendar service can't take the change made in Mosaic as it is, so none of it was
+    /// sent: its fixed sentence saying why. Changing the event again retries it.
+    pub unsendable: Option<String>,
 }
 
 impl From<EventSyncInfo> for SyncEventView {
@@ -313,13 +320,16 @@ impl From<EventSyncInfo> for SyncEventView {
             read_only_explanation: info
                 .read_only
                 .map(|reason| reason.explanation().to_string()),
-            create_refused: info.state == SyncLinkState::PendingCreate && !info.pending,
+            create_refused: info.state == SyncLinkState::PendingCreate
+                && !info.pending
+                && info.unsendable.is_none(),
             event_id: info.event_id,
             calendar_id: info.calendar_id,
             account_id: info.account_id,
             state: info.state,
             read_only: info.read_only,
             pending: info.pending,
+            unsendable: info.unsendable,
         }
     }
 }

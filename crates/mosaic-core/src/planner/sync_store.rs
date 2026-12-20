@@ -27,6 +27,15 @@ pub const SYNC_SCHEMA_VERSION: i64 = 1;
 pub const SYNC_LOG_LIMIT: i64 = 5000;
 /// How many restored or dismissed conflict records are kept. Open ones are all kept.
 pub const SYNC_RESOLVED_CONFLICT_LIMIT: i64 = 200;
+/// The `next_attempt_at` of a queue entry whose change the calendar service said it can never
+/// take as it is ([`crate::calendar_sync::ProviderError::Unsendable`]). No pass sends it, and
+/// no scheduler wakes for it, until something that could make it sendable changes
+/// ([`PlannerStore::sync_wake_unsendable`]). Any rule that lets a person's "Sync now" skip
+/// Mosaic's own per-event wait must leave this one alone.
+pub const UNSENDABLE_SENTINEL: &str = "9999-12-31T00:00:00Z";
+/// How the `last_error` of such an entry begins:
+/// `unsendable:<fingerprint>:<local fingerprint>:<sentence>`.
+const UNSENDABLE_PREFIX: &str = "unsendable:";
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sync_meta (
@@ -447,8 +456,12 @@ pub struct EventSyncInfo {
     pub state: SyncLinkState,
     /// Why the event can't be edited in Mosaic, if it can't.
     pub read_only: Option<ReadOnlyReason>,
-    /// A change made in Mosaic is waiting to be sent.
+    /// A change made in Mosaic is waiting to be sent. False for a change the calendar service
+    /// can't take (`unsendable`), which waits for the next change instead.
     pub pending: bool,
+    /// The calendar service can't take the change made in Mosaic as it is, and none of it was
+    /// sent: the service's fixed sentence saying why. Changing the event again retries it.
+    pub unsendable: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -780,6 +793,124 @@ fn queue(conn: &Connection, event_id: &str, at: &str) -> Result<()> {
         params![event_id, at],
     )
     .map(drop)
+    .map_err(sql_error)
+}
+
+/// Sixteen hex digits of a hash of `parts`, each told apart from the next.
+fn fingerprint(parts: &[&str]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for part in parts {
+        hash.update(part.len().to_le_bytes());
+        hash.update(part.as_bytes());
+    }
+    hash.finalize()[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// What a refusal of `refused` (the event's state as it was planned) depended on: the state
+/// itself, the link's calendar, state, remote item, version and read-only reason, and the
+/// calendar's read-only switches. The second value covers the state alone.
+fn unsendable_fingerprints(
+    conn: &Connection,
+    link: &Link,
+    refused: &SeriesState,
+) -> Result<(String, String)> {
+    let state = json(refused)?;
+    let (server, user): (bool, bool) = conn
+        .query_row(
+            "SELECT server_read_only, user_read_only FROM sync_calendars WHERE id = ?1",
+            [&link.calendar_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(sql_error)?
+        .unwrap_or_default();
+    let named = |value: &Option<String>| match value {
+        Some(value) => format!("+{value}"),
+        None => "-".to_string(),
+    };
+    let full = fingerprint(&[
+        &state,
+        &link.calendar_id,
+        link.state.as_str(),
+        &named(&link.remote_id),
+        &named(&link.version),
+        link.read_only.map(ReadOnlyReason::as_str).unwrap_or("-"),
+        if server { "1" } else { "0" },
+        if user { "1" } else { "0" },
+    ]);
+    Ok((full, fingerprint(&[&state])))
+}
+
+/// The event's state as the push plan reads it: its rows, or, for an event whose row is gone
+/// for good, a deletion of what both sides had.
+fn planned_state(conn: &Connection, link: &Link, event_id: &str) -> Result<Option<SeriesState>> {
+    Ok(match (sync_apply::snapshot(conn, event_id)?, &link.base) {
+        (Some(local), _) => Some(local),
+        (None, Some(base)) if link.state == SyncLinkState::Synced && !base.deleted => {
+            Some(SeriesState {
+                deleted: true,
+                ..base.clone()
+            })
+        }
+        (None, _) => None,
+    })
+}
+
+/// The parts of an unsendable marker: fingerprint, local fingerprint, sentence.
+fn unsendable_parts(last_error: &str) -> Option<(&str, &str, &str)> {
+    let rest = last_error.strip_prefix(UNSENDABLE_PREFIX)?;
+    let (full, rest) = rest.split_once(':')?;
+    let (local, sentence) = rest.split_once(':')?;
+    Some((full, local, sentence))
+}
+
+/// Lets queued changes that wait as unsendable be sent again at the next pass, keeping what
+/// their marker said so that the same refusal is not logged twice.
+/// The events whose change is marked as one the service can't take, and which are no longer
+/// what was refused: their link or state is gone, or the fingerprint differs. Reads only.
+fn stale_unsendable(conn: &Connection) -> Result<Vec<String>> {
+    let marked: Vec<(String, Option<String>)> = {
+        let mut statement = conn
+            .prepare(
+                "SELECT event_id, last_error FROM sync_outbox WHERE next_attempt_at = ?1
+                 ORDER BY event_id",
+            )
+            .map_err(sql_error)?;
+        statement
+            .query_map([UNSENDABLE_SENTINEL], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(sql_error)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(sql_error)?
+    };
+    let mut stale = Vec::new();
+    for (event_id, last_error) in marked {
+        let current = match link_of_event(conn, &event_id)? {
+            Some(link) => match planned_state(conn, &link, &event_id)? {
+                Some(state) => Some(unsendable_fingerprints(conn, &link, &state)?.0),
+                None => None,
+            },
+            None => None,
+        };
+        let told = last_error.as_deref().and_then(unsendable_parts);
+        if current.is_none() || told.map(|(full, _, _)| full) != current.as_deref() {
+            stale.push(event_id);
+        }
+    }
+    Ok(stale)
+}
+
+fn wake_unsendable(conn: &Connection, filter: &str, value: &str) -> Result<usize> {
+    conn.execute(
+        &format!(
+            "UPDATE sync_outbox SET next_attempt_at = NULL
+             WHERE next_attempt_at = ?1 AND {filter}"
+        ),
+        params![UNSENDABLE_SENTINEL, value],
+    )
     .map_err(sql_error)
 }
 
@@ -1384,6 +1515,8 @@ fn reconcile_gone(
             },
             at,
         )?;
+        // Created again, it may be sendable where its update was not.
+        wake_unsendable(tx, "event_id = ?2", event_id)?;
         write_log(
             tx,
             at,
@@ -2565,6 +2698,103 @@ impl PlannerStore {
             .map_err(sql_error)
     }
 
+    /// The calendar service can never take the change `refused` (the event's state as it was
+    /// planned) as it is. Its queue entry stays, out of every pass and of the scheduler's
+    /// count: `next_attempt_at` is [`UNSENDABLE_SENTINEL`] and `last_error` the marker with the
+    /// fingerprints and `sentence`. The marker, the line for the sync log (`entry`, whose detail
+    /// is set here) and the store's revision are one transaction; if it fails, the event stays
+    /// queued as it was. The line is written only when the refused state or the sentence
+    /// differs from the last marker of the entry, so a refusal that comes back after a change
+    /// that doesn't touch the event (a new version on the server) is not logged again.
+    pub(crate) fn sync_push_unsendable(
+        &mut self,
+        event_id: &str,
+        refused: &SeriesState,
+        sentence: &str,
+        entry: &LogEntry<'_>,
+        at: &str,
+    ) -> Result<()> {
+        let tx = write_transaction(&mut self.conn)?;
+        let Some(link) = link_of_event(&tx, event_id)? else {
+            return Ok(());
+        };
+        let (full, local) = unsendable_fingerprints(&tx, &link, refused)?;
+        let before: Option<Option<String>> = tx
+            .query_row(
+                "SELECT last_error FROM sync_outbox WHERE event_id = ?1",
+                [event_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sql_error)?;
+        let told = before
+            .flatten()
+            .as_deref()
+            .and_then(unsendable_parts)
+            .is_some_and(|(_, told_local, told_sentence)| {
+                told_local == local && told_sentence == sentence
+            });
+        queue(&tx, event_id, at)?;
+        tx.execute(
+            "UPDATE sync_outbox SET next_attempt_at = ?2, last_error = ?3 WHERE event_id = ?1",
+            params![
+                event_id,
+                UNSENDABLE_SENTINEL,
+                format!("{UNSENDABLE_PREFIX}{full}:{local}:{sentence}")
+            ],
+        )
+        .map_err(sql_error)?;
+        if !told {
+            write_log(
+                &tx,
+                at,
+                &LogEntry {
+                    detail: Some(sentence),
+                    ..entry.clone()
+                },
+            )?;
+        }
+        bump_store_revision(&tx, at)?;
+        tx.commit().map_err(sql_error)
+    }
+
+    /// Lets every change that waits as unsendable be tried again when something it depended on
+    /// changed: the event (from any path: the app, the command line, an AI app, the file), the
+    /// link (moved, re-linked, created again, a new version from the server, read-only or not)
+    /// or the calendar's read-only switches; or the event left its calendar. Runs at the start
+    /// of every pass. Returns how many were woken.
+    pub(crate) fn sync_wake_unsendable(&mut self, at: &str) -> Result<usize> {
+        if !present(&self.conn)? {
+            return Ok(0);
+        }
+        let tx = write_transaction(&mut self.conn)?;
+        let mut woken = 0;
+        for event_id in stale_unsendable(&tx)? {
+            woken += wake_unsendable(&tx, "event_id = ?2", &event_id)?;
+        }
+        if woken > 0 {
+            bump_store_revision(&tx, at)?;
+        }
+        tx.commit().map_err(sql_error)?;
+        Ok(woken)
+    }
+
+    /// A calendar's complete listing came: every change of it that waits as unsendable is
+    /// tried again.
+    pub(crate) fn sync_wake_unsendable_in(&mut self, calendar_id: &str, at: &str) -> Result<()> {
+        let tx = write_transaction(&mut self.conn)?;
+        let woken = wake_unsendable(
+            &tx,
+            "event_id IN (SELECT event_id FROM sync_links
+                          WHERE calendar_id = ?2 AND event_id IS NOT NULL)",
+            calendar_id,
+        )?;
+        if woken > 0 {
+            bump_store_revision(&tx, at)?;
+        }
+        tx.commit().map_err(sql_error)
+    }
+
     pub(crate) fn sync_write_log(&mut self, at: &str, entry: &LogEntry<'_>) -> Result<()> {
         if !present(&self.conn)? {
             return Ok(());
@@ -2597,11 +2827,40 @@ impl PlannerStore {
                    ORDER BY a.id",
             )
             .map_err(sql_error)?;
-        statement
+        let accounts = statement
             .query_map([at], |row| row.get(0))
             .map_err(sql_error)?
-            .collect::<std::result::Result<_, _>>()
-            .map_err(sql_error)
+            .collect::<std::result::Result<Vec<String>, _>>()
+            .map_err(sql_error)?;
+        drop(statement);
+        // A change the service couldn't take that changed since is work too: the pass wakes it
+        // when it starts to push. Found here without writing.
+        let stale = stale_unsendable(&self.conn)?;
+        if stale.is_empty() {
+            return Ok(accounts);
+        }
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT a.id FROM sync_links l
+                   JOIN sync_calendars c ON c.id = l.calendar_id
+                   JOIN sync_accounts a ON a.id = c.account_id
+                   WHERE l.event_id = ?1
+                     AND c.enabled = 1 AND c.missing = 0 AND a.status = 'active'",
+            )
+            .map_err(sql_error)?;
+        let mut accounts = accounts;
+        for event_id in stale {
+            let found: Vec<String> = statement
+                .query_map([&event_id], |row| row.get(0))
+                .map_err(sql_error)?
+                .collect::<std::result::Result<_, _>>()
+                .map_err(sql_error)?;
+            accounts.extend(found);
+        }
+        accounts.sort();
+        accounts.dedup();
+        Ok(accounts)
     }
 
     /// Where `event_id` (an event, or an edited occurrence of one) is synced, if it is.
@@ -2622,19 +2881,32 @@ impl PlannerStore {
             .prepare(
                 "SELECT l.event_id, l.calendar_id, c.account_id, l.state, l.read_only,
                         c.server_read_only, c.user_read_only,
-                        EXISTS(SELECT 1 FROM sync_outbox o WHERE o.event_id = l.event_id)
+                        o.event_id IS NOT NULL,
+                        CASE WHEN o.next_attempt_at = ?1 THEN o.last_error END
                  FROM sync_links l JOIN sync_calendars c ON c.id = l.calendar_id
+                 LEFT JOIN sync_outbox o ON o.event_id = l.event_id
                  WHERE l.event_id IS NOT NULL ORDER BY l.id",
             )
             .map_err(sql_error)?;
+        // A marked change that changed since waits to be sent again, as the next pass will.
+        let stale = stale_unsendable(&self.conn)?;
         statement
-            .query_map([], |row| {
+            .query_map([UNSENDABLE_SENTINEL], |row| {
+                let event_id: String = row.get(0)?;
                 let state: String = row.get(3)?;
                 let reason: Option<String> = row.get(4)?;
                 let server: bool = row.get(5)?;
                 let user: bool = row.get(6)?;
+                let queued: bool = row.get(7)?;
+                let marker: Option<String> = row.get(8)?;
+                let marker = marker.filter(|_| !stale.contains(&event_id));
+                let unsendable = marker.as_deref().map(|marker| {
+                    unsendable_parts(marker)
+                        .map(|(_, _, sentence)| sentence.to_string())
+                        .unwrap_or_default()
+                });
                 Ok(EventSyncInfo {
-                    event_id: row.get(0)?,
+                    event_id,
                     calendar_id: row.get(1)?,
                     account_id: row.get(2)?,
                     state: SyncLinkState::parse(&state),
@@ -2647,7 +2919,8 @@ impl PlannerStore {
                             ReadOnlyReason::parse(&value).unwrap_or(ReadOnlyReason::Unreadable)
                         })
                     },
-                    pending: row.get(7)?,
+                    pending: queued && unsendable.is_none(),
+                    unsendable,
                 })
             })
             .map_err(sql_error)?
@@ -2911,7 +3184,9 @@ fn link_new_event(
         params![calendar_id, uid, event.id, event.title, at],
     )
     .map_err(sql_error)?;
-    queue(tx, &event.id, at)
+    queue(tx, &event.id, at)?;
+    // A queue entry left waiting as unsendable is for another calendar: this one is tried.
+    wake_unsendable(tx, "event_id = ?2", &event.id).map(drop)
 }
 
 /// Refuses a change to an event that is read-only in Mosaic, saying why. `event_id` may be an
@@ -3128,8 +3403,9 @@ impl PlannerService {
     /// The accounts that have something to send now, by id. None in a copy of the vault that
     /// doesn't sync.
     pub fn sync_outbound_accounts(&self) -> Result<Vec<String>> {
+        let home = self.home_vault()?.0.unwrap_or(true);
         let accounts = self.store()?.sync_outbound_accounts(&super::now())?;
-        if accounts.is_empty() || self.home_vault()?.0.unwrap_or(true) {
+        if accounts.is_empty() || home {
             return Ok(accounts);
         }
         Ok(Vec::new())
@@ -3137,6 +3413,23 @@ impl PlannerService {
 
     pub fn sync_event_info(&self, event_id: &str) -> Result<Option<EventSyncInfo>> {
         self.store()?.sync_event_info(event_id)
+    }
+
+    /// Marks an event's queued change as one its service can't take, as a pass does when the
+    /// provider says so (tests of the app: no shipped provider does yet).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn sync_mark_unsendable(&self, event_id: &str, sentence: &str) -> Result<()> {
+        let mut store = self.write_store()?;
+        let state = sync_apply::snapshot(&store.conn, event_id)?
+            .ok_or_else(|| Error::NotFound(format!("planner event/{event_id}")))?;
+        let entry = LogEntry {
+            event_id: Some(event_id),
+            title: &state.master.title,
+            action: "push_update",
+            result: "failed",
+            ..LogEntry::default()
+        };
+        store.sync_push_unsendable(event_id, &state, sentence, &entry, &super::now())
     }
 
     pub fn sync_event_infos(&self) -> Result<Vec<EventSyncInfo>> {

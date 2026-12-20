@@ -6,7 +6,7 @@
 //! seen, and after every write the item is read back. So a pass that stops anywhere (a crash, a
 //! lost connection, the app quitting) is simply run again.
 
-use super::model::{DecodeContext, RemoteCalendar, RemoteItem};
+use super::model::{DecodeContext, RemoteCalendar, RemoteItem, SeriesState};
 use super::provider::{ChangeSet, EncodeRequest, ProviderError, SetupProblem, SyncProvider};
 use crate::calendar_subscriptions::SecretStore;
 use crate::error::{Error, Result};
@@ -949,6 +949,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             other => other.map_err(Stop::Provider)?,
         };
         self.checkpoint(SyncStep::ChangesFetched)?;
+        let full = matches!(changes, ChangeSet::Full { .. });
         let (changed, mut removed, next_cursor, partial) = match changes {
             // Not everything yet: what came is taken in, nothing is concluded from what didn't.
             ChangeSet::Partial { changed } => (changed, Vec::new(), None, true),
@@ -1161,6 +1162,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             let mut store = self.planner.write_store()?;
             // The position moves only now: a pass that stopped earlier pulls the same again.
             store.sync_calendar_result(&calendar.id, Some(next_cursor.as_deref()), None, &at)?;
+            if full {
+                // Everything was listed again: what waited as unsendable is tried again.
+                store.sync_wake_unsendable_in(&calendar.id, &at)?;
+            }
             if tripped || calendar.needs_confirmation.is_some() {
                 store.sync_set_guard(&calendar.id, None, Some(SyncDirection::Pull), &at)?;
             }
@@ -1176,6 +1181,13 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         dry_run: bool,
         entry: &mut CalendarSyncReport,
     ) -> std::result::Result<(), Stop> {
+        if !dry_run {
+            // Changes the service couldn't take are tried again where something they depended
+            // on changed, also in this pass's pull (a new version, the event created again).
+            self.planner
+                .write_store()?
+                .sync_wake_unsendable(&self.at())?;
+        }
         let queued = self
             .planner
             .store()?
@@ -1402,6 +1414,34 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             .sync_push_failed(event_id, &message, &retry_at)
     }
 
+    /// The service can never take this change as it is: nothing of it was sent, and the event
+    /// waits, out of the queue's work, until it, its link or its calendar changes.
+    fn unsendable(
+        &self,
+        calendar: &SyncCalendar,
+        event_id: &str,
+        refused: &SeriesState,
+        action: &str,
+        sentence: &str,
+    ) -> Result<()> {
+        self.planner.write_store()?.sync_push_unsendable(
+            event_id,
+            refused,
+            sentence,
+            &LogEntry {
+                account_id: Some(&calendar.account_id),
+                calendar_id: Some(&calendar.id),
+                event_id: Some(event_id),
+                title: &refused.master.title,
+                event_time: Some(&refused.master.start),
+                action,
+                result: "failed",
+                detail: None,
+            },
+            &self.at(),
+        )
+    }
+
     /// Does what `plan` says for one queued event. `true`: look at the event again in this pass.
     #[allow(clippy::too_many_arguments)]
     async fn push_one(
@@ -1492,6 +1532,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                     now: self.clock.now(),
                 }) {
                     Ok(payload) => payload,
+                    Err(ProviderError::Unsendable(sentence)) => {
+                        self.unsendable(calendar, event_id, &local, "push_create", sentence)?;
+                        return Ok(false);
+                    }
                     Err(error) => {
                         self.event_failed(
                             calendar,
@@ -1595,6 +1639,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                         )?;
                         Ok(false)
                     }
+                    Err(ProviderError::Unsendable(sentence)) => {
+                        self.unsendable(calendar, event_id, &local, "push_create", sentence)?;
+                        Ok(false)
+                    }
                     Err(error) if stops_account(&error) => Err(self.write_stopped(
                         calendar,
                         event_id,
@@ -1633,6 +1681,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                     now: self.clock.now(),
                 }) {
                     Ok(payload) => payload,
+                    Err(ProviderError::Unsendable(sentence)) => {
+                        self.unsendable(calendar, event_id, &local, "push_update", sentence)?;
+                        return Ok(false);
+                    }
                     Err(error) => {
                         self.event_failed(
                             calendar,
@@ -1690,6 +1742,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                         self.refused_unchanged(calendar, &link, version, (title, time))?;
                         self.checkpoint(SyncStep::ReadBack)?;
                         Ok(true)
+                    }
+                    Err(ProviderError::Unsendable(sentence)) => {
+                        self.unsendable(calendar, event_id, &local, "push_update", sentence)?;
+                        Ok(false)
                     }
                     Err(error) if stops_account(&error) => Err(self.write_stopped(
                         calendar,
@@ -1764,6 +1820,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                         self.refused_unchanged(calendar, &link, version, (title, time))?;
                         self.checkpoint(SyncStep::ReadBack)?;
                         Ok(true)
+                    }
+                    Err(ProviderError::Unsendable(sentence)) => {
+                        self.unsendable(calendar, event_id, &local, "push_delete", sentence)?;
+                        Ok(false)
                     }
                     Err(error) if stops_account(&error) => Err(self.write_stopped(
                         calendar,

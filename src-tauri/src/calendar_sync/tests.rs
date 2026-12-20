@@ -2240,3 +2240,42 @@ fn the_change_event_matches_the_shared_wire_fixture() {
         Some(fixture["calendar-sync-changed"].clone())
     );
 }
+
+#[test]
+fn a_change_the_service_cant_take_is_counted_on_its_account_and_starts_no_pass() {
+    let (bench, account) = Bench::synced(1);
+    let planner = bench.planner();
+    let calendar = account.calendars[0].clone();
+    let created = service::create_event(planner, new_event("Not sendable"), &calendar.id).unwrap();
+    assert_eq!(
+        service::outbound_accounts(planner, &bench.shared),
+        std::slice::from_ref(&account.id)
+    );
+    // The core marks the queue entry when a service refuses a change for good (as no shipped
+    // provider does yet).
+    planner
+        .sync_mark_unsendable(&created.id, "it can not take this")
+        .unwrap();
+    let info = service::event_infos(planner)
+        .unwrap()
+        .into_iter()
+        .find(|info| info.event_id == created.id)
+        .unwrap();
+    // Not waiting to be sent, not a refused create: a change the service can't take.
+    assert!(!info.pending && !info.create_refused);
+    assert_eq!(info.unsendable.as_deref(), Some("it can not take this"));
+    assert_eq!(bench.account(&account.id).unsendable, 1);
+    // Nothing asks for a pass for it, and Sync now sends nothing.
+    assert!(service::outbound_accounts(planner, &bench.shared).is_empty());
+    bench.server.take_requests();
+    bench.sync_now(&account.id);
+    assert!(
+        bench
+            .server
+            .take_requests()
+            .iter()
+            .all(|request| request.method != "PUT"),
+        "a refused change was sent"
+    );
+    assert_eq!(bench.account(&account.id).unsendable, 1);
+}

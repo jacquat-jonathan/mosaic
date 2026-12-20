@@ -117,6 +117,31 @@ at once). Any other failure (unreachable, a setup problem, a refusal) does not h
 pass back at all. A person's pass that fails is counted like any other, so the next wait is
 longer.
 
+### A change the service can't take
+
+A change refused with `ProviderError::Unsendable` stays in `sync_outbox` with a marker:
+`next_attempt_at` is `UNSENDABLE_SENTINEL` (`9999-12-31T00:00:00Z`) and `last_error` holds
+`unsendable:<fingerprint>:<local fingerprint>:<sentence>`. Both fingerprints are short hashes,
+never text of the event: the first covers everything the refused attempt depended on (the
+event's planned state, its calendar, the link's state, remote id and version, and the read-only
+switches of the link and the calendar), the second only the event's own planned state. The
+marker is written with its log line in one transaction (`PlannerService::sync_push_unsendable`),
+so it survives the 5000-line cap of the log and a restart.
+
+A marked entry is woken (its `next_attempt_at` cleared, its `last_error` kept) when anything the
+first fingerprint covers is no longer what it was: at the start of every push
+(`sync_wake_unsendable`), after a complete listing of its calendar (`sync_wake_unsendable_in`),
+when the server removes the item of a new event, and when a local event is moved into a
+calendar. Until then, `sync_outbound_accounts` and `EventSyncInfo` already count such a change
+as queued again (they compare the fingerprint and write nothing), so an edit wakes the app's
+scheduler as any other does. That catches an edit in
+the editor, through MCP or the CLI, one written straight into the database, a change pulled from
+the server, a calendar switched to read-only and back, and a new version on the server. A woken
+change is tried once more; if it is refused again the log gets a new line only when the event
+itself or the sentence changed, so a calendar that moves does not fill the log with the same
+refusal. `EventSyncInfo::unsendable` carries the sentence (and `pending` is false while it is
+set); the app counts such events per account.
+
 The engine does not schedule anything. The app decides when to run a pass, and must run **at
 most one pass per account at a time**. `PlannerService::sync_has_outbound_work()` says whether
 a pass would have something to send now.
@@ -432,6 +457,15 @@ pub trait SyncProvider: Sync {
   - `SecretMissing`: the Keychain confirmed the account's secret is not in it. Only the
     stand-in provider of [Secrets](#secrets) returns it; the account waits for credentials
     with the error's sentence, and no failure is counted.
+  - `Unsendable(sentence)`: the service can't take this change as it is (a rule of its own,
+    say a repetition it can't express), and sending it again unchanged would be refused
+    again. `encode` may return it before anything is sent, and `create`, `update` and
+    `delete` after the service refused. Nothing of the change is sent; the event is
+    **marked** in its queue entry and left out of every pass until it changes; the pass and
+    the account go on as if it had not been queued (no failure counted, no wait, no
+    `create_refused`). The sentence is the provider's own fixed text and is shown to the
+    person; it never carries what the event says. See
+    [A change the service can't take](#a-change-the-service-cant-take).
 - `calendar_addresses(calendar)` gives the addresses that count as the account's own in one
   calendar only. The engine adds them to `own_addresses` when it reads that calendar's items.
 - `decode` reports why a series is read-only (`RemoteSeries::read_only`). The scheduling rules
@@ -1048,7 +1082,7 @@ Everything is in the vault's `.mosaic/planner.sqlite3`, in tables of sync's own:
 | `sync_accounts` | Accounts: provider (`caldav`, `google`), name, settings JSON, status (`active`, `needs_credentials`, `needs_setup`, `disabled`), failure count, wait-until, last result. |
 | `sync_calendars` | Calendars: remote id, name, colour, switches, cursor, last result, held-back deletions and their approval. |
 | `sync_links` | One row per remote series: calendar, UID, event id, remote id, version, payload, base, state (`synced`, `pending_create`, `gone`), read-only reason. |
-| `sync_outbox` | The outbound queue: event id, attempts, last error, next attempt. For a new event the server refuses, `attempts` is the count of refusals running (see [Google's calendars](#googles-calendars)). |
+| `sync_outbox` | The outbound queue: event id, attempts, last error, next attempt. For a new event the server refuses, `attempts` is the count of refusals running (see [Google's calendars](#googles-calendars)). A change the service can't take is marked in the entry itself (see [A change the service can't take](#a-change-the-service-cant-take)). |
 | `sync_conflicts` | Versions that sync replaced. Open ones are kept until restored or dismissed; of the resolved ones the newest 200 (`SYNC_RESOLVED_CONFLICT_LIMIT`). |
 | `sync_log` | The newest 5000 entries (`SYNC_LOG_LIMIT`): every write to the server (`push_create`, `push_update`, `push_delete`, with `ok`, `failed` or `conflict`), every change or deletion pulled into an existing event (`pull_update`, `pull_delete`, `pull_restore`), every `conflict` and `guard` decision, and account and calendar failures, each with event title, event time and result. Events merely added from the server are not logged (a first import would push everything else out). No addresses, no user names, no secrets. |
 
@@ -1074,7 +1108,9 @@ sync and to read sync data, and otherwise behaves like a Mosaic from before sync
 
 Google accounts added no table and no column: an account's provider and settings were already
 free-form, "cannot read changes" is worked out from the log, and the planner's version is
-still 7. The one change to a table is the list of statuses `sync_accounts` allows, which now
+still 7. A change the service can't take is marked in columns `sync_outbox` already had; an
+older Mosaic reads the marker as a retry planned for the year 9999 and sends nothing of it,
+which is what a current one does too. The one change to a table is the list of statuses `sync_accounts` allows, which now
 includes `needs_setup`. No released Mosaic has created that table, so there is no vault with
 the shorter list outside a development build of this branch, and nothing migrates the table
 (`CREATE TABLE IF NOT EXISTS` leaves an existing one as it is). In such a vault a Google

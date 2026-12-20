@@ -228,6 +228,7 @@ export function accountView(account: MockSyncAccount): SyncAccountView {
     ...structuredClone(rest),
     // Asked only of an account that waits to be signed in again, as in the host.
     needs_client: account.kind === "google" && account.status === "needs_credentials" && !googleClientReady(),
+    unsendable: M.sync.links.filter((link) => link.account_id === account.id && link.unsendable !== null).length,
     calendars: calendars.map(calendarView),
   };
 }
@@ -282,8 +283,9 @@ export function eventView(link: MockSyncLink): SyncEventView {
     state: link.state,
     read_only: reason,
     read_only_explanation: reason ? EXPLANATIONS[reason] : null,
-    pending: link.pending,
-    create_refused: link.create_refused,
+    pending: link.pending && link.unsendable === null,
+    create_refused: link.create_refused && link.unsendable === null,
+    unsendable: link.unsendable,
   };
 }
 
@@ -352,6 +354,7 @@ function pulled(calendar: MockSyncCalendar, item: MockRemoteEvent): PlannerEvent
     read_only: item.read_only,
     pending: false,
     create_refused: false,
+    unsendable: null,
     seen: JSON.stringify(item),
   });
   return event;
@@ -472,6 +475,7 @@ export function mockSyncPass(account: MockSyncAccount) {
       }
       link.state = "gone";
       link.pending = false;
+      link.unsendable = null;
       changed = true;
     }
     for (const item of calendar.remote) {
@@ -504,6 +508,7 @@ export function mockSyncPass(account: MockSyncAccount) {
         });
         log(calendar, "conflict", "conflict", item.title, event);
         link.pending = false;
+        link.unsendable = null;
       } else log(calendar, "pull_update", "ok", item.title, event);
       Object.assign(event, eventFields(input(item)), { revision: event.revision + 1, updated_at: at });
       link.read_only = item.read_only;
@@ -511,7 +516,8 @@ export function mockSyncPass(account: MockSyncAccount) {
       changed = true;
     }
     if (!wasFirst && !calendar.server_read_only && !calendar.user_read_only)
-      for (const link of links.filter((candidate) => candidate.pending)) {
+      // A change the service can't take waits for the next change (the core's marker).
+      for (const link of links.filter((candidate) => candidate.pending && candidate.unsendable === null)) {
         const event = eventOf(link);
         if (!event) continue;
         const index = calendar.remote.findIndex((item) => item.uid === link.uid);
@@ -546,7 +552,8 @@ export function mockSyncPass(account: MockSyncAccount) {
     account.status_detail = null;
   }
   if (changed) plannerChanged([]);
-  if (first && M.sync.links.some((link) => link.account_id === account.id && link.pending)) mockSyncPass(account);
+  if (first && M.sync.links.some((link) => link.account_id === account.id && link.pending && link.unsendable === null))
+    mockSyncPass(account);
 }
 
 /** Something about the accounts changed: the views ask for the overview again. */
@@ -610,6 +617,8 @@ export function mockSyncEdited(eventId: string) {
   if (link.state === "gone") link.state = "pending_create";
   link.pending = true;
   link.create_refused = false;
+  // A change the service couldn't take is tried again after the next change.
+  link.unsendable = null;
 }
 
 /** Puts an event into a synced calendar, as `sync_create_event_in_calendar` and the move do. */
@@ -623,6 +632,7 @@ export function mockSyncLink(event: PlannerEvent, calendar: MockSyncCalendar): M
     read_only: null,
     pending: true,
     create_refused: false,
+    unsendable: null,
     seen: null,
   };
   M.sync.links.push(link);
@@ -697,6 +707,15 @@ export function mockCalendarSync(a: Record<string, unknown>): unknown {
       if (!link) throw err("not_found", "mock: that event is not in a synced calendar");
       link.pending = false;
       link.create_refused = true;
+      syncChanged();
+      return null;
+    }
+    case "unsendable": {
+      // The service refuses the event's queued change for good, as a provider's `Unsendable` does.
+      const link = M.sync.links.find((candidate) => candidate.event_id === a.event_id);
+      if (!link) throw err("not_found", "mock: that event is not in a synced calendar");
+      link.pending = true;
+      link.unsendable = String(a.sentence);
       syncChanged();
       return null;
     }

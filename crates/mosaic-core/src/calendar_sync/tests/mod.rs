@@ -14,6 +14,7 @@ mod oauth;
 mod property;
 mod safety;
 mod scenarios;
+mod seams;
 mod storage;
 
 use super::caldav::{self as dav, CalDavProvider, ConnectRequest};

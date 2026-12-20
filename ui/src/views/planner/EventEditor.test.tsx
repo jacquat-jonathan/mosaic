@@ -561,6 +561,7 @@ describe("synced calendars", () => {
     read_only_explanation: null,
     pending: false,
     create_refused: false,
+    unsendable: null,
     ...over,
   });
 

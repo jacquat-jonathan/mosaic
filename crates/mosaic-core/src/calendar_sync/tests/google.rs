@@ -234,6 +234,10 @@ fn every_scenario_and_safety_test_runs_with_a_google_account_too() {
             "the sign-in itself, against the fake sign-in service; no calendar in it",
         ),
         (
+            "seams.rs",
+            "what the engine does with a stub provider's answers that no shipped provider gives yet",
+        ),
+        (
             "storage.rs",
             "what the sync tables survive (rows deleted outright, missing triggers, old records), \
              done to the database behind the engine's back: nothing of it reaches a provider",
@@ -1578,6 +1582,7 @@ fn an_event_google_refuses_three_passes_running_is_left_alone_until_it_is_change
         state: SyncLinkState::PendingCreate,
         read_only: None,
         pending: true,
+        unsendable: None,
     };
     // Refused without the "this identity is taken" precondition, and a search by identity
     // finds nothing (Google remembers the identity of an event in its own trash). Once is
@@ -1714,6 +1719,7 @@ fn refused_event(bench: &Bench, title: &str) -> (PlannerEvent, EventSyncInfo) {
         state: SyncLinkState::PendingCreate,
         read_only: None,
         pending: true,
+        unsendable: None,
     };
     (event, pending)
 }
@@ -1979,6 +1985,7 @@ fn a_search_for_a_refused_event_that_fails_is_not_read_as_the_server_having_none
         state: SyncLinkState::PendingCreate,
         read_only: None,
         pending: true,
+        unsendable: None,
     };
     // A listing that says on the calendar's own entry that it is not all of it.
     let cut_short = format!(

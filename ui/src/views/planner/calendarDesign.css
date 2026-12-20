@@ -213,8 +213,11 @@
 }
 
 /* An event whose change the calendar service can't take (see eventMarks.tsx). */
+/* The warning tone, as the editor's and the account card's notices about the same change: nothing
+   is lost, it is waiting for the person. The notices' tone is a surface colour; on a small mark
+   the warning colour is the callouts' own. */
 .planner-unsent-mark {
   flex-shrink: 0;
   margin-left: 4px;
-  color: var(--mds-danger, var(--muted));
+  color: var(--callout-warning);
 }

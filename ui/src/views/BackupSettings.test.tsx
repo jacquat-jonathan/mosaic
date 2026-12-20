@@ -1,0 +1,172 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import { api } from "../ipc/api";
+import type { BackupCreated } from "../ipc/types";
+import { BackupSettings, MIN_PASSPHRASE_CHARS } from "./BackupSettings";
+import { DesignSystemScope } from "./DesignSystemScope";
+
+const PASSPHRASE = "correct horse battery staple";
+const made = (path: string, encrypted: boolean): BackupCreated => ({
+  path,
+  encrypted,
+  files: 3,
+  private_state: false,
+  warnings: [],
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+async function openDialog() {
+  const user = userEvent.setup();
+  render(
+    <DesignSystemScope>
+      <BackupSettings vaultName="Vault" />
+    </DesignSystemScope>,
+  );
+  await user.click(screen.getByRole("button", { name: "Back up…" }));
+  const dialog = await screen.findByRole("dialog", { name: "Back up this vault" });
+  return { user, dialog };
+}
+const field = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
+const save = () => screen.getByRole("button", { name: "Choose where to save…" });
+
+test("a plain backup asks for no passphrase and sends none", async () => {
+  const create = vi.spyOn(api, "createBackup").mockImplementation(async (path) => made(path, false));
+  const { user } = await openDialog();
+  expect(screen.queryByLabelText("Passphrase")).toBeNull();
+  expect(screen.queryByText(/no way to recover/)).toBeNull();
+  await user.click(screen.getByRole("switch", { name: "Include private state" }));
+  await user.click(save());
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+  const [destination, includePrivate, passphrase] = create.mock.calls[0];
+  expect(destination).toMatch(/^\/Backups\/Vault backup \d{4}-\d\d-\d\d \d{4}$/);
+  expect(includePrivate).toBe(true);
+  expect(passphrase).toBeNull();
+  expect(await screen.findByText("Backup saved.")).toBeTruthy();
+  expect(screen.getByText(/not encrypted/)).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("encrypting warns that a lost passphrase can't be recovered, and hides what is typed", async () => {
+  const { user } = await openDialog();
+  await user.click(screen.getByRole("switch", { name: "Encrypt with a passphrase" }));
+  expect(screen.getByText(/no way to recover this backup if you lose the passphrase/)).toBeTruthy();
+  expect(screen.getByText(new RegExp(`At least ${MIN_PASSPHRASE_CHARS} characters`))).toBeTruthy();
+  for (const name of ["Passphrase", "Repeat passphrase"]) {
+    expect(field(name).type).toBe("password");
+    expect(field(name).autocomplete).toBe("off");
+    expect(field(name).getAttribute("spellcheck")).toBe("false");
+  }
+  const toggle = screen.getByRole("button", { name: "Show passphrase" });
+  expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  await user.click(toggle);
+  expect(field("Passphrase").type).toBe("text");
+  expect(field("Repeat passphrase").type).toBe("text");
+  await user.click(screen.getByRole("button", { name: "Hide passphrase" }));
+  expect(field("Passphrase").type).toBe("password");
+});
+
+test("a passphrase that is too short or typed differently is refused before anything is saved", async () => {
+  const create = vi.spyOn(api, "createBackup").mockImplementation(async (path) => made(path, true));
+  const { user } = await openDialog();
+  await user.click(screen.getByRole("switch", { name: "Encrypt with a passphrase" }));
+
+  await user.type(field("Passphrase"), "elevenchars");
+  await user.type(field("Repeat passphrase"), "elevenchars");
+  await user.click(save());
+  expect(await screen.findByText("Use at least 12 characters for the passphrase.")).toBeTruthy();
+  expect(field("Passphrase").getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(field("Passphrase"));
+
+  // Long enough now, with no rule about what it is made of; the repeat no longer matches.
+  await user.type(field("Passphrase"), "x");
+  expect(screen.queryByText("Use at least 12 characters for the passphrase.")).toBeNull();
+  await user.click(save());
+  expect(await screen.findByText("The two passphrases differ.")).toBeTruthy();
+  expect(field("Repeat passphrase").getAttribute("aria-invalid")).toBe("true");
+  expect(create).not.toHaveBeenCalled();
+
+  await user.type(field("Repeat passphrase"), "x");
+  await user.click(save());
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+  expect(create.mock.calls[0][2]).toBe("elevencharsx");
+});
+
+test("the passphrase is handed over once and is gone from the page before the backup finishes", async () => {
+  let finish!: (result: BackupCreated) => void;
+  const create = vi.spyOn(api, "createBackup").mockImplementation(
+    (path) =>
+      new Promise<BackupCreated>((resolve) => {
+        finish = () => resolve(made(path, true));
+      }),
+  );
+  const { user } = await openDialog();
+  await user.click(screen.getByRole("switch", { name: "Encrypt with a passphrase" }));
+  await user.type(field("Passphrase"), PASSPHRASE);
+  await user.type(field("Repeat passphrase"), PASSPHRASE);
+  await user.click(screen.getByRole("button", { name: "Show passphrase" }));
+  await user.click(save());
+
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+  const [destination, includePrivate, passphrase] = create.mock.calls[0];
+  expect(destination).toMatch(/^\/Backups\/Vault backup .*\.mosaic-backup\.age$/);
+  expect(includePrivate).toBe(false);
+  expect(passphrase).toBe(PASSPHRASE);
+  // Still backing up: the fields are already empty and hidden again, and nothing can be typed or sent.
+  expect(field("Passphrase").value).toBe("");
+  expect(field("Repeat passphrase").value).toBe("");
+  expect(field("Passphrase").type).toBe("password");
+  expect(document.body.innerHTML).not.toContain(PASSPHRASE);
+  expect((screen.getByRole("button", { name: "Backing up…" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
+
+  finish(made(destination, true));
+  expect(await screen.findByText("Encrypted backup saved.")).toBeTruthy();
+  expect(screen.getByText(/Keep the passphrase/)).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.body.innerHTML).not.toContain(PASSPHRASE);
+  expect(create).toHaveBeenCalledTimes(1);
+});
+
+test("a failed backup says why, without the passphrase, and asks for it again", async () => {
+  vi.spyOn(api, "createBackup").mockRejectedValue({ code: "invalid", message: "backup destination already exists" });
+  const { user } = await openDialog();
+  await user.click(screen.getByRole("switch", { name: "Encrypt with a passphrase" }));
+  await user.type(field("Passphrase"), PASSPHRASE);
+  await user.type(field("Repeat passphrase"), PASSPHRASE);
+  await user.click(save());
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toMatch(/already exists/i);
+  expect(screen.getByRole("dialog", { name: "Back up this vault" })).toBeTruthy();
+  expect(field("Passphrase").value).toBe("");
+  expect(field("Repeat passphrase").value).toBe("");
+  expect(document.body.innerHTML).not.toContain(PASSPHRASE);
+  // No error about the emptied fields until the person tries again.
+  expect(screen.queryByText(/Use at least 12 characters for the passphrase/)).toBeNull();
+  expect((save() as HTMLButtonElement).disabled).toBe(false);
+});
+
+test("cancelling, or turning encryption off, forgets what was typed", async () => {
+  const create = vi.spyOn(api, "createBackup");
+  const { user } = await openDialog();
+  const encrypt = screen.getByRole("switch", { name: "Encrypt with a passphrase" });
+  await user.click(encrypt);
+  await user.type(field("Passphrase"), PASSPHRASE);
+  await user.click(encrypt);
+  await user.click(encrypt);
+  expect(field("Passphrase").value).toBe("");
+
+  await user.type(field("Passphrase"), PASSPHRASE);
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.body.innerHTML).not.toContain(PASSPHRASE);
+  await user.click(screen.getByRole("button", { name: "Back up…" }));
+  await user.click(await screen.findByRole("switch", { name: "Encrypt with a passphrase" }));
+  expect(field("Passphrase").value).toBe("");
+  expect(create).not.toHaveBeenCalled();
+});

@@ -466,6 +466,62 @@ fn listed_tools(c: &mut Client) -> Vec<(String, usize)> {
         .collect()
 }
 
+/// A backup passphrase is the person's secret: it is typed in the app or the terminal and passes
+/// through no AI tool. No tool makes, opens or restores a backup bundle, and none has an argument
+/// a passphrase or password could travel in.
+#[test]
+fn no_tool_makes_or_opens_a_backup_or_takes_a_passphrase() {
+    fn secret_arguments(schema: &Value, found: &mut Vec<String>) {
+        match schema {
+            Value::Object(map) => {
+                if let Some(Value::Object(properties)) = map.get("properties") {
+                    let secret = |name: &&String| {
+                        let name = name.to_lowercase();
+                        ["passphrase", "password", "secret"]
+                            .iter()
+                            .any(|word| name.contains(word))
+                    };
+                    found.extend(properties.keys().filter(secret).cloned());
+                }
+                map.values()
+                    .for_each(|value| secret_arguments(value, found));
+            }
+            Value::Array(items) => items.iter().for_each(|item| secret_arguments(item, found)),
+            _ => {}
+        }
+    }
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let list = c.request("tools/list", json!({}));
+    let tools = list["result"]["tools"].as_array().unwrap();
+    assert!(tools.len() > 50, "the full tool list");
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        assert!(
+            !name.contains("backup") && !name.contains("encrypt") && !name.contains("decrypt"),
+            "{name}: backups are made and restored by the person, in the app or a terminal"
+        );
+        let mut found = Vec::new();
+        secret_arguments(&tool["inputSchema"], &mut found);
+        assert!(found.is_empty(), "{name} takes {found:?}");
+    }
+    // Asking for one anyway is refused, and writes nothing.
+    let out = dir.path().join("out.mosaic-backup.age");
+    for tool in ["backup_create", "create_backup", "backup_restore"] {
+        let res = c.request(
+            "tools/call",
+            json!({ "name": tool, "arguments": {
+                "destination": out, "passphrase": "correct horse battery staple"
+            }}),
+        );
+        assert!(
+            res["error"].is_object() || res["result"]["isError"] == true,
+            "{tool}: {res}"
+        );
+    }
+    assert!(!out.exists());
+}
+
 /// `--tools` leaves out whole groups: they are neither listed nor callable, and the server says so.
 #[test]
 fn a_server_limited_to_some_tool_sets_offers_only_those() {
@@ -3149,11 +3205,12 @@ fn tauri_commands_are_covered_by_mcp() {
     const DOC: &str = "docs/MCP_COVERAGE.md";
     const SLICES: [&str; 6] = ["M2", "M3", "M4", "M5", "M6", "M7"];
     /// Never MCP tools, whatever later slices do (see the doc's Exclusions).
-    const HARD: [&str; 4] = [
+    const HARD: [&str; 5] = [
         "accept_proposal",
         "reject_proposal",
         "set_agent_rules",
         "tessera_set_max_chain_depth",
+        "backup_create",
     ];
     let doc = repo_file(DOC);
     let tools = tool_names();

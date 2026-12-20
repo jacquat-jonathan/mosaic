@@ -157,6 +157,12 @@ for an agent must do the same.
 - `tessera_approve`: allowing a workflow definition to run on its own on this Mac is the person's
   consent; an agent could otherwise approve a definition it wrote. Core refuses it for non-app
   sources.
+- `backup_create`, and anything else that would take a backup passphrase: secrets never pass
+  through AI tools. A passphrase handed to a tool would sit in the model's context, the client's
+  logs and the conversation history. No tool makes, opens or restores a backup bundle, encrypted or
+  not; `no_tool_makes_or_opens_a_backup_or_takes_a_passphrase` fails if one appears or if any tool
+  grows a passphrase, password or secret argument. Backups are the person's own action: Settings ›
+  Vault folders › Backup, or `mosaic backup` in a terminal (see [Command line](#command-line)).
 
 **Other exclusions**, by reason:
 
@@ -346,6 +352,7 @@ names in Notes are proposals for the slice, not commitments.
 | `planner_export` | `export_planner` | returns the JSON or CSV content, in pages with a cursor when large |
 | `planner_export_file` | excluded (writes a host file chosen in a save dialog; `export_planner` returns the content) | |
 | `planner_restore_backup` | excluded (replaces the whole planner database; not undoable) | |
+| `backup_create` | excluded (hard: carries the backup passphrase, and secrets never pass through AI tools; a bundle is written outside the vault, where the person chose) | CLI `mosaic backup create`, terminal only |
 | `calendar_subscriptions` | `list_calendar_subscriptions` | no URL in any output |
 | `add_calendar_subscription` | `add_calendar_subscription` | scope `subscriptions:` |
 | `update_calendar_subscription` | `update_calendar_subscription` | partial update; scope `subscriptions:` |
@@ -614,6 +621,13 @@ several ids is refused as `invalid` (exit 1) and names them; one that fits none 
 | `vault_guide` | `mosaic guide` |
 | `withdraw_proposal` | `mosaic withdraw` |
 <!-- cli:end -->
+
+`mosaic backup create` and `mosaic backup restore` have no MCP tool, so they are not in the table:
+they are **terminal only**. A recovery bundle is written outside the vault, restoring one makes a new
+vault, and an encrypted bundle needs its passphrase, which is typed on the terminal (not shown) or
+read from `--passphrase-file` or `--passphrase-stdin`. It is never an argument, an environment
+variable or a `mosaic call` argument, and `mosaic backup` refuses to run for a restricted workflow
+(`--may-change`). See [RECOVERY.md](RECOVERY.md).
 
 Known differences between the surfaces: the app toggles bookmarks through the core like the CLI and
 MCP, but still saves the whole list to reorder it or follow a rename; the 20 MB import limit belongs

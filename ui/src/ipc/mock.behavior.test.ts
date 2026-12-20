@@ -9,6 +9,7 @@ import type {
   TemplatePreview,
 } from "./types";
 import { finishMockRun, mockCommands, mockInvoke, mockPropose } from "./mock";
+import { M } from "./mock/state";
 
 // Seed the mock's relative daily notes before import so fixed-format fixtures stay deterministic.
 const fixtureTime = vi.hoisted(() => {
@@ -960,6 +961,43 @@ describe("browser mock planner behavior", () => {
       "/tmp/out.json",
     );
     expect(await invoke<string>("planner_restore_backup", { path: "/tmp/backup" })).toContain("planner.sqlite3");
+  });
+
+  it("backs up plain or encrypted with the core's refusals, and keeps no passphrase", async () => {
+    type Made = { path: string; encrypted: boolean; files: number; private_state: boolean; warnings: string[] };
+    const passphrase = "correct horse battery staple";
+    const create = (destination: string, secret: string | null, includePrivateState = false) =>
+      invoke<Made>("backup_create", { destination, includePrivateState, passphrase: secret });
+    const refused = async (destination: string, secret: string | null, message: string) =>
+      expect(create(destination, secret)).rejects.toMatchObject({
+        code: "invalid",
+        message: expect.stringContaining(message),
+      });
+
+    const plain = await create("/Backups/Plain", null, true);
+    expect(plain).toMatchObject({ path: "/Backups/Plain", encrypted: false, private_state: true });
+    expect(plain.warnings[0]).toMatch(/^Unencrypted/);
+    const sealed = await create("/Backups/Vault.mosaic-backup.age", passphrase);
+    expect(sealed).toMatchObject({ encrypted: true, private_state: false });
+    expect(sealed.warnings.join(" ")).not.toContain("Unencrypted");
+
+    await refused("/Backups/Plain", null, "already exists");
+    await refused("/Backups/Vault.mosaic-backup.age", passphrase, "already exists");
+    await refused("/Backups/Short.mosaic-backup.age", "elevenchars", "at least 12 characters");
+    // Counted in characters, as the core does.
+    await refused("/Backups/Short.mosaic-backup.age", "ééééééééééé", "at least 12 characters");
+    await refused("/Backups/Folder", passphrase, ".mosaic-backup.age");
+    await refused("/Backups/.age", passphrase, ".mosaic-backup.age");
+    await refused("/mock/vault/Inside.mosaic-backup.age", passphrase, "outside the source vault");
+    await refused("/mock/vault/Inside", null, "outside the source vault");
+    await refused("relative", null, "save dialog");
+    await rejects(
+      "backup_create",
+      { destination: "/Backups/Stale", passphrase: null, generation: "999" },
+      "stale_session",
+    );
+    // Nothing the mock keeps or returned holds the passphrase.
+    expect(JSON.stringify([plain, sealed, [...M.backups]])).not.toContain(passphrase);
   });
 });
 

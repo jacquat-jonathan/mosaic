@@ -1,4 +1,5 @@
-//! User-invoked, unencrypted recovery bundles. No live store is copied as raw SQLite bytes.
+//! User-invoked recovery bundles: a directory, or (optionally) that directory sealed in one
+//! passphrase-encrypted age file (see `encrypted`). No live store is copied as raw SQLite bytes.
 //! Restore only creates a new vault; source identities, caches and credentials are never imported.
 use crate::{Error, Result, settings::Settings};
 use rusqlite::{Connection, OpenFlags, backup::Backup};
@@ -12,6 +13,12 @@ use std::{
     time::Duration,
 };
 use unicode_normalization::UnicodeNormalization;
+
+mod encrypted;
+pub use encrypted::{
+    ENCRYPTED_EXTENSION, MIN_PASSPHRASE_CHARS, Passphrase, create_encrypted, is_encrypted,
+    preview_encrypted, restore_encrypted,
+};
 
 const FORMAT: u32 = 1;
 /// Modification times of the content files (ms since the epoch, by bundle path). A sidecar outside
@@ -59,6 +66,8 @@ struct PortableSettings {
 }
 #[derive(Debug, Serialize)]
 pub struct RestorePreview {
+    /// The bundle is one passphrase-encrypted file (it was opened with the passphrase).
+    pub encrypted: bool,
     pub destination: PathBuf,
     pub can_restore: bool,
     pub conflicts: Vec<String>,
@@ -374,6 +383,17 @@ pub fn create(
     support: &Path,
     options: BackupOptions,
 ) -> Result<Manifest> {
+    create_bundle(root, destination, support, options, false)
+}
+/// `create`; `sealed` when the directory is only the staging of an encrypted bundle, which changes
+/// the note the manifest carries about protecting it.
+fn create_bundle(
+    root: &Path,
+    destination: &Path,
+    support: &Path,
+    options: BackupOptions,
+    sealed: bool,
+) -> Result<Manifest> {
     let root = canonical(root)?;
     let destination = target(destination)?;
     if destination.starts_with(&root) {
@@ -393,7 +413,24 @@ pub fn create(
     let mut content_files = Vec::new();
     let mut mtimes = BTreeMap::new();
     copy_contents(&root, &content, &root, &mut content_files, &mut mtimes)?;
-    let mut manifest=Manifest { format:FORMAT,mosaic_version:crate::VERSION.into(),created:chrono::Utc::now().to_rfc3339(),encrypted:false,private_state:options.include_private_state,planner_schema:None,calendar_reconnect_count:0,warnings:vec!["Unencrypted: protect this bundle like the original notes. Pause writers for a common recovery point across notes and databases.".into()],files:vec![] };
+    let protect = if sealed {
+        "Pause writers for a common recovery point across notes and databases."
+    } else {
+        "Unencrypted: protect this bundle like the original notes. Pause writers for a common recovery point across notes and databases."
+    };
+    let mut manifest = Manifest {
+        format: FORMAT,
+        mosaic_version: crate::VERSION.into(),
+        created: chrono::Utc::now().to_rfc3339(),
+        // Always false inside a bundle: an encrypted one wraps an ordinary bundle whole, so what
+        // `age -d` and `tar -x` recover by hand is a bundle `restore` accepts.
+        encrypted: false,
+        private_state: options.include_private_state,
+        planner_schema: None,
+        calendar_reconnect_count: 0,
+        warnings: vec![protect.into()],
+        files: vec![],
+    };
     let planner = root.join(".mosaic/planner.sqlite3");
     if planner.try_exists().map_err(|e| io(&planner, e))? {
         let dest = stage.path().join("planner.sqlite3");
@@ -542,6 +579,7 @@ fn validate(bundle: &Path) -> Result<Manifest> {
     Ok(manifest)
 }
 pub fn preview(bundle: &Path, destination: &Path) -> Result<RestorePreview> {
+    encrypted::refuse_without_passphrase(bundle)?;
     let bundle = canonical(bundle)?;
     let manifest = validate(&bundle)?;
     preview_of(&bundle, manifest, destination)
@@ -557,6 +595,7 @@ fn preview_of(bundle: &Path, manifest: Manifest, destination: &Path) -> Result<R
         conflicts.push("Destination is inside the backup bundle.".into());
     }
     Ok(RestorePreview {
+        encrypted: false,
         destination,
         can_restore: conflicts.is_empty(),
         conflicts,
@@ -585,6 +624,7 @@ pub fn restore(
     support: &Path,
     include_private_state: bool,
 ) -> Result<Restored> {
+    encrypted::refuse_without_passphrase(bundle)?;
     restore_staged(bundle, destination, support, include_private_state, || {
         Ok(())
     })

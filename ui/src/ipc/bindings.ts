@@ -87,6 +87,11 @@ export const commands = {
 	plannerExport: (format: string, generation: string) => __TAURI_INVOKE<string>("planner_export", { format, generation }),
 	plannerExportFile: (format: string, path: string, generation: string) => __TAURI_INVOKE<string>("planner_export_file", { format, path, generation }),
 	plannerRestoreBackup: (path: string, generation: string) => __TAURI_INVOKE<string>("planner_restore_backup", { path, generation }),
+	/**
+	 *  Backs up the open vault to `destination`, which must not exist yet. With a `passphrase` the
+	 *  bundle is one encrypted file; without, an unencrypted folder.
+	 */
+	backupCreate: (destination: string, includePrivateState: boolean, passphrase: string | null, generation: string) => __TAURI_INVOKE<BackupCreated>("backup_create", { destination, includePrivateState, passphrase, generation }),
 	calendarSubscriptions: () => __TAURI_INVOKE<SubscriptionView[]>("calendar_subscriptions"),
 	addCalendarSubscription: (name: string, url: string, color: string, refreshMinutes: number) => __TAURI_INVOKE<SubscriptionView>("add_calendar_subscription", { name, url, color, refreshMinutes }),
 	updateCalendarSubscription: (id: string, name: string, color: string, visible: boolean, refreshMinutes: number, url: string | null) => __TAURI_INVOKE<SubscriptionView>("update_calendar_subscription", { id, name, color, visible, refreshMinutes, url }),
@@ -508,6 +513,16 @@ export type Backlink = {
 	/**  The source line containing the link. */
 	context: string,
 	embed: boolean,
+};
+
+/**  What the backup made, for the confirmation the person reads. */
+export type BackupCreated = {
+	/**  Where the bundle is: a folder, or one `.mosaic-backup.age` file when encrypted. */
+	path: string,
+	encrypted: boolean,
+	files: number,
+	private_state: boolean,
+	warnings: string[],
 };
 
 export type CalendarRange = {

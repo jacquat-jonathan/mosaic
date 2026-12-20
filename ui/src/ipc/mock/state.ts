@@ -92,6 +92,9 @@ class MockState {
   mockDesktopTools: Toolset[] = [];
   mockSkillState: SkillStatus["state"] = "missing";
   commandTable: Map<string, [keyof typeof commands, string[]]> | null = null;
+  /** Backup bundles made so far, by destination: a second one at the same place is refused. The
+   *  passphrase of an encrypted one is checked and dropped, never kept. */
+  readonly backups = new Map<string, { encrypted: boolean }>();
 }
 /** The mock's state, shared by every mock module. */
 export const M = new MockState();

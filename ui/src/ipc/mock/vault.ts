@@ -119,6 +119,7 @@ export function resetMock() {
   M.tesseraNotice = null;
   M.workflowApprovals.clear();
   M.approveExistingWorkflows = true;
+  M.backups.clear();
   M.opened = false;
   M.mockRoot = DEFAULT_ROOT;
   otherVaults.clear();

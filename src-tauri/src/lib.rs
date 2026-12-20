@@ -1,6 +1,7 @@
 //! Tauri front end: every command is a thin mapping onto `mosaic_core::Workspace`.
 
 mod assets;
+mod backup;
 mod calendar_subscriptions;
 mod capture;
 mod chat;
@@ -1218,6 +1219,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             planner::planner_export,
             planner::planner_export_file,
             planner::planner_restore_backup,
+            backup::backup_create,
             calendar_subscriptions::calendar_subscriptions,
             calendar_subscriptions::add_calendar_subscription,
             calendar_subscriptions::update_calendar_subscription,

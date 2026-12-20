@@ -9,6 +9,7 @@ export type Written = B.Written_Serialize;
 export type VaultInfo = B.VaultInfo_Serialize;
 export type IndexHealth = B.IndexHealth;
 export type RecentVault = B.RecentVault;
+export type BackupCreated = B.BackupCreated;
 export type CoreError = B.Error;
 export type SearchHit = B.SearchHit;
 export type SimilarNote = B.SimilarNote;

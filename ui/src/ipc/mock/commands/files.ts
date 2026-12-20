@@ -79,7 +79,36 @@ function mockPatchedPreferences(
   return next;
 }
 
+/** The shortest passphrase a new encrypted backup takes (`MIN_PASSPHRASE_CHARS` in the core). */
+const MIN_PASSPHRASE_CHARS = 12;
+
 export const filesCommands = {
+  // Like `backup::create` and `create_encrypted`, without writing or encrypting anything: the mock
+  // has no disk. It applies the core's refusals, in the core's order, and remembers the destination.
+  backupCreate: async (destination, includePrivateState, passphrase, generation) => {
+    checkGeneration(generation);
+    if (!destination.startsWith("/")) throw err("invalid", "choose where to save the backup with the save dialog");
+    if (passphrase !== null) {
+      if ([...passphrase].length < MIN_PASSPHRASE_CHARS)
+        throw err("invalid", `The passphrase is too short: use at least ${MIN_PASSPHRASE_CHARS} characters.`);
+      const name = destination.slice(destination.lastIndexOf("/") + 1);
+      if (!name.endsWith(".age") || name === ".age")
+        throw err("invalid", "an encrypted backup is one file: name it with the .mosaic-backup.age extension");
+    }
+    if (destination === M.mockRoot || destination.startsWith(`${M.mockRoot}/`))
+      throw err("invalid", "backup destination must be outside the source vault");
+    if (M.backups.has(destination)) throw err("invalid", "backup destination already exists");
+    const encrypted = passphrase !== null;
+    M.backups.set(destination, { encrypted });
+    const pause = "Pause writers for a common recovery point across notes and databases.";
+    return {
+      path: destination,
+      encrypted,
+      files: files.size,
+      private_state: includePrivateState,
+      warnings: [encrypted ? pause : `Unencrypted: protect this bundle like the original notes. ${pause}`],
+    };
+  },
   createVault: async (parent, name) => {
     const a: Record<string, unknown> = { parent, name };
     M.opened = true;

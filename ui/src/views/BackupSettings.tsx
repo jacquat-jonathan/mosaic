@@ -1,0 +1,244 @@
+import { useId, useRef, useState } from "react";
+import { Button, Dialog, Notice, SettingRow, SettingsGroup, Switch, TextField } from "../design-system/components";
+import { api, inTauri } from "../ipc/api";
+import { errorMessage, type BackupCreated } from "../ipc/types";
+import "./backupSettings.css";
+
+/** The shortest passphrase a new encrypted backup takes; the backend refuses a shorter one too. */
+export const MIN_PASSPHRASE_CHARS = 12;
+const ENCRYPTED_EXTENSION = "mosaic-backup.age";
+
+/** A name for a new bundle: the vault, the day and the minute, so two backups rarely collide. */
+function bundleName(vaultName: string, encrypted: boolean, now = new Date()) {
+  const two = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}${two(now.getMinutes())}`;
+  const name = `${vaultName.replace(/[/:\\]/g, "-")} backup ${stamp}`;
+  return encrypted ? `${name}.${ENCRYPTED_EXTENSION}` : name;
+}
+
+/** Where the person wants the bundle: the system's save dialog in the app (null when cancelled).
+ *  The browser preview has no disk, so its mock backend gets a fixed folder. */
+async function chooseDestination(vaultName: string, encrypted: boolean): Promise<string | null> {
+  const name = bundleName(vaultName, encrypted);
+  if (!inTauri) return `/Backups/${name}`;
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  return save({
+    title: encrypted ? "Save encrypted backup" : "Save backup",
+    defaultPath: name,
+    // The last part only: macOS knows a file type by one extension, and the suggested name
+    // already ends in `.mosaic-backup.age`.
+    filters: encrypted ? [{ name: "Encrypted Mosaic backup", extensions: ["age"] }] : undefined,
+  });
+}
+
+/** Settings › Vault folders › Backup: a recovery bundle of this vault, kept somewhere else. */
+export function BackupSettings({ vaultName, disabled }: { vaultName: string; disabled?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [made, setMade] = useState<BackupCreated | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  return (
+    <SettingsGroup title="Backup" description="This vault · A recovery copy to keep somewhere else">
+      <SettingRow
+        label="Back up this vault"
+        hint="Saves the notes, attachments and planner outside the vault, optionally encrypted with a passphrase. Restoring makes a new vault: run “mosaic backup restore” in a terminal."
+      >
+        <Button ref={opener} variant="secondary" disabled={disabled} onClick={() => setOpen(true)}>
+          Back up…
+        </Button>
+      </SettingRow>
+      {made && (
+        <Notice>
+          <strong>{made.encrypted ? "Encrypted backup saved." : "Backup saved."}</strong>{" "}
+          {made.files === 1 ? "1 file" : `${made.files} files`} in <span className="backup-path">{made.path}</span>.
+          {made.encrypted
+            ? " Keep the passphrase: without it nobody can open this backup."
+            : " It is not encrypted: protect it like the notes themselves."}
+        </Notice>
+      )}
+      {open && (
+        <BackupDialog
+          vaultName={vaultName}
+          returnFocusRef={opener}
+          onClose={() => setOpen(false)}
+          onMade={(result) => {
+            setMade(result);
+            setOpen(false);
+          }}
+        />
+      )}
+    </SettingsGroup>
+  );
+}
+
+/**
+ * Asks what the backup holds and whether to encrypt it, then where to save it. A passphrase lives in
+ * this dialog's two fields only: it is handed to the backend once and the fields are emptied before
+ * that call is awaited, so nothing of it stays in the page whether the backup succeeds or fails.
+ */
+export function BackupDialog({
+  vaultName,
+  onClose,
+  onMade,
+  returnFocusRef,
+}: {
+  vaultName: string;
+  onClose(): void;
+  onMade(result: BackupCreated): void;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
+}) {
+  const [includePrivate, setIncludePrivate] = useState(false);
+  const [encrypt, setEncrypt] = useState(false);
+  const [passphrase, setPassphrase] = useState("");
+  const [repeat, setRepeat] = useState("");
+  const [shown, setShown] = useState(false);
+  const [checked, setChecked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const privateId = useId();
+  const encryptId = useId();
+  const formId = useId();
+  const passphraseInput = useRef<HTMLInputElement>(null);
+
+  const tooShort = [...passphrase].length < MIN_PASSPHRASE_CHARS;
+  const differs = passphrase !== repeat;
+  const forget = () => {
+    setPassphrase("");
+    setRepeat("");
+    setShown(false);
+    setChecked(false);
+  };
+  const submit = async () => {
+    if (busy) return;
+    setError("");
+    if (encrypt && (tooShort || differs)) {
+      setChecked(true);
+      passphraseInput.current?.focus();
+      return;
+    }
+    setBusy(true);
+    try {
+      const destination = await chooseDestination(vaultName, encrypt);
+      // Cancelling the save dialog keeps what was typed.
+      if (!destination) return;
+      const secret = encrypt ? passphrase : null;
+      forget();
+      onMade(await api.createBackup(destination, includePrivate, secret));
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const close = () => {
+    forget();
+    onClose();
+  };
+  const fieldProps = {
+    type: shown ? "text" : "password",
+    autoComplete: "off",
+    autoCapitalize: "off",
+    autoCorrect: "off",
+    spellCheck: false,
+    disabled: busy,
+  } as const;
+  return (
+    <Dialog
+      open
+      title="Back up this vault"
+      description={`Saves a copy of ${vaultName} to a place you choose. Nothing in the vault changes.`}
+      size="wide"
+      dismissible={!busy}
+      returnFocusRef={returnFocusRef}
+      onClose={close}
+      actions={
+        <>
+          <Button onClick={close} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant="primary" type="submit" form={formId} disabled={busy}>
+            {busy ? "Backing up…" : "Choose where to save…"}
+          </Button>
+        </>
+      }
+    >
+      <form
+        id={formId}
+        className="backup-form"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        <SettingRow
+          label="Include private state"
+          hint="Undo history and proposals, bookmarks, folder rules for AI, workflow runs and this vault's settings. Leave off for a copy of the notes and planner only."
+          controlId={privateId}
+          hintId={`${privateId}-hint`}
+        >
+          <Switch
+            id={privateId}
+            label="Include private state"
+            aria-describedby={`${privateId}-hint`}
+            checked={includePrivate}
+            disabled={busy}
+            onCheckedChange={setIncludePrivate}
+          />
+        </SettingRow>
+        <SettingRow
+          label="Encrypt with a passphrase"
+          hint="One file that only the passphrase opens. Without encryption the backup is a folder that anyone who can reach it can read."
+          controlId={encryptId}
+          hintId={`${encryptId}-hint`}
+        >
+          <Switch
+            id={encryptId}
+            label="Encrypt with a passphrase"
+            aria-describedby={`${encryptId}-hint`}
+            checked={encrypt}
+            disabled={busy}
+            onCheckedChange={(on) => {
+              setEncrypt(on);
+              if (!on) forget();
+            }}
+          />
+        </SettingRow>
+        {encrypt && (
+          <div className="backup-passphrase">
+            <Notice tone="warning">
+              <strong>There is no way to recover this backup if you lose the passphrase.</strong> Mosaic doesn’t keep it
+              and can’t reset it. Store it somewhere safe, such as a password manager.
+            </Notice>
+            <TextField
+              {...fieldProps}
+              ref={passphraseInput}
+              label="Passphrase"
+              value={passphrase}
+              hint={`At least ${MIN_PASSPHRASE_CHARS} characters. Length is what counts: a few unrelated words work well.`}
+              error={
+                checked && tooShort ? `Use at least ${MIN_PASSPHRASE_CHARS} characters for the passphrase.` : undefined
+              }
+              onChange={(event) => setPassphrase(event.target.value)}
+            />
+            <TextField
+              {...fieldProps}
+              label="Repeat passphrase"
+              value={repeat}
+              error={checked && !tooShort && differs ? "The two passphrases differ." : undefined}
+              onChange={(event) => setRepeat(event.target.value)}
+            />
+            <Button
+              className="backup-show"
+              aria-pressed={shown}
+              disabled={busy}
+              onClick={() => setShown((value) => !value)}
+            >
+              {shown ? "Hide passphrase" : "Show passphrase"}
+            </Button>
+          </div>
+        )}
+        {error && <Notice tone="error">{error}</Notice>}
+      </form>
+    </Dialog>
+  );
+}

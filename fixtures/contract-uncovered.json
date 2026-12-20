@@ -57,6 +57,7 @@
     "planner_export_file": "Writes a file the person chose in a save/open dialog, outside the vault.",
     "planner_ical_export_file": "Writes a file the person chose in a save/open dialog, outside the vault.",
     "planner_restore_backup": "Writes a file the person chose in a save/open dialog, outside the vault.",
+    "backup_create": "Writes a bundle the person chose in a save dialog, outside the vault; an encrypted one differs at every run. Core tests cover it (backup.rs, backup/encrypted), mock.behavior.test.ts the mock's refusals.",
     "agents": "Workflow runs: the run lifecycle and queue live in src-tauri (tessera.rs), which this core runner can't drive.",
     "mirror_agents": "Workflow runs: the run lifecycle and queue live in src-tauri (tessera.rs), which this core runner can't drive.",
     "tessera_status": "Workflow runs: the run lifecycle and queue live in src-tauri (tessera.rs), which this core runner can't drive.",

@@ -60,7 +60,9 @@ overrides it, `settings::app_support_dir`); **Cache** is `~/Library/Caches/mosai
   another vault is activated ([VAULT_SESSIONS.md](VAULT_SESSIONS.md)).
 - **Backups.** The only automatic copy is the planner backup taken before a schema migration. A
   whole-vault backup is a user action ([RECOVERY.md](RECOVERY.md)); restoring it always creates a
-  new vault with a new id.
+  new vault with a new id. Such a bundle can be encrypted with a passphrase, which Mosaic stores
+  nowhere (no settings file, no Keychain item). The automatic planner copies are never encrypted:
+  they live inside the vault they copy.
 
 ## Known gaps
 

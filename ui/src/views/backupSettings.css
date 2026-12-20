@@ -1,0 +1,21 @@
+.mosaic-ds .backup-form {
+  display: flex;
+  flex-direction: column;
+}
+.mosaic-ds .backup-form .backup-passphrase {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mds-space-6);
+  padding: var(--mds-space-7) 0;
+}
+.mosaic-ds .backup-form .backup-show {
+  align-self: flex-start;
+}
+.mosaic-ds .backup-form > .mds-notice {
+  margin-top: var(--mds-space-6);
+}
+/* A long folder path wraps instead of widening the settings column. */
+.mosaic-ds .backup-path {
+  overflow-wrap: anywhere;
+  user-select: text;
+}

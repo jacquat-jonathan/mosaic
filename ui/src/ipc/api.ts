@@ -356,6 +356,14 @@ export const api = {
   exportPlannerFile: (format: "json" | "csv", path: string, generation = sessionGeneration()) =>
     cmd.plannerExportFile(format, path, generation),
   restorePlannerBackup: (path: string, generation = sessionGeneration()) => cmd.plannerRestoreBackup(path, generation),
+  /** Backs up the open vault to a new folder, or with a passphrase to one new encrypted file. The
+   *  passphrase goes to the backend as this one argument and is kept nowhere on the way. */
+  createBackup: (
+    destination: string,
+    includePrivateState: boolean,
+    passphrase: string | null,
+    generation = sessionGeneration(),
+  ) => cmd.backupCreate(destination, includePrivateState, passphrase, generation),
   calendarSubscriptions: () => cmd.calendarSubscriptions(),
   addCalendarSubscription: (name: string, url: string, color: string, refreshMinutes: number) =>
     cmd.addCalendarSubscription(name, url, color, refreshMinutes),

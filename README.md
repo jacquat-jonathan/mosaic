@@ -411,7 +411,7 @@ For manual recovery, copy the retained `Previous.app` back to `Mosaic.app` after
 
 Settings contains Appearance (local note/code fonts, size, width, spacing, heading scale, accent, custom CSS,
 interface scale/density and preview), Editor (spellcheck and its language, source line numbers, Trash
-confirmation), Vault folders, Templates, Calendar & links, Workspace, Shortcuts, and About. Search by a
+confirmation), Vault folders (with **Backup**, see [recovery](#planner-data-and-recovery)), Templates, Calendar & links, Workspace, Shortcuts, and About. Search by a
 setting's name. Each field can return to its default; section resets ask first and explain their scope.
 
 Spelling is checked in the language macOS detects in each text (**Automatic**). If it guesses wrong, for
@@ -531,12 +531,24 @@ commit, and local annotated tag. Push the release branch without tags, merge its
 then publish the tag on that exact release commit. The protected `release` environment signs and
 publishes the complete assets after approval. A tag alone is not a downloadable release.
 
-For a portable recovery bundle, use `mosaic --vault /path/to/vault backup create /backup/new-bundle`.
+For a portable recovery bundle, use **Settings › Vault folders › Backup** in the app, or
+`mosaic --vault /path/to/vault backup create /backup/new-bundle`.
 `mosaic backup restore /backup/new-bundle /new/vault` validates and previews without writing;
 add `--apply` to restore. Private history/settings require `--include-private-state` on both commands.
-Bundles are unencrypted; calendars require reconnection. See the [recovery guide](docs/RECOVERY.md)
-for the persistence matrix, privacy choices and a restore drill, and [state ownership](docs/STATE_OWNERSHIP.md)
-for where every store lives and what a move, copy or synced folder does to it.
+Calendars require reconnection.
+
+Encryption is optional. A bundle is an unencrypted folder unless you ask for encryption: the
+**Encrypt with a passphrase** switch in the app, or `--encrypt` with a file name ending in
+`.mosaic-backup.age`. An encrypted bundle is one file in the open [age](https://age-encryption.org/v1)
+format, so the standard `age` tool can open it even without Mosaic. Everything in it is encrypted:
+notes, attachments, their names and sizes, the planner and the manifest. The passphrase (at least 12
+characters) is typed in the app's dialog or on the terminal, never passed as an argument, never
+stored and never given to an AI tool; **if you lose it the backup cannot be recovered**. The vault
+itself is not encrypted, nor are the safety copies Mosaic keeps beside its own planner database
+inside the vault. See the [recovery guide](docs/RECOVERY.md) for the persistence matrix, privacy
+choices, encryption details, recovery without Mosaic and a restore drill, and
+[state ownership](docs/STATE_OWNERSHIP.md) for where every store lives and what a move, copy or
+synced folder does to it.
 
 The search index lives in `~/Library/Caches/mosaic/` and is rebuilt automatically. Undo history and
 pending AI proposals live in `~/Library/Application Support/dev.jona.mosaic/vaults/<vault-id>/`, keyed

@@ -162,7 +162,7 @@ const SETTING_WORDS: Partial<Record<SettingsSection, string>> = {
   editor:
     "spellcheck spelling language source line numbers trash confirmation HTML preview scripts internet network external resources vault security",
   vault:
-    "agents daily notes enable disable file name format folder template new notes attachments folder colors creation discovery current root fixed missing create folder hidden files dotfiles dot .claude .github",
+    "agents daily notes enable disable file name format folder template new notes attachments folder colors creation discovery current root fixed missing create folder hidden files dotfiles dot .claude .github backup back up export recovery copy encrypt encrypted passphrase password",
   templates: "templates defaults folder assignments rules starters preview",
   calendar: "week starts monday sunday new link syntax wiki markdown open note links new tab",
   workspace:

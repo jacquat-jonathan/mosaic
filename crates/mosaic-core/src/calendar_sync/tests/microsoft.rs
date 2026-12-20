@@ -14,6 +14,7 @@ use crate::calendar_sync::oauth::Authorizer;
 use crate::calendar_sync::{ProviderError, SyncProvider, engine};
 use crate::planner::{
     NewSyncAccount, PlannerEvent, PlannerService, SyncAccount, SyncAction, SyncCalendar,
+    SyncConflictKind,
 };
 use chrono::{Duration, Utc};
 use reqwest::Url;
@@ -442,6 +443,148 @@ fn an_occurrence_deleted_in_outlook_arrives_as_a_skip_through_the_occurrence_map
         info.read_only,
         Some(crate::calendar_sync::ReadOnlyReason::SeriesTimesFixed)
     );
+}
+
+#[test]
+fn an_open_ended_daily_series_and_a_weekly_one_on_the_horizons_weekday_stay_writable() {
+    // rule: B1
+    // The horizon is 2031-03-01, a Saturday. Graph is asked for the instances up to the
+    // horizon's first instant, where Mosaic's own expansion stops too, so an instance on the
+    // horizon's day is neither listed nor missed.
+    let outlook = Outlook::with(|graph, work| {
+        let mut daily = weekly(
+            "Daily",
+            "2026-03-02T09:00:00",
+            "2026-03-02T09:15:00",
+            &["monday"],
+            1,
+        );
+        daily["recurrence"] = json!({
+            "pattern": {"type": "daily", "interval": 1, "firstDayOfWeek": "monday"},
+            "range": {"type": "noEnd", "startDate": "2026-03-02",
+                      "recurrenceTimeZone": "W. Europe Standard Time"}});
+        graph.put_event(work, daily);
+        let mut saturday = weekly(
+            "Saturday",
+            "2026-03-07T10:00:00",
+            "2026-03-07T11:00:00",
+            &["saturday"],
+            1,
+        );
+        saturday["recurrence"]["range"] = json!({"type": "noEnd", "startDate": "2026-03-07",
+                                                "recurrenceTimeZone": "W. Europe Standard Time"});
+        graph.put_event(work, saturday);
+    });
+    for pass in 0..2 {
+        let report = outlook.sync();
+        if pass == 1 {
+            assert!(actions(&report).is_empty(), "{report:?}");
+        }
+        for (title, in_march) in [("Daily", 30), ("Saturday", 4)] {
+            let event = outlook.event(title);
+            let info = outlook
+                .planner
+                .store()
+                .unwrap()
+                .sync_event_info(&event.id)
+                .unwrap()
+                .unwrap();
+            assert_eq!(info.read_only, None, "{title} on pass {pass}");
+            assert_eq!(
+                outlook.starts(title, "2026-03-01", "2026-03-31").len(),
+                in_march,
+                "{title}"
+            );
+            assert_eq!(
+                outlook.starts(title, "2031-02-22", "2031-02-28").len(),
+                if title == "Daily" { 7 } else { 1 },
+                "{title}"
+            );
+        }
+        outlook.clock.advance(Duration::days(1));
+    }
+    // Still writable: an edit goes out.
+    outlook.retitle("Saturday", "Saturdays");
+    let report = outlook.sync();
+    assert_eq!(
+        actions(&report),
+        [(SyncAction::PushUpdate, "Saturdays".to_string())]
+    );
+}
+
+#[test]
+fn an_occurrence_skipped_in_outlook_and_restored_in_mosaic_ends_as_a_conflict_record() {
+    // rule: S1
+    let outlook = Outlook::with(|graph, work| {
+        graph.put_event(
+            work,
+            weekly(
+                "Standup",
+                "2026-03-02T09:00:00",
+                "2026-03-02T09:15:00",
+                &["monday"],
+                1,
+            ),
+        );
+    });
+    outlook.sync();
+    let remote = outlook.remote(&outlook.work, "Standup");
+    let skipped = outlook
+        .graph
+        .occurrence_start(&remote, 2)
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let key = outlook.key(&outlook.event("Standup").id, &skipped);
+    outlook.graph.delete_occurrence(&remote, 2);
+    outlook.sync();
+    assert!(
+        !outlook
+            .starts("Standup", "2026-03-01", "2026-06-30")
+            .contains(&skipped)
+    );
+    // Mosaic brings it back; Outlook can't (A25), so nothing is sent.
+    let series = outlook.event("Standup");
+    outlook
+        .planner
+        .restore_event_occurrence(&series.id, series.revision, &key)
+        .unwrap();
+    assert!(
+        outlook
+            .starts("Standup", "2026-03-01", "2026-06-30")
+            .contains(&skipped)
+    );
+    outlook.take_requests();
+    outlook.sync();
+    assert!(
+        outlook.graph.writes().is_empty(),
+        "{:?}",
+        outlook.graph.writes()
+    );
+    // Mosaic's version is kept as a record, and the occurrence shows skipped again.
+    assert_eq!(
+        outlook.conflict_records(),
+        [(
+            SyncConflictKind::ServerChangedPushedEvent,
+            "Standup".to_string()
+        )]
+    );
+    assert!(
+        !outlook
+            .starts("Standup", "2026-03-01", "2026-06-30")
+            .contains(&skipped)
+    );
+    let info = outlook
+        .planner
+        .store()
+        .unwrap()
+        .sync_event_info(&series.id)
+        .unwrap()
+        .unwrap();
+    assert!(!info.pending);
+    assert_eq!(info.unsendable, None);
+    let quiet = outlook.sync();
+    assert!(actions(&quiet).is_empty(), "{quiet:?}");
+    assert!(outlook.graph.writes().is_empty());
+    assert_eq!(outlook.conflicts(), 1);
 }
 
 #[test]
@@ -1107,6 +1250,18 @@ impl Outlook {
             .sync_event_info(&event.id)
             .unwrap()
             .is_some_and(|info| info.pending)
+    }
+
+    /// The open conflict records: their kind and the title Mosaic's version holds.
+    pub(super) fn conflict_records(&self) -> Vec<(SyncConflictKind, String)> {
+        self.planner
+            .store()
+            .unwrap()
+            .sync_conflicts(false)
+            .unwrap()
+            .into_iter()
+            .map(|conflict| (conflict.kind, conflict.local.master.title))
+            .collect()
     }
 
     pub(super) fn conflicts(&self) -> usize {

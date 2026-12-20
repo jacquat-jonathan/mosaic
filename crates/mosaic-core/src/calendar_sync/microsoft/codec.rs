@@ -49,6 +49,8 @@ pub const BEYOND_HORIZON: &str = "Outlook events can be changed in Mosaic up to 
 pub const MEETING_LINK: &str = "Outlook's meeting link can't be changed here";
 /// A change of the times or the rule of a series with edited or skipped occurrences.
 pub const TIMES_FIXED: &str = "this series has changed or skipped occurrences, and Outlook would drop them if its times changed";
+/// A change of an event Mosaic reads as read-only (a backstop: the engine doesn't plan one).
+pub const NOT_CHANGEABLE: &str = "Mosaic can't change this event as Outlook holds it";
 
 /// The id of one of Mosaic's extended properties, as Graph names it.
 pub fn property_id(name: &str) -> String {
@@ -88,6 +90,10 @@ pub struct Payload {
     pub exceptions: Vec<Value>,
     /// The calendar's instance horizon when this was read (`YYYY-MM-DD`).
     pub horizon: String,
+    /// The series has more instances up to the horizon than Mosaic reads: none were kept, and
+    /// the series reads as `unsupported_recurrence` with nothing derived from them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
 }
 
 /// One series as Mosaic reads an item: what to show, and what decides whether it may change.
@@ -627,7 +633,7 @@ type Occurrences = (BTreeSet<String>, BTreeMap<String, EventState>);
 /// Mosaic's expansion of the rule, or nothing is derived (`None`: the rule doesn't match).
 fn occurrences_of(payload: &Payload, master: &EventState, zone: &str) -> Option<Occurrences> {
     let horizon = NaiveDate::parse_from_str(&payload.horizon, "%Y-%m-%d").ok()?;
-    if payload.occurrences.len() > MAX_INSTANCES {
+    if payload.truncated || payload.occurrences.len() > MAX_INSTANCES {
         return None;
     }
     let expanded = expansion(master, horizon)?;
@@ -757,8 +763,15 @@ pub fn version(payload: &Payload, context: &DecodeContext) -> String {
         hash.update(instance.as_bytes());
         hash.update(b"\n");
     }
-    for exception in &payload.exceptions {
-        hash.update(text(exception, "changeKey").unwrap_or_default().as_bytes());
+    // In a fixed order, whatever order Graph listed them in.
+    let mut exception_keys: Vec<&str> = payload
+        .exceptions
+        .iter()
+        .map(|exception| text(exception, "changeKey").unwrap_or_default())
+        .collect();
+    exception_keys.sort_unstable();
+    for key in exception_keys {
+        hash.update(key.as_bytes());
         hash.update(b"\n");
     }
     for cancelled in model_of_payload(payload, context).cancelled {
@@ -847,7 +860,8 @@ pub fn recurrence_of(state: &EventState) -> Option<Value> {
             .split(',')
             .map(|entry| {
                 let split = entry.len().checked_sub(2)?;
-                let (ordinal, day) = entry.split_at(split);
+                // Not `split_at`: a byte that isn't a character boundary would panic.
+                let (ordinal, day) = (entry.get(..split)?, entry.get(split..)?);
                 let ordinal = if ordinal.is_empty() {
                     None
                 } else {
@@ -919,11 +933,13 @@ pub fn recurrence_of(state: &EventState) -> Option<Value> {
                 return None;
             }
             match (by_month_day, by_day.is_empty()) {
-                (Some(day), true) if (1..=31).contains(&day) && by_set_pos.is_none() => {
+                // Not on the 29th to 31st: how Outlook repeats those in shorter months is not
+                // known (A32), and Mosaic skips such months.
+                (Some(day), true) if (1..=28).contains(&day) && by_set_pos.is_none() => {
                     json!({"type": "absoluteMonthly", "interval": interval, "dayOfMonth": day,
                            "firstDayOfWeek": first_day})
                 }
-                (None, true) if by_set_pos.is_none() => {
+                (None, true) if by_set_pos.is_none() && start.day() <= 28 => {
                     json!({"type": "absoluteMonthly", "interval": interval,
                            "dayOfMonth": start.day(), "firstDayOfWeek": first_day})
                 }
@@ -945,7 +961,13 @@ pub fn recurrence_of(state: &EventState) -> Option<Value> {
             match (by_month_day, by_day.is_empty()) {
                 (day, true) if by_set_pos.is_none() => {
                     let day = day.unwrap_or(i64::from(start.day()));
-                    if !(1..=31).contains(&day) {
+                    // A day every year has in that month: not 29 February (A32).
+                    let longest = match month {
+                        2 => 28,
+                        4 | 6 | 9 | 11 => 30,
+                        _ => 31,
+                    };
+                    if !(1..=longest).contains(&day) {
                         return None;
                     }
                     json!({"type": "absoluteYearly", "interval": interval, "month": month,
@@ -1070,7 +1092,7 @@ fn body_of(
     base: Option<&EventState>,
     current: &EventState,
     occurrence: bool,
-) -> Map<String, Value> {
+) -> Result<Map<String, Value>, ProviderError> {
     let mut body = Map::new();
     let mut properties = Vec::new();
     let differs = |same: bool| base.is_none() || !same;
@@ -1117,10 +1139,13 @@ fn body_of(
     }
     // A new start moves the recurrence's start date: the rule goes with the times.
     if !occurrence && (rule_differs || (times_differ && current.rule.is_some())) {
-        body.insert(
-            "recurrence".into(),
-            recurrence_of(current).unwrap_or(Value::Null),
-        );
+        // `null` only for a series that becomes a single event, never for a rule Graph can't
+        // hold, which would turn the series into one.
+        let recurrence = match current.rule {
+            Some(_) => recurrence_of(current).ok_or(ProviderError::Unsendable(CANT_REPEAT))?,
+            None => Value::Null,
+        };
+        body.insert("recurrence".into(), recurrence);
     }
     if !properties.is_empty() {
         body.insert(
@@ -1128,7 +1153,7 @@ fn body_of(
             Value::Array(properties),
         );
     }
-    body
+    Ok(body)
 }
 
 /// A stable id for a repeated create of one event (`transactionId`).
@@ -1177,7 +1202,7 @@ pub fn encode(
         })
         .transpose()?;
     let Some(stored) = stored else {
-        let body = create_body(request.uid, &master);
+        let body = create_body(request.uid, &master)?;
         // The series goes alone; its skipped and edited occurrences follow with the next pass.
         let intended = Model {
             uid: request.uid.to_string(),
@@ -1196,11 +1221,22 @@ pub fn encode(
         });
     };
     let server = model_of_payload(&stored, context);
+    // The engine plans no change of an event it reads as read-only; nothing is sent for one if
+    // it ever asks.
+    if server.problem.is_some() {
+        return Err(ProviderError::Unsendable(NOT_CHANGEABLE));
+    }
     let horizon = NaiveDate::parse_from_str(&stored.horizon, "%Y-%m-%d").unwrap_or(horizon);
     let base = request.base.map(|base| &base.master);
+    let link = |url: &Option<String>| -> Option<String> {
+        url.as_deref()
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+            .map(str::to_string)
+    };
     if let Some(base) = base
         && server.online_meeting
-        && base.meeting_url != current.master.meeting_url
+        && link(&base.meeting_url) != link(&current.master.meeting_url)
     {
         return Err(ProviderError::Unsendable(MEETING_LINK));
     }
@@ -1261,7 +1297,7 @@ pub fn encode(
                         .as_ref()
                         .and_then(|master| default_occurrence(master, &start))
                 });
-                let body = body_of(before.as_ref(), &state, true);
+                let body = body_of(before.as_ref(), &state, true)?;
                 if !body.is_empty() {
                     occurrences.push(OccurrenceOp::Patch {
                         id: occurrence.id.clone(),
@@ -1275,7 +1311,7 @@ pub fn encode(
         }
         (cancelled, overrides)
     };
-    let patch = body_of(base, &master, false);
+    let patch = body_of(base, &master, false)?;
     let intended = Model {
         uid: server.uid.clone(),
         title: master.title.clone(),
@@ -1289,12 +1325,14 @@ pub fn encode(
     // Sent as a new event only when the server lost the old one (the engine creates it again
     // from what it last read): the series first, then its skipped and edited occurrences
     // ([`operations_after_create`]). An invitation or an online meeting isn't made again.
-    let create = (intended.scheduling.is_none() && !intended.online_meeting).then(|| {
-        create_body(
+    let create = if intended.scheduling.is_none() && !intended.online_meeting {
+        Some(create_body(
             request.uid,
             intended.master.as_ref().unwrap_or(&current.master),
-        )
-    });
+        )?)
+    } else {
+        None
+    };
     envelope(Envelope {
         v: 1,
         intended,
@@ -1343,7 +1381,7 @@ pub fn operations_after_create(
             continue;
         }
         let occurrence = find(start)?;
-        let body = body_of(default_occurrence(master, start).as_ref(), state, true);
+        let body = body_of(default_occurrence(master, start).as_ref(), state, true)?;
         if !body.is_empty() {
             operations.push(OccurrenceOp::Patch {
                 id: occurrence.id.clone(),
@@ -1357,8 +1395,8 @@ pub fn operations_after_create(
 }
 
 /// The body of a new event: every field, Mosaic's properties and a stable `transactionId`.
-fn create_body(uid: &str, master: &EventState) -> Value {
-    let mut body = body_of(None, master, false);
+fn create_body(uid: &str, master: &EventState) -> Result<Value, ProviderError> {
+    let mut body = body_of(None, master, false)?;
     let mut properties = vec![
         property(UID_PROPERTY, uid),
         property(ZONE_PROPERTY, &master.timezone),
@@ -1371,7 +1409,7 @@ fn create_body(uid: &str, master: &EventState) -> Value {
         Value::Array(properties),
     );
     body.insert("transactionId".into(), json!(transaction_id(uid)));
-    Value::Object(body)
+    Ok(Value::Object(body))
 }
 
 fn envelope(envelope: Envelope) -> Result<String, ProviderError> {
@@ -1403,4 +1441,39 @@ pub fn default_occurrence(master: &EventState, start: &str) -> Option<EventState
 /// Utc midnight of a date, for tests and the fake.
 pub fn midnight(date: NaiveDate) -> DateTime<Utc> {
     Utc.from_utc_datetime(&date.and_time(NaiveTime::MIN))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn series(rule: Option<&str>) -> EventState {
+        EventState {
+            title: "Review".into(),
+            start: "2026-05-04T07:00:00.000Z".into(),
+            end: "2026-05-04T08:00:00.000Z".into(),
+            timezone: "Europe/Zurich".into(),
+            rule: rule.map(str::to_string),
+            ..EventState::default()
+        }
+    }
+
+    #[test]
+    fn a_rule_graph_cant_hold_is_refused_and_never_sent_as_no_rule() {
+        let base = series(Some("FREQ=WEEKLY;BYDAY=MO"));
+        // A rule with no Graph pattern would have gone out as `"recurrence": null`, turning the
+        // series into a single event.
+        let current = series(Some("FREQ=HOURLY"));
+        assert_eq!(
+            body_of(Some(&base), &current, false),
+            Err(ProviderError::Unsendable(CANT_REPEAT))
+        );
+        assert_eq!(
+            create_body("mosaic-e1@local", &current),
+            Err(ProviderError::Unsendable(CANT_REPEAT))
+        );
+        // A series that becomes a single event says so with `null`.
+        let body = body_of(Some(&base), &series(None), false).unwrap();
+        assert_eq!(body.get("recurrence"), Some(&Value::Null));
+    }
 }

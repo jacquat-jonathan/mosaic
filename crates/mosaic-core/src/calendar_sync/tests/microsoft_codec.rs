@@ -61,6 +61,7 @@ fn payload(master: Value) -> Payload {
         occurrences: Vec::new(),
         exceptions: Vec::new(),
         horizon: "2031-03-01".into(),
+        truncated: false,
     }
 }
 
@@ -818,6 +819,13 @@ fn an_occurrence_past_the_horizon_and_an_online_meetings_link_are_unsendable() {
     let mut far = stored.clone();
     far.master["recurrence"]["range"] = json!({"type": "noEnd", "startDate": "2026-05-04", "recurrenceTimeZone": "W. Europe Standard Time"});
     far.horizon = "2026-06-01".into();
+    // Graph lists the instances up to the horizon's first instant, no further.
+    let horizon = codec::horizon_instant(NaiveDate::from_ymd_opt(2026, 6, 1).unwrap());
+    far.occurrences.retain(|occurrence| {
+        chrono::DateTime::parse_from_rfc3339(&occurrence.start).unwrap() < horizon
+    });
+    assert_eq!(far.occurrences.len(), 4);
+    assert_eq!(model(&far).problem, None);
     let far_base = {
         let mut series = base.clone();
         series.master = model(&far).master.unwrap();
@@ -894,4 +902,311 @@ proptest! {
             .unwrap_or_default();
         prop_assert_eq!(keys, expected);
     }
+}
+
+#[test]
+fn a_series_with_more_instances_than_mosaic_reads_is_unsupported_and_derives_no_skip() {
+    let start = NaiveDate::from_ymd_opt(2026, 3, 2).unwrap();
+    let mut series = berlin_series(&mondays(start, 12), 12);
+    // The listing stopped short: the provider keeps no instance and says so.
+    series.occurrences.clear();
+    series.truncated = true;
+    let read = model(&series);
+    assert_eq!(read.problem, Some(ReadOnlyReason::UnsupportedRecurrence));
+    assert!(read.cancelled.is_empty(), "{:?}", read.cancelled);
+    assert_eq!(
+        codec::series_of(&read).read_only,
+        Some(ReadOnlyReason::UnsupportedRecurrence)
+    );
+    // Stored with the flag, and read as not truncated when a payload has none.
+    let stored = text(&series);
+    assert!(stored.contains("\"truncated\":true"), "{stored}");
+    series.truncated = false;
+    assert!(!text(&series).contains("truncated"));
+    let older: Payload = serde_json::from_str(&text(&series)).unwrap();
+    assert!(!older.truncated);
+    // Nothing is sent for it.
+    series.truncated = true;
+    let base = {
+        let mut base = state("Standup");
+        base.master = read.master.clone().unwrap();
+        base
+    };
+    let mut retitled = base.clone();
+    retitled.master.title = "Daily".into();
+    assert_eq!(
+        encode(Some(&text(&series)), Some(&base), &retitled),
+        Err(ProviderError::Unsendable(codec::NOT_CHANGEABLE))
+    );
+}
+
+#[test]
+fn monthly_days_after_the_28th_and_29_february_are_not_sent_until_outlook_is_known() {
+    let at = |start: &str, end: &str, rule: &str| EventState {
+        start: start.into(),
+        end: end.into(),
+        timezone: "Europe/Zurich".into(),
+        rule: Some(rule.into()),
+        ..EventState::default()
+    };
+    let may4 = ("2026-05-04T07:00:00.000Z", "2026-05-04T08:00:00.000Z");
+    let may31 = ("2026-05-31T07:00:00.000Z", "2026-05-31T08:00:00.000Z");
+    let leap = ("2028-02-29T08:00:00.000Z", "2028-02-29T09:00:00.000Z");
+    for (times, rule) in [
+        (may4, "FREQ=MONTHLY;BYMONTHDAY=29"),
+        (may4, "FREQ=MONTHLY;BYMONTHDAY=30"),
+        (may4, "FREQ=MONTHLY;BYMONTHDAY=31"),
+        (may31, "FREQ=MONTHLY"),
+        (may31, "FREQ=MONTHLY;INTERVAL=2;UNTIL=20280630"),
+        (leap, "FREQ=YEARLY"),
+        (may4, "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29"),
+        (may4, "FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=31"),
+    ] {
+        let event = at(times.0, times.1, rule);
+        assert_eq!(codec::recurrence_of(&event), None, "{rule}");
+        assert_eq!(
+            codec::canonical(&event),
+            Err(ProviderError::Unsendable(CANT_REPEAT)),
+            "{rule}"
+        );
+        // Not even created.
+        let mut series = state("New");
+        series.master = event;
+        assert_eq!(
+            encode(None, None, &series),
+            Err(ProviderError::Unsendable(CANT_REPEAT)),
+            "{rule}"
+        );
+    }
+    for (times, rule) in [
+        (may4, "FREQ=MONTHLY;BYMONTHDAY=28"),
+        (may4, "FREQ=MONTHLY"),
+        (may4, "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=28"),
+        (may31, "FREQ=YEARLY"),
+    ] {
+        assert!(
+            codec::canonical(&at(times.0, times.1, rule)).is_ok(),
+            "{rule}"
+        );
+    }
+    // Read from Outlook, such a series still reads (its instances decide whether it matches).
+    let graph = recurrence(
+        json!({"type": "absoluteMonthly", "interval": 1, "dayOfMonth": 31}),
+        "2026-05-31",
+        NO_END(),
+    );
+    assert_eq!(
+        codec::rule_of_recurrence(
+            &graph,
+            NaiveDate::from_ymd_opt(2026, 5, 31).unwrap(),
+            Some("W. Europe Standard Time")
+        )
+        .as_deref(),
+        Ok("FREQ=MONTHLY;BYMONTHDAY=31")
+    );
+}
+
+#[test]
+fn a_day_that_is_not_a_plain_weekday_code_is_refused_without_a_panic() {
+    for rule in [
+        "FREQ=WEEKLY;BYDAY=€",
+        "FREQ=MONTHLY;BYDAY=1€",
+        "FREQ=WEEKLY;BYDAY=MO,é",
+        "FREQ=WEEKLY;BYDAY=M",
+    ] {
+        let state = EventState {
+            start: "2026-05-04T07:00:00.000Z".into(),
+            end: "2026-05-04T08:00:00.000Z".into(),
+            timezone: "Europe/Zurich".into(),
+            rule: Some(rule.into()),
+            ..EventState::default()
+        };
+        assert_eq!(codec::recurrence_of(&state), None, "{rule}");
+        assert_eq!(
+            codec::canonical(&state),
+            Err(ProviderError::Unsendable(CANT_REPEAT)),
+            "{rule}"
+        );
+    }
+}
+
+#[test]
+fn an_until_in_utc_on_the_next_date_ends_on_the_local_date_west_of_utc_across_a_clock_change() {
+    // Mondays at 18:00 in Los Angeles: 02:00 UTC the next day before the clocks change on
+    // 8 March 2026, 01:00 UTC after. The last one, 30 March, is 31 March in UTC.
+    let state = EventState {
+        start: "2026-03-03T02:00:00.000Z".into(),
+        end: "2026-03-03T03:00:00.000Z".into(),
+        timezone: "America/Los_Angeles".into(),
+        rule: Some("FREQ=WEEKLY;UNTIL=20260331T010000Z".into()),
+        ..EventState::default()
+    };
+    let written = codec::recurrence_of(&state).unwrap();
+    assert_eq!(written["pattern"]["daysOfWeek"], json!(["monday"]));
+    assert_eq!(
+        written["range"],
+        json!({"type": "endDate", "startDate": "2026-03-02", "endDate": "2026-03-30",
+               "recurrenceTimeZone": "Pacific Standard Time"})
+    );
+    let read = codec::rule_of_recurrence(
+        &written,
+        NaiveDate::from_ymd_opt(2026, 3, 2).unwrap(),
+        Some("Pacific Standard Time"),
+    )
+    .unwrap();
+    assert_eq!(read, "FREQ=WEEKLY;BYDAY=MO;UNTIL=20260330");
+    // Both rules give the same five occurrences, the evening of the end date included.
+    let starts = |rule: &str| -> Vec<String> {
+        let mut series = state.clone();
+        series.rule = Some(rule.into());
+        crate::planner::sync_expand(
+            &codec::planner_event(&series),
+            NaiveDate::from_ymd_opt(2026, 3, 1).unwrap(),
+            NaiveDate::from_ymd_opt(2026, 4, 30).unwrap(),
+        )
+        .unwrap()
+        .into_iter()
+        .map(|(_, start, _)| start)
+        .collect()
+    };
+    let sent = starts("FREQ=WEEKLY;UNTIL=20260331T010000Z");
+    assert_eq!(sent.len(), 5, "{sent:?}");
+    assert_eq!(sent.last().unwrap(), "2026-03-31T01:00:00.000Z");
+    assert_eq!(starts(&read), sent);
+    // And the series Outlook holds reads back as the same rule through canonical.
+    assert_eq!(
+        codec::canonical(&state).unwrap().rule.as_deref(),
+        Some(read.as_str())
+    );
+}
+
+/// Windows zone names as Outlook writes them, each the main name of its IANA zone in CLDR.
+const WINDOWS_ZONES: [&str; 36] = [
+    "Dateline Standard Time",
+    "Hawaiian Standard Time",
+    "Alaskan Standard Time",
+    "Pacific Standard Time",
+    "Mountain Standard Time",
+    "US Mountain Standard Time",
+    "Central Standard Time",
+    "Central America Standard Time",
+    "Canada Central Standard Time",
+    "Eastern Standard Time",
+    "SA Pacific Standard Time",
+    "Atlantic Standard Time",
+    "Newfoundland Standard Time",
+    "E. South America Standard Time",
+    "Argentina Standard Time",
+    "Greenwich Standard Time",
+    "GMT Standard Time",
+    "W. Europe Standard Time",
+    "Central Europe Standard Time",
+    "Romance Standard Time",
+    "Central European Standard Time",
+    "GTB Standard Time",
+    "FLE Standard Time",
+    "Israel Standard Time",
+    "South Africa Standard Time",
+    "Russian Standard Time",
+    "Arabian Standard Time",
+    "Iran Standard Time",
+    "Pakistan Standard Time",
+    "India Standard Time",
+    "Nepal Standard Time",
+    "China Standard Time",
+    "Singapore Standard Time",
+    "Tokyo Standard Time",
+    "AUS Eastern Standard Time",
+    "New Zealand Standard Time",
+];
+
+#[test]
+fn thirty_six_windows_zones_map_to_an_iana_zone_and_back() {
+    use crate::calendar_sync::microsoft::zones;
+    for windows in WINDOWS_ZONES {
+        let iana = zones::iana_of(windows).unwrap_or_else(|| panic!("{windows}"));
+        assert!(iana.parse::<chrono_tz::Tz>().is_ok(), "{windows} -> {iana}");
+        assert_eq!(zones::windows_name(&iana), windows, "{iana}");
+        assert!(zones::same_zone(windows, &iana));
+        // An event Outlook wrote in that zone reads in its IANA zone.
+        let mut event = single(
+            "Call",
+            "2026-05-04T10:00:00.0000000",
+            "2026-05-04T11:00:00.0000000",
+        );
+        event["originalStartTimeZone"] = json!(windows);
+        assert_eq!(model(&payload(event)).master.unwrap().timezone, iana);
+    }
+}
+
+#[test]
+fn an_all_day_event_answered_in_its_windows_zone_reads_as_its_dates() {
+    // Without `Prefer: outlook.timezone="UTC"` Graph answers in the event's own zone.
+    let mut day = single(
+        "Holiday",
+        "2026-05-04T00:00:00.0000000",
+        "2026-05-05T00:00:00.0000000",
+    );
+    day["isAllDay"] = json!(true);
+    day["start"]["timeZone"] = json!("W. Europe Standard Time");
+    day["end"]["timeZone"] = json!("W. Europe Standard Time");
+    let read = model(&payload(day.clone()));
+    assert_eq!(read.problem, None);
+    let master = read.master.unwrap();
+    assert_eq!(
+        (master.start.as_str(), master.end.as_str(), master.all_day),
+        ("2026-05-04", "2026-05-05", true)
+    );
+    assert_eq!(master.timezone, "Europe/Berlin");
+    // West of UTC too: the dates are the dates.
+    day["start"]["timeZone"] = json!("Pacific Standard Time");
+    day["end"]["timeZone"] = json!("Pacific Standard Time");
+    day["originalStartTimeZone"] = json!("Pacific Standard Time");
+    let master = model(&payload(day.clone())).master.unwrap();
+    assert_eq!(
+        (master.start.as_str(), master.end.as_str()),
+        ("2026-05-04", "2026-05-05")
+    );
+    // Not midnight in its own zone: nothing to show.
+    day["start"]["dateTime"] = json!("2026-05-04T09:00:00.0000000");
+    assert_eq!(
+        model(&payload(day)).problem,
+        Some(ReadOnlyReason::Malformed)
+    );
+}
+
+#[test]
+fn the_same_meeting_link_written_with_spaces_is_no_change() {
+    let (base, stored) = weekly_stored(None, None);
+    let mut meeting = stored.clone();
+    meeting.master["isOnlineMeeting"] = json!(true);
+    meeting.master["onlineMeeting"] = json!({"joinUrl": "https://teams.example.test/j"});
+    let mut base = base;
+    base.master.meeting_url = Some("https://teams.example.test/j".into());
+    let mut spaced = base.clone();
+    spaced.master.meeting_url = Some("  https://teams.example.test/j ".into());
+    spaced.master.title = "Renamed".into();
+    let sent = encode(Some(&text(&meeting)), Some(&base), &spaced).unwrap();
+    assert_eq!(sent.master_patch, Some(json!({"subject": "Renamed"})));
+}
+
+#[test]
+fn the_version_doesnt_depend_on_the_order_graph_lists_edited_occurrences_in() {
+    let (_, mut stored) = weekly_stored(None, Some(2));
+    stored.occurrences[4].kind = "exception".into();
+    let mut later = single(
+        "Later",
+        "2026-06-01T08:00:00.0000000",
+        "2026-06-01T09:00:00.0000000",
+    );
+    later["type"] = json!("exception");
+    later["changeKey"] = json!("ck-later");
+    later["originalStart"] = json!(stored.occurrences[4].start);
+    stored.exceptions.push(later);
+    let one = codec::version(&stored, &context());
+    stored.exceptions.reverse();
+    assert_eq!(codec::version(&stored, &context()), one);
+    // A change key that moves still changes it.
+    stored.exceptions[0]["changeKey"] = json!("ck-later-2");
+    assert_ne!(codec::version(&stored, &context()), one);
 }

@@ -487,6 +487,7 @@ impl<A: Authorizer> GraphProvider<A> {
             occurrences: Vec::new(),
             exceptions: Vec::new(),
             horizon: horizon.to_string(),
+            truncated: false,
         };
         if master
             .get("recurrence")
@@ -499,23 +500,28 @@ impl<A: Authorizer> GraphProvider<A> {
                 .and_then(|date| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
                 .unwrap_or(self.today)
                 - Duration::days(1);
+            // Up to the horizon's first instant, where Mosaic's own expansion stops too: an
+            // instance listed past it would be one Mosaic doesn't expect.
             let url = self.transport.url(&format!(
-                "{}/events/{}/instances?startDateTime={}T00:00:00Z&endDateTime={}T00:00:00Z&$select=id,type,originalStart,changeKey,isCancelled",
+                "{}/events/{}/instances?startDateTime={}T00:00:00Z&endDateTime={}&$select=id,type,originalStart,changeKey,isCancelled",
                 Self::calendar_path(calendar),
                 segment(id),
                 start,
-                codec::horizon_instant(horizon).date_naive() + Duration::days(1)
+                codec::horizon_instant(horizon).format("%Y-%m-%dT%H:%M:%SZ")
             ))?;
-            let (instances, _) = self
+            let instances = match self
                 .pages(url, Place::CalendarRead, codec::MAX_INSTANCES + 1)
                 .await
-                .or_else(|error| match error {
-                    // More instances than Mosaic reads: the series is read-only.
-                    ProviderError::Incomplete(ref why) if why.contains("more events") => {
-                        Ok((Vec::new(), None))
-                    }
-                    other => Err(other),
-                })?;
+            {
+                Ok((instances, _)) => instances,
+                // More instances than Mosaic reads: the series is read-only, and no skipped
+                // occurrence is derived from a list that stopped short.
+                Err(ProviderError::Incomplete(why)) if why.contains("more events") => {
+                    payload.truncated = true;
+                    Vec::new()
+                }
+                Err(other) => return Err(other),
+            };
             for instance in instances {
                 let occurrence = Occurrence {
                     start: text(&instance, "originalStart")

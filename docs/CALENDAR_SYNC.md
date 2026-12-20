@@ -1283,7 +1283,8 @@ open. Detached occurrences (an occurrence Graph lists without its master) are ig
 
 Each calendar has fixed windows, set when it is listed completely (`cursor::windows`): its delta
 covers `[today − 90 days, today + 2 years]`, and a series' instances are listed up to
-`today + 5 years` (the **horizon**). When the delta window ends less than a year ahead, the cursor
+`today + 5 years` (the **horizon**), to its first instant (00:00 UTC), where Mosaic's own
+expansion of the rule stops too. When the delta window ends less than a year ahead, the cursor
 is dropped and the next pass lists the calendar completely: about once a year.
 
 **A pass with a cursor** follows the calendar's `calendarView/delta` from its delta link
@@ -1358,7 +1359,7 @@ and A23 are marked verified.
 Each assumption is data in `microsoft/` (`Service::microsoft()`, `GRAPH_ERRORS`, the AADSTS
 table, the `$select` and `Prefer` constants), so a correction is a changed line and its test.
 For anything not listed, the careful default applies: the pass stops, the account waits, and
-nothing is concluded. **All 31 are unverified.**
+nothing is concluded. **All 32 are unverified.**
 
 | # | Assumed | If it is wrong | First run checks |
 | --- | --- | --- | --- |
@@ -1393,6 +1394,7 @@ nothing is concluded. **All 31 are unverified.**
 | A29 | Responses carry a `Date` header, and `lastModifiedDateTime` uses server time. | `since` falls back to the largest `lastModifiedDateTime` seen; the 5-minute overlap absorbs skew. | — |
 | A30 | A deleted or unshared calendar answers 404 or 403 on its delta, listing and instances, and disappears from `/me/calendars`. | It fails each pass with the sentence until the next calendar listing marks it missing. | step 11 |
 | A31 | An event the pass just saw in a calendar's delta or listing answers `/calendar` with that calendar (the anchor's premise), and `$top=1` on `/events` works. | The anchor fails and so does the calendar (safe; visible). | step 8 |
+| A32 | How Outlook repeats a monthly series on the 29th, 30th or 31st in a shorter month, and a yearly one on 29 February in other years (it may move them to the month's last day, where Mosaic skips the month). | Not relied on: Mosaic doesn't create or change such a series ("Outlook can't repeat an event this way"). One read from Outlook still reads; if Outlook lists an occurrence Mosaic's rule doesn't have, the series is read-only (`unsupported_recurrence`). | step 3 |
 
 ## Storage and compatibility
 
@@ -1718,7 +1720,12 @@ Things that are known, decided and not done, with the reason.
 - **Outlook: a series with changed or skipped occurrences** (`series_times_fixed`) keeps its
   times and repetition in Mosaic: change them in Outlook. Its title, notes, place, link, single
   occurrences and Trash can be changed.
-- **Outlook: a skipped occurrence can't be brought back** (A25).
+- **Outlook: a skipped occurrence can't be brought back** (A25). One brought back in Mosaic is
+  not sent; Mosaic's version is kept under **Versions that sync replaced**, and the occurrence
+  shows as skipped again.
+- **Outlook: monthly series on the 29th, 30th or 31st, and yearly series on 29 February**, can't
+  be created or changed in Mosaic in an Outlook calendar until it is known how Outlook repeats
+  them in shorter months (A32): "Outlook can't repeat an event this way".
 - **Outlook: the occurrences of a new series** (skipped or edited ones) go out with the second
   pass, not the first.
 - **Outlook: five years ahead.** A series' occurrences are read up to five years ahead, and a
@@ -1809,7 +1816,8 @@ Each names the assumptions it checks.
    `Europe/Zurich` (or any zone that is not the main one of its Windows zone); and an event
    with an HTML body, a reminder and a category. Mosaic must derive exactly the one skipped
    occurrence and show the right times, and no series may turn read-only for its repetition
-   without reason (A8, A14, A16, A22, A27, A28).
+   without reason (A8, A14, A16, A22, A27, A28). Add a monthly series on the 31st and note on
+   which day Outlook puts it in a 30-day month and in February (A32).
 4. Retitle in Mosaic. In Outlook the body formatting, reminder and category are unchanged. Edit
    the Zurich event's time in Mosaic: it reads back as Zurich, with no conflict (A14, A16).
 5. Edit and then delete one occurrence in Outlook. Mosaic shows both after the next pass (A11,

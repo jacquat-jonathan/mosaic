@@ -323,6 +323,46 @@ test('a11y suppressions name one rule each and are only the baseline and the lis
   assert.deepEqual(suppressionProblems(suppressions()), []);
 });
 
+/**
+ * The a11y suppressions Biome's JSON report calls unused, as `path:line`. Each such diagnostic
+ * spans the whole comment, from its first line (`{/*` of a comment spread over lines) to its last,
+ * while `parseSuppressions` gives the line of `biome-ignore`: so both ends of the span are needed.
+ * Biome 2.6.11 gives them (`location.start.line`, `location.end.line`); a report without them
+ * throws rather than let a suppression spread over lines pass unseen.
+ */
+export function unusedA11ySuppressions(report, read) {
+  if (!report || typeof report.summary !== 'object' || !Array.isArray(report.diagnostics))
+    throw new Error('Biome printed no JSON report with "summary" and "diagnostics"');
+  return report.diagnostics
+    .filter((d) => d.category === 'suppressions/unused')
+    .filter((d) => {
+      const { path, start, end } = d.location ?? {};
+      if (typeof path !== 'string' || !Number.isInteger(start?.line) || !Number.isInteger(end?.line))
+        throw new Error(`Biome's unused-suppression diagnostic has no path or no start and end line: ${JSON.stringify(d.location)}`);
+      return parseSuppressions(read(path)).some((s) => touchesA11y(s) && s.line >= start.line && s.line <= end.line);
+    })
+    .map((d) => `${d.location.path}:${d.location.start.line}`);
+}
+
+test('an unused a11y suppression is found also when its comment spans several lines, and an unexpected report fails', () => {
+  // As Biome 2.6.11 reports it: the span starts at `{/*` (line 2), `biome-ignore` is on line 3.
+  const text = 'const a = (\n  {/*\n    biome-ignore lint/a11y/useKeyWithClickEvents: a11y baseline\n  */}\n);\n// biome-ignore lint/style/noNonNullAssertion: not a11y\n';
+  const read = (path) => (path === 'src/x.tsx' ? text : '');
+  const unused = (location) => ({ category: 'suppressions/unused', location });
+  const report = (...diagnostics) => ({ summary: {}, diagnostics });
+  const span = { path: 'src/x.tsx', start: { line: 2, column: 3 }, end: { line: 4, column: 4 } };
+  assert.deepEqual(unusedA11ySuppressions(report(unused(span)), read), ['src/x.tsx:2']);
+  // An unused suppression of another group is Biome's to warn about, not this test's.
+  const other = { path: 'src/x.tsx', start: { line: 6, column: 1 }, end: { line: 6, column: 60 } };
+  assert.deepEqual(unusedA11ySuppressions(report(unused(other)), read), []);
+  // A shape this test doesn't know fails loudly instead of reading as "nothing unused".
+  const { end, ...noEnd } = span;
+  assert.throws(() => unusedA11ySuppressions(report(unused(noEnd)), read), /no start and end line/);
+  assert.throws(() => unusedA11ySuppressions(report(unused({ ...span, start: {} })), read), /no start and end line/);
+  assert.throws(() => unusedA11ySuppressions({ diagnostics: [] }, read), /no JSON report/);
+  assert.throws(() => unusedA11ySuppressions({ summary: {} }, read), /no JSON report/);
+});
+
 test('no a11y suppression is left over after its finding was fixed', () => {
   // Biome reports an unused suppression only as a warning and `biome ci` still passes, so a fixed
   // finding would keep its comment and its count. Run Biome itself and refuse those.
@@ -332,18 +372,7 @@ test('no a11y suppression is left over after its finding was fixed', () => {
     maxBuffer: 64 * 1024 * 1024,
   });
   assert.equal(run.error, undefined, String(run.error));
-  const report = JSON.parse(run.stdout);
-  assert.ok(report.summary, 'Biome printed no JSON report');
-  const leftOver = report.diagnostics
-    .filter((d) => d.category === 'suppressions/unused')
-    .filter((d) => {
-      // The diagnostic spans the whole comment, which may cover several lines.
-      const { start, end = start } = d.location;
-      return parseSuppressions(readFileSync(join(ui, d.location.path), 'utf8')).some(
-        (s) => touchesA11y(s) && s.line >= start.line && s.line <= end.line,
-      );
-    })
-    .map((d) => `${d.location.path}:${d.location.start.line}`);
+  const leftOver = unusedA11ySuppressions(JSON.parse(run.stdout), (path) => readFileSync(join(ui, path), 'utf8'));
   assert.deepEqual(leftOver, [], 'remove these a11y suppressions (and lower ui/a11y-baseline.json): they no longer hide anything');
 });
 

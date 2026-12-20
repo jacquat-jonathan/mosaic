@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -9,6 +10,7 @@ import {
   type MouseEvent,
   useRef,
 } from "react";
+import { EventMarks, markedLabel, UnsentMark } from "./eventMarks";
 import { dismissOnEscape, useDismissLayer } from "../../design-system/dismiss";
 import type {
   CalendarOverlayOccurrence,
@@ -87,6 +89,7 @@ export function MonthView({
   /** A Board card dropped on a day: an all-day work session there. */
   onTaskDrop?(taskId: string, day: string): void;
 }) {
+  const eventMark = useContext(EventMarks);
   const [dragPreview, setDragPreview] = useState<DragPreview>(null),
     [contextTarget, setContextTarget] = useState<ContextTarget | null>(null),
     cellId = useId();
@@ -392,7 +395,7 @@ export function MonthView({
                         style={{ borderColor: entry.color }}
                         key={entry.key}
                         tabIndex={tabIndex}
-                        aria-label={calendarItemLabel(entry)}
+                        aria-label={markedLabel(calendarItemLabel(entry), eventMark(entry.event.series_id))}
                         data-item-id={calendarItemId(entry)}
                         onKeyDown={(event) => void onItemKey(event, entry, day)}
                         onDragStart={(drag) => {
@@ -415,6 +418,7 @@ export function MonthView({
                         }}
                       >
                         {entry.label}
+                        <UnsentMark mark={eventMark(entry.event.series_id)} />
                       </button>
                     ) : entry.kind === "overlay" ? (
                       <button

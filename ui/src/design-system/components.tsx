@@ -123,7 +123,8 @@ export function Switch({
   "aria-describedby": describedBy,
 }: {
   checked: boolean;
-  onCheckedChange(checked: boolean): void;
+  /** `control`: the switch itself, for a dialog it opens to give focus back to. */
+  onCheckedChange(checked: boolean, control: HTMLButtonElement): void;
   label: string;
   disabled?: boolean;
   id?: string;
@@ -139,7 +140,7 @@ export function Switch({
       aria-describedby={describedBy}
       aria-checked={checked}
       disabled={disabled}
-      onClick={() => onCheckedChange(!checked)}
+      onClick={(event) => onCheckedChange(!checked, event.currentTarget)}
     >
       <span />
     </button>
@@ -450,7 +451,9 @@ export type MenuAction = {
   danger?: boolean;
   disabled?: boolean;
   separatorBefore?: boolean;
-  onSelect(): void;
+  /** `trigger`: the menu's button, which has focus again, for a dialog the action opens to give
+   *  focus back to. */
+  onSelect(trigger: HTMLButtonElement | null): void;
 };
 
 /** Single-level action menu; nested/context menus are intentionally outside this first candidate. */
@@ -558,7 +561,7 @@ export function MenuButton({
                 }}
                 onClick={() => {
                   close();
-                  item.onSelect();
+                  item.onSelect(trigger.current);
                 }}
               >
                 <span>{item.label}</span>

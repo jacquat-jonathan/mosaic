@@ -261,7 +261,12 @@ export const calendarSyncCommands = {
       event = conflict && M.plannerEvents.find((candidate) => candidate.id === conflict.event_id);
     if (!conflict || !event) throw err("not_found", `not found: sync conflict/${id}`);
     if (conflict.resolved_at) throw err("invalid", "this conflict was already restored or dismissed");
-    mockSyncEditable(event.id);
+    mockSyncEditable(
+      event.id,
+      event.start_value !== conflict.local_start ||
+        event.end_value !== conflict.local_end ||
+        event.all_day !== conflict.local_all_day,
+    );
     mockSyncEdited(event.id);
     Object.assign(event, {
       title: conflict.local_title,

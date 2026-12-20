@@ -1,7 +1,30 @@
 // Plain words for what calendar sync reports. Sentences the core provides are shown as they are
 // (see docs/CALENDAR_SYNC.md); these only say which state an account or a calendar is in.
 
-import type { SyncAccountView, SyncCalendarView, SyncConflictView, SyncGuardTrip } from "../../ipc/calendarSync";
+import type {
+  SyncAccountKind,
+  SyncAccountView,
+  SyncCalendarView,
+  SyncConflictView,
+  SyncGuardTrip,
+  SyncSignIn,
+} from "../../ipc/calendarSync";
+
+/** How an account signs in, from its kind in the host's list: in the browser or with a password.
+ *  A kind the list doesn't name (an overview read before the kinds were) is read as this version
+ *  always has: Google in the browser, anything else with a password. */
+export function signInOf(kinds: readonly SyncAccountKind[], account: Pick<SyncAccountView, "kind">): SyncSignIn {
+  return (
+    kinds.find((kind) => kind.id === account.kind)?.sign_in ?? (account.kind === "google" ? "browser" : "password")
+  );
+}
+
+/** How many changes made in Mosaic an account's service can't take, as a sentence; "" for none. */
+export function unsendableCount(account: SyncAccountView, kindName: string): string {
+  if (!account.unsendable) return "";
+  const one = account.unsendable === 1;
+  return `${one ? "1 change" : `${account.unsendable} changes`} ${kindName} can't take ${one ? "was" : "were"} not sent. Open the event to see why; changing it tries again.`;
+}
 
 /** A sentence from the core, as a sentence: capital first letter, full stop. */
 export function sentence(text: string): string {
@@ -47,7 +70,10 @@ function retry(account: SyncAccountView, button: "Sync now" | "Try now"): string
 }
 
 /** An account's state in a few words, the sentence that goes with it, and how loud to say it. */
-export function accountStatus(account: SyncAccountView): { label: string; detail: string; tone: Tone } {
+export function accountStatus(
+  account: SyncAccountView,
+  signIn: SyncSignIn,
+): { label: string; detail: string; tone: Tone } {
   if (account.running) return { label: "Syncing…", detail: "", tone: "neutral" };
   const detail = sentence(account.status_detail ?? "");
   switch (account.status) {
@@ -55,7 +81,7 @@ export function accountStatus(account: SyncAccountView): { label: string; detail
       return { label: "Paused", detail: "Nothing is synced until you resume it.", tone: "neutral" };
     case "needs_credentials":
       return {
-        label: account.kind === "google" ? "Needs you to sign in again" : "Needs your password",
+        label: signIn === "browser" ? "Needs you to sign in again" : "Needs your password",
         detail: detail || "The calendar server refused the sign-in. Nothing is sent until you reconnect.",
         tone: "warning",
       };

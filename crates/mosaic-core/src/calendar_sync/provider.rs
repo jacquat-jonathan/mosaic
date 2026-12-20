@@ -67,6 +67,11 @@ pub enum ProviderError {
     /// Nothing was asked of the server. The account waits for credentials.
     #[error("{0}")]
     SecretMissing(&'static str),
+    /// The service can never take this change of the event as it is (a repeat rule it can't
+    /// express, say). Nothing of the change was sent, and nothing is: the event waits until it,
+    /// its link or its calendar changes. The sentence is the provider's own fixed text.
+    #[error("the calendar service can't take this change: {0}")]
+    Unsendable(&'static str),
 }
 
 /// What has to be set up outside Mosaic before an account can sync.

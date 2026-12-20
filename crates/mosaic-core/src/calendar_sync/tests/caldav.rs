@@ -2081,3 +2081,72 @@ fn a_server_whose_versions_change_with_every_answer_is_given_up_on_and_left_alon
     assert_eq!(report.outcome, SyncOutcome::Completed, "{report:?}");
     assert_eq!(bench.events().len(), 130);
 }
+
+/// "The server changed" is decided by what an item says, not by its version: the engine
+/// applies the item, and when that gives back the base of an event whose edit is queued, it
+/// keeps the edit and sends it on top of the new version (`reconcile_series`).
+#[test]
+fn a_new_etag_with_the_same_content_is_no_change_and_a_queued_edit_is_sent_over_it() {
+    let bench = Bench::with(|server| {
+        server.put("work", "a.ics", &on_day("a", "Alpha", 2));
+        server.put("work", "b.ics", &on_day("b", "Beta", 3));
+    });
+    // The first pass only brings events in; the second has nothing to do.
+    bench.sync();
+    bench.sync();
+    let alpha = bench.event("Alpha").id;
+    let beta = bench.event("Beta").id;
+    bench.retitle(&alpha, "Alpha renamed");
+    // Another client stores both items again as they were: new ETags, the same text.
+    let (a_tag, b_tag) = bench.server.data(|data| {
+        let (a, b) = (
+            data.get("work", "a.ics").unwrap(),
+            data.get("work", "b.ics").unwrap(),
+        );
+        (data.put("work", "a.ics", &a), data.put("work", "b.ics", &b))
+    });
+    bench.server.take_requests();
+    let report = bench.sync();
+
+    // The edit went out once, conditional on the new ETag; the sibling was not written.
+    let writes = bench.writes();
+    assert_eq!(writes.len(), 1, "{writes:?}");
+    assert_eq!(writes[0].method, "PUT");
+    assert!(writes[0].path.ends_with("/a.ics"), "{}", writes[0].path);
+    assert_eq!(writes[0].header("if-match"), Some(a_tag.as_str()));
+    assert_writes_conditional(&writes);
+    assert_eq!(bench.remote_titles("work"), ["Alpha renamed", "Beta"]);
+    assert_eq!(
+        actions(&report),
+        [(SyncAction::PushUpdate, "Alpha renamed".to_string())]
+    );
+    // No conflict, and both events are settled at the server's versions.
+    assert!(bench.planner.sync_conflicts(true).unwrap().is_empty());
+    for id in [&alpha, &beta] {
+        let info = bench.planner.sync_event_info(id).unwrap().unwrap();
+        assert!(!info.pending, "{id} is still queued");
+    }
+    let calendar = bench.calendar("work").id;
+    let known = bench
+        .planner
+        .store()
+        .unwrap()
+        .sync_known_items(&calendar)
+        .unwrap();
+    let version_of = |name: &str| {
+        known
+            .iter()
+            .find(|(remote_id, _)| remote_id.ends_with(name))
+            .map(|(_, version)| version.clone())
+            .unwrap()
+    };
+    assert_eq!(version_of("/b.ics"), b_tag);
+    assert_eq!(
+        Some(version_of("/a.ics")),
+        bench.server.data(|data| data.etag("work", "a.ics"))
+    );
+    // The next pass has nothing to send and nothing to apply.
+    bench.server.take_requests();
+    assert!(actions(&bench.sync()).is_empty());
+    assert!(bench.writes().is_empty());
+}

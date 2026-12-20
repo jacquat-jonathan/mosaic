@@ -132,8 +132,6 @@
   overflow-wrap: anywhere;
 }
 .mosaic-ds.calendar-accounts .calendar-account-guard {
-  max-height: 14em;
-  overflow: auto;
   margin-top: var(--mds-space-5);
   padding: var(--mds-space-4) var(--mds-space-6);
   border: 1px solid var(--mds-border);

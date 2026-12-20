@@ -281,6 +281,41 @@ test("a sync that would delete a calendar's events stops, and keeping them is th
   await dialog.getByRole("button", { name: "Move 3 events to Trash", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(review).toHaveCount(0);
+  // "Review…" went with the deletions: focus is on the account's card.
+  await expect(account.getByRole("heading", { name: "iCloud", exact: true })).toBeFocused();
   await expect(account.getByText(/^0 events · synced /)).toBeVisible();
   expect((await trashed(page)).sort()).toEqual(["Dentist", "Lunch with Sam", "Trip to Lisbon"]);
+});
+
+test("every event a held deletion would remove is in sight while it can be confirmed", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 640 });
+  await open(page);
+  await connectedAccount(page);
+  // A calendar of 33 events that the server empties: 20 titles and "and 13 more".
+  await page.evaluate(async () => {
+    const { mockInvoke } = window.__mosaic;
+    await mockInvoke("mock_calendar_sync", { op: "server_adds", calendar: "Personal", count: 30, title: "Class" });
+    await mockInvoke("calendar_sync_now", { accountId: null });
+    await mockInvoke("mock_calendar_sync", { op: "server_removes", calendar: "Personal", count: 33 });
+    await mockInvoke("calendar_sync_now", { accountId: null });
+  });
+  const section = await openAccounts(page);
+  await section.getByRole("button", { name: "Review…", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "33 events would be deleted", exact: true });
+  const confirm = dialog.getByRole("button", { name: "Move 33 events to Trash", exact: true });
+  await expect(confirm).toBeVisible();
+  const list = dialog.getByRole("list", { name: "Events that would be deleted", exact: true });
+  await expect(list.getByRole("listitem")).toHaveCount(21);
+  await expect(list.getByRole("listitem").last()).toHaveText("and 13 more");
+  // Nothing of the list is folded away or in a scrolling box of its own: it is part of the
+  // dialog's body, and the body scrolls to each item.
+  expect(await list.evaluate((node) => !node.closest("details") && node.parentElement?.className)).toBe(
+    "mds-dialog-body",
+  );
+  expect(await list.evaluate((node) => getComputedStyle(node).overflowY)).toBe("visible");
+  for (const item of await list.getByRole("listitem").all()) {
+    await item.scrollIntoViewIfNeeded();
+    await expect(item).toBeInViewport();
+  }
+  await expect(confirm).toBeVisible();
 });

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { SyncAccountView, SyncCalendarView, SyncConflictView } from "../../ipc/calendarSync";
+import type { SyncAccountKind, SyncAccountView, SyncCalendarView, SyncConflictView } from "../../ipc/calendarSync";
 import {
   accountStatus,
   additions,
@@ -9,6 +9,8 @@ import {
   guardAction,
   guardSentence,
   sentence,
+  signInOf,
+  unsendableCount,
   when,
 } from "./words";
 
@@ -26,9 +28,12 @@ const account = (over: Partial<SyncAccountView> = {}): SyncAccountView => ({
   person_retry_at: null,
   running: false,
   needs_client: false,
+  unsendable: 0,
   calendars: [],
   ...over,
 });
+/** An account's state, signing in as its kind does in the host's list. */
+const status = (view: SyncAccountView) => accountStatus(view, view.kind === "google" ? "browser" : "password");
 const calendar = (over: Partial<SyncCalendarView> = {}): SyncCalendarView => ({
   id: "c",
   account_id: "a",
@@ -64,66 +69,97 @@ test("times are written for the person, and what isn't a time is left as it is",
 });
 
 test("an account's state is said in a few words with what to expect", () => {
-  expect(accountStatus(account({ running: true }))).toEqual({ label: "Syncing…", detail: "", tone: "neutral" });
-  expect(accountStatus(account({ status: "disabled" })).label).toBe("Paused");
-  expect(accountStatus(account({ status: "needs_credentials" }))).toMatchObject({
+  expect(status(account({ running: true }))).toEqual({ label: "Syncing…", detail: "", tone: "neutral" });
+  expect(status(account({ status: "disabled" })).label).toBe("Paused");
+  expect(status(account({ status: "needs_credentials" }))).toMatchObject({
     label: "Needs your password",
     detail: "The calendar server refused the sign-in. Nothing is sent until you reconnect.",
     tone: "warning",
   });
   expect(
-    accountStatus(account({ status: "needs_credentials", kind: "google", status_detail: "the sign-in has ended" })),
+    status(account({ status: "needs_credentials", kind: "google", status_detail: "the sign-in has ended" })),
   ).toMatchObject({ label: "Needs you to sign in again", detail: "The sign-in has ended." });
-  expect(accountStatus(account({ status: "needs_setup", status_detail: "enable the CalDAV API" }))).toMatchObject({
+  expect(status(account({ status: "needs_setup", status_detail: "enable the CalDAV API" }))).toMatchObject({
     label: "Waiting for setup",
     detail: "Enable the CalDAV API. Mosaic tries again by itself.",
   });
   expect(
-    accountStatus(account({ status: "needs_setup", status_detail: null, retry_at: "2026-11-02T09:00:00Z" })).detail,
+    status(account({ status: "needs_setup", status_detail: null, retry_at: "2026-11-02T09:00:00Z" })).detail,
   ).toMatch(/^Mosaic tries again by itself at .*2026.*; Try now tries at once\.$/);
-  expect(accountStatus(account({ last_error: "no answer" }))).toMatchObject({
+  expect(status(account({ last_error: "no answer" }))).toMatchObject({
     label: "Last sync failed",
     detail: "No answer.",
     tone: "error",
   });
-  expect(accountStatus(account({ last_error: "no answer", retry_at: "2026-11-02T09:00:00Z" })).detail).toMatch(
+  expect(status(account({ last_error: "no answer", retry_at: "2026-11-02T09:00:00Z" })).detail).toMatch(
     /^No answer\. Mosaic tries again by itself at .*; Sync now tries at once\.$/,
   );
   // A wait the server asked for is the one "Sync now" does not cut short, and the card says so.
   const asked = { retry_at: "2026-11-02T09:00:00Z", retry_asked_by_server: true };
   expect(
-    accountStatus(account({ last_error: "the calendar server is busy and asked Mosaic to wait", ...asked })).detail,
+    status(account({ last_error: "the calendar server is busy and asked Mosaic to wait", ...asked })).detail,
   ).toMatch(
     /^The calendar server is busy and asked Mosaic to wait\. The server asked Mosaic to wait: it tries again at .*, and Sync now does not try sooner\.$/,
   );
-  expect(accountStatus(account({ status: "needs_setup", status_detail: "enable it", ...asked })).detail).toMatch(
+  expect(status(account({ status: "needs_setup", status_detail: "enable it", ...asked })).detail).toMatch(
     /^Enable it\. The server asked Mosaic to wait: it tries again at .*, and Try now does not try sooner\.$/,
   );
   // The server said it is busy without saying how long: "Sync now" waits a minute after that.
   const busy = { last_error: "the calendar server is busy", retry_at: "2026-11-02T09:04:00.000Z" };
-  expect(accountStatus(account({ ...busy, person_retry_at: "2026-11-02T09:01:00.000Z" })).detail).toMatch(
+  expect(status(account({ ...busy, person_retry_at: "2026-11-02T09:01:00.000Z" })).detail).toMatch(
     /^The calendar server is busy\. Mosaic tries again by itself at .*; Sync now tries from .*, a minute after the server said it was busy\.$/,
   );
-  expect(accountStatus(account({ ...busy, person_retry_at: busy.retry_at })).detail).toMatch(
+  expect(status(account({ ...busy, person_retry_at: busy.retry_at })).detail).toMatch(
     /^The calendar server is busy\. Mosaic tries again by itself at .*, and Sync now does not try sooner\.$/,
   );
-  expect(accountStatus(account({ last_sync_at: "2026-11-02T09:00:00Z" })).label).toBe("Up to date");
-  expect(accountStatus(account())).toMatchObject({ label: "Not synced yet" });
+  expect(status(account({ last_sync_at: "2026-11-02T09:00:00Z" })).label).toBe("Up to date");
+  expect(status(account())).toMatchObject({ label: "Not synced yet" });
+});
+
+test("how an account signs in comes from its kind in the host's list", () => {
+  const kind = (id: string, sign_in: SyncAccountKind["sign_in"]): SyncAccountKind => ({
+    id,
+    name: id,
+    description: "",
+    sign_in,
+    presets: [],
+  });
+  const kinds = [kind("caldav", "password"), kind("other", "browser")];
+  expect(signInOf(kinds, { kind: "other" })).toBe("browser");
+  expect(signInOf(kinds, { kind: "caldav" })).toBe("password");
+  // A kind the list doesn't name reads as this version always has.
+  expect(signInOf([], { kind: "google" })).toBe("browser");
+  expect(signInOf([], { kind: "caldav" })).toBe("password");
+  expect(signInOf([], { kind: "unknown" })).toBe("password");
+  // A browser sign-in that ended asks to sign in again, whatever the kind is called.
+  expect(accountStatus(account({ status: "needs_credentials", kind: "other" }), "browser").label).toBe(
+    "Needs you to sign in again",
+  );
+});
+
+test("changes an account's service can't take are counted on its card", () => {
+  expect(unsendableCount(account(), "iCloud")).toBe("");
+  expect(unsendableCount(account({ unsendable: 1 }), "iCloud")).toBe(
+    "1 change iCloud can't take was not sent. Open the event to see why; changing it tries again.",
+  );
+  expect(unsendableCount(account({ unsendable: 3 }), "Google")).toBe(
+    "3 changes Google can't take were not sent. Open the event to see why; changing it tries again.",
+  );
 });
 
 test("an account whose calendar waits for a decision is not called up to date", () => {
   const trip = { direction: "pull" as const, deletions: 3, total: 3, at: "", titles: [] };
   const synced = { last_sync_at: "2026-11-02T09:00:00Z" };
-  expect(accountStatus(account({ ...synced, calendars: [calendar({ needs_confirmation: trip })] }))).toMatchObject({
+  expect(status(account({ ...synced, calendars: [calendar({ needs_confirmation: trip })] }))).toMatchObject({
     label: "Waiting for you",
     tone: "warning",
   });
-  expect(accountStatus(account({ ...synced, calendars: [calendar({ cannot_read_changes: true })] })).label).toBe(
+  expect(status(account({ ...synced, calendars: [calendar({ cannot_read_changes: true })] })).label).toBe(
     "Waiting for you",
   );
   // A calendar that is switched off, or gone from the account, asks nothing.
   expect(
-    accountStatus(
+    status(
       account({
         ...synced,
         calendars: [
@@ -135,7 +171,7 @@ test("an account whose calendar waits for a decision is not called up to date", 
   ).toBe("Up to date");
   // What stops the whole account is said first.
   expect(
-    accountStatus(account({ status: "needs_credentials", calendars: [calendar({ needs_confirmation: trip })] })).label,
+    status(account({ status: "needs_credentials", calendars: [calendar({ needs_confirmation: trip })] })).label,
   ).toBe("Needs your password");
 });
 

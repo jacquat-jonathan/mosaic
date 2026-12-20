@@ -686,10 +686,82 @@ describe("events in synced calendars", () => {
       pending: true,
     });
     await refuses(hook("refuse_create", { event_id: "nothing" }), "not_found");
+    await refuses(hook("unsendable", { event_id: "nothing", sentence: "x" }), "not_found");
     await refuses(hook("server_edits", { event_id: "nothing", title: "x" }), "not_found");
     await refuses(hook("server_adds", { calendar: "No such", count: 1 }), "not_found");
     await refuses(hook("nonsense"), "invalid");
   });
+});
+
+test("a change the service can't take waits, is counted on its account, and an edit tries again", async () => {
+  const account = await connect();
+  const personal = await calendarNamed("Personal");
+  await calendarSync.setCalendar(personal.id, { enabled: true });
+  await calendarSync.now();
+  const made = await calendarSync.createEvent(event("Retreat"), personal.id);
+  await hook("unsendable", { event_id: made.id, sentence: "it can't repeat this way" });
+  const info = async () => (await calendarSync.eventInfos()).find((candidate) => candidate.event_id === made.id);
+  expect(await info()).toMatchObject({ pending: false, create_refused: false, unsendable: "it can't repeat this way" });
+  const counted = async () => (await calendarSync.overview()).accounts.find((candidate) => candidate.id === account.id);
+  expect(await counted()).toMatchObject({ unsendable: 1 });
+  const sent = async () =>
+    (await calendarSync.log()).some((entry) => entry.action === "push_create" && entry.title.startsWith("Retreat"));
+  // A pass sends nothing of it.
+  await calendarSync.now();
+  expect(await sent()).toBe(false);
+  expect(await info()).toMatchObject({ unsendable: "it can't repeat this way" });
+  // The person changes it: it waits to be sent again, and goes with the next pass.
+  await api.updatePlannerEvent(made.id, { ...event("Retreat, later"), expected_revision: made.revision });
+  expect(await info()).toMatchObject({ pending: true, unsendable: null });
+  expect(await counted()).toMatchObject({ unsendable: 0 });
+  await calendarSync.now();
+  expect(await sent()).toBe(true);
+});
+
+test("a series whose times are fixed takes every change but one to its times", async () => {
+  await connect();
+  await calendarSync.setCalendar((await calendarNamed("Personal")).id, { enabled: true });
+  await calendarSync.now();
+  const dentist = await titled("Dentist");
+  await refuses(hook("times_fixed", { event_id: "nothing" }), "not_found");
+  await hook("times_fixed", { event_id: dentist.id });
+  const info = async () => (await calendarSync.eventInfos()).find((candidate) => candidate.event_id === dentist.id);
+  expect(await info()).toMatchObject({ read_only: "series_times_fixed", times_only: true, pending: false });
+  const keep = {
+    title: dentist.title,
+    description: dentist.description,
+    location: dentist.location,
+    meeting_url: dentist.meeting_url,
+    participants: dentist.participants,
+    epic_id: dentist.epic_id,
+    color: dentist.color,
+    all_day: dentist.all_day,
+    start_value: dentist.start_value,
+    end_value: dentist.end_value,
+    timezone: dentist.timezone,
+    recurrence_rule: dentist.recurrence_rule,
+  };
+  // Its times can't change; nothing waits to be sent after the refusal.
+  await refuses(
+    api.updatePlannerEvent(dentist.id, {
+      ...keep,
+      end_value: new Date(Date.parse(dentist.end_value) + 3_600_000).toISOString(),
+      expected_revision: dentist.revision,
+    }),
+    "invalid",
+    /times and repetition of this series/,
+  );
+  expect(await info()).toMatchObject({ pending: false });
+  // Its title can, and it waits to be sent.
+  const renamed = await api.updatePlannerEvent(dentist.id, {
+    ...keep,
+    title: "Dentist, renamed",
+    expected_revision: dentist.revision,
+  });
+  expect(await info()).toMatchObject({ pending: true });
+  // Archiving and Trash are allowed.
+  const archived = await api.archivePlannerEvent(dentist.id, renamed.revision);
+  await api.trashPlannerEvent(dentist.id, archived.revision);
 });
 
 describe("Google accounts", () => {

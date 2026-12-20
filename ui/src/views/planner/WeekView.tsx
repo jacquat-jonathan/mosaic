@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -54,6 +55,7 @@ import {
 } from "./calendarKeys";
 import { announce, usePlannerAnnouncer } from "./plannerAnnouncer";
 import { viewerZone } from "./zonedTime";
+import { EventMarks, markedLabel, timesFixed, UnsentMark } from "./eventMarks";
 import "./calendarKeyboard.css";
 
 const MIN_HOUR_HEIGHT = 40;
@@ -131,6 +133,7 @@ export function WeekView({
   onEventDelete(event: EventOccurrence): CalendarWrite;
   onSessionCancel(session: PlannerWorkSession): CalendarWrite;
 }) {
+  const eventMark = useContext(EventMarks);
   const [selecting, setSelecting] = useState<{ day: string; startHour: number; currentHour: number } | null>(null),
     [displayRange, setDisplayRange] = useState(selectedRange),
     [now, setNow] = useState(() => new Date()),
@@ -514,7 +517,7 @@ export function WeekView({
                     draggable
                     style={{ borderColor: event.color ?? "var(--accent)" }}
                     key={`${event.series_id}:${event.occurrence_key}`}
-                    aria-label={calendarItemLabel({ kind: "event", event })}
+                    aria-label={markedLabel(calendarItemLabel({ kind: "event", event }), eventMark(event.series_id))}
                     data-item-id={calendarItemId({ kind: "event", event })}
                     tabIndex={day === activeDay ? 0 : -1}
                     onKeyDown={(key) =>
@@ -541,6 +544,7 @@ export function WeekView({
                     onClick={() => onEvent(event.series_id, event.occurrence_key)}
                   >
                     <span className="planner-card-title">{event.title}</span>
+                    <UnsentMark mark={eventMark(event.series_id)} />
                   </button>
                 ))}
                 {external.map((item) => (
@@ -861,6 +865,7 @@ function TimedItem({
   onEventMenu(event: MouseEvent, item: EventOccurrence): void;
   onSessionMenu(event: MouseEvent, session: PlannerWorkSession): void;
 }) {
+  const eventMark = useContext(EventMarks);
   const [resize, setResize] = useState<{ edge: ResizeEdge; delta: number } | null>(null),
     resizeStart = useRef<{ y: number; pixelsPerHour: number; edge: ResizeEdge } | null>(null),
     // dragstart fires on the draggable block, never on the handle, and pointercancel can clear
@@ -916,8 +921,10 @@ function TimedItem({
     const origin = resizeStart.current!;
     return clampDelta(Math.round((y - origin.y) / (origin.pixelsPerHour / 4)) * CALENDAR_MINUTES_PER_STEP, origin.edge);
   };
+  // No handle where the planner would refuse the change: a read-only synced event says why when
+  // it is dragged or opened instead.
   const handle =
-    item.kind !== "overlay"
+    item.kind !== "overlay" && !(item.event && timesFixed(eventMark(item.event.series_id), item.event))
       ? (["start", "end"] as const)
           // An edge cut at midnight is not the item's real start or end.
           .filter((edge) => (edge === "start" ? !item.continued : !item.continues))
@@ -992,7 +999,7 @@ function TimedItem({
       <div
         role="button"
         tabIndex={tabIndex}
-        aria-label={calendarItemLabel({ kind: "event", event })}
+        aria-label={markedLabel(calendarItemLabel({ kind: "event", event }), eventMark(event.series_id))}
         data-item-id={calendarItemId({ kind: "event", event })}
         className={`planner-timed-item event${height >= (designSystem ? 40 : MIN_MULTILINE_TITLE_HEIGHT) ? " multiline-title" : ""}`}
         title={event.title}
@@ -1030,6 +1037,7 @@ function TimedItem({
         }}
       >
         <CalendarEventTitle>{event.title}</CalendarEventTitle>
+        <UnsentMark mark={eventMark(event.series_id)} />
         {handle}
       </div>
     );

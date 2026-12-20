@@ -1393,6 +1393,8 @@ struct OAuthState {
     requests: Vec<Recorded>,
     faults: VecDeque<(u16, String)>,
     counter: u64,
+    /// Requests to the token endpoint wait for their answer while this is set.
+    hold_tokens: bool,
 }
 
 impl OAuthState {
@@ -1576,11 +1578,27 @@ impl FakeOAuth {
                     let Some(request) = read_request(&mut stream) else {
                         return;
                     };
-                    let reply = {
+                    let held = {
                         let mut state = state.lock().unwrap_or_else(|lock| lock.into_inner());
                         state.requests.push(request.clone());
-                        state.handle(&request)
+                        state.hold_tokens && request.path == "/token"
                     };
+                    // A held answer waits until the test lets it go (ten seconds at most).
+                    if held {
+                        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                        while state
+                            .lock()
+                            .unwrap_or_else(|lock| lock.into_inner())
+                            .hold_tokens
+                            && std::time::Instant::now() < until
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(5));
+                        }
+                    }
+                    let reply = state
+                        .lock()
+                        .unwrap_or_else(|lock| lock.into_inner())
+                        .handle(&request);
                     write_reply(&mut stream, reply);
                 });
             }
@@ -1704,6 +1722,11 @@ impl FakeOAuth {
     /// The next request gets this status and body instead of its answer.
     pub fn fail_next(&self, status: u16, body: &str) {
         self.state().faults.push_back((status, body.to_string()));
+    }
+
+    /// Token requests wait for their answers until this is called with `false` again.
+    pub fn hold_token_answers(&self, hold: bool) {
+        self.state().hold_tokens = hold;
     }
 
     pub fn requests(&self) -> Vec<Recorded> {

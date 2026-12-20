@@ -25,6 +25,8 @@ import { DesignSystemScope } from "../DesignSystemScope";
 import { AddAccountDialog } from "./AddAccountDialog";
 import {
   accountStatus,
+  signInOf,
+  unsendableCount,
   additions,
   calendarStatus,
   conflictReason,
@@ -63,7 +65,11 @@ export default function CalendarAccounts() {
     lock = useRef(false),
     signingIn = useRef(false),
     opener = useRef<HTMLElement | null>(null),
-    keep = useRef<HTMLButtonElement>(null);
+    keep = useRef<HTMLButtonElement>(null),
+    // Each account card's heading, by account id: where focus goes when the button that opened a
+    // dialog is gone once it closes.
+    headings = useRef(new Map<string, HTMLHeadingElement>()),
+    focusAfter = useRef<HTMLElement | null>(null);
   const passwordForm = useId();
   const [overview, setOverview] = useState<SyncOverview | null>(null),
     [conflicts, setConflicts] = useState<SyncConflictView[]>([]),
@@ -129,11 +135,11 @@ export default function CalendarAccounts() {
     }
     return done;
   };
-  // A dialog gives focus back to the button that opened it. That button is passed in: WebKit on
-  // macOS (the app's WKWebView) doesn't focus a button that is clicked, so the focused element
-  // is not it.
-  const ask = (next: Asking, from?: HTMLElement | null) => {
-    opener.current = from ?? (document.activeElement as HTMLElement | null);
+  // A dialog gives focus back to the button that opened it. That button is always passed in:
+  // WebKit on macOS (the app's WKWebView) doesn't focus a button that is clicked, so the focused
+  // element is not it.
+  const ask = (next: Asking, from: HTMLElement | null) => {
+    opener.current = from;
     setError(null);
     setAsking(next);
   };
@@ -144,9 +150,8 @@ export default function CalendarAccounts() {
   };
 
   /** A calendar that has never synced is looked into first; the person then switches it on. */
-  const toggle = (calendar: SyncCalendarView, enabled: boolean) => {
+  const toggle = (calendar: SyncCalendarView, enabled: boolean, from: HTMLElement) => {
     if (!enabled || calendar.last_sync_at) return void run(() => calendarSync.setCalendar(calendar.id, { enabled }));
-    const from = document.activeElement as HTMLElement | null;
     void run(async () => {
       let report: SyncReport | null = null;
       try {
@@ -156,8 +161,8 @@ export default function CalendarAccounts() {
       }
     });
   };
-  const reconnect = (account: SyncAccountView, from?: HTMLElement | null) => {
-    if (account.kind !== "google") return ask({ kind: "password", account }, from);
+  const reconnect = (account: SyncAccountView, from: HTMLElement | null) => {
+    if (signInOf(overview?.kinds ?? [], account) !== "browser") return ask({ kind: "password", account }, from);
     // Signing in again needs the client: when this Mac's Keychain doesn't have it, it comes first.
     if (account.needs_client) return ask({ kind: "client", account }, from);
     ask({ kind: "reauthorize", account }, from);
@@ -213,6 +218,14 @@ export default function CalendarAccounts() {
     );
     keep.current?.focus();
   }, [replaced, shown, trip]);
+  // Runs after the closed dialog has given focus back (a child's cleanup comes first), so this
+  // wins over a button that is about to go.
+  useEffect(() => {
+    const target = focusAfter.current;
+    if (asking || !target) return;
+    focusAfter.current = null;
+    if (target.isConnected) target.focus();
+  }, [asking]);
 
   if (!root) return <Notice>Open a vault to connect calendar accounts.</Notice>;
   const copy = overview?.vault_copy ?? false;
@@ -249,14 +262,25 @@ export default function CalendarAccounts() {
           </p>
         )}
         {overview?.accounts.map((account) => {
-          const status = accountStatus(account);
+          const signIn = signInOf(overview.kinds, account),
+            status = accountStatus(account, signIn),
+            kindName = overview.kinds.find((kind) => kind.id === account.kind)?.name ?? account.kind,
+            unsendable = unsendableCount(account, kindName);
           return (
             <article key={account.id} className="calendar-account" aria-label={account.name}>
               <header>
                 <div className="calendar-account-title">
-                  <h4>{account.name}</h4>
+                  <h4
+                    tabIndex={-1}
+                    ref={(node) => {
+                      if (node) headings.current.set(account.id, node);
+                      else headings.current.delete(account.id);
+                    }}
+                  >
+                    {account.name}
+                  </h4>
                   <span className="mds-hint">
-                    {overview.kinds.find((kind) => kind.id === account.kind)?.name ?? account.kind}
+                    {kindName}
                     {account.user && account.user !== account.name ? ` · ${account.user}` : ""}
                   </span>
                 </div>
@@ -265,6 +289,11 @@ export default function CalendarAccounts() {
               {status.detail && (
                 <p className="calendar-account-status" data-tone={status.tone}>
                   {status.detail}
+                </p>
+              )}
+              {unsendable && (
+                <p className="calendar-account-status" data-tone="warning">
+                  {unsendable}
                 </p>
               )}
               <div className="calendar-account-actions">
@@ -309,7 +338,7 @@ export default function CalendarAccounts() {
                       danger: true,
                       separatorBefore: true,
                       disabled: busy,
-                      onSelect: () => ask({ kind: "remove", account }),
+                      onSelect: (trigger) => ask({ kind: "remove", account }, trigger),
                     },
                   ]}
                 />
@@ -328,7 +357,7 @@ export default function CalendarAccounts() {
                         label={`Sync ${calendar.name}`}
                         checked={calendar.enabled}
                         disabled={busy || copy || calendar.missing}
-                        onCheckedChange={(enabled) => toggle(calendar, enabled)}
+                        onCheckedChange={(enabled, control) => toggle(calendar, enabled, control)}
                       />
                     </div>
                     {calendar.enabled && !calendar.server_read_only && (
@@ -575,7 +604,13 @@ export default function CalendarAccounts() {
                     // The report that is on the screen is named; the host refuses any other, and
                     // the dialog then shows what waits now.
                     const { calendar, at, deletions } = shown;
-                    if (await run(() => calendarSync.confirmDeletions(calendar, at, deletions))) close();
+                    if (!(await run(() => calendarSync.confirmDeletions(calendar, at, deletions)))) return;
+                    // "Review…" goes with the deletions it was for: focus goes to the account's card.
+                    const owner = overview?.accounts.find((account) =>
+                      account.calendars.some((item) => item.id === calendar),
+                    );
+                    focusAfter.current = (owner && headings.current.get(owner.id)) ?? null;
+                    close();
                   }}
                 >
                   {guardAction(trip)}
@@ -606,6 +641,9 @@ export default function CalendarAccounts() {
                 did not expect it, keep the events and look at the calendar account first: they stay held back until you
                 decide.
               </p>
+              {/* Always in full, in the dialog's own body: the core sends at most 20 titles and
+                  "and N more" says the rest, so nothing about to be deleted is out of sight in a
+                  box of its own, or folded away, while the confirm button is there. */}
               <ul className="calendar-account-guard" aria-label="Events that would be deleted">
                 {trip.titles.map((title, index) => (
                   <li key={`${title}:${index}`}>{title || "(no title)"}</li>
@@ -622,7 +660,10 @@ export default function CalendarAccounts() {
         <Dialog
           open
           title={`Remove ${asking.account.name}?`}
-          description={REMOVING[asking.account.kind === "google" ? "google" : "password"]}
+          description={
+            REMOVING[asking.account.kind] ??
+            (signInOf(overview?.kinds ?? [], asking.account) === "browser" ? REMOVING.browser : REMOVING.password)
+          }
           onClose={close}
           dismissible={!busy}
           returnFocusRef={opener}
@@ -710,8 +751,11 @@ export default function CalendarAccounts() {
   );
 }
 
-/** What removing an account does and does not undo outside Mosaic, by how the account signs in. */
-const REMOVING = {
+/** What removing an account does and does not undo outside Mosaic, by kind, then by how the
+ *  account signs in. */
+const REMOVING: Record<string, string> = {
+  browser:
+    "Mosaic stops syncing this account, asks its service to end Mosaic's access and deletes the sign-in from your Keychain. Nothing changes in the calendars on the server.",
   password:
     "Mosaic stops syncing this account and deletes its app password from your Keychain. The app password still works at your provider until you revoke it there, where you made it. Nothing changes in the calendars on the server.",
   google:

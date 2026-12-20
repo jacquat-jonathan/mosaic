@@ -19,6 +19,7 @@ export type {
   SyncOverview,
   SyncReport,
   SyncServerPreset,
+  SyncSignIn,
 } from "./bindings";
 
 export const calendarSync = {

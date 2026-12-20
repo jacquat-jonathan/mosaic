@@ -46,7 +46,8 @@ pub use sync_store::{
     EventSyncInfo, GUARD_CHANGED, NewSyncAccount, SYNC_CHANGES_REFUSED_PASSES,
     SYNC_CREATE_REFUSED_PASSES, SYNC_LOG_LIMIT, SYNC_RESOLVED_CONFLICT_LIMIT, SYNC_SCHEMA_VERSION,
     SyncAccount, SyncAccountStatus, SyncAction, SyncCalendar, SyncChange, SyncConflict,
-    SyncConflictKind, SyncDirection, SyncGuardTrip, SyncLinkState, SyncLogEntry, VAULT_COPY,
+    SyncConflictKind, SyncDirection, SyncGuardTrip, SyncLinkState, SyncLogEntry,
+    UNSENDABLE_SENTINEL, VAULT_COPY,
 };
 pub(crate) use sync_store::{Link, LogEntry, PushPlan, ReconcileMode};
 

@@ -163,9 +163,74 @@ pub(super) fn within(origins: &[Origin], url: &Url) -> bool {
     Origin::of(url).is_some_and(|origin| origins.contains(&origin))
 }
 
+/// How long a server that answered busy asks to be left alone (`Retry-After`): a number of
+/// seconds, or a date counted from the answer's own `Date` (this computer's clock without one).
+/// `None`: it didn't say, or said something that is not a wait.
+pub(super) fn retry_after(response: &reqwest::Response) -> Option<Duration> {
+    retry_after_in(response.headers(), chrono::Utc::now())
+}
+
+fn retry_after_in(
+    headers: &reqwest::header::HeaderMap,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<Duration> {
+    let value = headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim();
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let until = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+    let from = headers
+        .get(reqwest::header::DATE)
+        .and_then(|date| date.to_str().ok())
+        .and_then(|date| chrono::DateTime::parse_from_rfc2822(date).ok())
+        .map_or(now, |date| date.with_timezone(&chrono::Utc));
+    (until.with_timezone(&chrono::Utc) - from).to_std().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wait_is_read_as_seconds_or_as_a_date_from_the_answers_own_clock() {
+        use reqwest::header::{DATE, HeaderMap, HeaderValue, RETRY_AFTER};
+        let now = chrono::DateTime::parse_from_rfc3339("2026-03-01T12:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let wait = |pairs: &[(reqwest::header::HeaderName, &str)]| {
+            let mut headers = HeaderMap::new();
+            for (name, value) in pairs {
+                headers.insert(name, HeaderValue::from_str(value).unwrap());
+            }
+            retry_after_in(&headers, now)
+        };
+        assert_eq!(
+            wait(&[(RETRY_AFTER, "120")]),
+            Some(Duration::from_secs(120))
+        );
+        assert_eq!(wait(&[(RETRY_AFTER, " 0 ")]), Some(Duration::ZERO));
+        // A date: from the server's own Date when it sent one, else from this computer's.
+        assert_eq!(
+            wait(&[
+                (RETRY_AFTER, "Sun, 01 Mar 2026 13:00:00 GMT"),
+                (DATE, "Sun, 01 Mar 2026 12:59:00 GMT"),
+            ]),
+            Some(Duration::from_secs(60))
+        );
+        assert_eq!(
+            wait(&[(RETRY_AFTER, "Sun, 01 Mar 2026 13:00:00 GMT")]),
+            Some(Duration::from_secs(3600))
+        );
+        // A date gone by, or anything else, is no wait.
+        for value in ["Sun, 01 Mar 2026 11:00:00 GMT", "-5", "soon", "1.5"] {
+            assert_eq!(wait(&[(RETRY_AFTER, value)]), None, "{value}");
+        }
+        assert_eq!(wait(&[]), None);
+    }
 
     #[test]
     fn an_origin_is_the_scheme_the_host_and_the_port_and_nothing_looser() {

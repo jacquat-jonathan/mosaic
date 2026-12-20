@@ -73,6 +73,11 @@ pub enum ReadOnlyReason {
     /// The server refused a change although the event hadn't changed there: it doesn't accept
     /// changes that are conditional on the event's version, and Mosaic sends no others.
     ConditionalWritesRefused,
+    /// A series with changed or skipped occurrences whose times and repetition the service
+    /// can't change without dropping them. Everything else of it can be changed: the one reason
+    /// that is a partial lock ([`ReadOnlyReason::blocks_everything`]). No shipped provider
+    /// reports it yet.
+    SeriesTimesFixed,
 }
 
 impl ReadOnlyReason {
@@ -95,7 +100,16 @@ impl ReadOnlyReason {
             Self::Malformed => "malformed",
             Self::Unreadable => "unreadable",
             Self::ConditionalWritesRefused => "conditional_writes_refused",
+            Self::SeriesTimesFixed => "series_times_fixed",
         }
+    }
+
+    /// Whether nothing of the event may be changed in Mosaic. False only for
+    /// [`ReadOnlyReason::SeriesTimesFixed`], which locks the series' start, end, all-day flag,
+    /// time zone and repeat rule (also "this and following", which changes the rule), and leaves
+    /// the title, notes, place, meeting link, single occurrences and Trash free.
+    pub fn blocks_everything(self) -> bool {
+        self != Self::SeriesTimesFixed
     }
 
     pub fn parse(value: &str) -> Option<Self> {
@@ -124,6 +138,9 @@ impl ReadOnlyReason {
             Self::Malformed | Self::Unreadable => "Mosaic couldn't read it completely",
             Self::ConditionalWritesRefused => {
                 "its calendar server doesn't accept the safe kind of change Mosaic makes"
+            }
+            Self::SeriesTimesFixed => {
+                "it has changed or skipped occurrences, and its calendar service would drop them if its times changed"
             }
         }
     }

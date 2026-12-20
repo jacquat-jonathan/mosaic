@@ -6,7 +6,7 @@
 //! seen, and after every write the item is read back. So a pass that stops anywhere (a crash, a
 //! lost connection, the app quitting) is simply run again.
 
-use super::model::{DecodeContext, RemoteCalendar, RemoteItem};
+use super::model::{DecodeContext, RemoteCalendar, RemoteItem, SeriesState};
 use super::provider::{ChangeSet, EncodeRequest, ProviderError, SetupProblem, SyncProvider};
 use crate::calendar_subscriptions::SecretStore;
 use crate::error::{Error, Result};
@@ -55,6 +55,10 @@ pub fn server_asked_to_wait(account: &SyncAccount) -> bool {
 /// clicking "Sync now" again and again does not send a request each time to a server that is
 /// rate-limiting. Mosaic's own, longer wait after several such failures is still skipped.
 pub const PERSON_AFTER_BUSY: Duration = Duration::minutes(1);
+
+/// Why an event is marked as one the service can't take when a send meant to carry the rest of
+/// it, after a send that carried part of it, added nothing.
+pub const SENT_IN_PART: &str = "Mosaic couldn't send all of this change";
 
 /// Mosaic's own wait after `failures` failed passes in a row: a minute, doubling, up to six hours.
 fn own_wait(failures: u32) -> Duration {
@@ -949,6 +953,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             other => other.map_err(Stop::Provider)?,
         };
         self.checkpoint(SyncStep::ChangesFetched)?;
+        let full = matches!(changes, ChangeSet::Full { .. });
         let (changed, mut removed, next_cursor, partial) = match changes {
             // Not everything yet: what came is taken in, nothing is concluded from what didn't.
             ChangeSet::Partial { changed } => (changed, Vec::new(), None, true),
@@ -1161,6 +1166,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             let mut store = self.planner.write_store()?;
             // The position moves only now: a pass that stopped earlier pulls the same again.
             store.sync_calendar_result(&calendar.id, Some(next_cursor.as_deref()), None, &at)?;
+            if full {
+                // Everything was listed again: what waited as unsendable is tried again.
+                store.sync_wake_unsendable_in(&calendar.id, &at)?;
+            }
             if tripped || calendar.needs_confirmation.is_some() {
                 store.sync_set_guard(&calendar.id, None, Some(SyncDirection::Pull), &at)?;
             }
@@ -1176,6 +1185,13 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         dry_run: bool,
         entry: &mut CalendarSyncReport,
     ) -> std::result::Result<(), Stop> {
+        if !dry_run {
+            // Changes the service couldn't take are tried again where something they depended
+            // on changed, also in this pass's pull (a new version, the event created again).
+            self.planner
+                .write_store()?
+                .sync_wake_unsendable(&self.at())?;
+        }
         let queued = self
             .planner
             .store()?
@@ -1201,7 +1217,9 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         let mut events = Vec::new();
         for event_id in &queued {
             if let PushPlan::Delete(_, local) =
-                self.planner.write_store()?.sync_plan_push(event_id, true)?
+                self.planner
+                    .write_store()?
+                    .sync_plan_push(event_id, true, &self.at())?
             {
                 titles.push(local.master.title);
                 events.push(event_id.clone());
@@ -1237,10 +1255,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         }
         for event_id in &queued {
             for _ in 0..PUSH_ROUNDS {
-                let plan = self
-                    .planner
-                    .write_store()?
-                    .sync_plan_push(event_id, dry_run)?;
+                let plan =
+                    self.planner
+                        .write_store()?
+                        .sync_plan_push(event_id, dry_run, &self.at())?;
                 let again = self
                     .push_one(
                         calendar,
@@ -1307,7 +1325,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         calendar: &SyncCalendar,
         context: &DecodeContext,
         remote_id: &str,
-        mode: ReconcileMode,
+        mode: ReconcileMode<'_>,
         entry: &mut CalendarSyncReport,
     ) -> std::result::Result<(), Stop> {
         let item = self
@@ -1402,6 +1420,56 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             .sync_push_failed(event_id, &message, &retry_at)
     }
 
+    /// The service can never take this change as it is: nothing of it was sent, and the event
+    /// waits, out of the queue's work, until it, its link or its calendar changes.
+    fn unsendable(
+        &self,
+        calendar: &SyncCalendar,
+        event_id: &str,
+        refused: &SeriesState,
+        action: &str,
+        sentence: &str,
+    ) -> Result<()> {
+        self.planner.write_store()?.sync_push_unsendable(
+            event_id,
+            refused,
+            sentence,
+            &LogEntry {
+                account_id: Some(&calendar.account_id),
+                calendar_id: Some(&calendar.id),
+                event_id: Some(event_id),
+                title: &refused.master.title,
+                event_time: Some(&refused.master.start),
+                action,
+                result: "failed",
+                detail: None,
+            },
+            &self.at(),
+        )
+    }
+
+    /// A send that was to carry the rest of an event (its base was what an earlier send left)
+    /// left the server where it was: the event is marked as one the service can't take, instead
+    /// of being sent again at every pass. Asked only when the read-back of this send kept the
+    /// rest queued (`read_back` says so), never for an event that stays queued for another reason.
+    fn sent_nothing_more(
+        &self,
+        calendar: &SyncCalendar,
+        event_id: &str,
+        link: &Link,
+        local: &SeriesState,
+        action: &str,
+    ) -> Result<()> {
+        if self
+            .planner
+            .store()?
+            .sync_sent_nothing_more(event_id, link.base.as_ref())?
+        {
+            self.unsendable(calendar, event_id, local, action, SENT_IN_PART)?;
+        }
+        Ok(())
+    }
+
     /// Does what `plan` says for one queued event. `true`: look at the event again in this pass.
     #[allow(clippy::too_many_arguments)]
     async fn push_one(
@@ -1492,6 +1560,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                     now: self.clock.now(),
                 }) {
                     Ok(payload) => payload,
+                    Err(ProviderError::Unsendable(sentence)) => {
+                        self.unsendable(calendar, event_id, &local, "push_create", sentence)?;
+                        return Ok(false);
+                    }
                     Err(error) => {
                         self.event_failed(
                             calendar,
@@ -1526,11 +1598,28 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                             None,
                         )?;
                         self.checkpoint(SyncStep::WriteRecorded)?;
-                        self.read_back(calendar, context, &remote_id, &payload, entry)
+                        let sent_part = self
+                            .read_back(
+                                calendar,
+                                context,
+                                &remote_id,
+                                &payload,
+                                (&link.uid, &local),
+                                entry,
+                            )
                             .await?;
                         entry
                             .changes
                             .push(planned(SyncAction::PushCreate, &link, time, title));
+                        if sent_part {
+                            self.sent_nothing_more(
+                                calendar,
+                                event_id,
+                                &link,
+                                &local,
+                                "push_create",
+                            )?;
+                        }
                         Ok(false)
                     }
                     Err(ProviderError::Conflict {
@@ -1595,6 +1684,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                         )?;
                         Ok(false)
                     }
+                    Err(ProviderError::Unsendable(sentence)) => {
+                        self.unsendable(calendar, event_id, &local, "push_create", sentence)?;
+                        Ok(false)
+                    }
                     Err(error) if stops_account(&error) => Err(self.write_stopped(
                         calendar,
                         event_id,
@@ -1633,6 +1726,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                     now: self.clock.now(),
                 }) {
                     Ok(payload) => payload,
+                    Err(ProviderError::Unsendable(sentence)) => {
+                        self.unsendable(calendar, event_id, &local, "push_update", sentence)?;
+                        return Ok(false);
+                    }
                     Err(error) => {
                         self.event_failed(
                             calendar,
@@ -1667,11 +1764,28 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                             None,
                         )?;
                         self.checkpoint(SyncStep::WriteRecorded)?;
-                        self.read_back(calendar, context, remote_id, &payload, entry)
+                        let sent_part = self
+                            .read_back(
+                                calendar,
+                                context,
+                                remote_id,
+                                &payload,
+                                (&link.uid, &local),
+                                entry,
+                            )
                             .await?;
                         entry
                             .changes
                             .push(planned(SyncAction::PushUpdate, &link, time, title));
+                        if sent_part {
+                            self.sent_nothing_more(
+                                calendar,
+                                event_id,
+                                &link,
+                                &local,
+                                "push_update",
+                            )?;
+                        }
                         Ok(false)
                     }
                     Err(ProviderError::Conflict { .. } | ProviderError::NotFound) => {
@@ -1690,6 +1804,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                         self.refused_unchanged(calendar, &link, version, (title, time))?;
                         self.checkpoint(SyncStep::ReadBack)?;
                         Ok(true)
+                    }
+                    Err(ProviderError::Unsendable(sentence)) => {
+                        self.unsendable(calendar, event_id, &local, "push_update", sentence)?;
+                        Ok(false)
                     }
                     Err(error) if stops_account(&error) => Err(self.write_stopped(
                         calendar,
@@ -1765,6 +1883,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                         self.checkpoint(SyncStep::ReadBack)?;
                         Ok(true)
                     }
+                    Err(ProviderError::Unsendable(sentence)) => {
+                        self.unsendable(calendar, event_id, &local, "push_delete", sentence)?;
+                        Ok(false)
+                    }
                     Err(error) if stops_account(&error) => Err(self.write_stopped(
                         calendar,
                         event_id,
@@ -1790,26 +1912,52 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
     /// After a write: stores the item as the server now has it (its version, its exact text).
     /// A server that stored something that reads differently from what was sent has changed the
     /// event: that is kept as a conflict, never silently.
+    ///
+    /// `intended` is the event's uid and the state the send was made for. When the item reads as
+    /// what was sent but as less than that state, the provider is asked whether another send
+    /// would add the rest (an encode over the item, never sent): if so, the event stays queued
+    /// on top of the server's version ([`ReconcileMode::more_to_send`]).
     async fn read_back(
         &self,
         calendar: &SyncCalendar,
         context: &DecodeContext,
         remote_id: &str,
         sent: &str,
+        intended: (&str, &SeriesState),
         entry: &mut CalendarSyncReport,
-    ) -> std::result::Result<(), Stop> {
+    ) -> std::result::Result<bool, Stop> {
         let item = self
             .provider
             .fetch(&calendar.remote_id, remote_id)
             .await
             .map_err(Stop::Provider)?;
         let at = self.at();
+        // Whether the read-back kept the rest of the event queued (`ReconcileMode::more_to_send`).
+        let sent_part = std::cell::Cell::new(false);
         let changes = match item {
             Some(item) => {
                 let series = self.provider.decode(&item.payload, context);
                 // What Mosaic reads from its own payload can differ from what it holds (a zone
                 // an all-day date doesn't carry): only the server's doing counts as its change.
                 let as_sent = series == self.provider.decode(sent, context);
+                let (uid, state) = intended;
+                let more = |server: &SeriesState| {
+                    let more = match self.provider.encode(&EncodeRequest {
+                        uid,
+                        base_payload: Some(&item.payload),
+                        base: Some(server),
+                        current: state,
+                        now: self.clock.now(),
+                    }) {
+                        Ok(payload) => self.provider.decode(&payload, context) != series,
+                        // The rest can't be sent as it is: the next pass says so for the event.
+                        Err(ProviderError::Unsendable(_)) => true,
+                        Err(_) => false,
+                    };
+                    // Asked last, so `true` is the read-back keeping the rest queued.
+                    sent_part.set(sent_part.get() || more);
+                    more
+                };
                 self.planner.write_store()?.sync_reconcile_item(
                     &calendar.id,
                     &item,
@@ -1819,6 +1967,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                         after_push: !as_sent,
                         own_write: as_sent,
                         force: true,
+                        more_to_send: Some(&more),
                         ..ReconcileMode::default()
                     },
                 )?
@@ -1837,6 +1986,6 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                 .filter(|change| change.action != SyncAction::Unchanged),
         );
         self.checkpoint(SyncStep::ReadBack)?;
-        Ok(())
+        Ok(sent_part.get())
     }
 }

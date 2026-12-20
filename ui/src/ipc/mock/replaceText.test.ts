@@ -2,7 +2,7 @@
 import { expect, test } from "vitest";
 import shared from "../../../../fixtures/replace.json";
 import type { ReplaceMatch, ReplaceQuery } from "../bindings";
-import { MAX_REPLACE_CHARS, MAX_RESULT_BYTES, matcher, replaceSummary } from "./replaceText";
+import { MAX_REPLACE_CHARS, MAX_RESULT_BYTES, matcher, replaceSummary, utf8Length } from "./replaceText";
 
 type Case = {
   why: string;
@@ -89,4 +89,21 @@ test("the history names what a replace did", () => {
   expect(replaceSummary({ find: "old", replace: "" })).toBe("Removed “old”");
   expect(replaceSummary({ find: "\\d+", replace: "n", regex: true })).toBe("Replaced /\\d+/ with “n”");
   expect(replaceSummary({ find: "x".repeat(50), replace: "a\nb" })).toBe(`Replaced “${"x".repeat(40)}…” with “a b”`);
+});
+
+test("a text's size is its UTF-8 bytes, as the core counts it", () => {
+  const texts = [
+    "",
+    "plain",
+    "é",
+    "ß and ẞ",
+    "日本語",
+    "🙂",
+    "a🙂b\u00e9",
+    "\ud83d",
+    "\ude42x",
+    "x\ud83d",
+    "\ufeffBOM",
+  ];
+  for (const text of texts) expect(utf8Length(text), JSON.stringify(text)).toBe(new TextEncoder().encode(text).length);
 });

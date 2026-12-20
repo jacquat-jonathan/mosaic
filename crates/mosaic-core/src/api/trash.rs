@@ -115,6 +115,8 @@ const BROUGHT_BACK: &str = "changed since it was brought back";
 thread_local! {
     /// A path whose move to the Trash fails (tests of a deletion that stops partway).
     static FAILS: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// A folder that can't be listed (tests of a redo that can't check what a folder holds).
+    static UNLISTED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
 impl FileService {
@@ -453,9 +455,23 @@ impl FileService {
         Ok(out)
     }
 
+    /// Everything in folder `path`, for `redo_trash` to compare with what the undo brought back.
+    fn listed_for_redo(&self, path: &str) -> Result<Vec<crate::vault::Entry>> {
+        #[cfg(test)]
+        if UNLISTED.with(|f| f.borrow().as_deref() == Some(path)) {
+            return Err(Error::Io {
+                path: path.to_string(),
+                source: std::io::Error::other("the folder can't be read"),
+            });
+        }
+        self.vault.list(path, true)
+    }
+
     /// Undoes the undo of a move to the Trash: what it brought back goes to the Trash again (a new
     /// deletion, kept like the first). Only what is still as the undo brought it back: an item
-    /// edited since, or a folder with a file edited or added since, stays and is reported.
+    /// edited since, or a folder with a file edited or added since, stays and is reported. So does
+    /// an item the caller may not move, and a folder that can't be listed to be compared. An undo
+    /// that brought back anything hidden from the caller reads as no operation at all.
     pub(super) fn redo_trash(
         &self,
         operation: crate::history::Operation,
@@ -480,13 +496,15 @@ impl FileService {
                     && self.vault.hash_of(path).ok().flatten().as_deref() == Some(v.hash.as_str())
             })
         };
+        // Part of it hidden from the caller: the whole of it reads as missing, as for the undo.
+        for p in paths.iter().chain(brought.keys()) {
+            self.check_read(p)
+                .map_err(|_| Error::NotFound(format!("operation {}", operation.id)))?;
+        }
         let mut skipped = Vec::new();
         let mut present = Vec::new();
         let mut changed = false;
         for p in paths {
-            if self.check_read(&p).is_err() {
-                continue;
-            }
             let Ok(entry) = self.vault.stat(&p) else {
                 skipped.push(FailedLink {
                     path: p,
@@ -494,13 +512,21 @@ impl FileService {
                 });
                 continue;
             };
-            let other = if entry.is_dir {
-                self.vault
-                    .list(&p, true)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .find(|e| !e.is_dir && !as_brought(&e.path, e.size))
-                    .map(|e| format!("{} {BROUGHT_BACK}", e.path))
+            // What the caller may not move is left, with the answer a deletion of it gets. For a
+            // folder that is also what keeps its listing to the caller's eyes: one holding
+            // anything the caller can't see or change is refused here, before it is listed, so
+            // nothing in it is compared or named.
+            let other = if let Err(e) = self.check_write(&p) {
+                Some(e.to_string())
+            } else if entry.is_dir {
+                // A folder that can't be listed can't be checked: it stays, and says why.
+                match self.listed_for_redo(&p) {
+                    Ok(entries) => entries
+                        .into_iter()
+                        .find(|e| !e.is_dir && !as_brought(&e.path, e.size))
+                        .map(|e| format!("{} {BROUGHT_BACK}", e.path)),
+                    Err(e) => Some(e.to_string()),
+                }
             } else {
                 (!as_brought(&p, entry.size)).then(|| format!("it {BROUGHT_BACK}"))
             };
@@ -996,5 +1022,90 @@ mod tests {
             Err(Error::Denied(_))
         ));
         assert!(!d.path().join("Area").exists() && !d.path().join("Fixed").exists());
+    }
+
+    #[test]
+    fn redoing_a_deletion_names_nothing_the_caller_may_not_see() {
+        let files: &[(&str, &[u8])] = &[
+            ("Area/Private/Secret.md", b"s"),
+            ("Area/Open.md", b"o"),
+            ("Proj/A.md", b"a"),
+            ("Solo.md", b"solo"),
+        ];
+        let rules = vec![
+            rule("Area/Private", Access::Hidden),
+            rule("Proj/Private", Access::Hidden),
+        ];
+        let (d, _s, w, agent) = vault(files, rules);
+        let trash = |paths: &[&str]| {
+            let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+            let op = w.files.trash(&paths).unwrap().operation.unwrap();
+            w.files.undo_operation(op).unwrap().operation.unwrap()
+        };
+        // The undo brought back a file hidden from the agent, edited since: to the agent the
+        // whole of it is no operation, as its undo was, and nothing is moved.
+        let area = trash(&["Area"]);
+        std::fs::write(d.path().join("Area/Private/Secret.md"), "s, edited").unwrap();
+        let err = agent.files.undo_operation(area).unwrap_err();
+        assert!(
+            matches!(&err, Error::NotFound(m) if *m == format!("operation {area}")),
+            "{err}"
+        );
+        assert!(d.path().join("Area/Open.md").exists());
+        // A file added since, where the agent can't see: the folder stays, with the answer a
+        // deletion of it gets, and neither the hidden folder nor the file is named.
+        let proj = trash(&["Proj", "Solo.md"]);
+        std::fs::create_dir(d.path().join("Proj/Private")).unwrap();
+        std::fs::write(d.path().join("Proj/Private/New.md"), "new").unwrap();
+        let redone = agent.files.undo_operation(proj).unwrap();
+        assert_eq!(redone.restored, ["Solo.md"]);
+        assert_eq!(redone.skipped.len(), 1);
+        assert_eq!(redone.skipped[0].path, "Proj");
+        assert_eq!(
+            redone.skipped[0].error,
+            "not allowed: Proj contains folders agents can't change"
+        );
+        let said = serde_json::to_string(&redone).unwrap();
+        assert!(
+            !said.contains("Private") && !said.contains("New.md"),
+            "{said}"
+        );
+        assert_eq!(disk(&w, "Proj/A.md"), b"a");
+        assert_eq!(disk(&w, "Proj/Private/New.md"), b"new");
+    }
+
+    #[test]
+    fn a_folder_that_cant_be_listed_is_not_moved_to_the_trash_again_unchecked() {
+        let (d, _s, w, _) = vault(
+            &[
+                ("Folder/A.md", b"a"),
+                ("Folder/B.md", b"b"),
+                ("Solo.md", b"solo"),
+            ],
+            vec![],
+        );
+        let op = w
+            .files
+            .trash(&["Folder".into(), "Solo.md".into()])
+            .unwrap()
+            .operation
+            .unwrap();
+        let undo = w.files.undo_operation(op).unwrap().operation.unwrap();
+        w.files.write("Folder/B.md", "b, edited", None).unwrap();
+        UNLISTED.with(|f| *f.borrow_mut() = Some("Folder".into()));
+        let redone = w.files.undo_operation(undo);
+        UNLISTED.with(|f| *f.borrow_mut() = None);
+        let redone = redone.unwrap();
+        // What it holds can't be compared, so it stays and says why; the rest goes.
+        assert_eq!(redone.restored, ["Solo.md"]);
+        assert_eq!(redone.skipped.len(), 1);
+        assert_eq!(redone.skipped[0].path, "Folder");
+        assert!(
+            redone.skipped[0].error.contains("can't be read"),
+            "{}",
+            redone.skipped[0].error
+        );
+        assert_eq!(disk(&w, "Folder/B.md"), b"b, edited");
+        assert!(!d.path().join("Solo.md").exists());
     }
 }

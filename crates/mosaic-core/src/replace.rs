@@ -368,7 +368,7 @@ impl Matcher {
         // The bytes of the replacements kept so far.
         let mut kept = 0;
         // Whether to go on to the next match.
-        let mut add = |start: usize, end: usize, expand: &dyn Fn(usize) -> Option<String>| {
+        let mut add = |start: usize, end: usize, expand: Expand<'_>| {
             if start == end {
                 return Err(EMPTY_MATCH.to_string());
             }
@@ -410,11 +410,22 @@ impl Matcher {
             });
             Ok(true)
         };
+        self.each_match(body, &mut add)?;
+        Ok(scan)
+    }
+
+    /// Calls `each` with every match in `body`, in order, until it says to stop: where the match
+    /// starts and ends, and what gives its replacement of at most so many bytes (see `expand`).
+    fn each_match(
+        &self,
+        body: &str,
+        each: &mut dyn FnMut(usize, usize, Expand<'_>) -> Result<bool, String>,
+    ) -> Result<(), String> {
         match self.parts.as_slice() {
             // No group to read: the match's place is enough.
             [] | [Part::Text(_)] => {
                 for m in self.re.find_iter(body) {
-                    if !add(m.start(), m.end(), &|max| self.expand(|_| "", max))? {
+                    if !each(m.start(), m.end(), &|max| self.expand(|_| "", max))? {
                         break;
                     }
                 }
@@ -423,15 +434,51 @@ impl Matcher {
                 for caps in self.re.captures_iter(body) {
                     let m = caps.get(0).expect("the whole match");
                     let group = |n| caps.get(n).map_or("", |m| m.as_str());
-                    if !add(m.start(), m.end(), &|max| self.expand(group, max))? {
+                    if !each(m.start(), m.end(), &|max| self.expand(group, max))? {
                         break;
                     }
                 }
             }
         }
-        Ok(scan)
+        Ok(())
+    }
+
+    /// `text` (a whole file) with every match replaced, however many there are: what the file
+    /// ends as once every run has been made. `None` when that is more than a file may hold;
+    /// nothing longer is built, and no list of the matches is kept.
+    pub fn replaced_whole(&self, text: &str) -> Result<Option<String>, String> {
+        let (bom, body) = match text.strip_prefix('\u{feff}') {
+            Some(body) => (&text[..text.len() - body.len()], body),
+            None => ("", text),
+        };
+        let crlf = body.find('\n').is_some_and(|at| body[..at].ends_with('\r'));
+        let mut out = String::from(bom);
+        let mut copied = 0;
+        let mut fits = true;
+        self.each_match(body, &mut |start, end, expand| {
+            if start == end {
+                return Err(EMPTY_MATCH.to_string());
+            }
+            out.push_str(&body[copied..start]);
+            copied = end;
+            let room = MAX_RESULT_BYTES.saturating_sub(out.len());
+            match expand(room).map(|text| with_line_endings(text, crlf)) {
+                Some(replacement) if replacement.len() <= room => out.push_str(&replacement),
+                _ => fits = false,
+            }
+            Ok(fits)
+        })?;
+        out.push_str(&body[copied..]);
+        // As `Scan::rewritten`: a file that ended with a line break still does.
+        if body.ends_with('\n') && !out.ends_with('\n') {
+            out.push_str(if crlf { "\r\n" } else { "\n" });
+        }
+        Ok((fits && out.len() <= MAX_RESULT_BYTES).then_some(out))
     }
 }
+
+/// What gives one match's replacement, bounded: `None` once it would pass that many bytes.
+type Expand<'a> = &'a dyn Fn(usize) -> Option<String>;
 
 impl Scan<'_> {
     /// The changes as a preview lists them, each with its line.

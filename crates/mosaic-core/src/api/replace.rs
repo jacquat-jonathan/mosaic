@@ -223,6 +223,18 @@ impl FileService {
         None
     }
 
+    /// Why the file at `path` must not have every match in `text` replaced, if it must not: what
+    /// the preview decides a file with more matches than it lists on, and a write of some of a
+    /// file's matches too, so the two agree.
+    fn whole_refusal(matcher: &Matcher, path: &str, text: &str) -> Result<Option<String>> {
+        Ok(
+            match matcher.replaced_whole(text).map_err(Error::Invalid)? {
+                Some(after) => Self::replace_refusal(path, text, &after),
+                None => Some(TOO_LARGE.into()),
+            },
+        )
+    }
+
     /// What `replace_in_files` would change in the next batch of files after `after` (none: from
     /// the start), with every change on its line. `found` is how many changes earlier batches
     /// listed, so the run's limit holds across them. Nothing is written. `invalid` when the query
@@ -288,12 +300,19 @@ impl FileService {
             }
             // The scan stops building replacements once they are more than a file may hold, so
             // a replacement that would be gigabytes is refused here having cost next to nothing.
+            // A file with more changes than the run has left is judged on all of them too: one
+            // whose whole replacement must not be written isn't offered in part, to be left half
+            // replaced when the next run refuses the rest.
             let refusal = if scan.too_large {
                 Some(TOO_LARGE.to_string())
             } else if scan.found.is_empty() {
                 None
             } else {
-                Self::replace_refusal(path, &text, &scan.rewritten(|_| true))
+                let shown = Self::replace_refusal(path, &text, &scan.rewritten(|_| true));
+                match shown {
+                    None if scan.more => Self::whole_refusal(&matcher, path, &text)?,
+                    shown => shown,
+                }
             };
             // A file left as it is takes none of the run's limit and doesn't end the run: the
             // files after it are still reached, now and when the run is made again.
@@ -388,9 +407,16 @@ impl FileService {
                 "One replace makes at most {MATCH_CAP} changes. Run it again for the rest."
             )));
         }
-        // Without an operation the replace couldn't be undone as one: it fails before it writes.
+        // What is asked for counts against the operation before any of it is written: a count
+        // that can't be recorded fails the run here, so no later batch starts from a stale one
+        // and takes the operation past its limit. Without an operation the replace couldn't be
+        // undone as one either: it fails before it writes.
+        detail["made"] = (made + asked).into();
         let operation = match joined {
-            Some(id) => id,
+            Some(id) => {
+                self.hist().set_operation_detail(id, &detail)?;
+                id
+            }
             None => self
                 .hist()
                 .begin_operation(&crate::replace::summary(query), &detail)?,
@@ -465,6 +491,13 @@ impl FileService {
                 skip(error);
                 continue;
             }
+            // Some of the file's matches only: refused when all of them would be, as the
+            // preview refuses the file then (it lists no part of it).
+            let partial = scan.more || scan.found.len() != chosen.len();
+            if partial && let Some(error) = Self::whole_refusal(&matcher, path, &text)? {
+                skip(error);
+                continue;
+            }
             #[cfg(test)]
             BEFORE_WRITE.with(|hook| {
                 if let Some(hook) = hook.borrow().as_ref() {
@@ -491,8 +524,6 @@ impl FileService {
         if joined.is_none() && out.changed.is_empty() {
             let _ = self.hist().cancel_operation(operation);
         } else {
-            detail["made"] = (made + asked).into();
-            let _ = self.hist().set_operation_detail(operation, &detail);
             out.operation = Some(operation);
         }
         Ok(out)
@@ -1221,6 +1252,213 @@ mod tests {
         assert_eq!(undone.restored, ["A.md", "C.md"]);
         assert!(undone.skipped.is_empty());
         assert_eq!(text(&w, "B.md"), "old b, saved by another app\n");
+    }
+
+    #[test]
+    fn a_file_is_offered_in_part_only_if_all_of_it_may_be_replaced() {
+        // The run has one change left. Replacing the first `1` keeps the JSON valid and all of
+        // them breaks it; the first line of the note fits a file and all three don't.
+        let json = "{\"a\": \"x1\", \"b\": 1}\n";
+        let long = format!("{}\n", "1".repeat(500_000)).repeat(3);
+        let (_d, w) = app(&[("A.json", json), ("B.md", &long), ("C.md", "1 and 1\n")]);
+        let q = query("1", "one");
+        let preview = w.files.preview_replace(&q, None, MATCH_CAP - 1).unwrap();
+        let skipped: Vec<(&str, &str)> = preview
+            .skipped
+            .iter()
+            .map(|s| (s.path.as_str(), s.error.as_str()))
+            .collect();
+        assert_eq!(
+            skipped,
+            [
+                ("A.json", "the result would not be valid JSON"),
+                ("B.md", TOO_LARGE)
+            ]
+        );
+        // Neither took the change the run had left: the next file has it, and more remain there.
+        assert_eq!(counts(&preview), [("C.md", 1)]);
+        assert!(preview.capped);
+        // Asked for outright, the first match alone, each gets the answer the preview gave.
+        let first = |path: &str| ReplaceSelection {
+            path: path.into(),
+            hash: w.vault.hash_of(path).unwrap().unwrap(),
+            matches: vec![0],
+        };
+        let done = w
+            .files
+            .replace_in_files(&q, &[first("A.json"), first("B.md"), first("C.md")], None)
+            .unwrap();
+        assert_eq!(done.changed, ["C.md"]);
+        assert_eq!(done.skipped, preview.skipped);
+        assert_eq!(text(&w, "A.json"), json);
+        assert_eq!(text(&w, "B.md"), long);
+        assert_eq!(text(&w, "C.md"), "one and 1\n");
+        // With room for every change, both are refused the same way.
+        let all = w.files.preview_replace_everywhere(&q).unwrap();
+        assert_eq!(counts(&all), [("C.md", 1)]);
+        assert_eq!(all.skipped, preview.skipped);
+    }
+
+    #[test]
+    fn the_whole_replacement_is_what_the_changes_one_by_one_add_up_to() {
+        for (find, replace, regex) in [
+            ("old", "new", false),
+            ("(o)(ld)", "$2-$1\n", true),
+            ("old\n", "", false),
+            ("é+", "$0$0", true),
+        ] {
+            let m = Matcher::new(&ReplaceQuery {
+                regex,
+                ..query(find, replace)
+            })
+            .unwrap();
+            for text in [
+                "old and old\n",
+                "\u{feff}old\r\nold\r\n",
+                "no match\n",
+                "ééé old é\nold",
+                "old\n",
+            ] {
+                let scan = m.scan(text, usize::MAX).unwrap();
+                assert_eq!(
+                    m.replaced_whole(text).unwrap().as_deref(),
+                    Some(scan.rewritten(|_| true).as_str()),
+                    "{find:?} in {text:?}"
+                );
+            }
+        }
+        // More than a file may hold: refused, not built.
+        let grows = Matcher::new(&ReplaceQuery {
+            regex: true,
+            ..query("(?s).+", &"$0".repeat(2_500))
+        })
+        .unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(
+            grows.replaced_whole(&"x".repeat(1024 * 1024)).unwrap(),
+            None
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_path_hidden_from_an_agent_reads_the_same_whether_or_not_it_exists() {
+        let (dir, w) = vault(
+            &[
+                ("Open/A.md", "old #work\n"),
+                ("Private/B.md", "old #work\n"),
+                ("Private/Sub/C.md", "old\n"),
+                ("Private/pic.png", "old\n"),
+                ("Secret.md", "old #work\n"),
+            ],
+            Source::Agent,
+            vec![
+                rule("Private", Access::Hidden),
+                rule("Secret.md", Access::Hidden),
+                rule("Nowhere.md", Access::Hidden),
+            ],
+        );
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path().join("Private"), dir.path().join("Open/Link"))
+            .unwrap();
+        // Each pair: a path that is there, and one beside it that isn't.
+        let mut pairs = vec![
+            ("Private/B.md", "Private/Nope.md"),
+            ("Private/Sub/C.md", "Private/Sub/Nope.md"),
+            ("Private/Sub/C.md", "Private/None/Nope.md"),
+            ("Private/pic.png", "Private/nope.png"),
+            ("Private/Sub", "Private/None"),
+            ("Secret.md", "Nowhere.md"),
+        ];
+        if cfg!(unix) {
+            pairs.push(("Open/Link/B.md", "Open/Link/Nope.md"));
+        }
+        let scopes = [
+            query("old", "new"),
+            ReplaceQuery {
+                path: Some("Private".into()),
+                ..query("old", "new")
+            },
+            ReplaceQuery {
+                path: Some("Open".into()),
+                ..query("old", "new")
+            },
+            ReplaceQuery {
+                tag: Some("work".into()),
+                ..query("old", "new")
+            },
+        ];
+        // With the hash the file has, and with one it doesn't: neither tells them apart.
+        let hashes = [crate::vault::hash_bytes(b"old #work\n"), "0".repeat(16)];
+        for q in &scopes {
+            for hash in &hashes {
+                for (there, missing) in &pairs {
+                    let answer = |path: &str| {
+                        let chosen = [ReplaceSelection {
+                            path: path.into(),
+                            hash: hash.clone(),
+                            matches: vec![0],
+                        }];
+                        let done = w.files.replace_in_files(q, &chosen, None).unwrap();
+                        assert!(done.changed.is_empty() && done.proposed.is_empty());
+                        assert!(done.operation.is_none());
+                        done.skipped[0].error.clone()
+                    };
+                    assert_eq!(answer(there), answer(missing), "{there} / {missing}: {q:?}");
+                    assert_eq!(answer(there), GONE, "{there}: {q:?}");
+                }
+            }
+        }
+        assert_eq!(text(&w, "Private/B.md"), "old #work\n");
+        assert!(w.files.activity(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn what_a_batch_asks_for_counts_against_the_operation_before_it_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("A.md"), "a\n").unwrap();
+        std::fs::write(dir.path().join("B.md"), "a a\n").unwrap();
+        let support = tempfile::tempdir().unwrap();
+        let db = support.path().join("history.db");
+        let open = || {
+            let w = Workspace::with_history_file(
+                Vault::open(dir.path()).unwrap(),
+                Index::in_memory().unwrap(),
+                &db,
+            );
+            w.sync(|_, _| {}).unwrap();
+            w
+        };
+        let (w, watching) = (open(), open());
+        let q = query("a", "b");
+        let pick = |path: &str, matches: Vec<usize>| ReplaceSelection {
+            path: path.into(),
+            hash: w.vault.hash_of(path).unwrap().unwrap(),
+            matches,
+        };
+        let first = w
+            .files
+            .replace_in_files(&q, &[pick("A.md", vec![0])], None)
+            .unwrap();
+        let operation = first.operation.unwrap();
+        let made = move |w: &Workspace| {
+            let (_, detail) = w.files.hist().operation(operation).unwrap().unwrap();
+            detail["made"].as_u64().unwrap()
+        };
+        assert_eq!(made(&w), 1);
+        // The second batch: when its first file is written, the operation already counts it.
+        let seen = std::rc::Rc::new(std::cell::Cell::new(0));
+        let at_write = seen.clone();
+        BEFORE_WRITE.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |_| at_write.set(made(&watching))))
+        });
+        let second = w
+            .files
+            .replace_in_files(&q, &[pick("B.md", vec![0, 1])], Some(operation));
+        BEFORE_WRITE.with(|hook| *hook.borrow_mut() = None);
+        assert_eq!(second.unwrap().replacements, 2);
+        assert_eq!(seen.get(), 3);
+        assert_eq!(made(&w), 3);
     }
 
     #[test]

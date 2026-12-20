@@ -53,6 +53,22 @@ export interface Matcher {
 }
 
 const chars = (s: string) => Array.from(s);
+
+/** How many bytes `s` is as UTF-8: how the core measures a file and what a replace may grow it to. */
+export function utf8Length(s: string): number {
+  let bytes = s.length;
+  for (let i = 0; i < s.length; i++) {
+    const unit = s.charCodeAt(i);
+    if (unit < 0x80) continue;
+    if (unit < 0x800) bytes += 1;
+    else if (unit >= 0xd800 && unit <= 0xdbff && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      // A surrogate pair: two units here, four bytes there.
+      bytes += 2;
+      i++;
+    } else bytes += 2;
+  }
+  return bytes;
+}
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
 /** The pattern that finds `text` as typed; a line break in it finds either kind of line ending. */
@@ -147,13 +163,15 @@ export function matcher(q: ReplaceQuery): Matcher {
   const groups = new RegExp(`${pattern}|`, flags).exec("")!.length - 1;
   const names = new Set([...pattern.matchAll(/\(\?<([A-Za-z_][A-Za-z0-9_]*)>/g)].map((m) => m[1]));
   const parts: Part[] = q.regex ? template(q.replace, groups, names) : [q.replace.replace(/\r\n/g, "\n")];
-  /** The replacement for one match; null once it would be longer than `max`: nothing longer is built. */
+  /** The replacement for one match; null once it would be more than `max` bytes: nothing longer is built. */
   const expand = (m: RegExpExecArray, max: number) => {
     let out = "";
+    let bytes = 0;
     for (const part of parts) {
       const text =
         typeof part === "string" ? part : "group" in part ? (m[part.group] ?? "") : (m.groups?.[part.name] ?? "");
-      if (text.length > max - out.length) return null;
+      bytes += utf8Length(text);
+      if (bytes > max) return null;
       out += text;
     }
     return out;
@@ -170,7 +188,7 @@ export function matcher(q: ReplaceQuery): Matcher {
       const found: Found[] = [];
       let more = false;
       let tooLarge = false;
-      // The length of the replacements kept so far.
+      // The bytes of the replacements kept so far.
       let kept = 0;
       re.lastIndex = 0;
       for (let m = re.exec(body); m; m = re.exec(body)) {
@@ -179,7 +197,8 @@ export function matcher(q: ReplaceQuery): Matcher {
         const wanted = index < limit && keep(index);
         // A change that isn't kept is only told from no change at all, which takes no more text than
         // the match has (line endings only make a replacement longer).
-        const expanded = expand(m, wanted ? Math.max(MAX_RESULT_BYTES - kept, m[0].length) : m[0].length);
+        const matched = utf8Length(m[0]);
+        const expanded = expand(m, wanted ? Math.max(MAX_RESULT_BYTES - kept, matched) : matched);
         const replacement = expanded !== null && crlf ? expanded.replace(/\n/g, "\r\n") : expanded;
         if (replacement === m[0]) continue;
         if (index >= limit) {
@@ -187,11 +206,12 @@ export function matcher(q: ReplaceQuery): Matcher {
           break;
         }
         const written = wanted ? replacement : "";
-        if (written === null || written.length > MAX_RESULT_BYTES - kept) {
+        const size = written === null ? 0 : utf8Length(written);
+        if (written === null || size > MAX_RESULT_BYTES - kept) {
           tooLarge = true;
           break;
         }
-        kept += written.length;
+        kept += size;
         found.push({ start: m.index, end: m.index + m[0].length, replacement: written });
       }
       return {

@@ -8,7 +8,7 @@ import { files, err, hash, norm, write, checkGeneration } from "../files";
 import { beginOperation, keepBefore, track, withinOperation } from "../history";
 import { mockPropsAndTags } from "../query";
 import { isUnderTag } from "../tagRename";
-import { MATCH_CAP, matcher, replaceSummary, type Matcher } from "../replaceText";
+import { MATCH_CAP, matcher, replaceSummary, utf8Length, type Matcher } from "../replaceText";
 
 /** The kinds a replace looks at: Markdown and the kinds stored as plain text. Not canvases or drawings. */
 const KINDS = new Set(["markdown", "text", "csv", "json", "yaml", "graphviz", "html", "code"]);
@@ -64,7 +64,7 @@ function scopeOf(query: ReplaceQuery): (path: string) => boolean {
 
 /** Why `after` must not be written in place of `before`, if it must not. */
 function refusal(path: string, before: string, after: string): string | null {
-  if (after.length > MAX_BYTES) return TOO_LARGE;
+  if (utf8Length(after) > MAX_BYTES) return TOO_LARGE;
   const valid = (text: string) => {
     try {
       JSON.parse(text);
@@ -75,6 +75,18 @@ function refusal(path: string, before: string, after: string): string | null {
   };
   // A JSON file that was valid stays valid; one already broken is the person's to mend.
   return kindOf(path) === "json" && valid(before) && !valid(after) ? "the result would not be valid JSON" : null;
+}
+
+/** Why not every match in `content` may be replaced, if they may not (the core's `whole_refusal`). */
+function wholeRefusal(find: Matcher, path: string, content: string): string | null {
+  const whole = scanOf(find, content, Number.MAX_SAFE_INTEGER);
+  return whole.tooLarge
+    ? TOO_LARGE
+    : refusal(
+        path,
+        content,
+        whole.rewritten(() => true),
+      );
 }
 
 let batchFiles = BATCH_FILES;
@@ -102,19 +114,21 @@ export const replaceCommands = {
     for (const path of rest.slice(0, batchFiles)) {
       out.searched++;
       const file = files.get(path)!;
-      if (file.unreadable || file.content.length > MAX_BYTES) {
+      if (file.unreadable || utf8Length(file.content) > MAX_BYTES) {
         out.unsearched++;
         continue;
       }
       const scan = scanOf(find, file.content, left);
+      // A file with more changes than the run has left is judged on all of them too: one whose
+      // whole replacement must not be written isn't offered in part.
       const error = scan.tooLarge
         ? TOO_LARGE
         : scan.found.length
-          ? refusal(
+          ? (refusal(
               path,
               file.content,
               scan.rewritten(() => true),
-            )
+            ) ?? (scan.more ? wholeRefusal(find, path, file.content) : null))
           : null;
       // A file left as it is takes none of the run's limit and doesn't end the run.
       if (error) {
@@ -159,7 +173,10 @@ export const replaceCommands = {
     const made = joined?.made ?? 0;
     if (made + asked > MATCH_CAP)
       throw err("invalid", `One replace makes at most ${MATCH_CAP} changes. Run it again for the rest.`);
-    const id = operation ?? beginOperation(replaceSummary(query), [], { query: askedQuery, made: 0 });
+    // What is asked for counts against the operation before any of it is written, as in the core.
+    const counted = { query: askedQuery, made: made + asked };
+    const id = operation ?? beginOperation(replaceSummary(query), [], counted);
+    M.operations.get(id)!.replace = counted;
     const changed: string[] = [];
     const skipped: FailedLink[] = [];
     let replacements = 0;
@@ -194,7 +211,10 @@ export const replaceCommands = {
           }
           const text = scan.rewritten((index) => chosen.has(index));
           if (text === file.content) continue;
-          const error = refusal(path, file.content, text);
+          // Some of the file's matches only: refused when all of them would be, as the preview
+          // refuses the file then.
+          const partial = scan.more || scan.found.length !== chosen.size;
+          const error = refusal(path, file.content, text) ?? (partial ? wholeRefusal(find, path, file.content) : null);
           if (error) {
             skip(error);
             continue;
@@ -210,7 +230,6 @@ export const replaceCommands = {
     // An operation this call began and that changed nothing is forgotten.
     const kept = operation !== null || changed.length > 0;
     if (!kept) M.operations.delete(id);
-    else M.operations.get(id)!.replace = { query: askedQuery, made: made + asked };
     return {
       changed,
       replacements,

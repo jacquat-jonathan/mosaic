@@ -100,8 +100,9 @@ pending proposal of its own is replaced in, not the file under it. Canvases, dra
 files are never searched; a file over 2 MB, or one that is not UTF-8, is counted in `unsearched`. A
 JSON file the replace would leave invalid is skipped, and so is a file the replace would make
 larger than 2 MB: the size is checked while the replacement is built, so a pattern that copies its
-match many times is refused without the text ever being made. A skipped file takes none of the
-limit. One call makes at most 5,000 replacements and says `capped` when more are left. The files changed together are one operation, undone with
+match many times is refused without the text ever being made. Both are judged on every match in
+the file, also when the call's limit would stop partway through it, so no file is left half
+replaced because a later call refuses the rest. A skipped file takes none of the limit. One call makes at most 5,000 replacements and says `capped` when more are left. The files changed together are one operation, undone with
 `undo_operation`. With `dry_run` it writes nothing and returns each change with its line.
 
 **A move to the Trash can be undone.** Before `delete_file` moves a file or folder to the Trash,
@@ -113,7 +114,10 @@ files, 50 MB, a file over 2 MB, or hidden files in a folder (`operation` is null
 by another program has nothing kept and nothing to undo. The undo brings back all of a deletion or
 nothing: a name taken again, or a kept file that is no longer in the history, refuses it and names
 the file. Undoing the undo moves the files to the Trash again, but leaves any that changed since
-they came back (and any file added to a folder since), listed under `skipped`.
+they came back (and any file added to a folder since), listed under `skipped`. The folder rules
+apply to this too: an undo that brought back something hidden from the agent reads as not found,
+and a folder holding anything the agent can't see or change stays, with the answer `delete_file`
+gives for it and no name from inside it.
 
 **Undo and link repair are writes.** `undo_change` restores, deletes or renames through the same
 core calls as `restore_version`, `delete_file` and `rename`, so an agent's undo outside its allowlist

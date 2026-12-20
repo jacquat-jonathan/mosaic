@@ -8,7 +8,7 @@ import { ErrorBoundary } from "./views/ErrorBoundary";
 import { installNavigationGuard } from "./navigationGuard";
 import { markOnce } from "./perfMarks";
 import { useSettings } from "./state/settings";
-import { loadLanguage } from "./i18n/loader";
+import { loadLanguage, startInLanguage } from "./i18n/loader";
 import { listenTo, noBackend } from "./ipc/api";
 import "./styles.css";
 import { t } from "./i18n";
@@ -68,22 +68,26 @@ function NoBackend() {
 markOnce("mosaic:ui-start");
 // Every window (main, note, quick capture) starts here, so each shows the stored language from its
 // first render. A language that fails to load leaves the window in English, and says so. (Not a
-// top-level await: that splits the entry into many chunks, about 21 KB more for every launch.)
-void loadLanguage(useSettings.getState().interfaceLanguage).then((language) => {
-  createRoot(document.getElementById("root")!).render(
-    <StrictMode>
-      <ErrorBoundary logName="window" fallback={(error, reset) => <AppCrashed error={error} reset={reset} />}>
-        {noBackend ? <NoBackend /> : isCapture ? <CaptureWindow /> : kind === "note" ? <NoteWindow /> : <App />}
-      </ErrorBoundary>
-    </StrictMode>,
-  );
-  const failed = language.failed;
-  if (failed) void import("./i18n/listen").then((m) => m.reportLanguageFailure(failed));
-  if (!noBackend)
-    void listenTo<{ language: string }>("interface-language-changed", ({ language }) =>
-      import("./i18n/listen").then((m) => m.onLanguageChanged(language, isCapture)),
+// top-level await: that splits the entry into many chunks, about 21 KB more for every launch.) The
+// window starts even if loading throws (startInLanguage).
+void startInLanguage(
+  () => loadLanguage(useSettings.getState().interfaceLanguage),
+  (language) => {
+    createRoot(document.getElementById("root")!).render(
+      <StrictMode>
+        <ErrorBoundary logName="window" fallback={(error, reset) => <AppCrashed error={error} reset={reset} />}>
+          {noBackend ? <NoBackend /> : isCapture ? <CaptureWindow /> : kind === "note" ? <NoteWindow /> : <App />}
+        </ErrorBoundary>
+      </StrictMode>,
     );
-});
+    const failed = language.failed;
+    if (failed) void import("./i18n/listen").then((m) => m.reportLanguageFailure(failed));
+    if (!noBackend)
+      void listenTo<{ language: string }>("interface-language-changed", ({ language }) =>
+        import("./i18n/listen").then((m) => m.onLanguageChanged(language, isCapture)),
+      );
+  },
+);
 
 // Dev-only handle for driving the mock backend from browser automation.
 if (import.meta.env.DEV && !isCapture) {

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
 import { activeLanguage, install, t } from "./index";
-import { LOADERS, loadLanguage } from "./loader";
+import { LOADERS, loadLanguage, startInLanguage } from "./loader";
 
 afterEach(() => {
   install({ language: "en" });
@@ -33,4 +33,15 @@ test("a language that fails to load leaves the window in English and says which 
   expect(t("Close tab")).toBe("Close tab");
   expect(document.documentElement.lang).toBe("en");
   expect(await loadLanguage("pseudo", {})).toEqual({ language: "en", failed: "pseudo" });
+});
+
+test("the window starts in English even when loading the language throws", async () => {
+  const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+  const start = vi.fn();
+  await startInLanguage(() => Promise.reject(new Error("no document")), start);
+  expect(start).toHaveBeenCalledWith({ language: "en", failed: null });
+  expect(activeLanguage()).toBe("en");
+  await startInLanguage(() => Promise.resolve({ language: "en", failed: "fr" }), start);
+  expect(start).toHaveBeenLastCalledWith({ language: "en", failed: "fr" });
+  quiet.mockRestore();
 });

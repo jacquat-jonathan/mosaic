@@ -38,3 +38,20 @@ export async function loadLanguage(choice: InterfaceLanguage, loaders: Loaders =
     document.documentElement.lang = result.language === "pseudo" ? "en-XA" : result.language;
   return result;
 }
+
+/**
+ * Loads the stored language, then starts the window with what loaded. The window starts even when
+ * loading itself throws (a bad stored value, a broken `document`): in English, as if nothing failed
+ * that the person could act on.
+ */
+export function startInLanguage(load: () => Promise<LoadResult>, start: (result: LoadResult) => void): Promise<void> {
+  return load().then(start, (error: unknown) => {
+    console.error("Mosaic couldn't set up the interface language; starting in English", error);
+    try {
+      install({ language: "en" });
+    } catch {
+      // English is the built-in text: t() shows it whatever install did.
+    }
+    start({ language: "en", failed: null });
+  });
+}

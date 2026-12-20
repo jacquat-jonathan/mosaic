@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, openPalette, resetCommandsForTests } from "./commands";
 import { api } from "./ipc/api";
+import { NOTE_WINDOW_MAIN_COMMANDS, NOTE_WINDOW_MAIN_EXCEPT, NOTE_WINDOW_MAIN_FAMILIES } from "./ipc/bindings";
 import { menuItems, runMenuCommand } from "./menu";
 import { isNoteWindow, setWindowKindForTests, windowKind } from "./noteWindow";
 import { forNoteWindow, placedCommands, placeOf, type Place } from "./noteWindowCommands";
@@ -117,6 +118,32 @@ describe("the commands of a note in a window of its own", () => {
     expect(of("here").length + of("off").length + of("main").length).toBe(Object.keys(places).length);
   });
 
+  it("hands the main window exactly the commands the host lets through", () => {
+    // The host passes on only what its own list names (src-tauri/src/note_windows.rs `RUN_IN_MAIN`),
+    // since the main window runs whatever id reaches it: the two lists are one.
+    const ids = mainCommands().map((c) => c.id);
+    const plain = (rest: string) => /^[a-z0-9._-]{1,64}$/.test(rest);
+    const hostAllows = (id: string) =>
+      !(NOTE_WINDOW_MAIN_EXCEPT as readonly string[]).includes(id) &&
+      ((NOTE_WINDOW_MAIN_COMMANDS as readonly string[]).includes(id) ||
+        NOTE_WINDOW_MAIN_FAMILIES.some((family) => id.startsWith(family) && plain(id.slice(family.length))));
+    expect(ids.filter((id) => (placeOf(id) === "main") !== hostAllows(id))).toEqual([]);
+    // Named one by one on both sides, and no name on the host's list that is gone here.
+    expect([...NOTE_WINDOW_MAIN_COMMANDS].sort()).toEqual(
+      placedCommands()
+        .filter((id) => placeOf(id) === "main")
+        .sort(),
+    );
+    expect([...NOTE_WINDOW_MAIN_EXCEPT].sort()).toEqual(
+      placedCommands()
+        .filter((id) => placeOf(id) !== "main" && NOTE_WINDOW_MAIN_FAMILIES.some((family) => id.startsWith(family)))
+        .sort(),
+    );
+    // What runs here or is off is refused by the host if a page asks all the same.
+    for (const id of ["delete", "save", "close-tab", "open-in-new-window", "run-workflow-note", "quit", ""])
+      expect(hostAllows(id), id).toBe(false);
+  });
+
   it("runs a command of the note in the note window", () => {
     noteCommands();
     showing("Notes/Plan.md");
@@ -129,7 +156,7 @@ describe("the commands of a note in a window of its own", () => {
   it("hands a command that needs the workspace to the main window", () => {
     noteCommands();
     showing("Notes/Plan.md");
-    const inMain = vi.spyOn(api, "runInMainWindow").mockResolvedValue(undefined);
+    const inMain = vi.spyOn(api, "runInMainWindow").mockResolvedValue(null);
     const switcher = vi.spyOn(useUi.getState(), "setSwitcher");
     expect(available("switcher")).toBe(true);
     command("switcher").run();

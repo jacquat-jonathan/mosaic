@@ -29,6 +29,16 @@ function popup() {
 let popups: ReturnType<typeof popup>[];
 let addresses: string[];
 
+/** What the main window does meanwhile: another page, which may call what a note window may not. */
+async function inMainWindow<T>(act: () => Promise<T>): Promise<T> {
+  setWindowKindForTests("main");
+  try {
+    return await act();
+  } finally {
+    setWindowKindForTests("note");
+  }
+}
+
 /** Plays the page at `address` (what `?window=note&path=…` gives a note window). */
 function at(address: string) {
   window.history.replaceState(null, "", address);
@@ -257,7 +267,7 @@ describe("the page of a note window", () => {
     ws().edit("Plan.md", "typed while the disk was away");
     const before = mockSession().generation;
     // The main window opened the vault again: the same folder, a new activation.
-    await api.openVault("/mock/vault");
+    await inMainWindow(() => api.openVault("/mock/vault"));
     expect(mockSession().generation).not.toBe(before);
     await rejoinVault();
     expect(useVault.getState().vault?.session).toEqual(mockSession());
@@ -269,7 +279,7 @@ describe("the page of a note window", () => {
   test("leaves another vault alone: the host closes the window", async () => {
     await openNoteWindowSession();
     const vault = useVault.getState().vault;
-    await api.openVault("/mock/other");
+    await inMainWindow(() => api.openVault("/mock/other"));
     await rejoinVault();
     expect(useVault.getState().vault).toBe(vault);
   });
@@ -305,6 +315,9 @@ describe("the page of a note window", () => {
     const focus = vi.spyOn(window, "focus").mockImplementation(() => {});
     await api.raiseWindow();
     expect(focus).toHaveBeenCalledTimes(1);
-    expect(await api.closeNoteWindows(true)).toEqual({ open: 0, kept: false });
+    // Opening a note window, closing them all and switching vaults are the main window's.
+    await expect(api.closeNoteWindows(true)).rejects.toMatchObject({ code: "denied" });
+    await expect(api.openNoteWindow("Other.md")).rejects.toMatchObject({ code: "denied" });
+    await expect(api.openVault("/mock/other")).rejects.toMatchObject({ code: "denied" });
   });
 });

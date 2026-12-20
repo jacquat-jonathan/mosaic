@@ -348,8 +348,10 @@ export const commands = {
 	/**
 	 *  Runs a command of the UI's registry in the main window and brings it to the front: what a note
 	 *  window does with the commands that need the whole workspace (`ui/src/noteWindowCommands.ts`).
+	 *  Only a note window asks, and only for those commands ([`RUN_IN_MAIN`]): the main window runs
+	 *  whatever id reaches it as a chosen menu item, so nothing else is passed on.
 	 */
-	runInMainWindow: (command: string) => __TAURI_INVOKE<void>("run_in_main_window", { command }),
+	runInMainWindow: (command: string) => __TAURI_INVOKE<null>("run_in_main_window", { command }),
 	/**
 	 *  Closes the calling note window, which has saved its note (⌘W, or its file was deleted: the
 	 *  main window then says so, since the window that could have is gone).
@@ -376,7 +378,17 @@ export const commands = {
 };
 
 /* Constants */
+export const MAIN_WINDOW_COMMANDS = ["open_vault","create_vault","forget_vault","open_note_window","close_note_windows","report_open_notes","rebuild_index","backup_create","delete_paths","fix_links","link_mention","rename_tag","replace_in_files","undo_change","undo_operation","set_agent_rules","accept_proposal","reject_proposal","chat_send","chat_stop","tessera_run","tessera_run_on","tessera_cancel_waiting","tessera_stop","tessera_set_max_run_minutes","tessera_dismiss_notice","tessera_test_event","tessera_pause_all","tessera_pause_agent","tessera_set_max_chain_depth","set_vault_preferences","set_template_config","set_capture_shortcut","set_spellcheck_language","install_cli","write_claude_desktop_config","remove_claude_desktop_entry","test_mcp_connection","install_skill","remove_skill","check_updates","start_update","cancel_update","finish_update","dismiss_install_error","planner_restore_backup","planner_ical_import","planner_ical_export_file","planner_export_file","planner_set_column_limit","add_calendar_subscription","update_calendar_subscription","remove_calendar_subscription","refresh_calendar_subscriptions"] as const;
+
 export const MENU_COMMANDS = ["settings","check-updates","new-note","new-folder","daily-note","quick-capture","switcher","open-vault","create-vault","save","export-html","export-pdf","export-confluence","open-in-new-window","close-tab","search","destination-notes","destination-find","destination-ai","open-board","open-todo","calendar","graph","chat","palette","toggle-left","toggle-right","split-right","split-down","zoom-in","zoom-out","zoom-reset","turn-off-custom-css","feedback","shortcuts"] as const;
+
+export const NOTE_WINDOW_MAIN_COMMANDS = ["switcher","search","replace-in-vault","new-note","new-folder","calendar","graph","chat","daily-note","epic-canvas","create-workflow","workflow-gallery","show-files","show-bookmarks","show-tags","rename-tag","open-vault","create-vault","settings","feature-tour","feedback","check-updates","release-notes","shortcuts","connect-ai"] as const;
+
+export const NOTE_WINDOW_MAIN_EXCEPT = ["open-in-new-window"] as const;
+
+export const NOTE_WINDOW_MAIN_FAMILIES = ["new-","destination-","open-"] as const;
+
+export const OWN_NOTE_COMMANDS = {"delete_path":"path","rename_path":"from","restore_version":"path","tessera_approve":"items[].path","write_file":"path"} as const;
 
 /* Types */
 /**  What agents may do in a folder (and everything inside it). */

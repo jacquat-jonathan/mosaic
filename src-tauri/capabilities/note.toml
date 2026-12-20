@@ -10,6 +10,10 @@
 # `mosaic-asset` protocol, whose grant belongs to the vault activation, not to a window
 # (docs/ASSET_ACCESS.md): no permission here widens it.
 #
+# These are Tauri's plugins only. Which of Mosaic's own commands a note window may call is
+# decided in src/surface.rs, for every request: it changes no file but the note it shows, and
+# calls nothing that belongs to the main window (docs/STATE_OWNERSHIP.md).
+#
 # src-tauri/tests/capabilities.rs pins this list.
 
 identifier = "note-window"

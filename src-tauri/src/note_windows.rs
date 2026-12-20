@@ -398,6 +398,21 @@ impl NoteWindows {
     fn registry(&self) -> MutexGuard<'_, Registry> {
         self.0.lock().expect("note windows lock poisoned")
     }
+
+    /// The note the window `label` shows, as the vault lists it: the one file that window may
+    /// write, move, delete or restore (`surface.rs`).
+    pub(crate) fn owned_by(&self, label: &str) -> Option<String> {
+        self.registry().path_of(label).map(str::to_owned)
+    }
+
+    /// A registry in which `path` of the vault at `root` has a window (`note-1`).
+    #[cfg(test)]
+    pub(crate) fn open_for_test(&self, root: &str, path: &str) {
+        let mut registry = self.registry();
+        registry.leave_for(root).unwrap();
+        registry.activated(root);
+        registry.open(root, path);
+    }
 }
 
 fn registry<R: Runtime>(app: &AppHandle<R>) -> MutexGuard<'_, Registry> {
@@ -809,13 +824,86 @@ pub(crate) fn show_note<R: Runtime>(
     Ok(true)
 }
 
+/// The commands of the UI's registry that a note window hands to the main window, because they
+/// need the whole workspace: its tabs, its sidebars, its dialogs. The same list as the `main`
+/// places of `ui/src/noteWindowCommands.ts`, which a test there holds to this one.
+pub(crate) const RUN_IN_MAIN: &[&str] = &[
+    "switcher",
+    "search",
+    "replace-in-vault",
+    "new-note",
+    "new-folder",
+    "calendar",
+    "graph",
+    "chat",
+    "daily-note",
+    "epic-canvas",
+    "create-workflow",
+    "workflow-gallery",
+    "show-files",
+    "show-bookmarks",
+    "show-tags",
+    "rename-tag",
+    "open-vault",
+    "create-vault",
+    "settings",
+    "feature-tour",
+    "feedback",
+    "check-updates",
+    "release-notes",
+    "shortcuts",
+    "connect-ai",
+];
+/// Commands made from a list (a kind of file to make, a destination, a view to open): every id
+/// that starts with one of these and goes on with a plain name.
+pub(crate) const RUN_IN_MAIN_FAMILIES: &[&str] = &["new-", "destination-", "open-"];
+
+/// Ids that start like one of [`RUN_IN_MAIN_FAMILIES`] and are placed elsewhere all the same
+/// (off, in a note window): never handed to the main window.
+pub(crate) const RUN_IN_MAIN_EXCEPT: &[&str] = &["open-in-new-window"];
+
+/// Whether a note window may ask the main window to run `command`.
+fn runs_in_main(command: &str) -> bool {
+    if RUN_IN_MAIN_EXCEPT.contains(&command) {
+        return false;
+    }
+    let plain = |rest: &str| {
+        !rest.is_empty()
+            && rest.len() <= 64
+            && rest
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-._".contains(c))
+    };
+    RUN_IN_MAIN.contains(&command)
+        || RUN_IN_MAIN_FAMILIES
+            .iter()
+            .any(|family| command.strip_prefix(family).is_some_and(plain))
+}
+
 /// Runs a command of the UI's registry in the main window and brings it to the front: what a note
 /// window does with the commands that need the whole workspace (`ui/src/noteWindowCommands.ts`).
+/// Only a note window asks, and only for those commands ([`RUN_IN_MAIN`]): the main window runs
+/// whatever id reaches it as a chosen menu item, so nothing else is passed on.
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn run_in_main_window<R: Runtime>(app: AppHandle<R>, command: String) {
+pub(crate) fn run_in_main_window<R: Runtime>(
+    window: WebviewWindow<R>,
+    command: String,
+) -> CmdResult<()> {
+    if !is_label(window.label()) {
+        return Err(Error::Denied(
+            "only a note window hands a command to the main window".into(),
+        ));
+    }
+    if !runs_in_main(&command) {
+        return Err(Error::Denied(format!(
+            "{command} is not a command a note window runs in the main window"
+        )));
+    }
+    let app = window.app_handle();
     let _ = app.emit_to(MAIN, crate::menu::MENU_COMMAND_EVENT, command);
-    show(&app, MAIN);
+    show(app, MAIN);
+    Ok(())
 }
 
 /// Closes the calling note window, which has saved its note (⌘W, or its file was deleted: the
@@ -1098,6 +1186,61 @@ mod tests {
             "stale_session"
         );
         assert!(host.sent().is_empty());
+    }
+
+    #[test]
+    fn a_note_window_hands_the_main_window_only_the_commands_placed_there() {
+        let host = Host::new();
+        host.open("Notes/Plan.md").unwrap();
+        host.sent();
+        let run =
+            |label: &str, command: &str| run_in_main_window(host.window(label), command.into());
+        for command in [
+            "search",
+            "settings",
+            "new-canvas",
+            "new-vl.json",
+            "destination-planner",
+            "open-graph",
+        ] {
+            assert!(run("note-1", command).is_ok(), "{command}");
+        }
+        let sent = host.sent();
+        assert_eq!(sent.len(), 6);
+        assert!(
+            sent.iter()
+                .all(|(name, _)| *name == crate::menu::MENU_COMMAND_EVENT)
+        );
+        assert_eq!(sent[0].1, "search");
+        assert_eq!(sent[3].1, "new-vl.json");
+        // What runs in the note window itself, what is off there, and what is no command at
+        // all never reach the main window as a chosen menu item.
+        for command in [
+            "delete",
+            "save",
+            "close-tab",
+            "quit",
+            "run-workflow-note",
+            "open-in-new-window",
+            "new-",
+            "open-<script>",
+            "open-Graph",
+            "destination-a b",
+            "",
+            "anything",
+        ] {
+            let refused = run("note-1", command).unwrap_err();
+            assert_eq!(refused.code(), "denied", "{command}");
+        }
+        assert!(host.sent().is_empty());
+        // Only a note window asks: the main window runs its commands itself.
+        assert_eq!(run(MAIN, "search").unwrap_err().code(), "denied");
+        assert!(host.sent().is_empty());
+        // Every id on the list is plain, and none repeats.
+        let mut seen = std::collections::BTreeSet::new();
+        for command in RUN_IN_MAIN {
+            assert!(runs_in_main(command) && seen.insert(command), "{command}");
+        }
     }
 
     #[test]

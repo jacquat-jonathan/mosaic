@@ -20,6 +20,7 @@ mod open_notes;
 mod planner;
 mod quit;
 mod spellcheck;
+mod surface;
 mod tessera;
 mod update;
 mod window_state;
@@ -1442,6 +1443,16 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             spellcheck::set_spellcheck_language,
         ])
         .constant("MENU_COMMANDS", menu::command_ids())
+        // Which window may call what (`surface.rs`): the mock backend follows the same tables.
+        .constant("MAIN_WINDOW_COMMANDS", surface::MAIN_ONLY)
+        .constant("OWN_NOTE_COMMANDS", surface::own_note_commands())
+        // What a note window hands to the main window (`note_windows::run_in_main_window`).
+        .constant("NOTE_WINDOW_MAIN_COMMANDS", note_windows::RUN_IN_MAIN)
+        .constant(
+            "NOTE_WINDOW_MAIN_FAMILIES",
+            note_windows::RUN_IN_MAIN_FAMILIES,
+        )
+        .constant("NOTE_WINDOW_MAIN_EXCEPT", note_windows::RUN_IN_MAIN_EXCEPT)
 }
 
 pub fn run() {
@@ -1556,6 +1567,11 @@ pub fn run() {
                 #[cfg(feature = "native-smoke")]
                 if invoke.message.command().starts_with("smoke_") {
                     return smoke(invoke);
+                }
+                // Which window may call what: checked before any command runs.
+                if let Err(refused) = surface::check(&invoke.message) {
+                    invoke.resolver.reject(refused);
+                    return true;
                 }
                 if invoke.message.command() == "import_file" {
                     raw(invoke)

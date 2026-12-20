@@ -30,6 +30,15 @@ const ws = () => useWorkspace.getState();
 const text = () => screen.findByRole("textbox", { name: "Note text" }) as Promise<HTMLTextAreaElement>;
 const onDisk = async (path: string) => (await api.read(path)).content;
 const at = (address: string) => window.history.replaceState(null, "", address);
+/** What the main window does meanwhile: another page, which may change any file. */
+async function inMainWindow<T>(act: () => Promise<T>): Promise<T> {
+  setWindowKindForTests("main");
+  try {
+    return await act();
+  } finally {
+    setWindowKindForTests("note");
+  }
+}
 
 beforeEach(async () => {
   resetMock();
@@ -38,12 +47,14 @@ beforeEach(async () => {
   resetLayoutForTests();
   resetBuffersForTests();
   localStorage.clear();
-  setWindowKindForTests("note");
-  resetCommandsForTests();
   ws().detach();
+  // The main window opened the vault before this window existed.
+  setWindowKindForTests("main");
   await api.openVault("/mock/vault");
   await mockInvoke("create_file", { path: "Notes/Plan.md", content: "the plan", root: null });
   await mockInvoke("create_file", { path: "Other.md", content: "another note", root: null });
+  setWindowKindForTests("note");
+  resetCommandsForTests();
   at("/?window=note&path=Notes%2FPlan.md");
 });
 afterEach(() => {
@@ -112,7 +123,7 @@ test("⌘W saves the note and closes the window; ⌘\\ splits nothing", async ()
 });
 
 test("a command that needs the workspace goes to the main window", async () => {
-  const inMain = vi.spyOn(api, "runInMainWindow").mockResolvedValue(undefined);
+  const inMain = vi.spyOn(api, "runInMainWindow").mockResolvedValue(null);
   render(<NoteWindow />);
   await text();
   fireEvent.keyDown(window, { code: "KeyO", metaKey: true });
@@ -137,12 +148,13 @@ test("follows its file when it is renamed, and closes with it when it is deleted
   const close = vi.spyOn(api, "closeNoteWindow").mockResolvedValue(undefined);
   render(<NoteWindow />);
   await text();
-  await mockInvoke("rename_path", { from: "Notes/Plan.md", to: "Notes/Roadmap.md" });
+  // The main window renames it, then deletes it: its page is another one.
+  await inMainWindow(() => mockInvoke("rename_path", { from: "Notes/Plan.md", to: "Notes/Roadmap.md" }));
   act(() => emit("note-window-moved", ["Notes/Plan.md", "Notes/Roadmap.md"]));
   await waitFor(() => expect(screen.getByRole("banner").textContent).toBe("Roadmap"));
   expect((await text()).value).toBe("the plan");
 
-  await mockInvoke("delete_path", { path: "Notes/Roadmap.md" });
+  await inMainWindow(() => mockInvoke("delete_path", { path: "Notes/Roadmap.md" }));
   act(() => emit("vault-changed", { paths: ["Notes/Roadmap.md"], root_missing: false }));
   await waitFor(() => expect(close).toHaveBeenCalledWith(true));
 });

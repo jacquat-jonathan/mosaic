@@ -63,6 +63,27 @@ overrides it, `settings::app_support_dir`); **Cache** is `~/Library/Caches/mosai
   window save and close before it switches vaults, and the host refuses to activate another
   vault while one is still open, rather than close a note that was never asked to save
   ([VAULT_SESSIONS.md](VAULT_SESSIONS.md)).
+- **Which window may call what.** Every window runs the same page, so the host decides by the
+  window a request comes from, before any command runs (`src-tauri/src/surface.rs`, applied in
+  the invoke handler). The main window may call everything. A note window reads what the main
+  window reads, makes new notes, appends, ticks tasks and edits planner items (a query, a canvas
+  or a PDF in it does), but it writes, moves, deletes and restores one file only, the note the
+  host's registry says it shows (`write_file`, `delete_path`, `rename_path`, `restore_version`,
+  and `tessera_approve` for the workflow file it saved), and it never calls what belongs to the
+  main window: opening, creating or forgetting a vault, opening or closing note windows,
+  `report_open_notes`, backups, the settings of the app and of the vault, agent rules, accepting
+  or rejecting proposals, undo, vault-wide replace and tag rename, deleting several files,
+  starting or stopping chat and workflows, planner backup, import and export files, calendar
+  sources. Quick capture is held to the same rules and shows no note. Every command is in
+  exactly one of the three tables (main only, own note, any window), and a test fails for one
+  that is in none, so a new command is not reachable from a note window until someone has
+  decided that it should be; an unlisted command is refused outside the main window. What a
+  note window hands to the main window (`run_in_main_window`) is limited to the commands
+  `ui/src/noteWindowCommands.ts` places there; a test holds the host's list and the UI's to
+  each other. The mock backend reads the same tables from the bindings and refuses the same
+  calls, so a page that makes one fails in the UI's tests. This is a second line behind the
+  Content Security Policy and the capabilities (`src-tauri/capabilities/note.toml`), not a
+  sandbox between notes: a note window can still read the vault.
 - **Backups.** The only automatic copy is the planner backup taken before a schema migration. A
   whole-vault backup is a user action ([RECOVERY.md](RECOVERY.md)); restoring it always creates a
   new vault with a new id. Such a bundle can be encrypted with a passphrase, which Mosaic stores

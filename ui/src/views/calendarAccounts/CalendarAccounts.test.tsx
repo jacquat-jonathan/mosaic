@@ -685,8 +685,13 @@ describe("the account list", () => {
       await within(dialog).findByText(/changed while you were looking at them\. Nothing was deleted\./),
     ).toBeTruthy();
     expect(screen.getByRole("dialog", { name: "30 events would be deleted" })).toBe(dialog);
+    // Passes run at once again, so a confirmation sent now would delete at once.
+    await hook("hold_pass", { value: false });
+    const sent = vi.spyOn(calendarSync, "confirmDeletions");
     await user.click(within(dialog).getByRole("button", { name: "Move 30 events to Trash" }));
+    expect(sent).not.toHaveBeenCalled();
     expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
+    expect(dialog.isConnected).toBe(true);
   });
 
   test("an account whose password was refused is reconnected, and the field never keeps one", async () => {

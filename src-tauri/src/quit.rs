@@ -152,6 +152,24 @@ fn windows_with_notes<R: Runtime>(app: &AppHandle<R>) -> Vec<String> {
 /// Whether `kind` may happen now; otherwise every window that holds notes is asked first, and the
 /// request is carried out later by [`finish_quit`] or the deadline.
 pub(crate) fn allow<R: Runtime>(app: &AppHandle<R>, kind: Kind) -> bool {
+    allow_within(app, kind, ANSWER_WITHIN)
+}
+
+/// Asks `window` to save its notes. False: it can't be asked, so it has no answer to wait for.
+fn ask<R: Runtime>(app: &AppHandle<R>, window: &str) -> bool {
+    // Tauri's test runtime delivers to every window; a test names the ones that can't be reached.
+    #[cfg(test)]
+    if app
+        .try_state::<tests::Unreachable>()
+        .is_some_and(|windows| windows.0.contains(&window))
+    {
+        return false;
+    }
+    app.emit_to(window, QUIT_REQUESTED_EVENT, SCOPE_APP).is_ok()
+}
+
+/// [`allow`], with how long a window that says nothing is waited for.
+fn allow_within<R: Runtime>(app: &AppHandle<R>, kind: Kind, within: Duration) -> bool {
     if app.get_webview_window("main").is_none() {
         return true;
     }
@@ -163,11 +181,7 @@ pub(crate) fn allow<R: Runtime>(app: &AppHandle<R>, kind: Kind) -> bool {
         Decision::Wait => false,
         Decision::Ask(ticket) => {
             for window in &windows {
-                // A window that can't be asked has no answer to wait for.
-                if app
-                    .emit_to(window.as_str(), QUIT_REQUESTED_EVENT, SCOPE_APP)
-                    .is_err()
-                {
+                if !ask(app, window) {
                     let ready = state.gate().gone(window);
                     if let Some(kind) = ready {
                         carry_out(app, kind);
@@ -177,7 +191,7 @@ pub(crate) fn allow<R: Runtime>(app: &AppHandle<R>, kind: Kind) -> bool {
             }
             let app = app.clone();
             std::thread::spawn(move || {
-                std::thread::sleep(ANSWER_WITHIN);
+                std::thread::sleep(within);
                 let expired = app.state::<QuitState>().gate().expire(ticket);
                 if let Some(kind) = expired {
                     carry_out(&app, kind);
@@ -197,6 +211,12 @@ pub(crate) fn window_gone<R: Runtime>(app: &AppHandle<R>, label: &str) {
 }
 
 fn carry_out<R: Runtime>(app: &AppHandle<R>, kind: Kind) {
+    // Tauri's test runtime can't exit or close: a test's app keeps what would have happened.
+    #[cfg(test)]
+    if let Some(done) = app.try_state::<tests::CarriedOut>() {
+        done.0.lock().unwrap().push(kind);
+        return;
+    }
     match kind {
         Kind::Quit => app.exit(0),
         Kind::Close => match app.get_webview_window("main") {
@@ -213,7 +233,7 @@ fn carry_out<R: Runtime>(app: &AppHandle<R>, kind: Kind) {
 /// The calling window heard a quit or close request and is saving its notes.
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn hold_quit(window: WebviewWindow, state: State<'_, QuitState>) {
+pub(crate) fn hold_quit<R: Runtime>(window: WebviewWindow<R>, state: State<'_, QuitState>) {
     state.gate().hold(window.label());
     crate::note_windows::hold_close(window.app_handle(), window.label());
 }
@@ -221,7 +241,11 @@ pub(crate) fn hold_quit(window: WebviewWindow, state: State<'_, QuitState>) {
 /// The calling window's answer to a quit or close request: go ahead, or stay open.
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn finish_quit(window: WebviewWindow, state: State<'_, QuitState>, proceed: bool) {
+pub(crate) fn finish_quit<R: Runtime>(
+    window: WebviewWindow<R>,
+    state: State<'_, QuitState>,
+    proceed: bool,
+) {
     let app = window.app_handle();
     // The window's own close (its red button) was being answered too: it closes, or stays.
     crate::note_windows::finish_close(app, window.label(), proceed);
@@ -234,6 +258,195 @@ pub(crate) fn finish_quit(window: WebviewWindow, state: State<'_, QuitState>, pr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::note_windows::{self, NoteWindows};
+    use std::sync::Arc;
+    use tauri::Listener;
+    use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
+
+    /// The requests the host carried out, in order (the test runtime can't exit or close).
+    #[derive(Default)]
+    pub(super) struct CarriedOut(pub(super) Mutex<Vec<Kind>>);
+
+    /// Windows that can't be asked: sending them the request fails.
+    pub(super) struct Unreachable(pub(super) Vec<&'static str>);
+
+    /// The app as far as quitting goes, on Tauri's test runtime: the main window, quick
+    /// capture and the note windows `notes` names.
+    struct Host {
+        app: tauri::App<MockRuntime>,
+        asked: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Host {
+        fn new(notes: &[&str], unreachable: Vec<&'static str>) -> Self {
+            let app = mock_builder()
+                .manage(QuitState::default())
+                .manage(NoteWindows::default())
+                .manage(crate::AppState::default())
+                .manage(CarriedOut::default())
+                .manage(Unreachable(unreachable))
+                .build(mock_context(noop_assets()))
+                .unwrap();
+            for label in ["main", "capture"].iter().chain(notes) {
+                tauri::WebviewWindowBuilder::new(&app, *label, Default::default())
+                    .build()
+                    .unwrap();
+            }
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let heard = asked.clone();
+            app.listen_any(QUIT_REQUESTED_EVENT, move |event| {
+                heard.lock().unwrap().push(event.payload().to_owned());
+            });
+            Self { app, asked }
+        }
+
+        fn handle(&self) -> &AppHandle<MockRuntime> {
+            self.app.handle()
+        }
+
+        /// How many windows were asked since the last call, and that each was asked about
+        /// the app ending.
+        fn asked(&self) -> usize {
+            let asked = std::mem::take(&mut *self.asked.lock().unwrap());
+            assert!(asked.iter().all(|scope| scope == "\"quit\""), "{asked:?}");
+            asked.len()
+        }
+
+        fn hold(&self, label: &str) {
+            hold_quit(
+                self.app.get_webview_window(label).unwrap(),
+                self.app.state(),
+            );
+        }
+
+        fn finish(&self, label: &str, proceed: bool) {
+            finish_quit(
+                self.app.get_webview_window(label).unwrap(),
+                self.app.state(),
+                proceed,
+            );
+        }
+
+        fn carried_out(&self) -> Vec<Kind> {
+            self.app.state::<CarriedOut>().0.lock().unwrap().clone()
+        }
+    }
+
+    #[test]
+    fn the_app_asks_every_window_that_holds_notes_and_ends_when_all_agreed() {
+        let host = Host::new(&["note-1", "note-2"], vec![]);
+        assert!(!allow(host.handle(), Kind::Quit));
+        // The main window and both note windows; quick capture holds no note.
+        assert_eq!(host.asked(), 3);
+        // ⌘Q again while they save asks nobody twice.
+        assert!(!allow(host.handle(), Kind::Quit));
+        assert_eq!(host.asked(), 0);
+        for label in ["main", "note-1", "note-2"] {
+            host.hold(label);
+        }
+        host.finish("note-2", true);
+        host.finish("main", true);
+        assert!(host.carried_out().is_empty(), "note-1 is still saving");
+        host.finish("note-1", true);
+        assert_eq!(host.carried_out(), [Kind::Quit]);
+        // The quit they agreed to goes through, once.
+        assert!(allow(host.handle(), Kind::Quit));
+        assert!(!allow(host.handle(), Kind::Quit));
+    }
+
+    #[test]
+    fn one_window_that_keeps_its_changes_keeps_the_app_open() {
+        let host = Host::new(&["note-1"], vec![]);
+        assert!(!allow(host.handle(), Kind::Close));
+        assert_eq!(host.asked(), 2);
+        host.hold("note-1");
+        host.finish("note-1", false);
+        host.finish("main", true);
+        assert!(host.carried_out().is_empty());
+        // Nothing was agreed: the next request asks again.
+        assert!(!allow(host.handle(), Kind::Close));
+        assert_eq!(host.asked(), 2);
+    }
+
+    #[test]
+    fn a_window_that_cannot_be_asked_is_not_waited_for() {
+        let host = Host::new(&["note-1", "note-2"], vec!["note-1"]);
+        assert!(!allow(host.handle(), Kind::Close));
+        assert_eq!(host.asked(), 2, "note-1 couldn't be asked");
+        host.finish("note-2", true);
+        assert!(host.carried_out().is_empty());
+        host.finish("main", true);
+        assert_eq!(host.carried_out(), [Kind::Close]);
+    }
+
+    #[test]
+    fn when_the_last_window_cannot_be_asked_the_request_goes_ahead_at_once() {
+        // Sorted, the note window is asked after the main window: by then the main window
+        // (also unreachable) is gone from the list, and nothing is left to wait for.
+        let host = Host::new(&["note-1"], vec!["main", "note-1"]);
+        assert!(
+            !allow(host.handle(), Kind::Quit),
+            "carried out, not let through twice"
+        );
+        assert_eq!(host.asked(), 0);
+        assert_eq!(host.carried_out(), [Kind::Quit]);
+    }
+
+    #[test]
+    fn a_window_destroyed_while_it_was_asked_is_not_waited_for() {
+        let host = Host::new(&["note-1", "note-2"], vec![]);
+        assert!(!allow(host.handle(), Kind::Quit));
+        host.finish("main", true);
+        host.finish("note-2", true);
+        assert!(host.carried_out().is_empty());
+        // The person closes note-1 with its red button meanwhile, and it goes: what the
+        // runtime reports reaches the quit that was waiting for it.
+        note_windows::window_destroyed(host.handle(), "note-1");
+        assert_eq!(host.carried_out(), [Kind::Quit]);
+        // A window nobody was waiting for changes nothing.
+        note_windows::window_destroyed(host.handle(), "note-2");
+        assert_eq!(host.carried_out(), [Kind::Quit]);
+    }
+
+    #[test]
+    fn the_deadline_drops_the_silent_windows_and_waits_for_the_one_that_is_saving() {
+        let host = Host::new(&["note-1"], vec![]);
+        let within = Duration::from_millis(40);
+        assert!(!allow_within(host.handle(), Kind::Quit, within));
+        // The main window is saving; the note window says nothing (still loading, or hung).
+        host.hold("main");
+        std::thread::sleep(within * 4);
+        assert!(
+            host.carried_out().is_empty(),
+            "a window that is saving is waited for"
+        );
+        host.finish("main", true);
+        assert_eq!(host.carried_out(), [Kind::Quit]);
+    }
+
+    #[test]
+    fn silent_windows_do_not_keep_the_app_open() {
+        let host = Host::new(&["note-1"], vec![]);
+        assert!(!allow_within(
+            host.handle(),
+            Kind::Close,
+            Duration::from_millis(40)
+        ));
+        let started = std::time::Instant::now();
+        while host.carried_out().is_empty() && started.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(host.carried_out(), [Kind::Close]);
+    }
+
+    #[test]
+    fn with_no_main_window_there_is_nobody_to_ask() {
+        let app = mock_builder()
+            .manage(QuitState::default())
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        assert!(allow(app.handle(), Kind::Quit));
+    }
 
     fn main() -> Vec<String> {
         vec!["main".to_string()]

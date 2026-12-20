@@ -5,13 +5,13 @@ import { lazy, Suspense } from "react";
 import { useFeedback } from "../feedback/store";
 import { useReleaseHistory } from "../state/releaseHistory";
 import { useTour } from "../state/tour";
-import { useUi } from "../state/ui";
 import { useUpdateFlow } from "../state/updates";
+
+export { HistoryModal } from "./lazyHistoryModal";
 
 const Tour = lazy(() => import("./FeatureTour").then((m) => ({ default: m.FeatureTour })));
 const Releases = lazy(() => import("./ReleaseHistory").then((m) => ({ default: m.ReleaseHistory })));
 const Update = lazy(() => import("./UpdatePrompt").then((m) => ({ default: m.UpdatePrompt })));
-const History = lazy(() => import("./HistoryModal").then((m) => ({ default: m.HistoryModal })));
 const Feedback = lazy(() => import("./FeedbackDialog").then((m) => ({ default: m.FeedbackHost })));
 
 export function FeatureTour() {
@@ -37,15 +37,6 @@ export function UpdatePrompt() {
   return open ? (
     <Suspense fallback={null}>
       <Update />
-    </Suspense>
-  ) : null;
-}
-
-export function HistoryModal() {
-  const open = useUi((s) => !!s.history);
-  return open ? (
-    <Suspense fallback={null}>
-      <History />
     </Suspense>
   ) : null;
 }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useVault } from "../state/vault";
 const mocks = vi.hoisted(() => ({ fileUrl: vi.fn(), openInDefaultApp: vi.fn(), revealInFinder: vi.fn() }));
@@ -40,7 +40,8 @@ test("an audio file opens in a player with its name, loading only its details, a
   expect(player.controls).toBe(true);
   expect(player.preload).toBe("metadata");
   expect(player.autoplay).toBe(false);
-  expect(document.activeElement).toBe(player);
+  // The focus moves in an effect, after the player is on screen: the element is found first.
+  await waitFor(() => expect(document.activeElement).toBe(player));
   expect(mocks.fileUrl).toHaveBeenCalledWith("Recordings/memo.m4a");
 });
 

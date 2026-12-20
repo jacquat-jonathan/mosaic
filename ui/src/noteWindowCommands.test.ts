@@ -106,6 +106,8 @@ describe("the commands of a note in a window of its own", () => {
     // Everything else needs the main window's tabs, sidebars or views.
     expect(of("main")).toContain("switcher");
     expect(of("main")).toContain("search");
+    expect(of("main")).toContain("replace-in-vault");
+    expect(of("main")).toContain("rename-tag");
     expect(of("main")).toContain("new-note");
     expect(of("main")).toContain("new-canvas");
     expect(of("main")).toContain("destination-notes");

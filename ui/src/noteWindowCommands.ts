@@ -21,6 +21,8 @@ const PLACES: Record<string, Place> = {
   // Finding and making notes happen in the main window, where they open.
   switcher: "main",
   search: "main",
+  // Replace is part of the search panel, in the main window's sidebar.
+  "replace-in-vault": "main",
   "new-note": "main",
   "new-folder": "main",
   calendar: "main",
@@ -63,6 +65,8 @@ const PLACES: Record<string, Place> = {
   "show-files": "main",
   "show-bookmarks": "main",
   "show-tags": "main",
+  // The rename dialog belongs to the main window, like the tag list it comes from.
+  "rename-tag": "main",
   bookmark: "here",
   // Both work in the file tree; renaming or revealing this file is done from the main window.
   reveal: "off",

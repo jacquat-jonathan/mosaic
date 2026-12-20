@@ -171,10 +171,19 @@ impl Bench {
         (bench, account)
     }
 
-    /// What "Sync now" does, on this thread: every pass that is owed, as each ended.
+    /// What the timer or a change does, on this thread: every pass that is owed, as each ended.
     fn sync(&self, account: &str) -> Vec<PassEnd> {
+        self.passes(account, self.shared.request(account))
+    }
+
+    /// What "Sync now" does, on this thread.
+    fn sync_now(&self, account: &str) -> Vec<PassEnd> {
+        self.passes(account, self.shared.request_by_person(account))
+    }
+
+    fn passes(&self, account: &str, asked: Asked) -> Vec<PassEnd> {
         let ends = Mutex::new(Vec::new());
-        if self.shared.request(account) == Asked::Start {
+        if asked == Asked::Start {
             service::run_started(
                 self.planner(),
                 &self.backend,
@@ -551,7 +560,7 @@ fn the_first_pass_of_a_calendar_is_followed_by_one_that_sends_what_waited() {
 }
 
 #[test]
-fn a_failed_pass_sets_a_wait_that_nothing_in_the_app_cuts_short() {
+fn a_failed_pass_sets_a_wait_that_only_a_person_cuts_short_and_never_the_servers() {
     let (bench, account) = Bench::synced(2);
     bench
         .server
@@ -565,17 +574,76 @@ fn a_failed_pass_sets_a_wait_that_nothing_in_the_app_cuts_short() {
     let shown = bench.account(&account.id);
     assert_eq!(shown.retry_at, *retry_at);
     assert!(shown.last_error.is_some());
+    // The wait is Mosaic's own, and the view says so.
+    assert!(!shown.retry_asked_by_server);
 
-    // Something waits to be sent. Neither the timer nor the change starts a pass.
+    // Something waits to be sent. Neither the timer nor the change starts a pass, and a pass
+    // nobody asked for in person is answered "waiting" by the engine, with nothing sent.
     service::create_event(bench.planner(), new_event("Waits"), &shown.calendars[0].id).unwrap();
     assert!(service::due_accounts(bench.planner(), &bench.shared).is_empty());
     assert!(service::outbound_accounts(bench.planner(), &bench.shared).is_empty());
-    // "Sync now" asks the engine, which answers that it waits, and sends nothing.
     bench.server.take_requests();
     let ends = bench.sync(&account.id);
     assert!(matches!(outcome(&ends[0]), SyncOutcome::Waiting { .. }));
     assert!(bench.server.take_requests().is_empty());
     assert_eq!(bench.server.names("work").len(), 2);
+
+    // "Sync now" is the person asking: it goes out at once, and what waited is sent.
+    let ends = bench.sync_now(&account.id);
+    assert_eq!(outcome(&ends[0]), &SyncOutcome::Completed, "{ends:?}");
+    assert_eq!(bench.server.names("work").len(), 3);
+    assert_eq!(bench.account(&account.id).retry_at, None);
+    // It was one pass: the next one the app starts by itself is an ordinary one again.
+    bench
+        .server
+        .fail_next(Some("PROPFIND"), Fault::Status(503, None));
+    bench.sync(&account.id);
+    bench.server.take_requests();
+    assert!(matches!(
+        outcome(&bench.sync(&account.id)[0]),
+        SyncOutcome::Waiting { .. }
+    ));
+    assert!(bench.server.take_requests().is_empty());
+    bench.sync_now(&account.id);
+
+    // A wait the server asked for holds for the person too, and the view says whose it is.
+    bench
+        .server
+        .fail_next(Some("PROPFIND"), Fault::Status(429, Some("3600".into())));
+    assert!(matches!(
+        outcome(&bench.sync(&account.id)[0]),
+        SyncOutcome::Failed { .. }
+    ));
+    let shown = bench.account(&account.id);
+    assert!(shown.retry_at.is_some() && shown.retry_asked_by_server);
+    bench.server.take_requests();
+    let ends = bench.sync_now(&account.id);
+    assert!(matches!(outcome(&ends[0]), SyncOutcome::Waiting { .. }));
+    assert!(bench.server.take_requests().is_empty());
+}
+
+#[test]
+fn sync_now_behind_a_running_pass_is_the_next_pass_and_still_one_at_a_time() {
+    let now = Utc::now();
+    let mut scheduler = Scheduler::default();
+    // A pass the timer started runs; it is nobody's.
+    assert_eq!(scheduler.request("a", now), Asked::Start);
+    assert!(!scheduler.take_person("a"));
+    // The person asks twice meanwhile: nothing starts, one more pass is owed, and it is theirs.
+    assert_eq!(scheduler.request_by_person("a", now), Asked::Queued);
+    assert_eq!(scheduler.request_by_person("a", now), Asked::Queued);
+    assert!(scheduler.running("a"));
+    assert!(scheduler.finished("a", false, now));
+    assert!(scheduler.take_person("a"));
+    // Once: the pass after that is the app's own again.
+    assert!(!scheduler.finished("a", false, now));
+    assert_eq!(scheduler.request("a", now), Asked::Start);
+    assert!(!scheduler.take_person("a"));
+    assert!(!scheduler.take_person("nobody"));
+    // With nothing running, the person's request starts the pass itself.
+    scheduler.finished("a", false, now);
+    assert_eq!(scheduler.request_by_person("a", now), Asked::Start);
+    assert!(scheduler.take_person("a"));
 }
 
 #[test]
@@ -995,7 +1063,7 @@ fn what_an_agent_changes_on_disk_is_sent_and_only_many_deletions_wait_for_the_pe
     // No command of the app was used: the change on disk is what a pass is started for.
     assert_eq!(
         service::outbound_accounts(bench.planner(), &bench.shared),
-        [account.id.clone()]
+        std::slice::from_ref(&account.id)
     );
     assert_eq!(
         *outcome(&bench.sync(&account.id)[0]),

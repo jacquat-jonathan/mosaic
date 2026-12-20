@@ -517,7 +517,11 @@ fn a_rate_limited_google_pass_waits_and_lists_nothing_again() {
         let SyncOutcome::Failed { message, retry_at } = &report.outcome else {
             panic!("{fault:?}: {report:?}");
         };
-        assert_eq!(message, "the calendar server is busy");
+        let said = match &fault {
+            Fault::Status(_, Some(_)) => crate::calendar_sync::SERVER_ASKED_TO_WAIT,
+            _ => "the calendar server is busy",
+        };
+        assert_eq!(message, said);
         assert!(retry_at.is_some());
         // The pass stopped at the refusal: no listing, no download, no second try.
         assert_eq!(
@@ -649,6 +653,21 @@ fn a_google_account_that_needs_setting_up_says_what_and_recovers_by_itself() {
         assert_eq!(stored.status, SyncAccountStatus::Active);
         assert_eq!(stored.status_detail, None);
     }
+    // "Try now", after the person enabled the API: asked at once, not after Mosaic's own wait.
+    bench.server.fail_next(
+        Some("PROPFIND"),
+        Fault::google_json(403, "accessNotConfigured"),
+    );
+    bench.run(SyncMode::Apply);
+    assert_eq!(account(&bench).status, SyncAccountStatus::NeedsSetup);
+    assert!(matches!(
+        bench.run(SyncMode::Apply).outcome,
+        SyncOutcome::Waiting { .. }
+    ));
+    assert_eq!(bench.sync_now().outcome, SyncOutcome::Completed);
+    let stored = account(&bench);
+    assert_eq!(stored.status, SyncAccountStatus::Active);
+    assert_eq!((stored.failures, stored.backoff_until), (0, None));
     // It stays "needs setup" through passes that fail for another reason.
     bench.server.fail_next(
         Some("PROPFIND"),

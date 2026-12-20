@@ -15,6 +15,9 @@
 //!   starts doubles each time, up to [`INTERVAL`]. "Sync now" and the timer are not held back.
 //! - A pass that was the first one of a calendar only brought its events in; one more follows
 //!   at once, to send what was put into the calendar in Mosaic meanwhile.
+//! - "Sync now" is a person asking: the pass it starts (or the one it queues behind a running
+//!   one) does not wait for the time Mosaic set itself after a failed pass. The engine still
+//!   keeps a wait the server asked for. The timer and a change never skip either.
 //! - With no account there is nothing to do, and nothing is done.
 
 use chrono::{DateTime, Duration, Utc};
@@ -44,6 +47,8 @@ struct Slot {
     stuck: u32,
     /// No pass is started for a change made in Mosaic before this time.
     send_not_before: Option<DateTime<Utc>>,
+    /// A person asked for a pass ("Sync now"): the next one that starts is theirs.
+    person: bool,
 }
 
 /// What asking for a pass of an account did.
@@ -72,6 +77,22 @@ impl Scheduler {
         slot.running = true;
         slot.started = Some(now);
         Asked::Start
+    }
+
+    /// [`Scheduler::request`] for a person who chose "Sync now": the next pass that starts for
+    /// the account, this one or the one after the running one, does not wait for the time
+    /// Mosaic set itself after a failed pass. It is still one pass at a time.
+    pub(crate) fn request_by_person(&mut self, account: &str, now: DateTime<Utc>) -> Asked {
+        self.slots.entry(account.to_string()).or_default().person = true;
+        self.request(account, now)
+    }
+
+    /// A pass of `account` starts (or the one that was asked for is given up): whether a
+    /// person asked for it. However often they asked, it is one pass.
+    pub(crate) fn take_person(&mut self, account: &str) -> bool {
+        self.slots
+            .get_mut(account)
+            .is_some_and(|slot| std::mem::take(&mut slot.person))
     }
 
     /// A pass of `account` ended at `now`. `true`: one more is to run at once, because one was

@@ -154,8 +154,12 @@ pub(crate) struct SyncAccountView {
     pub status_detail: Option<String>,
     pub last_sync_at: Option<String>,
     pub last_error: Option<String>,
-    /// No pass is made before this time (earlier ones failed, or the server asked to wait).
+    /// No pass is made by itself before this time (earlier ones failed, or the server asked
+    /// to wait).
     pub retry_at: Option<String>,
+    /// `retry_at` is a wait the server asked for: "Sync now" waits for it too. Otherwise it is
+    /// Mosaic's own wait after a failed pass, which "Sync now" does not wait for.
+    pub retry_asked_by_server: bool,
     /// A pass of this account is running now.
     pub running: bool,
     /// The account waits to be signed in again, and the Google sign-in client that needs is
@@ -184,6 +188,7 @@ impl SyncAccountView {
         } else {
             text("username")
         };
+        let asked_by_server = mosaic_core::calendar_sync::server_asked_to_wait(&account);
         let retry_at = account.backoff_until.filter(|until| {
             chrono::DateTime::parse_from_rfc3339(until).is_ok_and(|until| until > now)
         });
@@ -201,6 +206,7 @@ impl SyncAccountView {
             status_detail: account.status_detail,
             last_sync_at: account.last_sync_at,
             last_error: account.last_error,
+            retry_asked_by_server: asked_by_server && retry_at.is_some(),
             retry_at,
             running,
             needs_client: false,

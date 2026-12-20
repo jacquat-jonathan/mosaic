@@ -29,6 +29,27 @@ const GUARD_TITLES: usize = 20;
 /// The longest wait after failed passes, and the longest `Retry-After` that is honoured.
 const MAX_ACCOUNT_BACKOFF: Duration = Duration::hours(6);
 const MAX_RETRY_AFTER: Duration = Duration::hours(24);
+
+/// What a failed pass records as the account's error when the server itself said how long to
+/// stay away (`Retry-After`), instead of [`ProviderError::Busy`]'s own words. It is also how the
+/// account's wait is known to be the server's: see [`server_asked_to_wait`].
+pub const SERVER_ASKED_TO_WAIT: &str = "the calendar server is busy and asked Mosaic to wait";
+
+/// Who a pass is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskedBy {
+    /// Nobody in person: the app's timer, a change made in Mosaic, a pass owed after another.
+    Schedule,
+    /// A person chose "Sync now" (or "Try now") for this account.
+    Person,
+}
+
+/// Whether the wait the account is in (`backoff_until`) is one its server asked for. Such a wait
+/// holds for every pass. It is the whole stored wait, also where Mosaic's own wait after that
+/// many failures was the longer of the two: which part was the server's is not stored.
+pub fn server_asked_to_wait(account: &SyncAccount) -> bool {
+    account.backoff_until.is_some() && account.last_error.as_deref() == Some(SERVER_ASKED_TO_WAIT)
+}
 /// How often one queued event is looked at again within a pass (after a conflict was settled).
 const PUSH_ROUNDS: usize = 3;
 /// How many answers a provider may split one calendar's changes into within one pass. Each is
@@ -351,15 +372,35 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
     /// [`SyncEngine::plan`], with the calendars in `calendar_ids` looked at as if they were
     /// switched on: what switching them on would bring in, for the person to see first.
     pub async fn preview(&self, account_id: &str, calendar_ids: &[String]) -> Result<SyncReport> {
-        self.run(account_id, SyncMode::Plan, calendar_ids).await
+        self.run(account_id, SyncMode::Plan, calendar_ids, AskedBy::Schedule)
+            .await
     }
 
-    /// One pass for the account: pull, reconcile, push the queue, record.
+    /// One pass for the account: pull, reconcile, push the queue, record. It is a pass nobody
+    /// asked for in person ([`AskedBy::Schedule`]).
     pub async fn sync_account(&self, account_id: &str, mode: SyncMode) -> Result<SyncReport> {
-        self.run(account_id, mode, &[]).await
+        self.run(account_id, mode, &[], AskedBy::Schedule).await
     }
 
-    async fn run(&self, account_id: &str, mode: SyncMode, also: &[String]) -> Result<SyncReport> {
+    /// [`SyncEngine::sync_account`], saying who the pass is for. A pass a person asked for does
+    /// not wait for the time Mosaic set itself after a failed pass; it does wait when it was the
+    /// server that said how long to stay away ([`server_asked_to_wait`]).
+    pub async fn sync_account_for(
+        &self,
+        account_id: &str,
+        mode: SyncMode,
+        asked_by: AskedBy,
+    ) -> Result<SyncReport> {
+        self.run(account_id, mode, &[], asked_by).await
+    }
+
+    async fn run(
+        &self,
+        account_id: &str,
+        mode: SyncMode,
+        also: &[String],
+        asked_by: AskedBy,
+    ) -> Result<SyncReport> {
         let dry_run = mode == SyncMode::Plan;
         let account = self.planner.store()?.sync_account(account_id)?;
         let mut report = SyncReport {
@@ -387,7 +428,12 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             return Ok(report);
         }
         let now = self.clock.now();
-        if let Some(until) = &account.backoff_until
+        // The wait after a failed pass. Mosaic's own is for passes nobody asked for: a person
+        // who chose "Sync now" (after setting something up, say) is not made to wait hours for
+        // it. A wait the server asked for is kept whoever asks.
+        let own_wait_skipped = asked_by == AskedBy::Person && !server_asked_to_wait(&account);
+        if !own_wait_skipped
+            && let Some(until) = &account.backoff_until
             && DateTime::parse_from_rfc3339(until).is_ok_and(|until| until > now)
         {
             report.outcome = SyncOutcome::Waiting {
@@ -415,7 +461,12 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                 report.outcome = SyncOutcome::NeedsCredentials;
             }
             Err(Stop::Provider(error)) => {
-                let message = error.to_string();
+                let message = match &error {
+                    ProviderError::Busy {
+                        retry_after: Some(_),
+                    } => SERVER_ASKED_TO_WAIT.to_string(),
+                    _ => error.to_string(),
+                };
                 let setup = match &error {
                     ProviderError::Setup(problem, _) => Some(*problem),
                     _ => None,

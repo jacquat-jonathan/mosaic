@@ -182,10 +182,12 @@ export function mockSyncConnect(kind: "caldav" | "google", name: string, user: s
     last_sync_at: null,
     last_error: null,
     retry_at: null,
+    retry_asked_by_server: false,
     calendars,
     secret: true,
     running: false,
     again: false,
+    person: false,
   };
   M.sync.accounts.push(account);
   return account;
@@ -394,9 +396,15 @@ export function mockSyncPreview(account: MockSyncAccount, calendarIds: string[])
 
 /** One pass of an account, and the one more the app runs right after a calendar's first. */
 export function mockSyncPass(account: MockSyncAccount) {
+  // Whose pass this is: "Sync now" is one pass for the person, however often it was chosen.
+  const person = account.person;
+  account.person = false;
   if (withoutSecret(account)) return;
   if (M.sync.vaultCopy || account.status === "disabled" || account.status === "needs_credentials") return;
-  if (account.retry_at && Date.parse(account.retry_at) > Date.now()) return;
+  // Like the engine: Mosaic's own wait after a failed pass is for passes nobody asked for; a
+  // wait the server asked for holds whoever asks.
+  const waits = !!account.retry_at && Date.parse(account.retry_at) > Date.now();
+  if (waits && !(person && !account.retry_asked_by_server)) return;
   const at = plannerNow();
   let changed = false,
     first = false;
@@ -496,6 +504,8 @@ export function mockSyncPass(account: MockSyncAccount) {
   }
   account.last_sync_at = at;
   account.last_error = null;
+  account.retry_at = null;
+  account.retry_asked_by_server = false;
   if (account.status === "needs_setup") {
     account.status = "active";
     account.status_detail = null;
@@ -511,8 +521,14 @@ export const syncChanged = () => emit("calendar-sync-changed", {});
  * Asks for a pass of an account, as the host's scheduler does: one pass of an account at a time,
  * and a request while one runs becomes one more pass after it, however many requests there were.
  * Passes run at once unless the test hook `hold_pass` keeps them open until `finish_pass`.
+ * `by`: "person" for "Sync now", whose pass (this one, or the one after the running one) does
+ * not wait for the time Mosaic set itself after a failed pass.
  */
-export function mockSyncRequest(account: MockSyncAccount): "started" | "queued" {
+export function mockSyncRequest(
+  account: MockSyncAccount,
+  by: "schedule" | "person" = "schedule",
+): "started" | "queued" {
+  if (by === "person") account.person = true;
   if (account.running) {
     account.again = true;
     return "queued";

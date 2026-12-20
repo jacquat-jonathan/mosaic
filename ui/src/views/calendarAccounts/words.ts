@@ -30,6 +30,17 @@ export function eventTime(value: string | null): string {
 
 export type Tone = "neutral" | "warning" | "error";
 
+/**
+ * When a failed account is tried again, and whether asking now helps: the button skips the wait
+ * Mosaic set itself, and never one the server asked for.
+ */
+function retry(account: SyncAccountView, button: "Sync now" | "Try now"): string {
+  if (!account.retry_at) return "";
+  return account.retry_asked_by_server
+    ? `The server asked Mosaic to wait: it tries again at ${when(account.retry_at)}, and ${button} does not try sooner.`
+    : `Mosaic tries again by itself at ${when(account.retry_at)}; ${button} tries at once.`;
+}
+
 /** An account's state in a few words, the sentence that goes with it, and how loud to say it. */
 export function accountStatus(account: SyncAccountView): { label: string; detail: string; tone: Tone } {
   if (account.running) return { label: "Syncing…", detail: "", tone: "neutral" };
@@ -46,15 +57,14 @@ export function accountStatus(account: SyncAccountView): { label: string; detail
     case "needs_setup":
       return {
         label: "Waiting for setup",
-        detail:
-          `${detail} Mosaic tries again by itself${account.retry_at ? `, next at ${when(account.retry_at)}` : ""}.`.trim(),
+        detail: `${detail} ${retry(account, "Try now") || "Mosaic tries again by itself."}`.trim(),
         tone: "warning",
       };
     default:
       if (account.last_error)
         return {
           label: "Last sync failed",
-          detail: `${sentence(account.last_error)}${account.retry_at ? ` Mosaic tries again at ${when(account.retry_at)}, not before.` : ""}`,
+          detail: `${sentence(account.last_error)} ${retry(account, "Sync now")}`.trim(),
           tone: "error",
         };
       // The account works, but one of its calendars is stopped until the person decides: the

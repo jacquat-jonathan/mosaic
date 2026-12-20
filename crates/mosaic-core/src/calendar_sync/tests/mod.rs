@@ -362,6 +362,14 @@ impl Bench {
         block_on(engine.sync_account(&self.account.id, mode)).unwrap()
     }
 
+    /// The pass a person asks for with "Sync now".
+    pub(super) fn sync_now(&self) -> SyncReport {
+        let provider = self.provider();
+        let engine = SyncEngine::new(&self.planner, &provider).with_clock(&self.clock);
+        let asked = super::AskedBy::Person;
+        block_on(engine.sync_account_for(&self.account.id, SyncMode::Apply, asked)).unwrap()
+    }
+
     /// One pass that must end normally.
     pub(super) fn sync(&self) -> SyncReport {
         let report = self.run(SyncMode::Apply);

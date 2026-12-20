@@ -792,6 +792,7 @@ describe("calendar accounts in the calendar", () => {
         last_sync_at: null,
         last_error: null,
         retry_at: null,
+        retry_asked_by_server: false,
         running: false,
         needs_client: false,
         calendars,

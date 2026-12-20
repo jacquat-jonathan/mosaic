@@ -56,6 +56,8 @@ export type MockSyncAccount = Omit<SyncAccountView, "calendars" | "running" | "n
   /** A pass of the account is held open (test hook `hold_pass`); `again`: one more was asked for meanwhile. */
   running: boolean;
   again: boolean;
+  /** "Sync now" was chosen: the next pass that starts is the person's, and skips Mosaic's own wait. */
+  person: boolean;
 };
 /** Where an event is synced, and what the server had when it was last looked at. */
 export type MockSyncLink = {

@@ -806,7 +806,8 @@ describe("the account list", () => {
       set: {
         status: "needs_setup",
         status_detail: "Enable the CalDAV API and the Google Calendar API in your Google Cloud project",
-        retry_at: new Date(Date.now() - 1000).toISOString(),
+        // Hours away, as after several failed passes: "Try now" must not wait for it.
+        retry_at: new Date(Date.now() + 5 * 3_600_000).toISOString(),
       },
     });
     await show();
@@ -814,10 +815,34 @@ describe("the account list", () => {
     expect(within(card).getByText("Waiting for setup")).toBeTruthy();
     expect(
       within(card).getByText(
-        /Enable the CalDAV API and the Google Calendar API in your Google Cloud project\. Mosaic tries again by itself, next at/,
+        /Enable the CalDAV API and the Google Calendar API in your Google Cloud project\. Mosaic tries again by itself at .*; Try now tries at once\./,
       ),
     ).toBeTruthy();
     await user.click(within(card).getByRole("button", { name: "Try now" }));
+    await waitFor(() => expect(within(account("iCloud")).getByText("Up to date")).toBeTruthy());
+  });
+
+  test("Sync now does not cut short a wait the server asked for, and the card says whose wait it is", async () => {
+    const user = userEvent.setup();
+    await connectAndSync();
+    await hook("account", {
+      set: {
+        last_error: "the calendar server is busy and asked Mosaic to wait",
+        retry_at: new Date(Date.now() + 600_000).toISOString(),
+        retry_asked_by_server: true,
+      },
+    });
+    await show();
+    const said = /The server asked Mosaic to wait: it tries again at .*, and Sync now does not try sooner\./;
+    expect(within(account("iCloud")).getByText(said)).toBeTruthy();
+    await user.click(within(account("iCloud")).getByRole("button", { name: "Sync now" }));
+    await waitFor(() => expect(within(account("iCloud")).getByRole("button", { name: "Sync now" })).toBeTruthy());
+    expect(within(account("iCloud")).getByText("Last sync failed")).toBeTruthy();
+    expect(within(account("iCloud")).getByText(said)).toBeTruthy();
+    // Mosaic's own wait is the one the button skips.
+    await hook("account", { set: { last_error: "the calendar server didn't answer", retry_asked_by_server: false } });
+    await screen.findByText(/Mosaic tries again by itself at .*; Sync now tries at once\./);
+    await user.click(within(account("iCloud")).getByRole("button", { name: "Sync now" }));
     await waitFor(() => expect(within(account("iCloud")).getByText("Up to date")).toBeTruthy());
   });
 
@@ -833,7 +858,9 @@ describe("the account list", () => {
     const card = account("iCloud");
     expect(within(card).getByText("Last sync failed")).toBeTruthy();
     expect(
-      within(card).getByText(/The calendar server didn't answer\. Mosaic tries again at .*, not before\./),
+      within(card).getByText(
+        /The calendar server didn't answer\. Mosaic tries again by itself at .*; Sync now tries at once\./,
+      ),
     ).toBeTruthy();
     expect(within(card).getByText("Last sync failed: The server refused the report.")).toBeTruthy();
     expect(within(card).getByText("The account no longer has this calendar. Its events stay in Mosaic.")).toBeTruthy();

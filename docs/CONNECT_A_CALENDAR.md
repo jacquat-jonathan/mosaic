@@ -27,8 +27,10 @@ throwaway calendar, and keep a calendar that matters **read-only in Mosaic** for
   fifth of it, or all of a calendar with at least 3), it stops and asks. Nothing is deleted
   until you confirm; the default is to keep the events.
 - Mosaic syncs shortly after it starts, every 15 minutes while it is open, and a few seconds
-  after you change a synced event. **Sync now** asks at once, unless the server asked Mosaic
-  to wait.
+  after you change a synced event. After a sync that failed, Mosaic waits before it tries
+  again by itself: a minute at first, longer each time, up to six hours. **Sync now** (**Try
+  now** on an account that waits for setup) does not wait for that and asks at once. The one
+  wait it keeps is one the server itself asked for; the account then says so, and until when.
 - Passwords and sign-ins are stored in your macOS Keychain and nowhere else. They are not in
   the vault, so a vault opened on another Mac has its accounts but not their passwords: see
   [On another Mac](#on-another-mac-or-when-the-keychain-entry-is-gone).
@@ -100,8 +102,9 @@ of a Google Workspace can do that), Google does not tell Mosaic, and Mosaic woul
 five minutes: press **Cancel sign-in**. Nothing is connected.
 
 If the account later says **Waiting for setup** with "Enable the CalDAV API and the Google
-Calendar API in your Google Cloud project", do step 2 for both; Mosaic tries again by itself. If it says **Needs you to sign in
-again**, choose **Reconnect**.
+Calendar API in your Google Cloud project", do step 2 for both, then choose **Try now**
+(Mosaic also tries again by itself, but after several failed tries that can be hours away).
+If it says **Needs you to sign in again**, choose **Reconnect**.
 
 To end Mosaic's access, remove the account in Mosaic. If Mosaic says that Google didn't
 confirm it, open your Google account, **Security**, and remove Mosaic from the third-party

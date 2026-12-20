@@ -19,7 +19,7 @@ use mosaic_core::calendar_subscriptions::SecretStore;
 use mosaic_core::calendar_sync::net::Network;
 use mosaic_core::calendar_sync::oauth::{Cancel, OAuthClient, Secret, SignInError, TokenCache};
 use mosaic_core::calendar_sync::{
-    SyncEngine, SyncMode, SyncOutcome, SyncProvider, SyncReport, caldav, engine, google,
+    AskedBy, SyncEngine, SyncMode, SyncOutcome, SyncProvider, SyncReport, caldav, engine, google,
 };
 use mosaic_core::planner::{
     CreateEvent, PlannerEvent, PlannerService, SyncAccount, SyncAccountStatus, SyncLogEntry,
@@ -125,6 +125,11 @@ impl SyncShared {
         lock(&self.scheduler).request(account, Utc::now())
     }
 
+    /// [`SyncShared::request`] for a person who chose "Sync now".
+    pub(crate) fn request_by_person(&self, account: &str) -> Asked {
+        lock(&self.scheduler).request_by_person(account, Utc::now())
+    }
+
     pub(crate) fn running(&self, account: &str) -> bool {
         lock(&self.scheduler).running(account)
     }
@@ -142,7 +147,9 @@ impl SyncShared {
 
     /// Gives up a pass that was asked for and could not be started.
     pub(crate) fn abandon(&self, account: &str) {
-        lock(&self.scheduler).free(account);
+        let mut scheduler = lock(&self.scheduler);
+        scheduler.take_person(account);
+        scheduler.free(account);
     }
 
     /// Takes the account for something that must not overlap a pass. `false`: one is running.
@@ -215,7 +222,7 @@ pub(crate) fn overview<S: SecretStore>(
 
 /// What one request does with an account's engine.
 enum Run<'a> {
-    Pass,
+    Pass(AskedBy),
     Preview(&'a [String]),
 }
 
@@ -227,7 +234,11 @@ async fn run_with<P: SyncProvider>(
 ) -> mosaic_core::Result<SyncReport> {
     let engine = SyncEngine::new(planner, provider);
     match run {
-        Run::Pass => engine.sync_account(account_id, SyncMode::Apply).await,
+        Run::Pass(asked_by) => {
+            engine
+                .sync_account_for(account_id, SyncMode::Apply, *asked_by)
+                .await
+        }
         Run::Preview(calendars) => engine.preview(account_id, calendars).await,
     }
 }
@@ -295,8 +306,12 @@ fn pass<S: SecretStore>(
     account_id: &str,
 ) -> (PassEnd, bool) {
     let before = planner.sync_calendars(Some(account_id)).unwrap_or_default();
+    let asked_by = match lock(&shared.scheduler).take_person(account_id) {
+        true => AskedBy::Person,
+        false => AskedBy::Schedule,
+    };
     let report = account(planner, account_id)
-        .and_then(|account| run(planner, backend, &account, &Run::Pass))
+        .and_then(|account| run(planner, backend, &account, &Run::Pass(asked_by)))
         .map_err(|error| error.to_string());
     match &report {
         Ok(_) => lock(&shared.errors).remove(account_id),

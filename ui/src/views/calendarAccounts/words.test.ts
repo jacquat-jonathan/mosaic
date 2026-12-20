@@ -22,6 +22,7 @@ const account = (over: Partial<SyncAccountView> = {}): SyncAccountView => ({
   last_sync_at: null,
   last_error: null,
   retry_at: null,
+  retry_asked_by_server: false,
   running: false,
   needs_client: false,
   calendars: [],
@@ -78,14 +79,24 @@ test("an account's state is said in a few words with what to expect", () => {
   });
   expect(
     accountStatus(account({ status: "needs_setup", status_detail: null, retry_at: "2026-11-02T09:00:00Z" })).detail,
-  ).toMatch(/^Mosaic tries again by itself, next at .*2026/);
+  ).toMatch(/^Mosaic tries again by itself at .*2026.*; Try now tries at once\.$/);
   expect(accountStatus(account({ last_error: "no answer" }))).toMatchObject({
     label: "Last sync failed",
     detail: "No answer.",
     tone: "error",
   });
   expect(accountStatus(account({ last_error: "no answer", retry_at: "2026-11-02T09:00:00Z" })).detail).toMatch(
-    /^No answer\. Mosaic tries again at .*, not before\.$/,
+    /^No answer\. Mosaic tries again by itself at .*; Sync now tries at once\.$/,
+  );
+  // A wait the server asked for is the one "Sync now" does not cut short, and the card says so.
+  const asked = { retry_at: "2026-11-02T09:00:00Z", retry_asked_by_server: true };
+  expect(
+    accountStatus(account({ last_error: "the calendar server is busy and asked Mosaic to wait", ...asked })).detail,
+  ).toMatch(
+    /^The calendar server is busy and asked Mosaic to wait\. The server asked Mosaic to wait: it tries again at .*, and Sync now does not try sooner\.$/,
+  );
+  expect(accountStatus(account({ status: "needs_setup", status_detail: "enable it", ...asked })).detail).toMatch(
+    /^Enable it\. The server asked Mosaic to wait: it tries again at .*, and Try now does not try sooner\.$/,
   );
   expect(accountStatus(account({ last_sync_at: "2026-11-02T09:00:00Z" })).label).toBe("Up to date");
   expect(accountStatus(account())).toMatchObject({ label: "Not synced yet" });

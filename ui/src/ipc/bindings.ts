@@ -110,8 +110,9 @@ export const commands = {
 	calendarSyncPreview: (accountId: string, calendarIds: string[], generation: string) => __TAURI_INVOKE<SyncReport>("calendar_sync_preview", { accountId, calendarIds, generation }),
 	calendarSyncSetCalendar: (calendarId: string, enabled: boolean | null, readOnly: boolean | null, generation: string) => __TAURI_INVOKE<SyncCalendarView>("calendar_sync_set_calendar", { calendarId, enabled, readOnly, generation }),
 	/**
-	 *  Asks for a pass now: of one account, or of every account that is not paused. The engine's
-	 *  wait after a failed pass still holds; the overview says until when.
+	 *  Asks for a pass now: of one account, or of every account that is not paused. A person asks
+	 *  this, so the pass does not wait for the time Mosaic set itself after a failed pass; a wait
+	 *  the server asked for still holds (the overview says which it is, and until when).
 	 */
 	calendarSyncNow: (accountId: string | null, generation: string) => __TAURI_INVOKE<SyncRequested>("calendar_sync_now", { accountId, generation }),
 	/**
@@ -1504,8 +1505,16 @@ export type SyncAccountView = {
 	status_detail: string | null,
 	last_sync_at: string | null,
 	last_error: string | null,
-	/**  No pass is made before this time (earlier ones failed, or the server asked to wait). */
+	/**
+	 *  No pass is made by itself before this time (earlier ones failed, or the server asked
+	 *  to wait).
+	 */
 	retry_at: string | null,
+	/**
+	 *  `retry_at` is a wait the server asked for: "Sync now" waits for it too. Otherwise it is
+	 *  Mosaic's own wait after a failed pass, which "Sync now" does not wait for.
+	 */
+	retry_asked_by_server: boolean,
 	/**  A pass of this account is running now. */
 	running: boolean,
 	/**

@@ -84,7 +84,14 @@ export const calendarSyncCommands = {
     if (!password) throw err("invalid", "enter the new password");
     mockSyncFree(account);
     if (password === WRONG_PASSWORD) throw err("invalid", "the calendar server refused the sign-in");
-    Object.assign(account, { status: "active", status_detail: null, last_error: null, retry_at: null, secret: true });
+    Object.assign(account, {
+      status: "active",
+      status_detail: null,
+      last_error: null,
+      retry_at: null,
+      retry_asked_by_server: false,
+      secret: true,
+    });
     mockSyncRequest(account);
     syncChanged();
     return accountView(account);
@@ -140,7 +147,14 @@ export const calendarSyncCommands = {
     // A sign-in can't start without the client's secret: the browser is not opened.
     if (!googleClientReady()) throw err("invalid", MISSING_CLIENT);
     await browser();
-    Object.assign(account, { status: "active", status_detail: null, last_error: null, retry_at: null, secret: true });
+    Object.assign(account, {
+      status: "active",
+      status_detail: null,
+      last_error: null,
+      retry_at: null,
+      retry_asked_by_server: false,
+      secret: true,
+    });
     mockSyncRequest(account);
     syncChanged();
     return accountView(account);
@@ -164,7 +178,7 @@ export const calendarSyncCommands = {
     const accounts = accountId
       ? [syncAccount(accountId)]
       : M.sync.accounts.filter((account) => account.status !== "disabled");
-    const asked = accounts.map((account) => [account.id, mockSyncRequest(account)] as const);
+    const asked = accounts.map((account) => [account.id, mockSyncRequest(account, "person")] as const);
     syncChanged();
     const ids = (answer: "started" | "queued") => asked.filter(([, was]) => was === answer).map(([id]) => id);
     return { started: ids("started"), queued: ids("queued") };

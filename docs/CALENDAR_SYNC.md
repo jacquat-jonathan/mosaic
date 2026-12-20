@@ -89,12 +89,24 @@ failed. `outcome` is one of:
 | `disabled` | The account is switched off. |
 | `needs_credentials` | The server refused the sign-in, or the account's secret is not in the Keychain (see [Secrets](#secrets)). Nothing is sent until `update_password` (CalDAV) or `reauthorize` (Google) succeeds. The queue is kept. |
 | `vault_copy` | This vault is a copy of the one the account was connected in. See [Copies of a vault](#copies-of-a-vault). |
-| `waiting` | An earlier pass failed or the server asked to wait. Nothing is sent before `until`. |
+| `waiting` | An earlier pass failed or the server asked to wait. Nothing is sent before `until`, except by a pass a person asked for when the wait is Mosaic's own (below). |
 | `failed` | The pass stopped early (server busy or unreachable). Everything queued is still queued; `retry_at` says when the next pass will run. |
 
 Waiting after failures: 1 minute, doubling per failure in a row, at most 6 hours. A `Retry-After`
 from the server (seconds or a date) is honoured when it is longer, up to 24 hours. One event
 whose send the server refuses is tried again after 15 minutes without stopping the others.
+
+**Who asks matters for that wait.** `SyncEngine::sync_account_for(account, mode, AskedBy)` is
+`sync_account` with the reason for the pass. `AskedBy::Schedule` (what `sync_account`, `plan`
+and `preview` are) waits as above. `AskedBy::Person`, which the app passes for "Sync now" and
+"Try now", does not wait for the time Mosaic set **itself**: someone who has just enabled an
+API or fixed their network is not made to wait up to six hours. It never skips a wait the
+**server** asked for: a failure that came with a `Retry-After` is recorded with the error
+"the calendar server is busy and asked Mosaic to wait" (`SERVER_ASKED_TO_WAIT`) instead of "the
+calendar server is busy", and `server_asked_to_wait(&account)` says the stored wait is of that
+kind. The whole stored wait counts as the server's then, also where Mosaic's own wait after
+that many failures was the longer of the two, because which part was whose is not stored. A
+person's pass that fails is counted like any other, so the next wait is longer.
 
 The engine does not schedule anything. The app decides when to run a pass, and must run **at
 most one pass per account at a time**. `PlannerService::sync_has_outbound_work()` says whether
@@ -1258,7 +1270,7 @@ Twenty-three Tauri commands, all named `calendar_sync_*`, registered in one bloc
 | `calendar_sync_sign_in_google`, `calendar_sync_cancel_sign_in`, `calendar_sync_reauthorize` | `begin_sign_in` → the host opens the address with the opener plugin's Rust API → `connect` or `reauthorize`. One sign-in at a time. |
 | `calendar_sync_preview` | `SyncEngine::preview` for named calendars: what a first pass would bring in. Writes nothing. |
 | `calendar_sync_set_calendar` | On, off, read-only in Mosaic; asks for a pass when a calendar is switched on. |
-| `calendar_sync_now` | Asks the scheduler for a pass of one account or of all. |
+| `calendar_sync_now` | Asks the scheduler for a pass of one account or of all, as a person's: it does not wait for Mosaic's own wait after a failed pass. |
 | `calendar_sync_confirm_deletions`, `calendar_sync_relist_calendar` | The person's two decisions about a calendar; each asks for a pass. A confirmation carries the `at` and `deletions` of the report on the screen and is refused (`conflict`) when a pass has replaced it; the dialog closes by itself when that happens while it is open. |
 | `calendar_sync_set_account_enabled`, `calendar_sync_remove_account`, `calendar_sync_adopt_vault` | Pause or resume; remove (keep or trash its events; a notice when Google didn't confirm the end of access); sync from a copy of a vault. |
 | `calendar_sync_conflicts`, `calendar_sync_restore_conflict`, `calendar_sync_dismiss_conflict`, `calendar_sync_log`, `calendar_sync_event_infos` | Reads and the two answers to a conflict record. |
@@ -1310,9 +1322,15 @@ host's tests pins it.
 - **After a change in Mosaic**: five seconds after the last `planner-changed`, the accounts
   that have something to send (`sync_has_outbound_work` per account) get a pass, under the
   same `retry_at`.
-- **The engine's waits are kept.** The app never asks the engine sooner than `retry_at`
-  allows: "Sync now" inside that wait answers `waiting` without a request to the server, and
-  the account's card says when Mosaic tries again.
+- **The engine's waits are kept by everything the app starts by itself.** The timer and a
+  change never ask the engine sooner than `retry_at` allows. "Sync now" (and "Try now") is a
+  person asking: the scheduler marks the account's next pass as theirs (the one it starts, or
+  the one it queues behind a running pass), and the host passes `AskedBy::Person` for that one
+  pass. It skips Mosaic's own wait and never the server's (`retry_asked_by_server` in the
+  account's view says which the wait is, and the card words it: "Mosaic tries again by itself
+  at …; Sync now tries at once" or "The server asked Mosaic to wait: it tries again at …, and
+  Sync now does not try sooner"). It is still one pass per account at a time. The passes that
+  follow a confirmation, a relist, a switched-on calendar or a resumed account are not marked.
 - **After a calendar's first pass**, which only pulls, one more follows at once to send what
   was put into the calendar in Mosaic meanwhile.
 - **No loop.** A pass that ends with something still to send right away (the engine's own

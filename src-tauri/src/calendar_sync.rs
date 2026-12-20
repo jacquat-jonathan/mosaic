@@ -22,7 +22,7 @@ use crate::{AppState, CmdResult, VaultSession};
 use mosaic_core::calendar_subscriptions::Keychain;
 use mosaic_core::calendar_sync::net::Network;
 use mosaic_core::calendar_sync::oauth::TokenCache;
-use mosaic_core::calendar_sync::{SyncReport, caldav, google};
+use mosaic_core::calendar_sync::{AskedBy, SyncReport, caldav, google};
 use mosaic_core::planner::{CreateEvent, PlannerEvent, SyncLogEntry, UpdateEvent};
 use mosaic_core::settings::Settings;
 use mosaic_core::{Error, Workspace};
@@ -118,14 +118,24 @@ fn shared(app: &AppHandle) -> Arc<SyncShared> {
 
 /// Asks for a pass of each account. One that is syncing gets one more pass after the running
 /// one; the others start now, each on a thread of its own that ends with its passes.
-fn start(app: &AppHandle, workspace: &Arc<Workspace>, accounts: Vec<String>) -> SyncRequested {
+/// `asked_by` says whether a person chose "Sync now" for them.
+fn start(
+    app: &AppHandle,
+    workspace: &Arc<Workspace>,
+    accounts: Vec<String>,
+    asked_by: AskedBy,
+) -> SyncRequested {
     let shared = shared(app);
     let mut requested = SyncRequested {
         started: Vec::new(),
         queued: Vec::new(),
     };
     for account in accounts {
-        if shared.request(&account) == Asked::Queued {
+        let asked = match asked_by {
+            AskedBy::Person => shared.request_by_person(&account),
+            AskedBy::Schedule => shared.request(&account),
+        };
+        if asked == Asked::Queued {
             requested.queued.push(account);
             continue;
         }
@@ -183,7 +193,7 @@ pub(crate) fn start_timer(app: &AppHandle) {
                 if let Ok(workspace) = app.state::<AppState>().get() {
                     let due = service::due_accounts(&workspace.planner, &shared(&app));
                     if !due.is_empty() {
-                        start(&app, &workspace, due);
+                        start(&app, &workspace, due, AskedBy::Schedule);
                     }
                 }
                 std::thread::sleep(scheduler::TICK);
@@ -232,7 +242,7 @@ pub(crate) fn planner_changed(app: &AppHandle, workspace: &Arc<Workspace>) {
             {
                 let accounts = service::outbound_accounts(&workspace.planner, &shared(&app));
                 if !accounts.is_empty() {
-                    start(&app, &workspace, accounts);
+                    start(&app, &workspace, accounts, AskedBy::Schedule);
                 }
             }
         });
@@ -322,7 +332,7 @@ pub(crate) async fn calendar_sync_update_password(
         service::update_password(&planner.planner, &backend()?, &shared, &id, &password)
     })
     .await?;
-    start(&app, &workspace, vec![account_id]);
+    start(&app, &workspace, vec![account_id], AskedBy::Schedule);
     announce(&app, &workspace);
     Ok(account)
 }
@@ -428,7 +438,7 @@ pub(crate) async fn calendar_sync_reauthorize(
     })
     .await;
     if account.is_ok() {
-        start(&app, &workspace, vec![account_id]);
+        start(&app, &workspace, vec![account_id], AskedBy::Schedule);
     }
     announce(&app, &workspace);
     account
@@ -452,7 +462,7 @@ pub(crate) async fn calendar_sync_preview(
     })
     .await?;
     if owed {
-        start(&app, &workspace, vec![account_id]);
+        start(&app, &workspace, vec![account_id], AskedBy::Schedule);
     }
     Ok(report)
 }
@@ -470,14 +480,20 @@ pub(crate) fn calendar_sync_set_calendar(
     let workspace = state.get_for(&generation)?;
     let calendar = service::set_calendar(&workspace.planner, &calendar_id, enabled, read_only)?;
     if calendar.enabled {
-        start(&app, &workspace, vec![calendar.account_id.clone()]);
+        start(
+            &app,
+            &workspace,
+            vec![calendar.account_id.clone()],
+            AskedBy::Schedule,
+        );
     }
     announce(&app, &workspace);
     Ok(calendar)
 }
 
-/// Asks for a pass now: of one account, or of every account that is not paused. The engine's
-/// wait after a failed pass still holds; the overview says until when.
+/// Asks for a pass now: of one account, or of every account that is not paused. A person asks
+/// this, so the pass does not wait for the time Mosaic set itself after a failed pass; a wait
+/// the server asked for still holds (the overview says which it is, and until when).
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn calendar_sync_now(
@@ -488,7 +504,7 @@ pub(crate) fn calendar_sync_now(
 ) -> CmdResult<SyncRequested> {
     let workspace = state.get_for(&generation)?;
     let accounts = service::accounts_to_sync(&workspace.planner, account_id.as_deref())?;
-    Ok(start(&app, &workspace, accounts))
+    Ok(start(&app, &workspace, accounts, AskedBy::Person))
 }
 
 /// Allows the deletions a pass held back, for the next pass. `at` and `deletions` are those of
@@ -511,7 +527,12 @@ pub(crate) fn calendar_sync_confirm_deletions(
         announce(&app, &workspace);
     }
     let calendar = calendar?;
-    start(&app, &workspace, vec![calendar.account_id.clone()]);
+    start(
+        &app,
+        &workspace,
+        vec![calendar.account_id.clone()],
+        AskedBy::Schedule,
+    );
     announce(&app, &workspace);
     Ok(calendar)
 }
@@ -526,7 +547,12 @@ pub(crate) fn calendar_sync_relist_calendar(
 ) -> CmdResult<SyncCalendarView> {
     let workspace = state.get_for(&generation)?;
     let calendar = service::relist_calendar(&workspace.planner, &calendar_id)?;
-    start(&app, &workspace, vec![calendar.account_id.clone()]);
+    start(
+        &app,
+        &workspace,
+        vec![calendar.account_id.clone()],
+        AskedBy::Schedule,
+    );
     announce(&app, &workspace);
     Ok(calendar)
 }
@@ -549,7 +575,7 @@ pub(crate) fn calendar_sync_set_account_enabled(
         enabled,
     )?;
     if enabled {
-        start(&app, &workspace, vec![account_id]);
+        start(&app, &workspace, vec![account_id], AskedBy::Schedule);
     }
     announce(&app, &workspace);
     Ok(account)

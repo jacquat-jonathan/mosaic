@@ -679,6 +679,78 @@ fn an_event_the_server_moves_to_another_address_stays_the_same_event() {
 }
 
 #[test]
+fn a_person_who_asks_skips_mosaics_own_wait_and_never_the_servers() {
+    let bench = Bench::new();
+    bench.server.put("work", "a.ics", &on_day("a", "Alpha", 2));
+    bench.sync();
+
+    // A failure with no word from the server about when: the wait is Mosaic's own.
+    bench.server.fail_next(None, Fault::Status(503, None));
+    let report = bench.run(SyncMode::Apply);
+    assert!(matches!(report.outcome, SyncOutcome::Failed { .. }));
+    let account = bench.planner.sync_accounts().unwrap().remove(0);
+    assert_eq!(
+        account.last_error.as_deref(),
+        Some("the calendar server is busy")
+    );
+    assert!(!crate::calendar_sync::server_asked_to_wait(&account));
+    // The timer's pass waits, and asks the server nothing.
+    bench.server.take_requests();
+    assert!(matches!(
+        bench.run(SyncMode::Apply).outcome,
+        SyncOutcome::Waiting { .. }
+    ));
+    assert!(bench.server.requests().is_empty());
+    // A person's pass goes out now. When it fails too, the failures are still counted.
+    bench.server.fail_next(None, Fault::Status(503, None));
+    assert!(matches!(
+        bench.sync_now().outcome,
+        SyncOutcome::Failed { .. }
+    ));
+    assert!(!bench.server.take_requests().is_empty());
+    assert_eq!(bench.planner.sync_accounts().unwrap()[0].failures, 2);
+    assert_eq!(bench.sync_now().outcome, SyncOutcome::Completed);
+    let account = bench.planner.sync_accounts().unwrap().remove(0);
+    assert_eq!((account.failures, account.backoff_until), (0, None));
+
+    // The server says how long to stay away: nobody's pass is sent before that.
+    bench
+        .server
+        .fail_next(None, Fault::Status(429, Some("7200".into())));
+    let report = bench.run(SyncMode::Apply);
+    let SyncOutcome::Failed { message, retry_at } = &report.outcome else {
+        panic!("{report:?}");
+    };
+    assert_eq!(message, crate::calendar_sync::SERVER_ASKED_TO_WAIT);
+    let account = bench.planner.sync_accounts().unwrap().remove(0);
+    assert!(crate::calendar_sync::server_asked_to_wait(&account));
+    bench.server.take_requests();
+    for minutes in [0, 60, 59] {
+        bench.clock.advance(Duration::minutes(minutes));
+        assert_eq!(
+            bench.sync_now().outcome,
+            SyncOutcome::Waiting {
+                until: retry_at.clone().unwrap()
+            }
+        );
+        assert!(matches!(
+            bench.run(SyncMode::Apply).outcome,
+            SyncOutcome::Waiting { .. }
+        ));
+    }
+    assert!(bench.server.requests().is_empty());
+    bench.clock.advance(Duration::minutes(2));
+    assert_eq!(bench.sync_now().outcome, SyncOutcome::Completed);
+    // A dry run is nobody's "Sync now": it waits like the timer's pass.
+    bench.server.fail_next(None, Fault::Status(503, None));
+    bench.run(SyncMode::Apply);
+    assert!(matches!(
+        bench.run(SyncMode::Plan).outcome,
+        SyncOutcome::Waiting { .. }
+    ));
+}
+
+#[test]
 fn a_busy_server_is_left_alone_for_as_long_as_it_asks() {
     let bench = Bench::new();
     bench.server.put("work", "a.ics", &on_day("a", "Alpha", 2));

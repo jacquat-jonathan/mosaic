@@ -433,7 +433,36 @@ describe("calendars and passes", () => {
     expect((await calendarSync.overview()).accounts[0]).toMatchObject({
       id: account.id,
       last_error: "the server is busy",
+      retry_asked_by_server: false,
     });
+  });
+
+  test("Sync now skips the wait Mosaic set itself, once, and never one the server asked for", async () => {
+    const account = await connect(),
+      later = () => new Date(Date.now() + 600_000).toISOString(),
+      shown = async () => (await calendarSync.overview()).accounts[0];
+    // The server asked: nobody's pass goes out before the time.
+    await hook("account", { set: { last_error: "busy", retry_at: later(), retry_asked_by_server: true } });
+    await calendarSync.setCalendar((await calendarNamed("Personal")).id, { enabled: true });
+    expect(await calendarSync.now(account.id)).toEqual({ started: [account.id], queued: [] });
+    expect(await events()).toEqual([]);
+    expect(await shown()).toMatchObject({ last_error: "busy", retry_asked_by_server: true });
+    // Mosaic's own wait: the person's pass goes out, and clears it.
+    await hook("account", { set: { retry_asked_by_server: false } });
+    await calendarSync.now(account.id);
+    expect(await events()).toHaveLength(3);
+    expect(await shown()).toMatchObject({ last_error: null, retry_at: null, retry_asked_by_server: false });
+    // It was one pass: a change made in Mosaic afterwards waits for the time like any other.
+    await hook("account", { set: { last_error: "no answer", retry_at: later() } });
+    await hook("server_removes", { calendar: "Personal", count: 1 });
+    await calendarSync.setCalendar((await calendarNamed("Personal")).id, { readOnly: false });
+    expect(await events()).toHaveLength(3);
+    // Asked while a pass runs, it is the pass after that one that is the person's.
+    await hook("hold_pass");
+    await calendarSync.setCalendar((await calendarNamed("Personal")).id, { readOnly: false });
+    expect(await calendarSync.now(account.id)).toEqual({ started: [], queued: [account.id] });
+    await hook("finish_pass");
+    expect((await events()).filter((item) => !item.trashed_at)).toHaveLength(2);
   });
 });
 

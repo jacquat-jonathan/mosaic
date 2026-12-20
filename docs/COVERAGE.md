@@ -177,10 +177,30 @@ section) with axe's WCAG 2.0-2.2 A and AA rules, in the **E2E Chrome** shards on
 project ignores it). Every rule must pass except the entries in `axe.allowed` of
 `ui/a11y-baseline.json`: per state, a rule, a selector every failing element must match, and the
 exact number of failing elements, so a new element failing it, or a fixed one, fails the test
-until the entry is updated. They cover `nested-interactive` (workspace tabs and calendar items
-hold their own buttons) and `label-content-name-mismatch` (buttons whose spoken name differs from
-their visible text, such as shortcut keys; renaming them changes what tests and screen-reader users
-call them, so it is separate work). The three rules that depend on fonts, colour and layout
+until the entry is updated (the selector is tested on the element axe names, with
+`Element.matches`). They cover `nested-interactive` and `label-content-name-mismatch`.
+
+`nested-interactive` is allowed on two kinds of element:
+
+- **Workspace tabs** (`[role=tab]`, every state): each tab holds its own pin and close buttons.
+- **Calendar items** (`.planner-timed-item`, in `calendar-week`, `event-editor` and
+  `work-session-editor`): an event or work session in Week view is a `role="button"` block that
+  opens its editor, and it holds two `role="button"` resize handles, one per edge, which Tab
+  reaches after the block and which move that edge by 15 minutes with ↑ and ↓. Taking the handles
+  out of the block means a positioned wrapper per item that takes over the block's geometry,
+  hover and focus styling, new selectors in the calendar's stylesheet, and a new way to tell a
+  press on a handle from the start of a drag; it is left for the next change to the calendar grid.
+  What a screen-reader user meets today: Tab stops on the block, then on each handle, and each is
+  announced with its own name ("Resize Design review end in 15 minute steps"); but a button's
+  content is presentational, so reading the block in browse mode or with VoiceOver's item
+  navigation may not offer the handles as separate controls. The end can also be moved from the
+  block itself with ⇧⌥↑ and ⇧⌥↓.
+
+`label-content-name-mismatch` is allowed on buttons whose spoken name differs from their visible
+text, such as shortcut keys; renaming them changes what tests and screen-reader users call them,
+so it is separate work.
+
+The three rules that depend on fonts, colour and layout
 (`color-contrast`, `target-size`, `scrollable-region-focusable`) never fail: each state is scanned
 for them in light and dark, and the test attaches the difference from
 `ui/e2e/a11y-layout.recorded.json` (annotation `layout a11y`). `A11Y_RECORD=1` with one worker lists

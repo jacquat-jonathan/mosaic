@@ -154,13 +154,13 @@
     "allowed": {
       "activity": {
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 2
         }
       },
       "board": {
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 1
         }
       },
@@ -170,7 +170,7 @@
           "count": 1
         },
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 1
         }
       },
@@ -180,19 +180,19 @@
           "count": 2
         },
         "nested-interactive": {
-          "match": ".planner-timed-item, .tab",
+          "match": ".planner-timed-item, [role=tab]",
           "count": 3
         }
       },
       "canvas": {
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 4
         }
       },
       "chat": {
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 3
         }
       },
@@ -202,7 +202,7 @@
           "count": 1
         },
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 1
         }
       },
@@ -212,7 +212,7 @@
           "count": 1
         },
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 1
         }
       },
@@ -222,43 +222,43 @@
           "count": 2
         },
         "nested-interactive": {
-          "match": ".planner-timed-item, .tab",
+          "match": ".planner-timed-item, [role=tab]",
           "count": 3
         }
       },
       "graph": {
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 1
         }
       },
       "settings-about": {
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 1
         }
       },
       "settings-ai": {
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 1
         }
       },
       "settings-appearance": {
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 1
         }
       },
       "settings-calendar": {
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 1
         }
       },
       "settings-editor": {
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 1
         }
       },
@@ -268,13 +268,13 @@
           "count": 9
         },
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 1
         }
       },
       "settings-templates": {
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 1
         }
       },
@@ -284,19 +284,19 @@
           "count": 1
         },
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 1
         }
       },
       "settings-workspace": {
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 1
         }
       },
       "shape-palette": {
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 4
         }
       },
@@ -306,7 +306,7 @@
           "count": 3
         },
         "nested-interactive": {
-          "match": ".tab",
+          "match": "[role=tab]",
           "count": 1
         }
       },
@@ -316,7 +316,7 @@
           "count": 2
         },
         "nested-interactive": {
-          "match": ".planner-timed-item, .tab",
+          "match": ".planner-timed-item, [role=tab]",
           "count": 3
         }
       }

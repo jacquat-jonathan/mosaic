@@ -651,6 +651,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
           <Button onClick={() => setAnchor(atNoon(new Date()))}>Today</Button>
           <h2 className="calendar-title">{title}</h2>
           <span className="spacer" />
+          {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
           <details
             ref={calendars}
             className="calendar-chooser"

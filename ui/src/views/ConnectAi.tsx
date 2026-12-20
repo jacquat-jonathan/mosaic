@@ -58,6 +58,7 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
           {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />} {copied ? "Copied" : "Copy"}
         </Button>
       </div>
+      {/** biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline */}
       <pre tabIndex={0}>{text}</pre>
       {copied && (
         <p className="mds-hint connection-note" role="status">

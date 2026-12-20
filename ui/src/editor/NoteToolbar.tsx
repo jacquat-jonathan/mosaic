@@ -75,6 +75,7 @@ export function NoteToolbar({
   };
   return (
     // biome-ignore lint/a11y/useSemanticElements: a toolbar of buttons, as in the selection toolbar.
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
     <div className="note-toolbar" role="toolbar" aria-label="Format text" onKeyDown={onKeyDown}>
       <select
         className="mds-input note-toolbar-block"

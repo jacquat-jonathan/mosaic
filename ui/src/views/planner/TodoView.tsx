@@ -305,6 +305,7 @@ export function TodoView() {
       move(todo, event.key === "ArrowUp" ? -1 : 1);
     };
     return (
+      // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
       <li
         key={todo.id}
         className="todo-row"
@@ -349,6 +350,8 @@ export function TodoView() {
           }
         />
         <div className="todo-main">
+          {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
+          {/** biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline */}
           <span
             className="todo-title"
             data-missing={shown.missing || undefined}
@@ -451,6 +454,7 @@ export function TodoView() {
     const listId = `todo-section-list-${key}`;
 
     return (
+      // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
       <section
         key={key}
         className="todo-section"

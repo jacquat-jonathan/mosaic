@@ -261,6 +261,8 @@ export function Tooltip({
   const id = useId();
   const [dismissed, setDismissed] = useState(false);
   return (
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
+    // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
     <span
       className="mds-tooltip-anchor"
       onMouseEnter={() => setDismissed(false)}
@@ -486,6 +488,8 @@ export function MenuButton({
     else buttons[initialFocus.current === "last" ? buttons.length - 1 : 0]?.focus();
   }, [open]);
   return (
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
+    // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
     <div ref={anchor} className="mds-menu-anchor" onKeyDown={open ? dismissOnEscape : undefined}>
       <Button
         ref={trigger}

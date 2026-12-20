@@ -9,6 +9,7 @@ const colorStyle = (color?: string): ColorStyle => ({ "--mds-planning-color": co
 /** Layout and presentation only. The consumer owns task state and drag/drop behavior. */
 export function BoardGrid({ label, children }: { label: string; children: ReactNode }) {
   return (
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline
     <div className="mds-board-grid" role="region" aria-label={label} tabIndex={0}>
       {children}
     </div>
@@ -83,6 +84,7 @@ export function EpicLane({
 } & Pick<HTMLAttributes<HTMLElement>, "onDragStart" | "onDragEnd" | "onDragOver" | "onDrop">) {
   const fromControl = useRef(false);
   return (
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
     <section
       {...dragEvents}
       className="mds-epic-lane"
@@ -212,6 +214,7 @@ export function BoardCard({
 } & Omit<HTMLAttributes<HTMLElement>, "title">) {
   const fromControl = useRef(false);
   return (
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
     <article
       {...cardProps}
       id={id}
@@ -310,6 +313,8 @@ export function CalendarChooser({
     },
   });
   return (
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
+    // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
     <div
       ref={anchor}
       className="mds-calendar-chooser"
@@ -419,6 +424,7 @@ export function CalendarGrid({
       className="mds-calendar-grid"
       role="region"
       aria-label={label}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline
       tabIndex={0}
       style={{ "--mds-calendar-columns": columns } as CSSProperties}
     >

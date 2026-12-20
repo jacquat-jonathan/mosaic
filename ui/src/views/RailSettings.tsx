@@ -111,6 +111,7 @@ export function RailSettings() {
     const dropState = movable && dropItem?.id === id ? (dropItem.after ? "after" : "before") : undefined;
 
     return (
+      // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
       <li
         key={id}
         className="rail-settings-row"
@@ -270,6 +271,7 @@ export function RailSettings() {
           const sectionDropState =
             dropSectionOrder?.id === section.id ? (dropSectionOrder.after ? "after" : "before") : undefined;
           return (
+            // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
             <section
               key={section.id}
               className="rail-settings-section"

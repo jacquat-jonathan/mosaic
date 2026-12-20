@@ -252,8 +252,10 @@ export function MonthView({
         ref={gridRef}
         aria-label={`Calendar, ${anchor.toLocaleDateString(undefined, { month: "long", year: "numeric" })}`}
       >
+        {/** biome-ignore lint/a11y/useFocusableInteractive: a11y baseline */}
         <div className="planner-month-row" role="row">
           {weekdays.map((weekday, index) => (
+            // biome-ignore lint/a11y/useFocusableInteractive: a11y baseline
             <div
               className="planner-month-weekday"
               role="columnheader"
@@ -265,6 +267,7 @@ export function MonthView({
           ))}
         </div>
         {weeks.map((week) => (
+          // biome-ignore lint/a11y/useFocusableInteractive: a11y baseline
           <div className="planner-month-row" role="row" key={isoDay(week[0])}>
             {week.map((date) => {
               const day = isoDay(date),

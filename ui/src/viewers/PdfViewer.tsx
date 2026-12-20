@@ -181,6 +181,7 @@ export function PdfViewer({
       className={compact ? "pdf-viewer compact" : "pdf-viewer"}
       role="region"
       aria-label={`PDF preview: ${path}`}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline
       tabIndex={0}
     >
       {!compact && (

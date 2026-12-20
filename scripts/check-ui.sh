@@ -18,6 +18,7 @@ node --test scripts/tests/ci-workflows.test.mjs
 node --test scripts/performance/report.test.mjs
 node --test scripts/dev/css-rules.test.mjs
 node --test scripts/tests/ui-styles.test.mjs
+node --test scripts/tests/a11y-baseline.test.mjs
 
 pnpm --dir ui lint
 pnpm --dir ui check:biome

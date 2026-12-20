@@ -644,6 +644,8 @@ export function TaskEditor({
       <ul className="task-editor-subtask-list" aria-label={`Subtasks of ${parentTitle}`}>
         {children.map((child, index) => (
           <li key={child.id}>
+            {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
+            {/** biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline */}
             <div
               className="task-editor-subtask-row"
               data-subtask-id={child.id}

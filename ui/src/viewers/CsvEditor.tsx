@@ -244,6 +244,7 @@ const CsvRow = memo(function CsvRow({
     <tr className={r === 0 ? "csv-head" : undefined}>
       <td className="csv-rownum">{r === 0 ? "" : r}</td>
       {Array.from({ length: columns }, (_, c) => (
+        // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
         <td
           key={c}
           onContextMenu={(e) => {

@@ -127,6 +127,7 @@ export function ReminderPicker({
       )}
       {open && (
         <DismissScope layer={layer}>
+          {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
           <div
             ref={panel}
             id={id}

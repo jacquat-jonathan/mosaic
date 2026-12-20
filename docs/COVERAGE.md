@@ -140,6 +140,19 @@ A violation that is right for the app is suppressed inline with the reason
 `a11y permanent: <why>`; there are four (a sample link in the theme preview, the history listbox,
 and the media viewer's audio and video, which play the person's own files and have no captions).
 
+Five rules had violations when they were turned on: noNoninteractiveElementInteractions,
+noStaticElementInteractions, noNoninteractiveTabindex, useKeyWithClickEvents and
+useFocusableInteractive. Fixing them changes focus behaviour or rendering, so each existing
+violation is suppressed inline with the reason `a11y baseline`, and `ui/a11y-baseline.json` records
+the count per file and rule. `scripts/tests/a11y-baseline.test.mjs` (run by `check-ui.sh`) requires
+the comments to match the record exactly: a new violation fails, and so does a fixed one until its
+count is lowered, so one file's fix cannot pay for another's new violation. It also fails on any
+other a11y suppression reason, on `biome-ignore-all`/`-start`/`-end` for a11y rules, and when
+`ui/biome.json` sets an a11y rule to anything but `error` or touches a11y in `overrides`.
+To regenerate the record after a large rewrite, drop the `a11y baseline` comments, run
+`biome lint --only=a11y/<rule> --suppress --reason="a11y baseline" src e2e` from `ui/` for each of
+the five rules, then `biome format --write`, and rebuild the record from the comments.
+
 ## Integration with other architecture PRs
 
 Keep the native-smoke lane from 09, exact toolchain setup from 12, and release preflight from 13

@@ -44,6 +44,8 @@ export function ContextMenu() {
   }, [menu, hide]);
   if (!menu) return null;
   return (
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
+    // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
     <div ref={ref} onKeyDown={dismissOnEscape}>
       <DesignSystemScope>
         <MenuList key={`${menu.x},${menu.y}`} items={menu.items} x={menu.x} y={menu.y} onDone={hide} focusOnOpen />

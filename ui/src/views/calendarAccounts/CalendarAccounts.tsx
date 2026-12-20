@@ -56,6 +56,7 @@ export default function CalendarAccounts() {
   const live = useRef(true),
     asked = useRef(0),
     lock = useRef(false),
+    signingIn = useRef(false),
     opener = useRef<HTMLElement | null>(null),
     keep = useRef<HTMLButtonElement>(null);
   const passwordForm = useId();
@@ -73,6 +74,9 @@ export default function CalendarAccounts() {
     live.current = true;
     return () => {
       live.current = false;
+      // Leaving Settings while the browser is open ends the wait: nothing stays listening, and
+      // the account is free for its next pass.
+      if (signingIn.current) void calendarSync.cancelSignIn();
     };
   }, []);
 
@@ -149,7 +153,14 @@ export default function CalendarAccounts() {
     // Signing in again needs the client: when this Mac's Keychain doesn't have it, it comes first.
     if (account.needs_client) return ask({ kind: "client", account }, from);
     ask({ kind: "reauthorize", account }, from);
-    void run(() => calendarSync.reauthorize(account.id)).then(() => {
+    void run(async () => {
+      signingIn.current = true;
+      try {
+        await calendarSync.reauthorize(account.id);
+      } finally {
+        signingIn.current = false;
+      }
+    }).then(() => {
       if (current()) setAsking((open) => (open?.kind === "reauthorize" ? null : open));
     });
   };

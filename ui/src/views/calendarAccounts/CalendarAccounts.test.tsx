@@ -645,6 +645,32 @@ describe("the account list", () => {
     expect(screen.queryByRole("button", { name: "Set up the client again…" })).toBeNull();
   });
 
+  test("leaving Settings while a Google account waits for the browser ends the wait", async () => {
+    const user = userEvent.setup();
+    const google = await connectGoogle();
+    await hook("account", { id: google.id, set: { status: "needs_credentials" } });
+    const view = await show();
+    await hook("hold_sign_in");
+    const cancel = vi.spyOn(calendarSync, "cancelSignIn");
+    await user.click(within(account("Google")).getByRole("button", { name: "Reconnect" }));
+    await screen.findByRole("dialog", { name: "Waiting for your browser" });
+    expect((await calendarSync.overview()).signing_in).toBe(true);
+    view.unmount();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    await waitFor(async () => expect((await calendarSync.overview()).signing_in).toBe(false));
+    // Nothing was signed in, and a sign-in can start again.
+    expect((await calendarSync.overview()).accounts[0].status).toBe("needs_credentials");
+
+    // A wait that ended by itself is not cancelled a second time when the section goes away.
+    cancel.mockClear();
+    await hook("hold_sign_in", { value: false });
+    const again = await show();
+    await user.click(within(account("Google")).getByRole("button", { name: "Reconnect" }));
+    await waitFor(() => expect(within(account("Google")).queryByRole("button", { name: "Reconnect" })).toBeNull());
+    again.unmount();
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
   test("an account waiting for setup says what is missing and that it retries by itself", async () => {
     const user = userEvent.setup();
     await connectAndSync();

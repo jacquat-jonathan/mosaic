@@ -135,3 +135,29 @@ test("a plural with a translator note must be used at one place only", () => {
     ),
   ).toEqual([]);
 });
+
+test("the translator's brief flags single-word keys used in more than one area, without linter comments", async () => {
+  // @ts-expect-error: a plain JavaScript module of the dev scripts, without types.
+  const { brief, areaOf, noteOf } = await import("../../scripts/i18n-brief.mjs");
+  expect(areaOf("src/views/planner/BoardView.tsx")).toBe("board");
+  expect(areaOf("src/views/calendarAccounts/words.ts")).toBe("calendar-sync");
+  expect(areaOf("src/views/Workspace.tsx")).toBe("app-shell");
+  expect(noteOf("biome-ignore lint/style/noNonNullAssertion: checked above")).toBeUndefined();
+  expect(noteOf("biome-ignore lint/x: a11y baseline biome-ignore lint/y: a11y baseline")).toBeUndefined();
+  expect(noteOf("The tab's close button.")).toBe("The tab's close button.");
+  const text: string = brief({
+    Open: [
+      { file: "src/views/planner/BoardView.tsx", line: 3, component: "Board", comment: "biome-ignore lint/x: y" },
+      { file: "src/views/FileTree.tsx", line: 9, comment: "The tree's menu." },
+    ],
+    Close: [{ file: "src/views/Workspace.tsx", line: 1 }],
+    [`menu${CONTEXT}Open`]: [{ file: "src/menuTexts.ts", line: 4 }],
+    [`{count} note${PLURAL}{count} notes`]: [{ file: "src/views/FileTree.tsx", line: 2 }],
+  });
+  expect(text).toContain("## Single-word keys used in more than one area (1)");
+  expect(text).toContain("### Open\n\n2 places in board, notes-files; the same English also has the contexts: menu.");
+  expect(text).toContain("- notes-files: `src/views/FileTree.tsx:9` — The tree's menu.");
+  expect(text).not.toContain("biome-ignore");
+  expect(text).not.toContain("### Close\n");
+  expect(text).toContain('- "{count} note / {count} notes"');
+});

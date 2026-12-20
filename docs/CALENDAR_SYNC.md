@@ -1,23 +1,29 @@
 # Calendar sync
 
 Two-way sync between Mosaic's calendar and calendar accounts. This document describes what is
-built in `crates/mosaic-core` (the engine, the provider interface, the CalDAV provider and the
-storage) and the rules it follows. The app has no UI for it yet; see [What is not built](#what-is-not-built).
+built in `crates/mosaic-core` (the engine, the provider interface, the CalDAV provider, signing
+in with OAuth, the Google account type and the storage) and the rules it follows. The app has
+no UI for it yet; see [What is not built](#what-is-not-built).
 
-**Nothing here has run against a real server.** Every test talks to a CalDAV server that runs
-inside the test process. Before trusting it with a calendar that matters, follow
-[First run against a real account](#first-run-against-a-real-account).
+**Nothing here has run against a real server.** Every test talks to a CalDAV server and a
+sign-in service that run inside the test process. Before trusting it with a calendar that
+matters, follow [First run against a real account](#first-run-against-a-real-account). For
+Google, read [Google: what is assumed and not verified](#google-what-is-assumed-and-not-verified)
+first.
 
 | Part | Where |
 | --- | --- |
 | Model shared by all providers | `calendar_sync/model.rs` |
 | Provider interface | `calendar_sync/provider.rs` |
 | One sync pass | `calendar_sync/engine.rs` |
-| CalDAV: discovery, requests, XML, network rules | `calendar_sync/caldav/` |
+| CalDAV: discovery, requests, XML, how a server's refusals are read | `calendar_sync/caldav/` |
+| Network rules, exact origins | `calendar_sync/net.rs` |
+| OAuth: the sign-in, the loopback listener, tokens, the bearer | `calendar_sync/oauth/` |
+| Google: its addresses, its dialect, connect, sign in again, remove | `calendar_sync/google.rs` |
 | iCalendar items: reading, and rewriting without loss | `calendar_sync/ics.rs` |
 | Time zone definitions for items Mosaic writes | `calendar_sync/vtimezone.rs` |
 | Tables, reconciliation, the outbound queue | `planner/sync_store.rs`, `planner/sync_apply.rs` |
-| The in-process CalDAV server for tests | `calendar_sync/testing.rs` (tests, and the `test-support` feature) |
+| The in-process CalDAV server and sign-in service for tests | `calendar_sync/testing.rs` (tests, and the `test-support` feature) |
 | Tests | `calendar_sync/tests/` |
 
 ## Model
@@ -297,6 +303,9 @@ pub trait SyncProvider: Sync {
     /// The payload to send so that the item says what Mosaic has now, changing only what
     /// differs from `base` and keeping everything else of `base_payload` as it is.
     fn encode(&self, request: &EncodeRequest<'_>) -> Result<String, ProviderError>;
+
+    /// Addresses that are the account's own in `calendar`, beyond the account's. Default: none.
+    fn calendar_addresses(&self, calendar: &str) -> Vec<String>;
 }
 ```
 
@@ -325,9 +334,29 @@ pub trait SyncProvider: Sync {
   run, which stores nothing, adds what the earlier answers of the pass brought to `known`
   itself, so it gets every part too.
 - `ProviderError::CursorInvalid` makes the engine ask again without a cursor.
-- `Auth` pauses the account; `Busy` and `Unavailable` stop the pass and wait; `Incomplete` and
-  `Rejected` fail one calendar or one event. No error carries an address, a user name or a
-  secret, because errors go to the log and the UI.
+- `Auth` pauses the account (`needs_credentials`); `Busy` and `Unavailable` stop the pass and
+  wait; `Incomplete` and `Rejected` fail one calendar or one event. No error carries an
+  address, a user name or a secret, because errors go to the log and the UI.
+- Five errors exist for services whose refusals are read by a dialect (today: Google), and are
+  never produced for an ordinary CalDAV server:
+  - `Setup(problem, message)`: something has to be set up outside Mosaic (`SetupProblem`:
+    `api_not_enabled`, `access_not_granted`, `client_refused`). The pass stops, the account's
+    status becomes `needs_setup` with the message as `status_detail`, and it waits like after
+    any failed pass. It is tried again by itself; the next pass that completes makes it
+    `active` again. No new sign-in is needed.
+  - `Forbidden`: a refusal without a reason the dialect knows. The pass stops and the account
+    waits. On a write, the event also waits 15 minutes before its next try, so that an event
+    the server will never take does not keep the events queued behind it from being sent.
+  - `ChangesRefused`: the server refused to say what changed since a cursor and did not say
+    the cursor is gone. That calendar's pass fails, the cursor is kept, and nothing is listed
+    again. See [Changes the server refuses to tell](#changes-the-server-refuses-to-tell).
+  - `CreateRefused`: the server refused a new event and has none with its identity. The event
+    leaves the calendar and stays in Mosaic (logged), like an event the calendar already has.
+  - `Keychain`: the Keychain could not be read or written while a sign-in was renewed. The
+    pass stops; the account is **not** marked `needs_credentials`, since nothing says the
+    sign-in is bad.
+- `calendar_addresses(calendar)` gives the addresses that count as the account's own in one
+  calendar only. The engine adds them to `own_addresses` when it reads that calendar's items.
 - `decode` reports why a series is read-only (`RemoteSeries::read_only`). The scheduling rules
   above are the provider's to apply, since only it can read organizer and attendees.
 - `create` must be safe to repeat: a second create with the same `uid` fails with `Conflict`
@@ -337,30 +366,6 @@ pub trait SyncProvider: Sync {
 - The account settings JSON has two keys the engine reads: `default_timezone` (an IANA name;
   the zone floating and all-day times are read in, fixed at connection so an item reads the
   same on every pass) and `own_addresses`. The rest is the provider's.
-
-### Notes for an OAuth / Google provider (next step)
-
-- Google Calendar speaks CalDAV at `https://apidata.googleusercontent.com/caldav/v2/` with
-  OAuth bearer tokens. `CalDavProvider<A: Authorizer>` is generic over how a request is
-  signed: `Authorizer::authorize` adds the header, and `Authorizer::refused` is called once
-  after a 401 so a token can be refreshed before the request is retried once. A Google provider
-  is then `CalDavProvider<OAuthToken>` plus its own `connect` (no `.well-known` discovery; the
-  home is known) and account settings. Nothing in the engine changes.
-- `related()` in `caldav/http.rs` decides which hosts a request may go to, from the host the
-  account was connected with. Check it against the hosts Google's answers name; if they are
-  not sub- or sibling domains of the home's host, the Google provider needs its own list.
-- Google's ETags must be accepted in `If-Match` as the listing gives them. If they are not,
-  the first edit of each event ends as `conditional_writes_refused`; find that out on the real
-  service before anything else.
-- A large Google calendar arrives in parts of at most 32 MB of event text
-  (`DOWNLOAD_BUDGET`); nothing to do for it.
-- Store the refresh token under `secret_id(account_id)` like the password. Access tokens need
-  not be stored.
-- Google sends invitations itself. The read-only rules already cover events with attendees;
-  keep them.
-- Check on the real service: whether Google returns a strong ETag on `PUT`, whether it supports
-  `sync-collection` with the tokens it hands out (it does at the time of writing), and how it
-  answers a create for an existing UID.
 
 ### Notes for a Microsoft Graph provider (later)
 
@@ -382,6 +387,12 @@ provider has to assemble a series before `decode` and split a change into severa
 `update`; the read-only rules map to `isOrganizer` and `attendees`; time zones are Windows
 names. None of this needs the engine to change. If `payload` as a string turns out too narrow,
 it can hold any provider-defined JSON.
+
+Signing in is already there for it: [Signing in with OAuth](#signing-in-with-oauth) is not
+tied to Google or to CalDAV. Microsoft's settings would be an `OAuthConfig` with a tenant in
+the two endpoint paths, `ClientSecret::Never` (a public client; then none is sent), no revoke
+endpoint, `offline_access` among the scopes, and its own exact origins. Its refresh tokens are
+replaced at every renewal, which `OAuthBearer` handles.
 
 ## The CalDAV provider
 
@@ -413,7 +424,8 @@ The colour is Apple's `calendar-color`. An empty answer is an error, not "no cal
 - A token the server no longer accepts (403/409 `valid-sync-token`, 410, and any other 4xx on
   the report except 401, 404 and 429): everything is listed again and compared with the stored ETags;
   only items whose ETag differs are downloaded. This is the path the deletion guard matters
-  most for.
+  most for. (A Google account reads "any other 4xx" differently: see
+  [How Google's refusals are read](#how-googles-refusals-are-read).)
 - A server without `sync-collection`: the calendar's ctag (`ctag:<value>`) says whether
   anything changed; if so, a `PROPFIND` listing of ETags and a multiget of what differs. A
   listing whose entry for the calendar itself has an error status (507 from a server that cuts
@@ -514,6 +526,348 @@ removed. Times are written in the form the item already used (UTC, zone, floatin
 - A skipped or edited occurrence whose time can't be written makes the send fail for that
   event (logged, tried again later) instead of being left out.
 
+## Signing in with OAuth
+
+`calendar_sync::oauth` signs a desktop app in to a service with OAuth 2.0 the way RFC 8252
+describes: the system browser, a redirect to a port on this computer, PKCE. Nothing in it names
+a provider; what differs between providers is an `OAuthConfig`:
+
+| Field | Meaning |
+| --- | --- |
+| `authorization_endpoint`, `token_endpoint` | Where the browser is sent, and where codes and refresh tokens are exchanged. |
+| `revoke_endpoint` | Optional. Where a token is taken back. |
+| `origins` | The exact origins the token and revoke endpoints may be on. A request anywhere else is not sent. |
+| `scopes`, `required_scopes` | What is asked for, and what must have been granted for the sign-in to count. |
+| `authorization_parameters` | Extra parameters of the provider (Google: `access_type=offline`, `prompt=consent`). |
+| `client_secret` | `Required`, `Optional` or `Never` (then none is sent). |
+| `redirect_path` | The path of the loopback redirect. |
+
+**The client is the owner's own.** No client id ships with Mosaic. `OAuthClient { id, secret }`
+comes from what the owner enters, or from the JSON file the provider lets them download
+(`OAuthClient::from_file`).
+
+**A sign-in** (`oauth::begin` → `PendingSignIn`):
+
+1. `begin` makes a `state` and a PKCE verifier (32 bytes each from the operating system's
+   random numbers, base64url), opens a listener on `127.0.0.1` at a port the system picks, and
+   returns the address for the browser (`PendingSignIn::url`): `response_type=code`, the client
+   id, `redirect_uri=http://127.0.0.1:<port><path>`, the scopes, the state, the S256 challenge.
+   The host opens it in the **system browser**; there is no embedded web view.
+2. `PendingSignIn::finish` waits for the browser to come back, at most five minutes, then
+   exchanges the code (with the verifier, and the client secret where the provider wants one)
+   at the token endpoint. `PendingSignIn::canceller()` gives a handle that ends the wait from
+   elsewhere; dropping the sign-in closes the port.
+3. The answer must hold a refresh token and, where it names scopes, every required one. (An
+   answer that names none grants what was asked, RFC 6749 §5.1.) If not, what was granted is
+   revoked and dropped, and the sign-in fails with "Calendar access was not granted" or "the
+   sign-in didn't include permission to stay signed in; start it again". An account is never
+   connected with an access token alone.
+
+**The listener** (`oauth/listener.rs`) is the one place where Mosaic accepts connections:
+
+- It is bound to `127.0.0.1` only (not `localhost`, not IPv6, not the network), for one
+  sign-in, for at most five minutes.
+- Only one request ends the sign-in: a `GET` on the redirect path, with exactly one `Host`
+  header that reads `127.0.0.1:<port>`, and exactly one `state` that equals the sign-in's
+  (compared without stopping at the first difference). With a `code` the sign-in goes on; with
+  `error=access_denied` it ends as refused, with another `error` as failed. The state works
+  once: the port closes with the first request that carries it.
+- Everything else is answered 400, 404 or 405 with a fixed page and **ignored**: the listener
+  keeps waiting. A web page or a program on the computer that tries ports can therefore not
+  end a sign-in, and cannot guess the state. There is no count after which the sign-in gives
+  up; instead the listener pauses 250 ms after each ignored request, so it answers four a
+  second at most, and reads at most 16 KB of a request for at most two seconds.
+- Both pages are fixed text. Nothing of the request is echoed. They are sent with
+  `Referrer-Policy: no-referrer`, `Cache-Control: no-store`,
+  `Content-Security-Policy: default-src 'none'` and `X-Content-Type-Options: nosniff`, and load
+  nothing.
+
+**Requests to the token endpoint** (`oauth/token.rs`) are form `POST`s over HTTPS to an address
+that must be within `origins` and pass the network rules (public addresses only). The answer is
+read up to 64 KB and never logged; of an error only the `error` code is looked at:
+`invalid_grant` (the code or refresh token is no good), `invalid_client` and
+`unauthorized_client` (the client id or secret was refused), 429 and 503 (busy, with
+`Retry-After`). Revoking sends the token in the form body, never in the address.
+
+**Signing requests** (`OAuthBearer`, an `Authorizer` like `BasicAuth`):
+
+- The **refresh token is in the Keychain** under the account's `secret_id`, and nowhere else.
+  The **access token is in memory only** (`TokenCache`, one per process), with its expiry. It
+  is renewed when less than a minute of it is left, and once more when the server answers 401:
+  `Authorizer::refused` renews and the request is sent again once. A second 401 is
+  `ProviderError::Auth`: the account pauses as `needs_credentials`.
+- **One renewal at a time per account and process.** Requests that need a token while one is
+  being fetched wait for it; a request that was refused with a token older than the current
+  one just takes the current one. The app and the `mosaic` command are separate processes and
+  renew independently; each then holds its own access token, which a provider allows.
+- **A refresh token the service replaces** (rotation) is written to the Keychain **before**
+  the new access token is used. If that write fails, the request and the pass fail with
+  `ProviderError::Keychain`, the new tokens are dropped, and the Keychain keeps the old entry.
+  If the service has by then withdrawn the old refresh token, the next renewal answers
+  `invalid_grant` and the account asks to be signed in again, which is the way out.
+- `invalid_grant` on a renewal is `Auth` at once: nothing is tried again until the person
+  signs in. A refused client is `Setup(client_refused)`. A busy or unreachable token endpoint
+  stops the pass like a busy calendar server.
+- The token is added only to requests whose address is within the account's **exact
+  origins** (below); for any other address `authorize` fails and nothing is sent. The header
+  value is marked sensitive for the HTTP library.
+
+**What never holds a token, code, verifier, state or client secret:** the planner database,
+the sync log, error messages, reports, the account's settings and `Debug` output (`Secret`,
+`Tokens`, `PendingSignIn`, `OAuthClient`, `OAuthBearer`, `TokenCache` and `Google` print
+without them). No error carries the text or the address of a failed request. A test signs in,
+runs passes of every kind (clean, with work both ways, with renewed and replaced tokens, with
+every refusal), signs in again as the right and as a wrong account, and then searches the
+database file, the log, every report, every error and every printed value for each code,
+verifier, state, access token, refresh token and the client secret, as written, as a path and
+as a form would escape them; and searches everything the calendar server was sent (other than
+the `Authorization` header) the same way.
+
+## Google Calendar
+
+`calendar_sync::google`: `Google::new(secrets)`, then `save_client`, `begin_sign_in`, `connect`,
+`reauthorize`, `provider`, `remove_account`.
+
+### The choice: Google's CalDAV endpoint, with OAuth
+
+A Google account is the CalDAV provider with three things changed: requests are signed with
+an OAuth bearer token instead of a password, they go to Google's fixed addresses and to no
+other, and Google's refusals are read by a table of their own. It is not a second provider on
+Google's JSON API.
+
+Why: the rules of this document are proven on iCalendar items (what Mosaic doesn't understand
+is kept byte for byte, writes are conditional on ETags, listings that are cut short are never
+compared). A JSON provider would need a second "keep what we don't understand" and a second
+codec, none of which can be tried against Google from where Mosaic is built. Less new code is
+less behaviour nobody verified.
+
+The cost: CalDAV needs the scope `https://www.googleapis.com/auth/calendar`, which is full
+access to the account's calendars, where the JSON API could do with two narrower ones. This
+was accepted because the client registration is the owner's own: the permission is given by
+the owner to their own Cloud project. Also: calendars can't be created through CalDAV (Mosaic
+doesn't), Google rewrites some properties of what it is sent (the engine reads every item back
+after a write), and tasks are not offered (Mosaic doesn't sync them).
+
+### What the owner sets up at Google
+
+Mosaic has no Google client of its own; each owner makes one, once, at
+`console.cloud.google.com`. **These steps were written without access to the console and may
+not match it word for word.**
+
+1. Make a project (or pick one).
+2. **APIs & Services › Library**: enable the **CalDAV API**. The "Google Calendar API" is a
+   different one and is not needed. Without this, every request is refused and the account
+   says "Enable the CalDAV API in your Google Cloud project".
+3. **OAuth consent screen** (Google Auth Platform): user type **External**; fill in the app
+   name and your address.
+4. **Data access**: add the scope `https://www.googleapis.com/auth/calendar`.
+5. **Clients**: create a client of type **Desktop app**. **Download its JSON at once**: the
+   secret is shown only when the client is made. Mosaic reads that file
+   (`OAuthClient::from_file`) or takes the id and the secret typed in. Google calls it a
+   secret and wants it at the token endpoint, but for a desktop client it is not one in the
+   usual sense: it identifies the app, and the sign-in is protected by PKCE and the loopback
+   redirect. Mosaic keeps it in the Keychain all the same.
+6. **Audience › Publishing status**: set **In production** for your own use. Google then shows
+   an "unverified app" screen at sign-in (Advanced › continue) and allows 100 users. If the
+   project stays in **Testing**, add your own address as a test user, and expect to sign in
+   again **every 7 days**: Google ends refresh tokens of projects in testing after that, and
+   the account then shows as "needs to be signed in".
+7. An administrator of a Google Workspace can block apps that are not verified; then the
+   sign-in fails in the browser and Mosaic reports "access was refused in the browser".
+
+### Connecting
+
+1. `Google::save_client(&OAuthClient)` puts the client's secret in the Keychain (under
+   `calsync-oauth-google-<16 hex digits of the SHA-256 of the client id>`). The client id is
+   not secret: the app keeps it in its settings, and each account stores the id it signed in
+   with, because its refresh token works with that client only.
+2. `Google::begin_sign_in(client_id)` → `PendingSignIn`. The app opens `url()` in the browser.
+3. `Google::connect(planner, sign_in, ConnectRequest { name, address, default_timezone })`
+   waits for the browser, then asks Google's CalDAV root who is signed in
+   (`current-user-principal`), reads that principal's calendar home and addresses, stores the
+   account (provider `google`) and its calendars, and puts the refresh token in the Keychain
+   under `calsync-<account id>`. Nothing is imported; calendars start switched off. If
+   anything after the sign-in fails, the tokens are revoked and nothing is left behind.
+
+**Who the account is.** Mosaic asks for no permission to read the person's address (that
+would be a second scope and a request to another Google service), so the person types it.
+What is typed is only a hint:
+
+- When Google's root names the signed-in principal, that principal is stored
+  (`principal_source: reported`) and the account's address is taken from it, whatever was
+  typed.
+- When it doesn't (answers 4xx or without the property), the principal is made from the typed
+  address (`/caldav/v2/<address>/user`, `principal_source: typed`) and must then be readable
+  with the new sign-in.
+
+**Signing in again** (`Google::reauthorize(planner, sign_in, account_id)`), for an account
+that is `needs_credentials` or whose client was replaced. It runs a sign-in, asks Google who
+is signed in **before anything is stored**, and compares with the stored principal:
+
+- The same: the Keychain entry is replaced, the account becomes `active`, and the account id,
+  its calendars, links, queue and conflicts are untouched. Edits made meanwhile are sent by the
+  next pass.
+- Another: refused with **"That is a different Google account"**; the new tokens are revoked
+  and dropped; the Keychain and the account are as before. Without this check, signing in as
+  someone else would make the next pass see every event of the first account as deleted (the
+  deletion guard would hold them back, but it is the wrong question to ask).
+- Two principals are the same when their paths are equal, or when both have the shape
+  `/caldav/v2/<address>/user` and name the same address in any letter case.
+- **With a `typed` principal the check is weaker**: all it can tell is that the new sign-in may
+  read the stored principal's calendars, not that it is that account. Someone with delegated
+  access to those calendars would pass. As soon as Google names the principal at a later
+  sign-in, that decides, and the account is `reported` from then on.
+- The old refresh token is not revoked: at Google, revoking one token of a client may end the
+  new one too.
+
+`needs_credentials` is cleared only by `reauthorize` (or, for a password account, a new
+password). `needs_setup` clears itself: see below.
+
+**Removing** (`Google::remove_account(planner, account_id, trash_events)`) deletes the account
+and its Keychain entry as for any account, then asks Google to revoke the refresh token (in the
+body of a `POST`). The account is gone whatever Google answers; the result is `false` when
+Google did not confirm, so the app can tell the person to remove Mosaic's access under
+"Third-party apps" in their Google account. The client's secret stays for other accounts
+(`forget_client` removes it).
+
+### Where a Google account's requests go
+
+Every request of a Google account goes to one of two origins, compared exactly (scheme, host
+and port):
+
+- `https://apidata.googleusercontent.com` for CalDAV, with the access token;
+- `https://oauth2.googleapis.com` for tokens and revoking, with the client secret, the
+  refresh token and codes.
+
+The rule for password accounts (hosts of the same site are one server) is **not** used:
+`googleusercontent.com` hosts pages of anyone. An address the server names (a calendar home,
+an item's href) or redirects to on any other origin is an error for that request; nothing is
+sent there, neither on the first try nor on the one after a renewed token. The access token
+never goes to the token origin, and the client secret and the refresh token never go to the
+CalDAV origin. The browser is sent to `accounts.google.com`, which Mosaic itself never
+contacts.
+
+### How Google's refusals are read
+
+A plain CalDAV server's status codes are read by the generic rules above. Those rules would
+misread Google, which answers 403 for "too many requests", for "this API is switched off" and
+for "not allowed" alike. So an account type has a **dialect** (`caldav::Dialect`, for Google
+`google::DIALECT`): a table that is asked first. For a 403, the answer's body (JSON or XML,
+within the size limit, never logged) is searched for the values of the fields `reason`,
+`status`, `internalReason` and `code`, and the `WWW-Authenticate` header for its `error`:
+
+| Google says | Mosaic does |
+| --- | --- |
+| 403 with `rateLimitExceeded`, `userRateLimitExceeded`, `quotaExceeded`, `dailyLimitExceeded`, `RATE_LIMIT_EXCEEDED` or `RESOURCE_EXHAUSTED`; or 429 | `Busy`: the pass stops there and the account waits (`Retry-After` if longer than Mosaic's own wait). No listing, no conclusion about any event. |
+| 403 with `accessNotConfigured` or `SERVICE_DISABLED` | `needs_setup`: "Enable the CalDAV API in your Google Cloud project". |
+| 403 with `insufficientPermissions` or `ACCESS_TOKEN_SCOPE_INSUFFICIENT`, or a challenge with `error="insufficient_scope"` | `needs_setup`: "Calendar access was not granted". |
+| 403 with anything else, or a body that is neither JSON nor XML | `Forbidden`: the pass stops and the account waits. Never read as a forgotten sync position, as "the event is already there" or as a deletion. |
+| 401 | One renewal of the token and one more try; a second 401 is `needs_credentials`. |
+| 403 or 409 with `valid-sync-token`, or 410, on a report | The sync position is gone: everything is listed again, under the deletion guard. |
+| 403 with `supported-report` on a report | Reports are not offered: the calendar is listed by ETags, as for any such server. |
+| Any other 4xx (but 401, 404 and 429) on a report that names a sync position | `ChangesRefused`, see below. |
+| 403 on a create, without the `no-uid-conflict` precondition | `Forbidden`, as above; the event stays queued and waits 15 minutes. |
+| 409 (or the precondition) on a create | The server is asked for the event by its identity. Found: the server's event is read, as for any server. Not found: the event leaves the calendar and stays in Mosaic. |
+
+Reasons are compared without regard to letter case. When several are named, "too many
+requests" wins, since it passes by itself.
+
+`needs_setup` is a status of the account (`SyncAccountStatus::NeedsSetup`, with the sentence
+above as `status_detail`; a pass reports `SyncOutcome::NeedsSetup { problem, message,
+retry_at }`). Unlike `needs_credentials` it does not pause the account: the next pass is tried
+after the usual wait (1 minute, doubling, at most 6 hours), and the first pass that completes
+makes the account `active` again. Enabling the API needs no new sign-in. A Mosaic that reads a
+status it doesn't know treats the account as switched off.
+
+#### Changes the server refuses to tell
+
+When a Google report that names a sync position is refused with a 4xx that is not "the
+position is gone", Mosaic does **not** list the calendar again by itself: after a rate limit
+or a passing fault that would be a full listing nobody asked for, and a full listing is where
+deletions are concluded. That calendar's pass fails with "the calendar server refused to say
+what changed", the position is kept, and the next pass asks again. The account's other
+calendars are synced as usual.
+
+After three such passes in a row (`SYNC_CHANGES_REFUSED_PASSES`), `SyncCalendar::cannot_read_changes`
+is true. The app then offers "List everything again"
+(`PlannerService::sync_relist_calendar(calendar)`), which forgets the position so that the
+next pass lists the whole calendar. That listing is compared like any other: more than the
+guard's share of deletions waits for confirmation. The flag is worked out from the sync log
+(failures since the calendar's last completed pass and since it was last listed again), so it
+needs no column.
+
+### Google's calendars
+
+- **A calendar's own address.** Google names a secondary calendar by an address
+  (`…@group.calendar.google.com`) and, as far as known, writes that address as `ORGANIZER` of
+  the calendar's events. Read by the general rule, every such event would be "organised by
+  someone else" and read-only. So in a calendar whose path is `/caldav/v2/<address>/events/`
+  with an address in `group.calendar.google.com`, that address counts as the account's own
+  **for that calendar only** (`SyncProvider::calendar_addresses`). Another person's calendar
+  (their own address) does not count.
+- **Names with `#` or `@`** (`addressbook#contacts@group.v.calendar.google.com`, the birthdays
+  calendar) stay percent-encoded (`%23`, `%40`) in every address Mosaic requests, also when the
+  server writes them out in an href. A `#` in an href is never read as the start of a fragment.
+- **An event Google refuses to take back.** Google keeps the identity of an event that was
+  deleted there for some time and may refuse a new event with that UID. Without a rule, such
+  an event would be sent again at every pass for good. When a create is refused and Google
+  has no event with that identity, the event leaves the calendar: it stays in Mosaic as a
+  local event, the log says "the calendar refuses this event and has none like it; it stays
+  in Mosaic only", and nothing is sent again.
+
+### Google: what is assumed and not verified
+
+**None of the following could be tried against Google's service or read in its documentation
+from where this was built.** Each item is data in `google.rs` (`Service::google`, `DIALECT`),
+so a correction is a changed line and its test, not new logic. The careful default for
+anything not on these lists is: the pass stops, the account waits, nothing is concluded.
+
+| Assumed | If it is wrong |
+| --- | --- |
+| CalDAV is at `https://apidata.googleusercontent.com/caldav/v2/`; calendars are at `/caldav/v2/<calendar id>/events/`; a principal is `/caldav/v2/<address>/user`. | Connecting fails with a message; nothing is stored. Correct `Service::google`. |
+| The root answers `current-user-principal` for the signed-in account. | The principal is `typed` and the same-account check is the weaker one. |
+| A principal's home lists the account's calendars with `resourcetype` and privileges as other servers do. | Connecting finds no calendars and fails. |
+| The consent page is `https://accounts.google.com/o/oauth2/v2/auth`; tokens are at `https://oauth2.googleapis.com/token`, revoking at `/revoke` of the same origin with the token as `token` in a form. | The sign-in fails at the exchange, or removing an account reports that Google didn't confirm. |
+| A loopback redirect `http://127.0.0.1:<port>/` needs no registration for a "Desktop app" client. | The browser shows Google's "redirect_uri_mismatch" and the sign-in times out. |
+| `access_type=offline` with `prompt=consent` gives a refresh token at every sign-in. | The sign-in fails with "the sign-in didn't include permission to stay signed in". |
+| The token endpoint wants the client secret of a desktop client, and answers `invalid_client` for a bad one and `invalid_grant` for a withdrawn or expired refresh token or a used code. | A refused client shows as a refused sign-in, or the other way round; either way the account stops and says so. |
+| The token answer names the granted scopes in `scope`; with granular consent, an unticked calendar permission is missing there. | A sign-in without calendar access is accepted, and the first pass ends as `needs_setup` "Calendar access was not granted" (if the 403 is recognised) or as `Forbidden`. |
+| The scope CalDAV needs is `https://www.googleapis.com/auth/calendar`. | As the line above. |
+| A 403's reason is the value of a JSON field or XML element named `reason`, `status`, `internalReason` or `code`, with the names in the table of [How Google's refusals are read](#how-googles-refusals-are-read). | An unrecognised rate limit or setup problem shows as "the calendar server refused the request" and waits like any failure. Nothing is deleted or listed again. Add the name to `DIALECT`. |
+| A missing scope is also told with `WWW-Authenticate: Bearer error="insufficient_scope"`. | As the line above. |
+| `sync-collection` reports work with the tokens Google hands out; a token Google forgot is answered with the `valid-sync-token` precondition or 410. | If Google answers a forgotten token with another 4xx, the calendar shows "cannot read changes" after three passes and the person lists it again by hand. If Google has no `sync-collection` and says so with `supported-report`, the calendar is listed by ETags. |
+| Google accepts `If-Match` with the ETags it lists, and `If-None-Match: *` on a create. | The first edit of each event ends as `conditional_writes_refused` ([Known limits](#known-limits)). Find this out first. |
+| A create with a UID Google holds in its trash is refused with 409 (or 403 with the precondition), and a UID query then finds nothing. | If it is refused with a bare 403, the event is tried again every 15 minutes at the earliest and stops the pass each time; the log shows it. Nothing is lost, but the rule needs the right status. |
+| Google writes a secondary calendar's address as `ORGANIZER`, and only for calendars in `group.calendar.google.com`. | Events of such calendars are read-only in Mosaic ("organised by someone else"), or, if the domain differs, the same. Nothing is lost. |
+| Hrefs come with `@` and `#` percent-encoded, or written out; both are handled. | - |
+| Revoking a refresh token ends the access tokens made from it; revoking one refresh token may end others of the same client and account. | Access remains until the person removes it in their Google account. |
+| Refresh tokens of a project in "Testing" end after 7 days; in production they last until revoked or unused for months. | The account asks to be signed in more or less often than documented. |
+| Two addresses that differ only in letter case are one Google account. | Signing in again could be accepted for an account whose address differs from the stored one in letter case only. |
+
+Before connecting a Google calendar that matters, do
+[First run against a real account](#first-run-against-a-real-account) with a throwaway
+calendar, and these on top:
+
+1. Sign in. If the browser refuses the redirect, or Mosaic reports that the sign-in didn't
+   include permission to stay signed in, the sign-in assumptions are wrong: stop.
+2. Look at the stored account (`sync_accounts`): `principal_source` should be `reported` and
+   `address` your address.
+3. Disable the CalDAV API in the Cloud project for a minute and sync: the account must say
+   "Enable the CalDAV API in your Google Cloud project", and recover by itself after you
+   enable it again. If it says "the calendar server refused the request" instead, the reason
+   names are wrong; note what Google sent (with a network tool, not from Mosaic's log, which
+   never holds it).
+4. Make an event in a **secondary** calendar at Google: it must be editable in Mosaic.
+5. Change an event's title in Mosaic and, before the next sync, delete the same event in
+   Google Calendar. Mosaic keeps the event and creates it again, with the identity Google now
+   has in its trash. Read the log: whether Google took it, and if not, whether Mosaic gave up
+   with "it stays in Mosaic only" (as assumed) or keeps trying.
+6. Leave the account alone for more than an hour and sync: the pass must complete without a
+   new sign-in (the access token was renewed).
+7. Remove Mosaic's access in your Google account and sync: the account must ask to be signed
+   in again. Sign in with a **second** Google account: it must be refused. Sign in with the
+   right one: your calendars and events must be as before.
+
 ## Storage and compatibility
 
 Everything is in the vault's `.mosaic/planner.sqlite3`, in tables of sync's own:
@@ -521,7 +875,7 @@ Everything is in the vault's `.mosaic/planner.sqlite3`, in tables of sync's own:
 | Table | Holds |
 | --- | --- |
 | `sync_meta` | The sync schema version (1) and the vault id sync was set up in. |
-| `sync_accounts` | Accounts: provider, name, settings JSON, status, failure count, wait-until, last result. |
+| `sync_accounts` | Accounts: provider (`caldav`, `google`), name, settings JSON, status (`active`, `needs_credentials`, `needs_setup`, `disabled`), failure count, wait-until, last result. |
 | `sync_calendars` | Calendars: remote id, name, colour, switches, cursor, last result, held-back deletions and their approval. |
 | `sync_links` | One row per remote series: calendar, UID, event id, remote id, version, payload, base, state (`synced`, `pending_create`, `gone`), read-only reason. |
 | `sync_outbox` | The outbound queue: event id, attempts, last error, next attempt. |
@@ -548,9 +902,17 @@ older Mosaic are local.
 Sync has its own version (`sync_meta.version`). A Mosaic that finds a newer one refuses to
 sync and to read sync data, and otherwise behaves like a Mosaic from before sync.
 
+Google accounts added no table and no column: an account's provider and settings were already
+free-form, "cannot read changes" is worked out from the log, and the planner's version is
+still 7. The one change to a table is the list of statuses `sync_accounts` allows, which now
+includes `needs_setup`. No released Mosaic has created that table, so there is no vault with
+the shorter list outside a development build of this branch; in such a vault a Google account
+that needs setting up would fail to store its status (the pass reports an error) until the
+sync tables are made anew.
+
 **Backups.** A backup bundle contains the planner database and therefore the accounts (server
-address and user name, no password), the links with the events' original text, the queue and
-the log. A restored vault does not sync until told to; see [Copies of a vault](#copies-of-a-vault).
+address and user name, or Google address and OAuth client id; no password, no token, no client
+secret), the links with the events' original text, the queue and the log. A restored vault does not sync until told to; see [Copies of a vault](#copies-of-a-vault).
 Restoring an old `planner.sqlite3` *in place* is not detected: the next pass then treats the
 vault like a device that was away, which is safe by the conflict rules but can produce many
 conflict records.
@@ -558,7 +920,8 @@ conflict records.
 **Removing an account** (`calendar_sync::remove_account`) deletes its rows (calendars, links,
 queue entries and conflicts, each deleted by name; the planner's connections also have foreign
 keys switched on) and its Keychain entry and changes nothing on the server. Its events stay in Mosaic as local events, or go to
-Mosaic's Trash if asked.
+Mosaic's Trash if asked. A Google account is removed with `Google::remove_account`, which does
+the same and then asks Google to revoke the sign-in.
 
 ## Secrets
 
@@ -568,6 +931,15 @@ in tests), under the account name `calsync-<account id>`. They
 are not in the database, the settings JSON, the log, reports, errors or `Debug` output; a test
 scans all of those, and the database file, for the test password and its Base64 forms. An
 address with a user name or password in it is refused before anything is sent.
+
+A Google account has no password. Its refresh token is under the same name
+(`calsync-<account id>`), and the secret of the owner's OAuth client under
+`calsync-oauth-google-<hash of the client id>`; access tokens are in memory only. See
+[Signing in with OAuth](#signing-in-with-oauth) for what is kept out of where, and its test.
+
+The Keychain is written by `/usr/bin/security -i` with the command, and with it the secret, on
+the tool's standard input. A secret is never a command-line argument, which other programs on
+the computer could read from the process list. (Checked for this step; it was already so.)
 
 ## Network
 
@@ -583,7 +955,10 @@ The CalDAV client follows the rules of calendar subscriptions and reuses their c
   sub- or parent domain, or a sibling under a common parent of at least two labels that is not
   a domain unrelated organisations register under (a country's second level such as `co.uk`,
   or a hosting domain such as `github.io`; a short built-in list, see
-  [Known limits](#known-limits)).
+  [Known limits](#known-limits)). A Google account is stricter: two exact origins and nothing
+  else, see [Where a Google account's requests go](#where-a-google-accounts-requests-go).
+- The only connections Mosaic accepts are to the sign-in listener on `127.0.0.1`, while a
+  sign-in is waiting for the browser.
 - Redirects are followed by hand, at most 5, for `GET`, `PROPFIND` and `REPORT` only, each hop
   checked like the first.
 - 30 seconds per request; answers over 10 MB are refused; XML with a DTD is refused, so no
@@ -591,7 +966,7 @@ The CalDAV client follows the rules of calendar subscriptions and reuses their c
 
 ## API for the app
 
-Besides `SyncEngine` and the CalDAV functions, on `PlannerService`:
+Besides `SyncEngine`, the CalDAV functions and `Google`, on `PlannerService`:
 
 | | |
 | --- | --- |
@@ -601,6 +976,7 @@ Besides `SyncEngine` and the CalDAV functions, on `PlannerService`:
 | `sync_event_infos`, `sync_event_info(event)` | Which events are synced, where, pending or not, and why read-only. |
 | `sync_create_event_in_calendar(input, calendar)`, `sync_move_event_to_calendar(event, calendar)` | The only ways a local event gets uploaded. |
 | `sync_confirm_deletions(calendar)` | Approve held-back deletions. |
+| `sync_relist_calendar(calendar)` | List a calendar from the start at its next pass (offered when `cannot_read_changes`). |
 | `sync_conflicts(include_resolved)`, `sync_restore_conflict`, `sync_dismiss_conflict` | Conflict records. |
 | `sync_log(before_id, limit)` | The log, newest first, in pages. |
 | `SyncEngine::plan(account)`, `SyncEngine::preview(account, calendars)` | Dry runs: of the calendars that are on, or of named ones before they are. |
@@ -609,10 +985,56 @@ Besides `SyncEngine` and the CalDAV functions, on `PlannerService`:
 
 Report and record types derive `specta::Type` under the `specta` feature.
 
+### For the app: Google accounts
+
+What the Settings UI, the Tauri commands and the `mosaic` command need from the core. None of
+them exists yet.
+
+| Step | Call | Notes |
+| --- | --- | --- |
+| Enter the client | `OAuthClient::from_file(text)` or `OAuthClient { id, secret }`, then `Google::save_client` | The app keeps the **client id** in its settings; the secret is only in the Keychain. `has_client(id)` says whether it is there, `forget_client(id)` removes it. |
+| Start a sign-in | `Google::begin_sign_in(client_id)` → `PendingSignIn` | Open `url()` in the system browser (the one new capability the host needs). Never log or store the address. Keep `canceller()` for a Cancel button. |
+| Connect | `Google::connect(planner, sign_in, ConnectRequest { name, address, default_timezone })` → account and calendars | Waits up to five minutes for the browser. Calendars come switched off; show `SyncEngine::preview` before switching one on, as for CalDAV. |
+| Sign in again | `Google::reauthorize(planner, sign_in, account_id)` | For `needs_credentials`, or after the client was replaced. |
+| Sync | `Google::provider(&account)`, then `SyncEngine::new(planner, &provider)` | One `Google` per process shares the access tokens (`Google::new` uses the process-wide cache). `provider` fails with a sentence when the Keychain lacks the client secret or the sign-in. |
+| Remove | `Google::remove_account(planner, account_id, trash_events)` → `bool` | `false`: say that Google didn't confirm and that access can be removed in the Google account. |
+| List again | `PlannerService::sync_relist_calendar(calendar_id)` | Offer when `SyncCalendar::cannot_read_changes`. |
+
+States to show: `SyncAccountStatus::NeedsCredentials` ("sign in again", leads to
+`reauthorize`), `SyncAccountStatus::NeedsSetup` with `status_detail` (it is retried by itself;
+offer "Try now"), `SyncOutcome::NeedsSetup { problem, message, retry_at }`,
+`SyncCalendar::cannot_read_changes`, and an account whose status this Mosaic doesn't know,
+which reads as `disabled`.
+
+Sentences the core produces, to show as they are:
+
+- From a sign-in (`SignInError`): "enter the OAuth client id and secret in Settings first";
+  'this is not the file of a "Desktop app" OAuth client'; "the sign-in was cancelled"; "the
+  sign-in wasn't finished within five minutes; start it again"; "access was refused in the
+  browser"; "the sign-in was not completed in the browser"; "Calendar access was not granted";
+  "the sign-in didn't include permission to stay signed in; start it again"; "the OAuth client
+  id or secret was refused; check them in Settings"; "the sign-in service refused the sign-in;
+  start it again"; "the sign-in service refused the request"; "the sign-in service is busy; try
+  again later"; "the sign-in service couldn't be reached"; "couldn't open a local port for the
+  sign-in to return to"; "the sign-in settings are invalid".
+- From `connect` and `reauthorize`: "enter the account's Google address"; "That is a different
+  Google account"; and any sentence a pass can end with.
+- From `provider`: "this account's OAuth client secret is not in the Keychain; enter it in
+  Settings"; "this calendar account's sign-in is not in the Keychain; sign in again".
+- From a pass: "Enable the CalDAV API in your Google Cloud project"; "Calendar access was not
+  granted"; "the OAuth client id or secret was refused; check them in Settings"; "the calendar
+  server refused the request"; "the calendar server is busy"; "the calendar server refused to
+  say what changed" (per calendar); "the account's sign-in couldn't be read from or saved in
+  the Keychain".
+
+`sync_has_outbound_work` counts `active` accounts only: an account that needs setting up is
+picked up by the timer, not by an edit.
+
 ## What is not built
 
 - Any UI, Tauri command, MCP tool or CLI command for sync, and any scheduling of passes.
-- OAuth, Google, Microsoft Graph.
+  Opening the browser for a sign-in is the host's part and is not built either.
+- Microsoft Graph.
 - Servers on the local network or over plain HTTP; client certificates; Digest authentication;
   DNS `SRV`/`TXT` discovery.
 - Editing events with attendees, also as their organizer; answering invitations.
@@ -664,6 +1086,17 @@ Things that are known, decided and not done, with the reason.
   already has this event": the new event stays in Mosaic only.
 - **A zone the item already named is never given a definition by Mosaic**, even when the
   program that wrote the item left it out.
+- **Everything about Google is assumed.** See
+  [Google: what is assumed and not verified](#google-what-is-assumed-and-not-verified).
+- **A Google account whose principal was `typed`** is checked less strictly when it is signed
+  in again (see [Connecting](#connecting)).
+- **One renewal at a time holds per process.** The app and the `mosaic` command each renew a
+  Google account's access token on their own. If Google replaced the refresh token at a
+  renewal (it is not known to), the two could overwrite each other's Keychain entry; the loser
+  would then be asked to sign in again.
+- **A refused write without a reason stops the pass** at a Google account and makes the event
+  wait 15 minutes. An event Google refuses for good that way is tried again and again, at that
+  pace, and each try costs the rest of that pass.
 
 ## First run against a real account
 
@@ -727,4 +1160,7 @@ limits, whether each accepts its own listed ETags in `If-Match`, and what each d
 - Whether the calendar picker lets a local event move into a synced calendar directly
   (`sync_move_event_to_calendar` exists) and what moving back should mean.
 - The copy shown for `vault_copy`, for held-back deletions and for conflict records.
-- For Google: its hosts in `related()`, token storage and refresh through `Authorizer`.
+- For Google: where the client id and the downloaded client file are entered, how the
+  "unverified app" screen and the 7-day expiry of a project in "Testing" are explained before
+  the first sign-in, and whether the address field can be dropped once it is known that
+  Google's root always names the principal.

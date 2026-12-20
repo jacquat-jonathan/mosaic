@@ -361,6 +361,73 @@ fn an_undo_that_is_only_proposed_says_so() {
 }
 
 #[test]
+fn a_tag_is_renamed_from_the_terminal_and_the_rename_undone() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    let a = "---\ntags: [project, keep]\n---\n#project/alpha and `#project`\n";
+    std::fs::write(v.join("A.md"), a).unwrap();
+    std::fs::write(v.join("B.md"), "#project b\n").unwrap();
+
+    // --dry-run says what would change and changes nothing.
+    let out = mosaic(
+        v,
+        &["tags", "rename", "#project", "work", "--dry-run"],
+        None,
+    );
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stdout.starts_with(
+            "would rename #project to #work, with 1 nested tag (#project/alpha): 3 in 2 notes"
+        ),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("     2  A.md"), "{}", out.stdout);
+    assert_eq!(std::fs::read_to_string(v.join("A.md")).unwrap(), a);
+
+    let renamed = json(v, &["tags", "rename", "project", "work"]);
+    assert_eq!(renamed["changed"], serde_json::json!(["A.md", "B.md"]));
+    assert_eq!(renamed["occurrences"], 3);
+    assert_eq!(
+        std::fs::read_to_string(v.join("A.md")).unwrap(),
+        "---\ntags: [work, keep]\n---\n#work/alpha and `#project`\n"
+    );
+    let tags = mosaic(v, &["tags"], None).stdout;
+    assert!(
+        tags.contains("#work  2") && !tags.contains("#project"),
+        "{tags}"
+    );
+    // The activity names the operation each change belongs to.
+    let operation = renamed["operation"].as_i64().unwrap().to_string();
+    let activity = mosaic(v, &["activity"], None).stdout;
+    assert!(
+        activity.contains(&format!(
+            "[operation {operation}: Renamed #project to #work, 2 notes]"
+        )),
+        "{activity}"
+    );
+
+    let out = mosaic(v, &["tags", "undo", &operation], None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stdout
+            .starts_with("undone: Renamed #project to #work (2 notes)"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(std::fs::read_to_string(v.join("A.md")).unwrap(), a);
+
+    // A name that can't be a tag is refused; a tag nobody uses is not found (exit code 2).
+    let out = mosaic(v, &["tags", "rename", "project", "two words"], None);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(out.stderr.contains("can't be a tag"), "{}", out.stderr);
+    assert_eq!(mosaic(v, &["tags", "rename", "nowhere", "x"], None).code, 2);
+    // The same name: nothing to do, and it says so.
+    let out = mosaic(v, &["tags", "rename", "project", "#project"], None);
+    assert!(out.stdout.starts_with("nothing to do"), "{}", out.stdout);
+}
+
+#[test]
 fn a_stale_hash_is_a_conflict_with_exit_code_3() {
     let dir = fixture();
     let v = dir.path();

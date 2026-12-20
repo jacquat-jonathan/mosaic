@@ -21,7 +21,9 @@ mod tessera;
 mod update;
 mod window_state;
 
-use mosaic_core::api::{Mention, Outline, Renamed};
+use mosaic_core::api::{
+    Mention, OperationUndone, Outline, Renamed, TagFile, TagRenamePreview, TagRenamed,
+};
 use mosaic_core::history::{UnfinishedRename, Version};
 use mosaic_core::index::{Backlink, LinkGraph, SearchHit, TagCount};
 use mosaic_core::settings::{AgentRule, Settings};
@@ -943,6 +945,44 @@ fn tags(state: State<AppState>) -> CmdResult<Vec<TagCount>> {
     state.get()?.tags()
 }
 
+/// What renaming the tag `from` to `to` would change (see `FileService::preview_tag_rename`).
+#[tauri::command(async)]
+#[specta::specta]
+fn preview_tag_rename(
+    state: State<AppState>,
+    from: String,
+    to: String,
+) -> CmdResult<TagRenamePreview> {
+    state.get()?.files.preview_tag_rename(&from, &to)
+}
+
+/// Renames a tag in every note. `files` are the preview's: a note that changed since is skipped.
+#[tauri::command(async)]
+#[specta::specta]
+fn rename_tag(
+    state: State<AppState>,
+    from: String,
+    to: String,
+    files: Vec<TagFile>,
+    generation: String,
+) -> CmdResult<TagRenamed> {
+    state
+        .get_for(&generation)?
+        .files
+        .rename_tag(&from, &to, Some(&files))
+}
+
+/// Undoes every change of one operation (a tag rename) together.
+#[tauri::command(async)]
+#[specta::specta]
+fn undo_operation(
+    state: State<AppState>,
+    id: i64,
+    generation: String,
+) -> CmdResult<OperationUndone> {
+    state.get_for(&generation)?.files.undo_operation(id)
+}
+
 #[tauri::command(async)]
 #[specta::specta]
 fn aliases(state: State<AppState>) -> CmdResult<Vec<(String, String)>> {
@@ -1276,6 +1316,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             restore_version,
             ai_activity,
             undo_change,
+            undo_operation,
             absolute_path,
             assets::asset_path,
             open_in_default_app,
@@ -1290,6 +1331,8 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             backlinks,
             link_graph,
             tags,
+            preview_tag_rename,
+            rename_tag,
             aliases,
             outline,
             cli_info,

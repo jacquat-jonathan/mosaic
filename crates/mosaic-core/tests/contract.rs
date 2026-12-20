@@ -284,6 +284,21 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
         )?),
         "file_history" => json!(ws.files.history(&path(), 50)?),
         "undo_change" => json!(ws.files.undo(a["id"].as_i64().unwrap())?),
+        "undo_operation" => json!(ws.files.undo_operation(a["id"].as_i64().unwrap())?),
+        "preview_tag_rename" => json!(
+            ws.files
+                .preview_tag_rename(&s("from").unwrap(), &s("to").unwrap())?
+        ),
+        "rename_tag" => json!(
+            ws.files.rename_tag(
+                &s("from").unwrap(),
+                &s("to").unwrap(),
+                Some(
+                    &serde_json::from_value::<Vec<mosaic_core::api::TagFile>>(a["files"].clone())
+                        .unwrap()
+                )
+            )?
+        ),
         "query_notes" => json!(ws.query(&s("query").unwrap())?),
         "import_file" => json!(
             ws.files.import(

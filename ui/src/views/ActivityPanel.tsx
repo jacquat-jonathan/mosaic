@@ -1,10 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Eye, FilePenLine, FilePlus2, FileX2, FolderInput, History as HistoryIcon, Inbox, Undo2 } from "lucide-react";
+import {
+  Eye,
+  FilePenLine,
+  FilePlus2,
+  FileX2,
+  FolderInput,
+  History as HistoryIcon,
+  Inbox,
+  Tags,
+  Undo2,
+} from "lucide-react";
 import { Button, Notice } from "../design-system/components";
 import { ChangeRow } from "../design-system/patterns";
 import { api, onVaultChanged } from "../ipc/api";
 import { errorMessage, type Proposal, type Version } from "../ipc/types";
 import { useReview } from "../state/review";
+import { reloadClean, skippedText } from "../state/tagRename";
 import { ReviewModal, proposalWho } from "./ReviewModal";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
@@ -166,10 +177,13 @@ function Activity({ root, onHistory }: { root?: string; onHistory(version: Versi
   useEffect(() => {
     if (busy === null && undoOpener.current) {
       if (undoOpener.current.isConnected) {
+        // An undone change keeps focus on its row's history; an undone operation has none, and its
+        // undo is the newest entry: focus goes to the first thing in the list that can be pressed.
         const target = (undoOpener.current as HTMLButtonElement).disabled
-          ? undoOpener.current
+          ? (undoOpener.current
               .closest(".mds-change-row")
-              ?.querySelector<HTMLButtonElement>('button[aria-label="File history"]')
+              ?.querySelector<HTMLButtonElement>('button[aria-label="File history"]') ??
+            undoOpener.current.closest('[role="list"]')?.querySelector<HTMLButtonElement>("button:not(:disabled)"))
           : undoOpener.current;
         target?.focus({ preventScroll: true });
       }
@@ -183,8 +197,15 @@ function Activity({ root, onHistory }: { root?: string; onHistory(version: Versi
     setBusy(version.id);
     setProblem(null);
     try {
-      await api.undoChange(version.id);
+      // An operation (a tag renamed across the vault) is undone whole: every note it changed.
+      const whole = version.operation ? await api.undoOperation(version.operation.id) : null;
+      if (!whole) await api.undoChange(version.id);
       if (!current()) return;
+      if (whole) {
+        reloadClean(whole.restored);
+        void useVault.getState().refresh();
+        if (whole.skipped.length) setProblem({ id: version.id, message: skippedText(whole.skipped) });
+      }
       setUndone((previous) => new Set(previous).add(version.id));
       await load();
     } catch (cause) {
@@ -219,13 +240,38 @@ function Activity({ root, onHistory }: { root?: string; onHistory(version: Versi
       {!items.length ? (
         <Notice>
           No changes by AI agents yet. When an agent (or the <code>mosaic</code> command) creates, edits, moves or
-          deletes a file, it shows up here, with one-click undo.
+          deletes a file, it shows up here, with one-click undo. So does a tag you rename across the vault.
         </Notice>
       ) : (
         <div role="list">
           {items.map((version) => {
             const gone = version.action === "deleted",
               Icon = changeIcon(version.action);
+            const operation = version.operation;
+            if (operation)
+              return (
+                <ChangeRow
+                  key={version.id}
+                  rowProps={{ role: "listitem" }}
+                  icon={<Tags size={16} aria-hidden="true" />}
+                  name={operation.summary}
+                  path=""
+                  actor={who(version)}
+                  action={`${operation.changes} ${operation.changes === 1 ? "note" : "notes"}`}
+                  time={stamp(version.time)}
+                  notice={problem?.id === version.id && <Notice tone="error">{problem.message}</Notice>}
+                >
+                  <Button
+                    variant="secondary"
+                    disabled={busy !== null || undone.has(version.id)}
+                    title={undone.has(version.id) ? "Undone" : "Undo it in every note it changed"}
+                    onClick={(event) => void undo(version, event.currentTarget)}
+                  >
+                    <Undo2 aria-hidden="true" />
+                    {busy === version.id ? "Undoing…" : undone.has(version.id) ? "Undone" : "Undo"}
+                  </Button>
+                </ChangeRow>
+              );
             return (
               <ChangeRow
                 key={version.id}

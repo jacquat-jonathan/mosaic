@@ -117,3 +117,44 @@ test("serializes undo, announces conflicts and retains history as recovery", asy
   await waitFor(() => expect(within(row).getByRole("button", { name: "Undone" })).toHaveProperty("disabled", true));
   expect(document.activeElement).toBe(within(row).getByRole("button", { name: "File history" }));
 });
+
+test("an operation is one row, undone whole with one Undo, and says what it left", async () => {
+  const renamed: Version = {
+    ...version(7),
+    source: "app",
+    actor: null,
+    operation: { id: 3, summary: "Renamed #draft to #idea", changes: 12 },
+  };
+  const undid: Version = {
+    ...renamed,
+    id: 9,
+    operation: { id: 4, summary: "Undid: Renamed #draft to #idea", changes: 11 },
+  };
+  vi.spyOn(ipc.api, "aiActivity")
+    .mockResolvedValueOnce([renamed, version(1)])
+    .mockResolvedValue([undid, renamed]);
+  const undoOperation = vi.spyOn(ipc.api, "undoOperation").mockResolvedValue({
+    summary: "Renamed #draft to #idea",
+    restored: ["Notes/A.md"],
+    skipped: [{ path: "Notes/B.md", error: "it changed again since" }],
+    proposed: [],
+    bookmarks: 0,
+    operation: 4,
+  });
+  const undoChange = vi.spyOn(ipc.api, "undoChange");
+  const refresh = vi.spyOn(useVault.getState(), "refresh").mockResolvedValue();
+  render(<ActivityPanel />);
+  const row = (await screen.findByText("Renamed #draft to #idea")).closest(".mds-change-row")! as HTMLElement;
+  expect(row.textContent).toContain("You · 12 notes");
+  // The operation has no one file: no file to open, no single history.
+  expect(within(row).queryByRole("button", { name: "File history" })).toBeNull();
+  fireEvent.click(within(row).getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(within(row).getByRole("button", { name: "Undone" })).toHaveProperty("disabled", true));
+  expect(undoOperation).toHaveBeenCalledWith(3);
+  expect(undoChange).not.toHaveBeenCalled();
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("alert").textContent).toBe("1 note was left as it is: Notes/B.md (it changed again since).");
+  // The undo is the newest entry, and focus lands on it: pressing it does the rename again.
+  const again = screen.getByText("Undid: Renamed #draft to #idea").closest(".mds-change-row")! as HTMLElement;
+  expect(document.activeElement).toBe(within(again).getByRole("button", { name: "Undo" }));
+});

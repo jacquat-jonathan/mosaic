@@ -121,6 +121,39 @@ pub struct Version {
     /// continues that run's workflow chain from a note it created, however it created it.
     #[serde(skip)]
     pub run: Option<u64>,
+    /// The operation the change is part of, when it was one of several made together (a tag
+    /// renamed across the vault): `FileService::undo_operation` undoes them as one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation: Option<Operation>,
+}
+
+/// Several changes made together, undone together (see `Version::operation`).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct Operation {
+    pub id: i64,
+    /// What it did, for a list of changes: "Renamed #old to #new".
+    pub summary: String,
+    /// How many changes it made (the activity log lists it once, by its newest).
+    pub changes: usize,
+}
+
+thread_local! {
+    /// The operation whose changes this thread is recording (see `within_operation`).
+    static OPERATION: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `work`; every version this thread records meanwhile belongs to operation `id`. Per
+/// thread, so a save made by another request at the same moment stays out of it.
+pub(crate) fn within_operation<T>(id: i64, work: impl FnOnce() -> T) -> T {
+    struct Reset(Option<i64>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            OPERATION.with(|op| op.set(self.0));
+        }
+    }
+    let _reset = Reset(OPERATION.with(|op| op.replace(Some(id))));
+    work()
 }
 
 pub struct History {
@@ -350,6 +383,9 @@ impl History {
              CREATE TABLE IF NOT EXISTS renames (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, from_path TEXT NOT NULL, to_path TEXT NOT NULL,
                 sources TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER);
+             CREATE TABLE IF NOT EXISTS operations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, summary TEXT NOT NULL, detail TEXT,
+                time INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS maintenance (key TEXT PRIMARY KEY, value INTEGER NOT NULL);",
         )
         .map_err(sql_err)?;
@@ -374,6 +410,8 @@ impl History {
             // created (or recreated after a deletion) at a path. Older versions count as one file
             // per path (the backfill below, run until no version lacks one).
             ("versions", "lineage", "INTEGER"),
+            // After 1.2.0: the operation a change is part of (see `Operation`).
+            ("versions", "op", "INTEGER"),
         ];
         let has = |table: &str, col: &str| -> Result<bool> {
             conn.query_row(
@@ -420,6 +458,11 @@ impl History {
             }
             tx.commit().map_err(sql_err)?;
         }
+        // Only an operation's changes are in it, so the activity log finds them without a scan.
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS versions_op ON versions(op) WHERE op IS NOT NULL",
+        )
+        .map_err(sql_err)?;
         let h = History {
             conn,
             run: None,
@@ -444,11 +487,18 @@ impl History {
             run: r
                 .get::<_, Option<i64>>(9)?
                 .and_then(|run| u64::try_from(run).ok()),
+            operation: match (r.get::<_, Option<i64>>(10)?, r.get(11)?) {
+                (Some(id), Some(summary)) => Some(Operation {
+                    id,
+                    summary,
+                    changes: r.get::<_, i64>(12)? as usize,
+                }),
+                _ => None,
+            },
         })
     }
 
-    const COLUMNS: &'static str =
-        "id, path, time, source, actor, action, hash, size, from_path, run";
+    const COLUMNS: &'static str = "id, path, time, source, actor, action, hash, size, from_path, run, op, (SELECT summary FROM operations WHERE operations.id = versions.op), (SELECT COUNT(*) FROM versions members WHERE members.op = versions.op)";
 
     /// The newest version of `path` that has content (not a rename marker).
     pub fn latest(&self, path: &str) -> Result<Option<Version>> {
@@ -540,6 +590,9 @@ impl History {
             if action == Action::Edited
                 && *source == Source::App
                 && v.source == "app"
+                // An operation's change stays its own version, so undoing it undoes only that.
+                && v.operation.is_none()
+                && OPERATION.with(|op| op.get()).is_none()
                 && (v.action == "edited" || v.action == "created")
                 && now_ms() - self.started(v.id)? < COALESCE_MS
                 && !self.is_pending_base(path, &v.hash)?
@@ -603,9 +656,10 @@ impl History {
         // A new file's lineage is its first version's id, set in the same statement.
         self.conn
             .execute(
-                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path, run, lineage) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-                    COALESCE(?11, (SELECT seq FROM sqlite_sequence WHERE name = 'versions'), 0) + (?11 IS NULL))",
-                params![path, now_ms(), source.as_str(), actor, action.as_str(), hash, content.map_or(0, |c| c.len() as i64), content, from, self.run.and_then(|run| i64::try_from(run).ok()), lineage],
+                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path, run, lineage, op) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                    COALESCE(?11, (SELECT seq FROM sqlite_sequence WHERE name = 'versions'), 0) + (?11 IS NULL), ?12)",
+                // A "before" version is the file as it was, not part of what the operation did.
+                params![path, now_ms(), source.as_str(), actor, action.as_str(), hash, content.map_or(0, |c| c.len() as i64), content, from, self.run.and_then(|run| i64::try_from(run).ok()), lineage, OPERATION.with(|op| op.get()).filter(|_| action != Action::Before)],
             )
             .map_err(sql_err)?;
         Ok(())
@@ -832,7 +886,80 @@ impl History {
             .map_err(sql_err)
     }
 
-    /// Changes made by agents and the command line, newest first: the AI activity log.
+    /// Starts an operation: several changes recorded together (see `within_operation`) and undone
+    /// together. `detail` is what else undoing it needs, as JSON.
+    pub fn begin_operation(&self, summary: &str, detail: &serde_json::Value) -> Result<i64> {
+        self.conn
+            .execute(
+                "INSERT INTO operations (summary, detail, time) VALUES (?1, ?2, ?3)",
+                params![summary, detail.to_string(), now_ms()],
+            )
+            .map_err(sql_err)?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Forgets an operation that changed nothing.
+    pub fn cancel_operation(&self, id: i64) -> Result<()> {
+        self.conn
+            .execute(
+                "DELETE FROM operations WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM versions WHERE op = ?1)",
+                [id],
+            )
+            .map_err(sql_err)?;
+        Ok(())
+    }
+
+    /// An operation's summary and detail.
+    pub fn operation(&self, id: i64) -> Result<Option<(Operation, serde_json::Value)>> {
+        self.conn
+            .query_row(
+                "SELECT summary, detail FROM operations WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?)),
+            )
+            .optional()
+            .map_err(sql_err)
+            .map(|found| {
+                found.map(|(summary, detail)| {
+                    let detail = detail
+                        .and_then(|d| serde_json::from_str(&d).ok())
+                        .unwrap_or_default();
+                    let changes = self
+                        .conn
+                        .query_row("SELECT COUNT(*) FROM versions WHERE op = ?1", [id], |r| {
+                            r.get::<_, i64>(0)
+                        })
+                        .unwrap_or(0) as usize;
+                    (
+                        Operation {
+                            id,
+                            summary,
+                            changes,
+                        },
+                        detail,
+                    )
+                })
+            })
+    }
+
+    /// The changes an operation made, oldest first.
+    pub fn operation_versions(&self, id: i64) -> Result<Vec<Version>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT {} FROM versions WHERE op = ?1 ORDER BY id",
+                Self::COLUMNS
+            ))
+            .map_err(sql_err)?;
+        stmt.query_map([id], Self::row)
+            .map_err(sql_err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(sql_err)
+    }
+
+    /// Changes made by agents and the command line, newest first: the AI activity log. An
+    /// operation is in it whoever made it, so it can be undone from there, and once: by its newest
+    /// change (`Operation::changes` says how many it made).
     pub fn activity(&self, limit: usize) -> Result<Vec<Version>> {
         self.activity_since(limit, None)
     }
@@ -842,7 +969,7 @@ impl History {
         let mut stmt = self
             .conn
             .prepare_cached(&format!(
-                "SELECT {} FROM versions WHERE source IN ('agent', 'cli') AND action != 'before' AND (?2 IS NULL OR time >= ?2) ORDER BY id DESC LIMIT ?1",
+                "SELECT {} FROM versions WHERE (source IN ('agent', 'cli') OR op IS NOT NULL) AND action != 'before' AND (?2 IS NULL OR time >= ?2) AND (op IS NULL OR id = (SELECT MAX(members.id) FROM versions members WHERE members.op = versions.op)) ORDER BY id DESC LIMIT ?1",
                 Self::COLUMNS
             ))
             .map_err(sql_err)?;
@@ -897,6 +1024,12 @@ impl History {
         self.conn
             .execute(
                 "DELETE FROM renames WHERE finished IS NOT NULL AND finished < ?1",
+                [cutoff],
+            )
+            .map_err(sql_err)?;
+        self.conn
+            .execute(
+                "DELETE FROM operations WHERE time < ?1 AND NOT EXISTS (SELECT 1 FROM versions WHERE op = operations.id)",
                 [cutoff],
             )
             .map_err(sql_err)?;
@@ -959,6 +1092,7 @@ mod tests {
             let mut h = History::open_at(&db).unwrap();
             assert!(has(&h, "renames", "moved") && has(&h, "versions", "run"));
             assert!(has(&h, "versions", "started") && has(&h, "versions", "lineage"));
+            assert!(has(&h, "versions", "op"));
             let old = h.list("a.md", 5).unwrap()[0].clone();
             assert_eq!(old.run, None);
             assert_eq!(h.lineage_of(old.id).unwrap(), Some(old.id));
@@ -1553,6 +1687,65 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("b.md", "deleted"), ("a.md", "edited")]
         );
+    }
+
+    #[test]
+    fn an_operations_changes_stay_apart_are_found_together_and_listed_once() {
+        let h = h();
+        let edit = |path: &str, text: &str| {
+            h.record(
+                path,
+                Some(text),
+                text,
+                &Source::App,
+                None,
+                Action::Edited,
+                None,
+            )
+            .unwrap()
+        };
+        edit("a.md", "a1");
+        let op = h
+            .begin_operation(
+                "Renamed #old to #new",
+                &serde_json::json!({ "bookmarks": [] }),
+            )
+            .unwrap();
+        within_operation(op, || {
+            // Not folded into the app's edit a moment ago: the operation's change is its own.
+            edit("a.md", "a2");
+            edit("b.md", "b2");
+            // The text kept from before a change is not something the operation did.
+            h.keep_before("c.md", "c1", "c1", &Source::App).unwrap();
+        });
+        // After it, an edit is not folded into the operation's either.
+        edit("b.md", "b3");
+        assert_eq!(h.list("a.md", 10).unwrap().len(), 2);
+        assert_eq!(h.list("b.md", 10).unwrap().len(), 2);
+
+        let members = h.operation_versions(op).unwrap();
+        let paths: Vec<&str> = members.iter().map(|v| v.path.as_str()).collect();
+        assert_eq!(paths, ["a.md", "b.md"]);
+        let (operation, detail) = h.operation(op).unwrap().unwrap();
+        assert_eq!(operation.summary, "Renamed #old to #new");
+        assert_eq!(operation.changes, 2);
+        assert_eq!(detail["bookmarks"], serde_json::json!([]));
+
+        // The activity log has the operation once, by its newest change, though the app made it;
+        // the app's other edits stay out.
+        let acts = h.activity(10).unwrap();
+        assert_eq!(acts.len(), 1, "{acts:?}");
+        assert_eq!(acts[0].path, "b.md");
+        assert_eq!(acts[0].operation, Some(operation));
+
+        // An operation that changed nothing is forgotten; one with changes is not.
+        let empty = h
+            .begin_operation("Renamed #x to #y", &serde_json::json!({}))
+            .unwrap();
+        h.cancel_operation(empty).unwrap();
+        h.cancel_operation(op).unwrap();
+        assert!(h.operation(empty).unwrap().is_none());
+        assert!(h.operation(op).unwrap().is_some());
     }
 
     #[test]

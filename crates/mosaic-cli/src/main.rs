@@ -169,8 +169,11 @@ enum Cmd {
         #[arg(short, long, default_value_t = 10)]
         limit: usize,
     },
-    /// All tags with counts.
-    Tags,
+    /// All tags with counts. `tags rename <old> <new>` renames one in every note.
+    Tags {
+        #[command(subcommand)]
+        cmd: Option<TagsCmd>,
+    },
     /// Title, headings, frontmatter, links and backlinks of a file.
     Outline { path: String },
     /// Versions of a file kept by Mosaic, newest first.
@@ -426,6 +429,123 @@ fn vault_path(flag: Option<PathBuf>) -> Result<PathBuf> {
 }
 
 /// `12  2026-10-02 14:03  edited  agent (claude-code)  Notes/Plan.md`
+#[derive(Subcommand)]
+enum TagsCmd {
+    /// Rename a tag in every note: frontmatter tags and inline #tags, with the tags nested under
+    /// it. When the new name is a tag already in use, the two merge.
+    Rename {
+        /// The tag to rename, with or without `#` (quote it with: '#old').
+        from: String,
+        /// Its new name.
+        to: String,
+        /// Say what would change, change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Undo a tag rename: every note it changed goes back (the id `tags rename` printed, or the
+    /// operation shown in `activity`).
+    Undo { operation: i64 },
+}
+
+/// "1 note", "3 notes".
+fn notes(n: usize) -> String {
+    format!("{n} note{}", if n == 1 { "" } else { "s" })
+}
+
+/// The lines of a tag rename's result about what it left alone or changed besides notes.
+fn left_alone(
+    skipped: &[mosaic_core::api::FailedLink],
+    proposed: usize,
+    bookmarks: usize,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    if bookmarks > 0 {
+        lines.push(format!("saved searches updated: {bookmarks}"));
+    }
+    if proposed > 0 {
+        lines.push(format!(
+            "proposed: {} waiting for the person's review in the Mosaic app",
+            notes(proposed)
+        ));
+    }
+    for s in skipped {
+        lines.push(format!("skipped {}: {}", s.path, s.error));
+    }
+    lines
+}
+
+/// "merge #a into #b" or "rename #a to #b" (`done`: "merged", "renamed"), with the nested tags
+/// that follow.
+fn tag_change(done: bool, merge: bool, from: &str, to: &str, nested: &[String]) -> String {
+    let d = if done { "d" } else { "" };
+    let mut line = if merge {
+        format!("merge{d} #{from} into #{to}")
+    } else {
+        format!("rename{d} #{from} to #{to}")
+    };
+    if !nested.is_empty() {
+        line.push_str(&format!(
+            ", with {} nested tag{} ({})",
+            nested.len(),
+            if nested.len() == 1 { "" } else { "s" },
+            nested
+                .iter()
+                .map(|t| format!("#{t}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    line
+}
+
+fn tag_preview_text(p: &mosaic_core::api::TagRenamePreview) -> String {
+    if p.unchanged {
+        return format!("nothing to do: every note already spells it #{}", p.to);
+    }
+    let occurrences: usize = p.files.iter().map(|f| f.occurrences).sum();
+    let mut lines = vec![format!(
+        "would {}: {occurrences} in {}",
+        tag_change(false, p.merge, &p.from, &p.to, &p.nested),
+        notes(p.files.len())
+    )];
+    if p.merge {
+        lines.push(format!(
+            "{} already {} #{}",
+            notes(p.notes_with_target),
+            if p.notes_with_target == 1 {
+                "has"
+            } else {
+                "have"
+            },
+            p.to
+        ));
+    }
+    lines.extend(
+        p.files
+            .iter()
+            .map(|f| format!("{:>6}  {}", f.occurrences, f.path)),
+    );
+    lines.extend(left_alone(&p.skipped, 0, p.bookmarks));
+    lines.join("\n")
+}
+
+fn tag_renamed_text(r: &mosaic_core::api::TagRenamed) -> String {
+    if r.unchanged {
+        return format!("nothing to do: every note already spells it #{}", r.to);
+    }
+    let mut lines = vec![format!(
+        "{}: {} in {}",
+        tag_change(true, r.merge, &r.from, &r.to, &r.nested),
+        r.occurrences,
+        notes(r.changed.len())
+    )];
+    lines.extend(left_alone(&r.skipped, r.proposed.len(), r.bookmarks));
+    if let Some(id) = r.operation {
+        lines.push(format!("Undo it with `mosaic tags undo {id}`."));
+    }
+    lines.join("\n")
+}
+
 fn version_line(v: &mosaic_core::history::Version) -> String {
     let time = chrono_like(v.time);
     let who = match &v.actor {
@@ -436,7 +556,17 @@ fn version_line(v: &mosaic_core::history::Version) -> String {
         Some(from) => format!("{from} → {}", v.path),
         None => v.path.clone(),
     };
-    format!("{:>6}  {time}  {:<8}  {who:<22}  {what}", v.id, v.action)
+    let line = format!("{:>6}  {time}  {:<8}  {who:<22}  {what}", v.id, v.action);
+    match &v.operation {
+        // One of several changes made together: `mosaic tags undo <id>` undoes them all.
+        Some(op) => format!(
+            "{line}  [operation {}: {}, {}]",
+            op.id,
+            op.summary,
+            notes(op.changes)
+        ),
+        None => line,
+    }
 }
 
 /// "just now", "5 min ago", "3 h ago", then "2026-10-02 14:03 UTC" (no date crate needed).
@@ -766,7 +896,7 @@ fn run(cli: Cli) -> Result<()> {
             | Cmd::CarryOver { .. }
             | Cmd::Backlinks { .. }
             | Cmd::Similar { .. }
-            | Cmd::Tags
+            | Cmd::Tags { .. }
             | Cmd::Outline { .. }
             | Cmd::Rename { .. }
             | Cmd::Move { .. }
@@ -1092,11 +1222,36 @@ fn run(cli: Cli) -> Result<()> {
                 .collect::<Vec<_>>()
                 .join("\n")
         }),
-        Cmd::Tags => print(json, &ws.tags()?, |tags| {
+        Cmd::Tags { cmd: None } => print(json, &ws.tags()?, |tags| {
             tags.iter()
                 .map(|t| format!("#{}  {}", t.tag, t.count))
                 .collect::<Vec<_>>()
                 .join("\n")
+        }),
+        Cmd::Tags {
+            cmd: Some(TagsCmd::Rename { from, to, dry_run }),
+        } => {
+            if dry_run {
+                let preview = ws.files.preview_tag_rename(&from, &to)?;
+                print(json, &preview, tag_preview_text)
+            } else {
+                let renamed = ws.files.rename_tag(&from, &to, None)?;
+                print(json, &renamed, tag_renamed_text)
+            }
+        }
+        Cmd::Tags {
+            cmd: Some(TagsCmd::Undo { operation }),
+        } => print(json, &ws.files.undo_operation(operation)?, |u| {
+            let mut lines = vec![format!(
+                "undone: {} ({})",
+                u.summary,
+                notes(u.restored.len())
+            )];
+            lines.extend(left_alone(&u.skipped, u.proposed.len(), u.bookmarks));
+            if let Some(id) = u.operation {
+                lines.push(format!("Do it again with `mosaic tags undo {id}`."));
+            }
+            lines.join("\n")
         }),
         Cmd::Outline { path } => print(json, &ws.links.outline(&path)?, |o| {
             serde_json::to_string_pretty(o).unwrap_or_default()

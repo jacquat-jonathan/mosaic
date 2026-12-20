@@ -146,6 +146,13 @@ write the annotation by hand.
   `fix_links` again. A workflow limited by `may-change` that renames or moves a note gets the same
   result: links in notes outside its folders are proposed, not changed, and listed in
   `proposed_links_in`; the move itself happens.
+- `rename_tag` renames a tag in every note, frontmatter `tags` and inline `#tags` alike, with the tags
+  nested under it (`project/alpha` follows `project`). When the new name is a tag already in use the two
+  merge (`merge` is true) and a note keeps it once. Tags in code, URLs and link targets are not tags and
+  stay. Call it with `dry_run` first: it lists the notes and how many tags change in each, without
+  writing. Don't patch notes one by one for this. Notes you may not change are in `skipped` with the
+  reason; notes in folders the person reviews are in `proposed`. `operation` in the result undoes the
+  whole rename with `undo_operation`.
 
 ## History and undo
 
@@ -155,7 +162,9 @@ agents and the command line, newest first; with `since` (a date like `2026-10-04
 local time, or an RFC 3339 time), only those made at or after it. `undo_change` reverses one of them (an edit, a new file, a
 deletion or a move). Undoing is a change like any other: in a folder the person reviews, or outside the
 folders you may change, it becomes a proposal. It is refused with `conflict` when the file changed
-again since.
+again since. A tag rename is one entry there, with `operation` (`id`, `summary`, how many `changes`):
+`undo_operation` with that id puts every note it changed back in one call, skipping (and listing) those
+that changed again since; its own `operation` redoes the rename.
 
 ## Search index
 

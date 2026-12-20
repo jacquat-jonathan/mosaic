@@ -2,7 +2,7 @@
 
 import type { Version } from "../types";
 import { M, type MockVersion } from "./state";
-import { files, hash } from "./files";
+import { files, err, hash, write } from "./files";
 
 export function track(
   path: string,
@@ -21,6 +21,8 @@ export function track(
     size: content?.length ?? 0,
     from_path: null,
     content,
+    // Like the core: a change made within an operation belongs to it; the text kept before it doesn't.
+    ...(M.operation && action !== "before" ? { operation: { ...M.operation, changes: 0 } } : {}),
     ...extra,
   });
 }
@@ -31,4 +33,30 @@ export function keepBefore(path: string) {
   if (!current) return;
   const last = M.versions.filter((v) => v.path === path).pop();
   if (!last || last.hash !== hash(current.content)) track(path, "before", current.content);
+}
+
+/** A version as a command returns it: without its text, and with how many changes its operation made. */
+export function shownVersion({ content: _content, ...version }: MockVersion): Version {
+  if (!version.operation) return version;
+  const changes = M.versions.filter((v) => v.operation?.id === version.operation?.id).length;
+  return { ...version, operation: { ...version.operation, changes } };
+}
+
+/** Undoes the change version `id` recorded and returns its path, like `FileService::undo_change`:
+ *  a file that changed again since is a conflict. */
+export function undoVersion(id: unknown): string {
+  const v = M.versions.find((x) => x.id === id);
+  if (!v) throw err("not_found", "change not found");
+  const cur = files.get(v.path);
+  if (v.action === "created") files.delete(v.path);
+  else if (v.action === "deleted") write(v.path, v.content ?? "");
+  else {
+    if (cur && hash(cur.content) !== v.hash)
+      throw { code: "conflict", message: `${v.path} changed since`, current_hash: hash(cur.content) };
+    const prev = M.versions.filter((x) => x.path === v.path && x.id < v.id && x.content !== null).pop();
+    if (!prev) throw err("invalid", "no earlier version");
+    write(v.path, prev.content ?? "");
+    track(v.path, "restored", prev.content);
+  }
+  return v.path;
 }

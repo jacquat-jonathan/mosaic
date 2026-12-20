@@ -1,0 +1,11 @@
+.mosaic-ds.tag-rename-scope .tag-rename-fields {
+  display: grid;
+  gap: var(--mds-space-7);
+  min-width: 0;
+}
+.mosaic-ds.tag-rename-scope .tag-rename-preview {
+  margin: 0;
+  min-height: 3em;
+  overflow-wrap: anywhere;
+  color: var(--mds-text-muted);
+}

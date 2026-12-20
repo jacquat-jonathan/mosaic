@@ -193,7 +193,7 @@ export const commands = {
 	makeDir: (path: string, generation: string) => __TAURI_INVOKE<null>("make_dir", { path, generation }),
 	renamePath: (from: string, to: string, generation: string) => __TAURI_INVOKE<Renamed_Serialize>("rename_path", { from, to, generation }),
 	deletePath: (path: string, generation: string) => __TAURI_INVOKE<null>("delete_path", { path, generation }),
-	fileHistory: (path: string) => __TAURI_INVOKE<Version[]>("file_history", { path }),
+	fileHistory: (path: string) => __TAURI_INVOKE<Version_Serialize[]>("file_history", { path }),
 	unlinkedMentions: (path: string) => __TAURI_INVOKE<Mention[]>("unlinked_mentions", { path }),
 	similarNotes: (path: string, limit: number | null) => __TAURI_INVOKE<SimilarNote[]>("similar_notes", { path, limit }),
 	/**
@@ -206,8 +206,10 @@ export const commands = {
 	setAgentRules: (rules: AgentRule[], generation: string) => __TAURI_INVOKE<null>("set_agent_rules", { rules, generation }),
 	versionContent: (id: number) => __TAURI_INVOKE<string>("version_content", { id }),
 	restoreVersion: (path: string, id: number, expectedHash: string | null, generation: string) => __TAURI_INVOKE<Written_Serialize>("restore_version", { path, id, expectedHash, generation }),
-	aiActivity: (limit: number | null) => __TAURI_INVOKE<Version[]>("ai_activity", { limit }),
+	aiActivity: (limit: number | null) => __TAURI_INVOKE<Version_Serialize[]>("ai_activity", { limit }),
 	undoChange: (id: number, generation: string) => __TAURI_INVOKE<string>("undo_change", { id, generation }),
+	/**  Undoes every change of one operation (a tag rename) together. */
+	undoOperation: (id: number, generation: string) => __TAURI_INVOKE<OperationUndone>("undo_operation", { id, generation }),
 	absolutePath: (path: string) => __TAURI_INVOKE<string>("absolute_path", { path }),
 	assetPath: (path: string, generation: string) => __TAURI_INVOKE<string>("asset_path", { path, generation }),
 	/**
@@ -245,6 +247,10 @@ export const commands = {
 	backlinks: (path: string) => __TAURI_INVOKE<Backlink[]>("backlinks", { path }),
 	linkGraph: () => __TAURI_INVOKE<LinkGraph>("link_graph"),
 	tags: () => __TAURI_INVOKE<TagCount[]>("tags"),
+	/**  What renaming the tag `from` to `to` would change (see `FileService::preview_tag_rename`). */
+	previewTagRename: (from: string, to: string) => __TAURI_INVOKE<TagRenamePreview>("preview_tag_rename", { from, to }),
+	/**  Renames a tag in every note. `files` are the preview's: a note that changed since is skipped. */
+	renameTag: (from: string, to: string, files: TagFile[], generation: string) => __TAURI_INVOKE<TagRenamed>("rename_tag", { from, to, files, generation }),
 	aliases: () => __TAURI_INVOKE<([string, string])[]>("aliases"),
 	outline: (path: string) => __TAURI_INVOKE<Outline>("outline", { path }),
 	cliInfo: () => __TAURI_INVOKE<CliInfo>("cli_info"),
@@ -898,6 +904,31 @@ export type MoveTask = {
 
 export type NewNoteLocation = "current" | "root" | "folder";
 
+/**  Several changes made together, undone together (see `Version::operation`). */
+export type Operation = {
+	id: number,
+	/**  What it did, for a list of changes: "Renamed #old to #new". */
+	summary: string,
+	/**  How many changes it made (the activity log lists it once, by its newest). */
+	changes: number,
+};
+
+/**  What undoing an operation did. */
+export type OperationUndone = {
+	/**  What was undone ("Renamed #old to #new"). */
+	summary: string,
+	/**  The notes put back as they were before the operation. */
+	restored: string[],
+	/**  Notes left as they are, and why (changed again since, or gone). */
+	skipped: FailedLink[],
+	/**  Notes whose undo waits for the person's review. */
+	proposed: ProposedLink[],
+	/**  Bookmarks put back. */
+	bookmarks: number,
+	/**  The undo is an operation too: undoing it does the rename again. */
+	operation: number | null,
+};
+
 export type OutLink = {
 	target: string,
 	/**  Vault path the link resolves to, or `None` if the note doesn't exist yet. */
@@ -1338,6 +1369,65 @@ export type TagCount = {
 	count: number,
 };
 
+/**
+ *  A note a tag rename changes: its hash when the preview read it, and how many tags in it take
+ *  the new name.
+ */
+export type TagFile = {
+	path: string,
+	hash: string,
+	occurrences?: number,
+};
+
+/**  What renaming a tag would do, before anything is written. */
+export type TagRenamePreview = {
+	/**  The tag as the vault spells it. */
+	from: string,
+	/**  The name its occurrences get: as typed, or as the vault already spells the tag it joins. */
+	to: string,
+	/**  Nothing to do: every note already spells the tag that way. */
+	unchanged: boolean,
+	/**  `to` is already in use: the two become one tag. */
+	merge: boolean,
+	/**  Notes that carry `to` (or a tag nested under it) before the rename. */
+	notes_with_target: number,
+	/**  Tags nested under `from`, renamed with it (`project/alpha` when `project` is renamed). */
+	nested: string[],
+	/**  The notes it changes. */
+	files: TagFile[],
+	/**  Notes that carry the tag but would be left as they are, and why. */
+	skipped: FailedLink[],
+	/**  Saved searches and queries among the bookmarks that name the tag and would follow. */
+	bookmarks: number,
+};
+
+/**  What a tag rename did. */
+export type TagRenamed = {
+	from: string,
+	to: string,
+	unchanged: boolean,
+	merge: boolean,
+	nested: string[],
+	/**  The notes that were changed. */
+	changed: string[],
+	/**  How many tags took the new name in them. */
+	occurrences: number,
+	/**
+	 *  Notes left as they were, and why: changed since the preview, read-only for the agent, or
+	 *  tags written in a way that can't be rewritten safely.
+	 */
+	skipped: FailedLink[],
+	/**  Notes whose rename waits for the person's review (an agent's, in a folder under review). */
+	proposed: ProposedLink[],
+	/**  Saved searches and queries among the bookmarks that were updated. */
+	bookmarks: number,
+	/**
+	 *  The id that undoes the whole rename (`FileService::undo_operation`), when it changed
+	 *  anything.
+	 */
+	operation: number | null,
+};
+
 /**  A task row's own fields. */
 export type TaskRow = {
 	workflow: string,
@@ -1649,7 +1739,10 @@ export type VaultSession = {
 };
 
 /**  One version of a file (its content is fetched separately with [`History::content`]). */
-export type Version = {
+export type Version = Version_Serialize | Version_Deserialize;
+
+/**  One version of a file (its content is fetched separately with [`History::content`]). */
+export type Version_Deserialize = {
 	id: number,
 	path: string,
 	/**  Milliseconds since the Unix epoch. */
@@ -1663,6 +1756,33 @@ export type Version = {
 	size: number,
 	/**  For renames: where the file came from. */
 	from_path: string | null,
+	/**
+	 *  The operation the change is part of, when it was one of several made together (a tag
+	 *  renamed across the vault): `FileService::undo_operation` undoes them as one.
+	 */
+	operation: Operation | null,
+};
+
+/**  One version of a file (its content is fetched separately with [`History::content`]). */
+export type Version_Serialize = {
+	id: number,
+	path: string,
+	/**  Milliseconds since the Unix epoch. */
+	time: number,
+	source: string,
+	/**  The agent or client name (e.g. "claude-code"), when known. */
+	actor: string | null,
+	action: string,
+	/**  Content hash (empty for renames). */
+	hash: string,
+	size: number,
+	/**  For renames: where the file came from. */
+	from_path: string | null,
+	/**
+	 *  The operation the change is part of, when it was one of several made together (a tag
+	 *  renamed across the vault): `FileService::undo_operation` undoes them as one.
+	 */
+	operation?: Operation | null,
 };
 
 export type WorkSession = {

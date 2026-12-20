@@ -79,6 +79,11 @@ class MockState {
   readonly plannerActivities: PlannerActivityEntry[] = [];
   readonly versions: MockVersion[] = [];
   nextVersion = 1;
+  /** Changes made together (a tag rename, its undo), by id: what they did and the bookmarks they replaced. */
+  readonly operations = new Map<number, { summary: string; bookmarks: [string, string][] }>();
+  nextOperation = 1;
+  /** The operation being made: the versions tracked meanwhile belong to it (like the core's `within_operation`). */
+  operation: { id: number; summary: string } | null = null;
   chatRuns = 0;
   /**
    * Hidden (dot-prefixed) files, kept apart from `files` so every other mock command treats them as

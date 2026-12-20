@@ -35,6 +35,7 @@ import { showReleaseHistory } from "./state/releaseHistory";
 import { showTour } from "./state/tour";
 import { copyNoteForConfluence, exportNoteForConfluence } from "./export/confluenceNote";
 import { requestSimilarNotes } from "./views/SimilarNotes";
+import { requestTagRename } from "./state/tagRename";
 
 /** A shortcut: `code` is `KeyboardEvent.code` (layout- and ⌥-independent), e.g. "KeyP" or "Backslash". */
 export interface Keys {
@@ -393,6 +394,7 @@ const buildCommands = (): Command[] => [
   { id: "show-files", label: "Show files", run: () => useUi.getState().setSidebarTab("files") },
   { id: "show-bookmarks", label: "Show bookmarks", run: () => useUi.getState().setSidebarTab("bookmarks") },
   { id: "show-tags", label: "Show tags", run: () => useUi.getState().setSidebarTab("tags") },
+  { id: "rename-tag", label: "Rename tag…", run: () => requestTagRename() },
   {
     id: "bookmark",
     label: "Bookmark current file / remove bookmark",

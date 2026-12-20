@@ -28,6 +28,7 @@ import { startAutomaticUpdates, startUpdateListeners } from "./state/updates";
 import "./state/settings";
 import { Picker } from "./views/Picker";
 import { NewNoteDialog } from "./views/NewNoteDialog";
+import { TagRenameDialog } from "./views/TagRenameDialog";
 import { Resizer } from "./views/Resizer";
 import { HistoryModal } from "./views/HistoryModal";
 import { ReleaseHistory } from "./views/ReleaseHistory";
@@ -133,6 +134,7 @@ export function App() {
       <QuickSwitcher />
       <Picker />
       <NewNoteDialog />
+      <TagRenameDialog />
       <HistoryModal />
       <FeatureTour />
       <UpdatePrompt />

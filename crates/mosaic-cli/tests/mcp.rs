@@ -190,14 +190,16 @@ fn fixture() -> tempfile::TempDir {
 
 /// The most bytes the tool list may put in a model's context: every tool's name, description and
 /// input schema as compact JSON. A client loads all of it into each session before the first
-/// question, so this is a ratchet. Measured at 92,840 for 115 tools; the rest is headroom for
+/// question, so this is a ratchet. Measured at 94,457 for 117 tools; the rest is headroom for
 /// small wording changes. (Raised from 91,600 for `read_files`, `read_file`'s `heading` and `lines`,
 /// `search`'s `offset` and `vault_guide`'s `topic`: each saves a session far more than its schema
 /// costs, and `--tools` now lets a client list a third of this. Raised from 93,100 for
 /// `get_open_notes` and `open_in_app`, 1,067 bytes together: they let an agent act on "this note"
-/// and show its work, which no other tool does.) To go over it, trim descriptions elsewhere or raise it on purpose in the
+/// and show its work, which no other tool does. Raised from 94,200 for `rename_tag`,
+/// `undo_operation` and the `operation` of `list_ai_activity`, 1,617 bytes together: without them
+/// renaming a tag is a patch per note, and undoing it a call per note.) To go over it, trim descriptions elsewhere or raise it on purpose in the
 /// same change, and say why. Annotations and titles are not counted: clients read them, models don't.
-const TOOL_LIST_BUDGET_BYTES: usize = 94_200;
+const TOOL_LIST_BUDGET_BYTES: usize = 95_800;
 
 #[test]
 fn the_tool_list_stays_within_its_context_budget() {
@@ -481,7 +483,7 @@ fn a_server_limited_to_some_tool_sets_offers_only_those() {
     // when a new tool changes a number here, check it went where it belongs, then update the
     // number and the sizes in the README.
     for (set, count) in [
-        ("notes", 53),
+        ("notes", 55),
         ("planner", 34),
         ("calendar", 23),
         ("workflows", 8),
@@ -3358,6 +3360,8 @@ fn links_index_and_task_tools_work_end_to_end() {
         "read_version",
         "list_ai_activity",
         "undo_change",
+        "rename_tag",
+        "undo_operation",
     ] {
         assert!(names.contains(&expected), "missing tool {expected}");
     }
@@ -3560,6 +3564,88 @@ fn note_edits_and_undo_outside_may_change_become_proposals() {
     let (_, list) = c.call("list_proposals", json!({}));
     assert_eq!(list[0]["status"], "pending");
     assert_eq!(list[0]["id"], undone["review"]);
+}
+
+#[test]
+fn a_tag_is_renamed_in_every_note_and_the_rename_undone_as_one_step() {
+    let a = "---\ntags: [project, keep]\n---\n#project/alpha and `#project`\n";
+    let (_dir, root) = vault_with(&[
+        ("A.md", a),
+        ("B.md", "Inline #project.\n"),
+        ("C.md", "#work already, and #keep\n"),
+        ("Locked/D.md", "#project locked\n"),
+        ("Private/E.md", "#project private\n"),
+    ]);
+    agent_rules(
+        &root,
+        json!([
+            { "path": "Locked", "access": "read-only" },
+            { "path": "Private", "access": "hidden" }
+        ]),
+    );
+    let mut c = Client::start(&root);
+
+    // A dry run says what would happen and writes nothing: a merge, since #work is in use.
+    let (err, preview) = c.call(
+        "rename_tag",
+        json!({ "from": "#project", "to": "work", "dry_run": true }),
+    );
+    assert!(!err, "{preview}");
+    assert_eq!(preview["dry_run"], true);
+    assert_eq!(preview["merge"], true, "{preview}");
+    assert_eq!(preview["notes_with_target"], 1);
+    assert_eq!(preview["nested"], json!(["project/alpha"]));
+    assert_eq!(
+        preview["files"],
+        json!([{ "path": "A.md", "occurrences": 2 }, { "path": "B.md", "occurrences": 1 }])
+    );
+    assert_eq!(
+        (&preview["notes"], &preview["occurrences"]),
+        (&json!(2), &json!(3))
+    );
+    // A note the agent may only read is reported; one hidden from it is not named.
+    assert_eq!(preview["skipped"].as_array().unwrap().len(), 1, "{preview}");
+    assert_eq!(preview["skipped"][0]["path"], "Locked/D.md");
+    assert!(!preview.to_string().contains("Private"), "{preview}");
+    assert_eq!(read(&root, "A.md"), a);
+
+    let (err, renamed) = c.call("rename_tag", json!({ "from": "project", "to": "work" }));
+    assert!(!err, "{renamed}");
+    assert_eq!(renamed["changed"], json!(["A.md", "B.md"]));
+    assert_eq!(renamed["occurrences"], 3);
+    assert_eq!(renamed["skipped"][0]["path"], "Locked/D.md");
+    assert_eq!(
+        read(&root, "A.md"),
+        "---\ntags: [work, keep]\n---\n#work/alpha and `#project`\n"
+    );
+    assert_eq!(read(&root, "B.md"), "Inline #work.\n");
+    assert_eq!(read(&root, "Locked/D.md"), "#project locked\n");
+    assert_eq!(read(&root, "Private/E.md"), "#project private\n");
+
+    // The activity has the rename once, as one operation, and one call undoes all of it.
+    let operation = renamed["operation"].as_i64().expect("an operation id");
+    let (_, activity) = c.call("list_ai_activity", json!({}));
+    assert_eq!(activity.as_array().unwrap().len(), 1, "{activity}");
+    assert_eq!(
+        activity[0]["operation"],
+        json!({ "id": operation, "summary": "Merged #project into #work", "changes": 2 })
+    );
+    let (err, undone) = c.call("undo_operation", json!({ "id": operation }));
+    assert!(!err, "{undone}");
+    assert_eq!(undone["restored"], json!(["A.md", "B.md"]));
+    assert_eq!(read(&root, "A.md"), a);
+    assert_eq!(read(&root, "B.md"), "Inline #project.\n");
+
+    // A name that can't be a tag, a tag nobody uses and an unknown operation are refused.
+    let (err, refused) = c.call(
+        "rename_tag",
+        json!({ "from": "project", "to": "two words" }),
+    );
+    assert!(err && refused["code"] == "invalid", "{refused}");
+    let (err, refused) = c.call("rename_tag", json!({ "from": "nowhere", "to": "x" }));
+    assert!(err && refused["code"] == "not_found", "{refused}");
+    let (err, refused) = c.call("undo_operation", json!({ "id": 4242 }));
+    assert!(err && refused["code"] == "not_found", "{refused}");
 }
 
 #[test]

@@ -2,7 +2,7 @@
 // (the dev server, Playwright, Vitest) use the in-memory mock vault when run in a plain browser; a
 // production build has no mock at all and, outside Tauri, shows an error (see `noBackend`).
 
-import type { IndexProgress, UpdateDone, Written, AgentRule, ChatEvent, RunSubject, Toolset } from "./types";
+import type { IndexProgress, UpdateDone, Written, AgentRule, ChatEvent, RunSubject, TagFile, Toolset } from "./types";
 import { errorMessage, isCoreError } from "./types";
 import {
   assetGeneration,
@@ -394,6 +394,11 @@ export const api = {
   /** Every note and the links between notes, for the graph view. */
   linkGraph: () => cmd.linkGraph(),
   tags: () => cmd.tags(),
+  /** What renaming the tag `from` to `to` would change; nothing is written. */
+  previewTagRename: (from: string, to: string) => cmd.previewTagRename(from, to),
+  /** Renames a tag in every note. `files` are the preview's: a note that changed since is skipped. */
+  renameTag: (from: string, to: string, files: TagFile[], generation = sessionGeneration()) =>
+    cmd.renameTag(from, to, files, generation),
   aliases: () => cmd.aliases(),
   cliInfo: () => cmd.cliInfo(),
   installCli: () => cmd.installCli(),
@@ -425,6 +430,8 @@ export const api = {
     cmd.restoreVersion(path, id, expectedHash, generation),
   aiActivity: () => cmd.aiActivity(null),
   undoChange: (id: number, generation = sessionGeneration()) => cmd.undoChange(id, generation),
+  /** Undoes every change of one operation (a tag rename) together. */
+  undoOperation: (id: number, generation = sessionGeneration()) => cmd.undoOperation(id, generation),
   startUpdate: () => cmd.startUpdate(),
   cancelUpdate: () => cmd.cancelUpdate(),
   finishUpdate: () => cmd.finishUpdate(),

@@ -31,6 +31,7 @@ pub mod route;
 pub mod schedule;
 pub mod settings;
 pub mod skill;
+pub mod tags;
 pub mod task_board;
 pub mod templates;
 pub mod tessera;

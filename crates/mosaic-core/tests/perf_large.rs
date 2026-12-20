@@ -1,6 +1,6 @@
 //! Whole-vault operations on large vaults (the `large` profile in scripts/performance/fixture.json):
-//! what a tree refresh, a save followed by a link lookup, the graph and a query cost at 20,000 and
-//! 50,000 notes. Generating and indexing the vault is setup and isn't timed.
+//! what a tree refresh, a save followed by a link lookup, the graph, a query and a tag rename cost
+//! at 20,000 and 50,000 notes. Generating and indexing the vault is setup and isn't timed.
 //! Run with `scripts/bench.sh`; `scripts/performance/report.mjs core` collects the MOSAIC_PERF lines.
 
 // PERFORMANCE WORKLOAD BEGIN large
@@ -114,6 +114,22 @@ fn bench_large_vault_whole_vault_operations() {
             ws.query("tag:tag3 sort:path limit:50").unwrap()
         });
         assert_eq!(rows.rows.len(), 50);
+
+        // Renaming a tag: one pass over the index for the notes that carry it (a twentieth of
+        // the vault, with seven nested tags), then only those are read, and then written.
+        let preview = timed(&format!("core.tag_rename_preview_{notes}"), || {
+            ws.files.preview_tag_rename("tag3", "renamed").unwrap()
+        });
+        assert_eq!(preview.files.len(), notes / 20);
+        assert_eq!(preview.nested.len(), 7);
+        let renamed = timed(&format!("core.tag_rename_{notes}"), || {
+            ws.files
+                .rename_tag("tag3", "renamed", Some(&preview.files))
+                .unwrap()
+        });
+        assert_eq!(renamed.changed.len(), notes / 20);
+        assert_eq!(renamed.occurrences, notes / 10);
+        assert!(renamed.skipped.is_empty());
     }
 }
 // PERFORMANCE WORKLOAD END large

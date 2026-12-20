@@ -15,6 +15,32 @@ struct SimilarArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct RenameTagArgs {
+    /// The tag to rename, with or without `#`.
+    from: String,
+    /// Its new name. A tag already in use: the two merge.
+    to: String,
+    /// Report what would change, change nothing.
+    dry_run: Option<bool>,
+}
+
+/// The most notes a tag rename lists by name; the rest are counted (`…_more`).
+const TAG_NOTES_LISTED: usize = 100;
+
+/// Cuts the list `key` of a tag rename's result to its first notes, and says how many more.
+fn cut_list(v: &mut serde_json::Value, key: &str) {
+    let Some(items) = v[key].as_array_mut() else {
+        return;
+    };
+    if items.len() > TAG_NOTES_LISTED {
+        let more = items.len() - TAG_NOTES_LISTED;
+        items.truncate(TAG_NOTES_LISTED);
+        v[format!("{key}_more")] = more.into();
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct MentionsArgs {
     /// Vault-relative path of the note whose title and aliases to look for.
     path: String,
@@ -72,6 +98,53 @@ impl MosaicMcp {
     async fn list_tags(&self) -> ToolResult {
         self.fresh();
         self.ws().tags().map_err(err).and_then(ok)
+    }
+
+    #[tool(
+        description = "Rename a tag in every note, or merge it into one already in use (merge: true): frontmatter tags and inline #tags, and the tags nested under it (from/x becomes to/x). Code, URLs and link targets stay. Folder permissions and review apply per note: skipped lists notes left alone, with the reason; proposed those waiting for review. Saved searches naming the tag follow. Returns operation, the id undo_operation takes.",
+        annotations(
+            title = "Rename or merge tag",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn rename_tag(&self, Parameters(a): Parameters<RenameTagArgs>) -> ToolResult {
+        self.fresh();
+        let ws = self.ws();
+        let mut v = if a.dry_run.unwrap_or(false) {
+            let preview = ws.files.preview_tag_rename(&a.from, &a.to).map_err(err)?;
+            let mut v = serde_json::to_value(&preview).map_err(|e| e.to_string())?;
+            v["dry_run"] = true.into();
+            v["notes"] = preview.files.len().into();
+            v["occurrences"] = preview
+                .files
+                .iter()
+                .map(|f| f.occurrences)
+                .sum::<usize>()
+                .into();
+            // The hashes are for the app's two steps; an agent's rename reads each note afresh.
+            for file in v["files"].as_array_mut().into_iter().flatten() {
+                if let Some(file) = file.as_object_mut() {
+                    file.remove("hash");
+                }
+            }
+            cut_list(&mut v, "files");
+            v
+        } else {
+            let renamed = ws.files.rename_tag(&a.from, &a.to, None).map_err(err)?;
+            let mut v = serde_json::to_value(&renamed).map_err(|e| e.to_string())?;
+            v["notes"] = renamed.changed.len().into();
+            cut_list(&mut v, "changed");
+            cut_list(&mut v, "proposed");
+            if !renamed.proposed.is_empty() {
+                v["note"] = REVIEW_NOTE.into();
+            }
+            v
+        };
+        cut_list(&mut v, "skipped");
+        ok(v)
     }
 
     #[tool(

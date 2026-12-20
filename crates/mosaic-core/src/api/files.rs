@@ -210,7 +210,7 @@ impl FileService {
 
     /// The text a line edit builds on: in a folder under review, the agent's view (its pending
     /// proposal, as `read` shows it), so a second edit extends the proposal; else the disk.
-    fn text_to_edit(&self, norm: &str) -> Result<Option<(String, String)>> {
+    pub(super) fn text_to_edit(&self, norm: &str) -> Result<Option<(String, String)>> {
         if self.in_review(norm) {
             return Ok(self.effective(norm)?.map(|(t, h, _)| (t, h)));
         }
@@ -562,6 +562,26 @@ impl FileService {
     pub fn activity_since(&self, limit: usize, since: Option<i64>) -> Result<Vec<Version>> {
         let rules = self.rules()?;
         let mut list = self.hist().activity_since(limit, since)?;
+        // An operation is listed by its newest change. For a caller some notes are hidden from,
+        // that is the newest it may see, and only those are counted.
+        if rules.iter().any(|r| r.access == Access::Hidden) {
+            for v in &mut list {
+                let Some(mut operation) = v.operation.take() else {
+                    continue;
+                };
+                let mut seen: Vec<Version> = self
+                    .hist()
+                    .operation_versions(operation.id)?
+                    .into_iter()
+                    .filter(|member| Context::visible(&rules, &member.path))
+                    .collect();
+                operation.changes = seen.len();
+                if let Some(newest) = seen.pop() {
+                    *v = newest;
+                }
+                v.operation = Some(operation);
+            }
+        }
         list.retain(|v| Context::visible(&rules, &v.path));
         self.hide_origins(&mut list)?;
         Ok(list)
@@ -620,7 +640,7 @@ impl FileService {
         Ok(undone)
     }
 
-    fn undo_change(&self, id: i64) -> Result<Undone> {
+    pub(super) fn undo_change(&self, id: i64) -> Result<Undone> {
         let missing = || Error::NotFound(format!("change {id}"));
         let v = self.hist().get(id)?.ok_or_else(missing)?;
         // A hidden file's change reads as missing, before anything could reveal its state.

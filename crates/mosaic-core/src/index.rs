@@ -1673,6 +1673,31 @@ impl Index {
         .map_err(sql_err)
     }
 
+    /// Every (path, tag) carrying one of the tags `keys` (lower case) or a tag nested under one,
+    /// by path: one pass for what a tag rename needs to know about its two tags.
+    pub fn tags_under(&self, keys: &[&str]) -> Result<Vec<(String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT path, tag FROM tags WHERE key = ?1 OR (key > ?2 AND key < ?3) ORDER BY path, rowid",
+            )
+            .map_err(sql_err)?;
+        let mut out: Vec<(String, String)> = Vec::new();
+        for key in keys {
+            let rows = stmt
+                .query_map(params![key, format!("{key}/"), format!("{key}0")], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .map_err(sql_err)?;
+            for row in rows {
+                out.push(row.map_err(sql_err)?);
+            }
+        }
+        out.sort();
+        out.dedup();
+        Ok(out)
+    }
+
     /// Notes that link to (or embed) `path`.
     pub fn backlinks(&self, path: &str) -> Result<Vec<Backlink>> {
         let files = self.file_set()?;

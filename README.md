@@ -70,6 +70,10 @@ Links you click open in your browser.
   note or onto a canvas to copy them next to it and embed them. Nothing is ever overwritten.
 - **Everyday notes:** daily notes from a template (⌘⇧D), paste images straight into a note, unlinked
   mentions with a one-click link, similar notes (by links, tags, folder and shared words) in a note's details, saved searches and structured queries in Bookmarks, a canvas from selected notes.
+- **Rename or merge tags:** in Tags, rename a tag in every note at once (its `tags` property and its
+  text, nested tags included), or merge it into another by giving it that tag's name. A preview says
+  what will change first, notes that changed meanwhile are skipped and named, and one Undo puts
+  everything back.
 - **Note templates:** Settings › Templates manages a per-vault Templates folder and inherited folder
   defaults. Every New note action offers Name, Folder and Template with a preview; choose a different
   template or Blank for that note. Markdown starters for meetings, retros, projects, analysis and
@@ -238,7 +242,8 @@ The server's tools (a test checks this list against the server):
   at once), `outline`, `search`, `query` (notes by tag, frontmatter field, date or links), `get_backlinks`, `list_tags`, `render` (a PNG of a canvas, so the agent can check
   what it drew).
 - Write: `create_file`, `edit_file`, `patch_file`, `append_to_file`, `rename`, `move_files`,
-  `copy_file`, `delete_file`, `create_folder`, `import_file`.
+  `copy_file`, `delete_file`, `create_folder`, `import_file`, `rename_tag` (a tag renamed in every
+  note, or merged into another; a dry run first says what would change).
 - Templates: `list_templates`, `render_template`, `create_note`, `get_template_config`,
   `set_template_config`, `list_template_starters`.
 - Links: `list_aliases`, `list_unlinked_mentions`, `link_mention`, `list_unfinished_renames`,
@@ -246,7 +251,8 @@ The server's tools (a test checks this list against the server):
   links, tags, folder and shared words).
 - Search index: `get_index_health`, `rebuild_index`.
 - History and review: `file_history`, `read_version`, `restore_version`, `list_ai_activity` (optionally since
-  a date or time), `undo_change` (reviewed like any change), `list_proposals`, `withdraw_proposal`.
+  a date or time), `undo_change` (reviewed like any change), `undo_operation` (a whole tag rename at once),
+  `list_proposals`, `withdraw_proposal`.
 - Bookmarks: `list_bookmarks`, `add_bookmark`, `remove_bookmark`.
 - The app's window: `get_open_notes` (the notes open in Mosaic's tabs and the one in front, so "this
   note" means something), `open_in_app` (show a note in a tab).
@@ -293,9 +299,9 @@ A test keeps them in step with the app's own list of tools that only read.
   `read_files` reads several files in one call, and `search` pages with `offset`.
 - *A connection can offer fewer tools.* A client loads the description of every tool it is offered
   into each session. `mosaic mcp --tools notes,planner` offers only those groups: `notes` (files,
-  links, history: 53 tools, about 35 KB of descriptions), `planner` (Board and to-dos: 34 tools,
+  links, history: 55 tools, about 37 KB of descriptions), `planner` (Board and to-dos: 34 tools,
   31 KB), `calendar` (events, iCal, subscriptions: 23 tools, 24 KB) and `workflows` (8 tools, 5 KB),
-  against 115 tools and 93 KB for everything. The switches under **AI › Connections** add the flag
+  against 117 tools and 94 KB for everything. The switches under **AI › Connections** add the flag
   to the Claude Code command and to Claude Desktop's entry for you. `vault_guide` is always offered.
 
 Each agent in `Agents/` is also an MCP prompt (`/mosaic:<name>` in Claude Code), and notes are MCP
@@ -320,6 +326,7 @@ mosaic similar Projects/Plan.md           # related notes, with why
 mosaic render Architecture.canvas -o map.png   # a canvas as a picture (or .svg)
 mosaic history Projects/Plan.md           # versions Mosaic kept; `mosaic restore <path> <id>` puts one back
 mosaic activity                           # what agents changed; `mosaic undo <id>` reverts one
+mosaic tags rename draft idea --dry-run   # what renaming #draft would change; without --dry-run it does (a merge if #idea exists)
 mosaic guide                              # conventions for AI agents (docs/AGENTS.md); `mosaic guide canvas` for one topic
 mosaic read Projects/Plan.md --heading Risks   # one section; or --lines 40-80
 mosaic search "release plan" --offset 20  # the next page of results

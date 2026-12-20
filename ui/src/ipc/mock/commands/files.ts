@@ -28,7 +28,7 @@ import {
   notInMock,
 } from "../files";
 import { mockInvoke } from "../invoke";
-import { track, keepBefore } from "../history";
+import { track, keepBefore, shownVersion, undoVersion } from "../history";
 import { mockDay } from "../days";
 import { vaultName } from "../vault";
 
@@ -502,7 +502,7 @@ export const filesCommands = {
     return M.versions
       .filter((v) => v.path === norm(a.path))
       .reverse()
-      .map(({ content: _c, ...v }) => v);
+      .map(shownVersion);
   },
   versionContent: async (id) => {
     const a: Record<string, unknown> = { id };
@@ -531,23 +531,7 @@ export const filesCommands = {
   },
   undoChange: async (id, generation) => {
     checkGeneration(generation);
-    const a: Record<string, unknown> = { id };
-    {
-      const v = M.versions.find((x) => x.id === a.id);
-      if (!v) throw err("not_found", "change not found");
-      const cur = files.get(v.path);
-      if (v.action === "created") files.delete(v.path);
-      else if (v.action === "deleted") write(v.path, v.content ?? "");
-      else {
-        if (cur && hash(cur.content) !== v.hash)
-          throw { code: "conflict", message: `${v.path} changed since`, current_hash: hash(cur.content) };
-        const prev = M.versions.filter((x) => x.path === v.path && x.id < v.id && x.content !== null).pop();
-        if (!prev) throw err("invalid", "no earlier version");
-        write(v.path, prev.content ?? "");
-        track(v.path, "restored", prev.content);
-      }
-      return v.path;
-    }
+    return undoVersion(id);
   },
   absolutePath: async (path) => {
     const a: Record<string, unknown> = { path };

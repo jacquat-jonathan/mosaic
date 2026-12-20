@@ -43,6 +43,8 @@ impl Host {
                 delete_path,
                 accept_proposal,
                 undo_change,
+                undo_operation,
+                rename_tag,
                 render_template,
                 create_note,
                 query_notes,
@@ -146,6 +148,11 @@ fn requests_made_for_another_activation_change_nothing() {
     stale("delete_path", json!({"path":"Note.md", "generation":""}));
     stale("accept_proposal", json!({"id":1, "generation":"0"}));
     stale("undo_change", json!({"id":1, "generation":"0"}));
+    stale("undo_operation", json!({"id":1, "generation":"0"}));
+    stale(
+        "rename_tag",
+        json!({"from":"a", "to":"b", "files":[], "generation":"0"}),
+    );
     let mut headers = tauri::http::HeaderMap::new();
     headers.insert("x-path", "Imported.png".parse().unwrap());
     headers.insert("x-generation", "0".parse().unwrap());

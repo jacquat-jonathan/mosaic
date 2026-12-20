@@ -65,7 +65,7 @@ per write:
 | Class | Tools | Without `--may-change` | With `--may-change` |
 |---|---|---|---|
 | Read | `list_*`, `get_*` (including `get_tessera_status`), `preview_ical_import`, `export_ical`, `export_planner`, `read_file`, `read_files`, `read_version`, `outline`, `search`, `query`, `similar_notes`, `tasks_by_day`, `render`, `render_template`, `file_history`, `planner_task_history`, `vault_guide` | Allowed, minus hidden folders | Same |
-| Vault file write | `create_file`, `create_note`, `edit_file`, `patch_file`, `append_to_file`, `rename`, `move_files`, `copy_file`, `delete_file`, `import_file`, `restore_version`, `carry_over`, `set_task`, `set_task_workflow`, `link_mention`, `fix_links`, `undo_change` | Direct, unless the folder is read-only (refused) or in review (becomes a proposal) | Direct only inside the listed paths; elsewhere a proposal |
+| Vault file write | `create_file`, `create_note`, `edit_file`, `patch_file`, `append_to_file`, `rename`, `move_files`, `copy_file`, `delete_file`, `import_file`, `restore_version`, `carry_over`, `set_task`, `set_task_workflow`, `link_mention`, `fix_links`, `undo_change`, `rename_tag`, `undo_operation` | Direct, unless the folder is read-only (refused) or in review (becomes a proposal) | Direct only inside the listed paths; elsewhere a proposal |
 | Empty folder | `create_folder` (and the destination `move_files` makes) | Direct, unless the folder is read-only or in review: **refused**, since an empty folder can't be proposed (a proposed file brings its folder when accepted) | Direct only inside the listed paths; elsewhere **refused** |
 | Derived index | `rebuild_index` | Direct | Direct (no scope) |
 | App-state write, scope `planner:` | `*_planner_task`, `*_planner_task_dependency`, `*_planner_event`, `*_planner_event_occurrence`, `*_planner_work_session`, `*_planner_epic`, `import_ical` | Direct | **Refused** (`denied`) unless `planner:` is listed; then direct |
@@ -80,6 +80,15 @@ files, not notes and not data the person owns. The server already writes the sam
 index-backed tool syncs it, so a rebuild needs no scope and is allowed under `--may-change`. It rebuilds
 in batches and keeps the last consistent index while it runs, so the app's searches never see it empty.
 It re-reads every file, so it is slow in a large vault, but it changes nothing the person sees.
+
+**A tag rename is many writes.** `rename_tag` rewrites each note that carries the tag through the
+normal write path, one note at a time: a note in a read-only folder is left as it is and listed under
+`skipped` with the reason, a note in a reviewed folder (or outside `--may-change`) becomes a proposal
+listed under `proposed`, and a note hidden from the agent is neither changed nor named. The saved
+searches among the bookmarks that name the tag follow only when the agent may change bookmarks (the
+`bookmarks:` scope under `--may-change`). The notes changed together are one operation in the
+history; `undo_operation` puts each back through the same path, so the same rules apply to the undo.
+With `dry_run`, `rename_tag` writes nothing.
 
 **Undo and link repair are writes.** `undo_change` restores, deletes or renames through the same
 core calls as `restore_version`, `delete_file` and `rename`, so an agent's undo outside its allowlist
@@ -413,6 +422,7 @@ names in Notes are proposals for the slice, not commitments.
 | `restore_version` | `restore_version` | |
 | `ai_activity` | `list_ai_activity` | |
 | `undo_change` | `undo_change` | through review, like any vault write |
+| `undo_operation` | `undo_operation` | each note through review, like any vault write |
 | `absolute_path` | excluded (host paths; MCP uses vault-relative paths) | |
 | `asset_path` | excluded (UI asset URLs) | |
 | `open_in_default_app` | excluded (opens an app on the person's desktop) | |
@@ -427,6 +437,8 @@ names in Notes are proposals for the slice, not commitments.
 | `backlinks` | `get_backlinks` | |
 | `link_graph` | excluded (UI drawing data: the whole vault's link graph for the graph view; agents use `get_backlinks` and `outline` per note) | |
 | `tags` | `list_tags` | |
+| `preview_tag_rename` | `rename_tag` | with `dry_run`; without the hashes: an agent's rename reads each note afresh |
+| `rename_tag` | `rename_tag` | each note through the normal write path; long lists of notes are cut to 100 and counted |
 | `aliases` | `list_aliases` | |
 | `outline` | `outline` | |
 | `cli_info` | excluded (CLI installer) | |
@@ -569,6 +581,7 @@ several ids is refused as `invalid` (exit 1) and names them; one that fits none 
 | `remove_planner_task_dependency` | `mosaic call` (task details are edited on the Board) |
 | `remove_planner_todo` | `mosaic todo remove` |
 | `rename` | `mosaic rename` |
+| `rename_tag` | `mosaic tags rename` |
 | `render` | `mosaic render` |
 | `render_template` | `mosaic template render` |
 | `reopen_planner_task` | `mosaic board reopen` |
@@ -594,6 +607,7 @@ several ids is refused as `invalid` (exit 1) and names them; one that fits none 
 | `trash_planner_event` | `mosaic call` (events are edited on the Calendar) |
 | `trash_planner_task` | `mosaic call` (task details are edited on the Board) |
 | `undo_change` | `mosaic undo` |
+| `undo_operation` | `mosaic tags undo` |
 | `update_calendar_subscription` | `mosaic call` (calendar subscriptions are set up in the app) |
 | `update_planner_epic` | `mosaic call` (epics are edited on the Board) |
 | `update_planner_event` | `mosaic call` (events are edited on the Calendar) |

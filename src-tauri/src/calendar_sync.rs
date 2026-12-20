@@ -46,8 +46,8 @@ const GOOGLE_CLIENT_ID_KEY: &str = "calendar_sync_google_client_id";
 #[derive(Default)]
 pub(crate) struct SyncState {
     shared: Arc<SyncShared>,
-    /// When the planner last changed, while a thread waits to send what changed.
-    changed: Mutex<Option<Instant>>,
+    /// The planner changes that wait to be sent, while a thread waits for their burst to end.
+    changed: Mutex<scheduler::Burst>,
     timer: AtomicBool,
 }
 
@@ -228,45 +228,39 @@ pub(crate) fn start_timer(app: &AppHandle) {
         });
 }
 
-/// The planner changed (in the app, or on disk by an agent). A few seconds after the last
-/// change of a burst, what waits to be sent is sent.
-pub(crate) fn planner_changed(app: &AppHandle, workspace: &Arc<Workspace>) {
-    let state = app.state::<AppState>();
-    let mut changed = state
+fn burst(app: &AppHandle) -> std::sync::MutexGuard<'_, scheduler::Burst> {
+    app.state::<AppState>()
+        .inner()
         .calendar_sync
         .changed
         .lock()
-        .unwrap_or_else(|lock| lock.into_inner());
-    let waiting = changed.replace(Instant::now()).is_some();
-    drop(changed);
-    if waiting {
+        .unwrap_or_else(|lock| lock.into_inner())
+}
+
+/// The planner changed (in the app, or on disk by an agent). A few seconds after the last
+/// change of a burst, and half a minute after its first at the latest, what waits to be sent
+/// is sent.
+pub(crate) fn planner_changed(app: &AppHandle) {
+    if !burst(app).changed(Instant::now()) {
         return;
     }
-    let (handle, workspace) = (app.clone(), workspace.clone());
+    let handle = app.clone();
     let spawned = std::thread::Builder::new()
         .name("mosaic-calendar-debounce".into())
         .spawn(move || {
             let app = handle;
             loop {
-                std::thread::sleep(scheduler::DEBOUNCE);
-                let state = app.state::<AppState>();
-                let mut changed = state
-                    .calendar_sync
-                    .changed
-                    .lock()
-                    .unwrap_or_else(|lock| lock.into_inner());
-                if changed.is_none_or(|at| at.elapsed() >= scheduler::DEBOUNCE) {
-                    *changed = None;
-                    break;
+                let wait = burst(&app).wait(Instant::now());
+                match wait {
+                    Some(wait) => std::thread::sleep(wait),
+                    None => break,
                 }
             }
-            // Only for the vault that is still open: a change in one that was closed waits
-            // for the timer of the next time it is open.
-            if app
-                .state::<AppState>()
-                .get()
-                .is_ok_and(|open| Arc::ptr_eq(&open, &workspace))
-            {
+            // For the vault that is open now, whichever one the burst began in. Changes made
+            // in a vault that was opened meanwhile are not held up, and those of one that was
+            // closed wait for the timer of the next time it is open: no pass is started for a
+            // vault that is no longer the open one.
+            if let Ok(workspace) = app.state::<AppState>().get() {
                 let accounts = service::outbound_accounts(&workspace.planner, &shared(&app));
                 if !accounts.is_empty() {
                     start(&app, &workspace, accounts, AskedBy::Schedule);
@@ -274,11 +268,7 @@ pub(crate) fn planner_changed(app: &AppHandle, workspace: &Arc<Workspace>) {
             }
         });
     if spawned.is_err() {
-        *app.state::<AppState>()
-            .calendar_sync
-            .changed
-            .lock()
-            .unwrap_or_else(|lock| lock.into_inner()) = None;
+        burst(app).forget();
     }
 }
 

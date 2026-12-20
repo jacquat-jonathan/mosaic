@@ -8,8 +8,9 @@
 //! - An account is due on the timer when it is running normally (or waits for something to be
 //!   set up, which the engine retries), the wait the engine set after a failure is over, and
 //!   the last pass the app started for it is at least [`INTERVAL`] ago.
-//! - A change made in Mosaic is sent by a pass of its account a few seconds later
-//!   ([`DEBOUNCE`]), under the same wait.
+//! - A change made in Mosaic is sent by a pass of its account a few seconds after the last
+//!   change of its burst ([`DEBOUNCE`]) and at most [`DEBOUNCE_LIMIT`] after the first, under
+//!   the same wait. The pass is for the vault that is open when that time comes.
 //! - A pass that ends with something still to send right away (which the engine's own waits
 //!   normally rule out) is not repeated at once: the wait before the next pass that a change
 //!   starts doubles each time, up to [`INTERVAL`]. "Sync now" and the timer are not held back.
@@ -38,6 +39,43 @@ pub(crate) const INTERVAL: Duration = Duration::minutes(15);
 const STUCK_WAIT: Duration = Duration::seconds(30);
 /// How long Mosaic waits after a change before it sends it, so that a burst of edits is one pass.
 pub(crate) const DEBOUNCE: std::time::Duration = std::time::Duration::from_secs(5);
+/// The longest a change waits for a burst of edits to end before it is sent all the same.
+pub(crate) const DEBOUNCE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// A burst of changes made in Mosaic that waits to be sent: [`DEBOUNCE`] after its last change,
+/// and no later than [`DEBOUNCE_LIMIT`] after its first, however long the edits go on.
+#[derive(Debug, Default)]
+pub(crate) struct Burst {
+    /// When the burst's first and latest change were made, while it waits.
+    changes: Option<(std::time::Instant, std::time::Instant)>,
+}
+
+impl Burst {
+    /// A change was made at `now`. `true`: nothing was waiting, and the caller starts the wait.
+    pub(crate) fn changed(&mut self, now: std::time::Instant) -> bool {
+        let first = self.changes.map(|(first, _)| first);
+        self.changes = Some((first.unwrap_or(now), now));
+        first.is_none()
+    }
+
+    /// How much longer the burst waits at `now`. `None`: it is sent now, and forgotten; the
+    /// next change starts a new one.
+    pub(crate) fn wait(&mut self, now: std::time::Instant) -> Option<std::time::Duration> {
+        let (first, last) = self.changes?;
+        let at = (last + DEBOUNCE).min(first + DEBOUNCE_LIMIT);
+        let left = at.saturating_duration_since(now);
+        if left.is_zero() {
+            self.changes = None;
+            return None;
+        }
+        Some(left)
+    }
+
+    /// Nothing waits any more (the wait could not be started).
+    pub(crate) fn forget(&mut self) {
+        self.changes = None;
+    }
+}
 
 #[derive(Debug, Default)]
 struct Slot {

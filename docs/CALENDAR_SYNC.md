@@ -1326,10 +1326,14 @@ host's tests pins it.
 - **On the timer**: an account is due when it is `active` or `needs_setup`, the engine's own
   wait (`retry_at`) is over, and the last pass the app started for it is at least
   **15 minutes** ago. A paused account and one that needs credentials are never due.
-- **After a change in Mosaic**: five seconds after the last `planner-changed`, the accounts
-  that have something to send (`sync_outbound_accounts`: no other account is asked because
-  one has work) get a pass, under the
-  same `retry_at`.
+- **After a change in Mosaic**: five seconds after the last `planner-changed` of a burst, and
+  at most thirty seconds after its first (edits that never pause, such as an agent working
+  through a list, are not held back until they stop), the accounts that have something to send
+  (`sync_outbound_accounts`: no other account is asked because one has work) get a pass, under
+  the same `retry_at`. The pass is for the vault that is open when that time comes: the wait
+  keeps no vault of its own, so changes in a vault opened during a burst are sent with it, and
+  no pass is started for a vault that was closed meanwhile (its changes go out the next time it
+  is open).
 - **The engine's waits are kept by everything the app starts by itself.** The timer and a
   change never ask the engine sooner than `retry_at` allows. "Sync now" (and "Try now") is a
   person asking: the scheduler marks the account's next pass as theirs (the one it starts, or

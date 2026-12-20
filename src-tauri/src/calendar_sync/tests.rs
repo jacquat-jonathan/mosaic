@@ -458,6 +458,49 @@ fn a_pass_that_leaves_work_to_send_at_once_is_not_repeated_in_a_loop() {
 }
 
 #[test]
+fn a_burst_of_changes_is_sent_soon_after_its_last_and_never_long_after_its_first() {
+    use super::scheduler::{Burst, DEBOUNCE, DEBOUNCE_LIMIT};
+    use std::time::{Duration as Wait, Instant};
+    let start = Instant::now();
+    let at = |seconds: u64| start + Wait::from_secs(seconds);
+    let mut burst = Burst::default();
+    assert_eq!(burst.wait(start), None, "nothing waits");
+
+    // One change: sent five seconds later. Only the first change of a burst starts the wait.
+    assert!(burst.changed(start));
+    assert!(!burst.changed(at(1)));
+    assert_eq!(burst.wait(at(1)), Some(DEBOUNCE));
+    assert_eq!(burst.wait(at(4)), Some(Wait::from_secs(2)));
+    assert_eq!(burst.wait(at(6)), None);
+    // The burst is over: the next change starts a new one.
+    assert!(burst.changed(at(7)));
+    assert_eq!(burst.wait(at(12)), None);
+
+    // Edits that never pause for five seconds (typing, an agent working through a list) are
+    // still sent: half a minute after the first of them.
+    let mut burst = Burst::default();
+    let mut sent_at = None;
+    for second in 0..120 {
+        if second % 4 == 0 {
+            burst.changed(at(second));
+        }
+        if burst.wait(at(second)).is_none() {
+            sent_at = Some(second);
+            break;
+        }
+    }
+    assert_eq!(sent_at, Some(DEBOUNCE_LIMIT.as_secs()));
+    // And the edits after that are a new burst, with a limit of its own.
+    assert!(burst.changed(at(32)));
+    assert_eq!(burst.wait(at(33)), Some(Wait::from_secs(4)));
+
+    // A wait that could not be started holds nothing back.
+    burst.forget();
+    assert_eq!(burst.wait(at(33)), None);
+    assert!(burst.changed(at(34)));
+}
+
+#[test]
 fn one_more_pass_is_owed_after_the_first_pass_of_a_calendar_only() {
     let calendar = |id: &str, enabled: bool, synced: bool| SyncCalendar {
         id: id.into(),

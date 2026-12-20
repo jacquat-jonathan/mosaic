@@ -12,12 +12,34 @@ import { t, tc } from "../i18n";
 /** How long "Added to …" shows before the window goes away. */
 export const CONFIRM_MS = 700;
 
+/**
+ * The text not captured yet, kept for this run of the app. Hiding the window keeps it; so does the
+ * reload that changes the interface language (`i18n/listen.ts` reloads quick capture when hidden).
+ */
+export const DRAFT_KEY = "mosaic:capture-draft";
+const readDraft = () => {
+  try {
+    return sessionStorage.getItem(DRAFT_KEY) ?? "";
+  } catch {
+    return "";
+  }
+};
+const keepDraft = (text: string) => {
+  try {
+    if (text) sessionStorage.setItem(DRAFT_KEY, text);
+    else sessionStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // Without storage the draft lives as long as the page, as before.
+  }
+};
+
 export function CaptureWindow({ now = () => new Date() }: { now?: () => Date }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(readDraft);
   const [target, setTarget] = useState<CaptureTarget>(lastTarget);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ tone: "neutral" | "warning" | "error"; text: string } | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => keepDraft(text), [text]);
 
   // The window is only hidden between captures: each time it comes back, the cursor goes to the text.
   useEffect(() => {

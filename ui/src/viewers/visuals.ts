@@ -28,7 +28,7 @@ async function inlineData(spec: unknown, fromFile: string): Promise<void> {
   if (data && typeof data.url === "string") {
     const url = data.url;
     if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(url))
-      throw new Error(`Remote data isn't loaded (Mosaic works offline): ${url}`);
+      throw new Error(t("Remote data isn't loaded (Mosaic works offline): {url}", { url }));
     // A stray `%` (`50%.csv`) must not throw, and `%26` or `%2C` name `&` and `,` like in note links.
     const path = resolveRelative(fromFile, decodeLinkUrl(url));
     const text = (await api.read(path)).content ?? "";
@@ -56,16 +56,16 @@ async function inlineData(spec: unknown, fromFile: string): Promise<void> {
 
 const offlineLoader = {
   load: async (uri: string) => {
-    throw new Error(`Network access is disabled: ${uri}`);
+    throw new Error(t("Network access is disabled: {uri}", { uri }));
   },
   sanitize: async (uri: string) => {
-    throw new Error(`Network access is disabled: ${uri}`);
+    throw new Error(t("Network access is disabled: {uri}", { uri }));
   },
   http: async (uri: string) => {
-    throw new Error(`Network access is disabled: ${uri}`);
+    throw new Error(t("Network access is disabled: {uri}", { uri }));
   },
   file: async (uri: string) => {
-    throw new Error(`Network access is disabled: ${uri}`);
+    throw new Error(t("Network access is disabled: {uri}", { uri }));
   },
 };
 
@@ -105,7 +105,7 @@ export async function renderChart(source: string, el: HTMLElement, fromFile: str
   try {
     spec = JSON.parse(source);
   } catch (e) {
-    throw new Error(`Chart spec is not valid JSON: ${(e as Error).message}`);
+    throw new Error(t("Chart spec is not valid JSON: {error}", { error: (e as Error).message }));
   }
   await inlineData(spec, fromFile);
   confineSpec(spec);

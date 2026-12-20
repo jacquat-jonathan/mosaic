@@ -135,11 +135,11 @@ export default function CalendarAccounts() {
     }
     return done;
   };
-  // A dialog gives focus back to the button that opened it. That button is passed in: WebKit on
-  // macOS (the app's WKWebView) doesn't focus a button that is clicked, so the focused element
-  // is not it.
-  const ask = (next: Asking, from?: HTMLElement | null) => {
-    opener.current = from ?? (document.activeElement as HTMLElement | null);
+  // A dialog gives focus back to the button that opened it. That button is always passed in:
+  // WebKit on macOS (the app's WKWebView) doesn't focus a button that is clicked, so the focused
+  // element is not it.
+  const ask = (next: Asking, from: HTMLElement | null) => {
+    opener.current = from;
     setError(null);
     setAsking(next);
   };
@@ -150,9 +150,8 @@ export default function CalendarAccounts() {
   };
 
   /** A calendar that has never synced is looked into first; the person then switches it on. */
-  const toggle = (calendar: SyncCalendarView, enabled: boolean) => {
+  const toggle = (calendar: SyncCalendarView, enabled: boolean, from: HTMLElement) => {
     if (!enabled || calendar.last_sync_at) return void run(() => calendarSync.setCalendar(calendar.id, { enabled }));
-    const from = document.activeElement as HTMLElement | null;
     void run(async () => {
       let report: SyncReport | null = null;
       try {
@@ -162,7 +161,7 @@ export default function CalendarAccounts() {
       }
     });
   };
-  const reconnect = (account: SyncAccountView, from?: HTMLElement | null) => {
+  const reconnect = (account: SyncAccountView, from: HTMLElement | null) => {
     if (signInOf(overview?.kinds ?? [], account) !== "browser") return ask({ kind: "password", account }, from);
     // Signing in again needs the client: when this Mac's Keychain doesn't have it, it comes first.
     if (account.needs_client) return ask({ kind: "client", account }, from);
@@ -339,7 +338,7 @@ export default function CalendarAccounts() {
                       danger: true,
                       separatorBefore: true,
                       disabled: busy,
-                      onSelect: () => ask({ kind: "remove", account }),
+                      onSelect: (trigger) => ask({ kind: "remove", account }, trigger),
                     },
                   ]}
                 />
@@ -358,7 +357,7 @@ export default function CalendarAccounts() {
                         label={`Sync ${calendar.name}`}
                         checked={calendar.enabled}
                         disabled={busy || copy || calendar.missing}
-                        onCheckedChange={(enabled) => toggle(calendar, enabled)}
+                        onCheckedChange={(enabled, control) => toggle(calendar, enabled, control)}
                       />
                     </div>
                     {calendar.enabled && !calendar.server_read_only && (

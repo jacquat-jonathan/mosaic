@@ -439,6 +439,27 @@ describe("the account list", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add account…" })));
+
+    // A switch that opens a dialog, while something else has focus: focus comes back to the switch.
+    const work = within(account("iCloud")).getByRole("switch", { name: "Sync Work" });
+    screen.getByRole("button", { name: "Add account…" }).focus();
+    fireEvent.click(work);
+    await screen.findByRole("dialog", { name: "Sync “Work”?" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(account("iCloud")).getByRole("switch", { name: "Sync Work" })),
+    );
+
+    // An action of the More menu: focus comes back to the menu's button.
+    fireEvent.click(within(account("iCloud")).getByRole("button", { name: "More" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove account…" }));
+    await screen.findByRole("dialog", { name: "Remove iCloud?" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(account("iCloud")).getByRole("button", { name: "More" })),
+    );
   });
 
   test("the deletion guard asks, and the default is to keep the events", async () => {

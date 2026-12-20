@@ -260,6 +260,11 @@ mod tests {
         tests && optimised && !this_crate_alone
     }
 
+    /// The text with each command continued on the next line with `\` read as one line.
+    fn joined(text: &str) -> String {
+        text.replace("\\\n", " ")
+    }
+
     #[test]
     fn no_job_builds_the_workspaces_tests_optimised() {
         // The check reads a command the way it claims to.
@@ -273,6 +278,8 @@ mod tests {
         ] {
             assert!(builds_workspace_tests_optimised(refused), "{refused}");
         }
+        let continued = joined("run: |\n  cargo test --locked \\\n    --release --workspace\n");
+        assert!(continued.lines().any(builds_workspace_tests_optimised));
         for allowed in [
             "cargo test --locked --workspace --no-fail-fast",
             "cargo clippy --locked --workspace --all-targets -- -D warnings",
@@ -303,7 +310,7 @@ mod tests {
         }
         assert!(files.len() > 10, "the scripts and workflows were not found");
         for file in files {
-            let text = std::fs::read_to_string(&file).unwrap();
+            let text = joined(&std::fs::read_to_string(&file).unwrap());
             for line in text.lines() {
                 assert!(
                     !builds_workspace_tests_optimised(line),

@@ -77,6 +77,8 @@ test("welcome screen", async ({ page }, info) => {
 });
 
 test("editor", async ({ page }, info) => {
+  // Two states, each scanned three times, in the slowest view to load.
+  test.setTimeout(90_000);
   await start(page);
   await write(page, "Sample.md", NOTE);
   await page.evaluate(() => window.__mosaic.useWorkspace.getState().open("Sample.md", { newTab: true }));
@@ -184,6 +186,8 @@ async function openCalendar(page: Page, route: string) {
 }
 
 test("calendar", async ({ page }, info) => {
+  // Five states, each scanned once to gate and twice for layout: more than the default 30 s on CI.
+  test.setTimeout(90_000);
   const calendar = await openCalendar(page, "week");
   await expect(calendar.locator(".planner-timed-item.event", { hasText: "Calendar demo" })).toBeVisible();
   await checkA11y(page, info, "calendar-week");
@@ -208,6 +212,8 @@ test("calendar", async ({ page }, info) => {
 });
 
 test("board", async ({ page }, info) => {
+  // Four states, each scanned three times, as in the calendar.
+  test.setTimeout(90_000);
   await page.setViewportSize({ width: 1600, height: 1000 });
   await start(page);
   await page.evaluate(async () => {

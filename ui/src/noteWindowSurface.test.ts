@@ -11,8 +11,9 @@
 //   refused to a note window on its own note;
 // - it shares a module with the main window in which a main-window command is called, and that
 //   call isn't listed in `MAIN_WINDOW_ONLY` with what keeps a note window from reaching it (each
-//   of those guards is tested below);
-// - it imports from a module that mostly holds main-window code (`HUBS`) a name nobody has looked at;
+//   of those guards has a test below, which says so: one without a test fails);
+// - it imports from a module that mostly holds main-window code (`HUBS`) a name nobody has looked at
+//   (the code of each name it may take is read too, with what that code uses);
 // - a command of the registry that runs in the note window (noteWindowCommands.ts) isn't listed in
 //   `HERE` with the host commands it needs, or one of those is refused.
 //
@@ -43,13 +44,16 @@ const OWN = "Notes/Plan.md";
 
 /**
  * Modules that mostly hold the main window's code, from which the note window's code takes a few
- * names. The scan stops at them; what the note window may take from each is listed, with the
- * commands those names can reach (all in `CALLS`).
+ * names. What the note window may take from each is listed, with the commands those names can reach
+ * (all in `CALLS`). The scan reads only the code of those names there, and the code it uses in turn
+ * (see `hubCode`), not the rest of the module; an `unread` one, for the reason it gives, not at all.
  */
-const HUBS: Record<string, { names: string[]; why: string }> = {
+const HUBS: Record<string, { names: string[]; why: string; unread?: true }> = {
   "commands.ts": {
     names: ["commands", "keysFor", "matches", "TURN_OFF_CUSTOM_CSS"],
     why: "The registry, which a note window runs through noteWindowCommands.ts: each command is placed there (here, main or off), and `HERE` below lists what the ones that run here need.",
+    // Its commands are checked one by one through `HERE`, not by reading the registry's code.
+    unread: true,
   },
   "actions.ts": {
     names: [
@@ -70,6 +74,8 @@ const HUBS: Record<string, { names: string[]; why: string }> = {
   "views/SpecialView.tsx": {
     names: ["SpecialView"],
     why: "The Board, the Calendar, Settings and the other views: FileView draws one for a `mosaic:` tab, and a note window shows a file (`canOpenInNewWindow`, and the host's `open_note_window`, refuse a view).",
+    // What it draws is never drawn in a note window, for the reason above.
+    unread: true,
   },
   "views/FileTree.tsx": {
     names: ["displayName"],
@@ -227,32 +233,109 @@ interface Import {
   from: string;
   to: string;
   names: string[];
+  /** The names the importing module uses for them, in the same order (`a as b`: b). */
+  locals: string[];
 }
 
 /** A module's imports that load code: `import type` and `export type` load none. */
 function importsOf(file: string, text: string): Import[] {
   const found: Import[] = [];
-  const add = (specifier: string, names: string[]) => {
+  const add = (specifier: string, names: string[], locals = names) => {
     const to = resolveImport(file, specifier);
-    if (to) found.push({ from: rel(file), to: rel(to), names });
+    if (to) found.push({ from: rel(file), to: rel(to), names, locals });
   };
-  for (const m of text.matchAll(/^(?:import|export)\s+(type\s+)?([^;"']*?)\s*from\s*"([^"]+)"/gms)) {
+  for (const m of text.matchAll(/^(?:import|export)\s+(type\s+)?([^;"'`]*?)\s*from\s*(["'])([^"']+)\3/gms)) {
     if (m[1]) continue;
     const braces = m[2].match(/\{([^}]*)\}/s);
-    const names = (braces ? braces[1].split(",") : [])
+    const pairs = (braces ? braces[1].split(",") : [])
       .map((name) => name.trim())
       .filter((name) => name && !name.startsWith("type "))
-      .map((name) => name.split(/\s+as\s+/)[0]);
+      .map((name) => name.split(/\s+as\s+/));
     const whole = m[2]
       .replace(/\{[^}]*\}/s, "")
       .replace(/,/g, "")
       .trim();
-    add(m[3], whole ? [...names, whole.startsWith("*") ? "*" : "default"] : names);
+    const names = pairs.map(([name]) => name);
+    const locals = pairs.map(([name, local]) => local ?? name);
+    if (whole) {
+      names.push(whole.startsWith("*") ? "*" : "default");
+      locals.push(whole.replace(/^\*\s+as\s+/, ""));
+    }
+    add(m[4], names, locals);
   }
-  for (const m of text.matchAll(/^import\s*"([^"]+)"/gm)) add(m[1], []);
-  // Fetched on demand: whatever is read from the module afterwards, so all of it.
-  for (const m of text.matchAll(/\bimport\(\s*"([^"]+)"\s*\)/g)) add(m[1], ["*"]);
+  for (const m of text.matchAll(/^import\s*(["'])([^"']+)\1/gm)) add(m[2], []);
+  // Fetched on demand: whatever is read from the module afterwards, so all of it. Any quotes; an
+  // address put together while the app runs can't be followed, so it isn't allowed here.
+  for (const m of text.matchAll(/\bimport\(\s*([^)]*?)\s*\)/g)) {
+    const literal = m[1].match(/^(["'`])([^"'`$]+)\1$/);
+    if (!literal) throw new Error(`${rel(file)} imports ${m[1]}, which this test can't follow`);
+    add(literal[2], ["*"]);
+  }
   return found;
+}
+
+/** The top-level declarations of a module, by name, each with its text: from its first line to
+ *  the next line that starts in column 0 with anything but a closing bracket. */
+function declarationsOf(text: string): Map<string, string> {
+  const lines = text.split("\n");
+  const found = new Map<string, string>();
+  lines.forEach((line, at) => {
+    const name = line.match(
+      /^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|class)\s+([A-Za-z0-9_$]+)/,
+    );
+    if (!name) return;
+    let end = at + 1;
+    while (end < lines.length && !/^[^\s})\]]/.test(lines[end])) end++;
+    found.set(name[1], lines.slice(at, end).join("\n"));
+  });
+  return found;
+}
+
+/** The names `code` refers to (not as a property: `x.name` doesn't refer to `name`). */
+const namesIn = (code: string) => new Set([...code.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)/g)].map((m) => m[1]));
+
+/**
+ * The code behind the `names` the note window takes from `hub`: each declaration, and the ones of
+ * the hub it uses in turn, as `hub › name`; and what that code imports, as imports of it.
+ */
+function hubCode(hub: string, names: string[]): { files: Map<string, string>; imports: Import[] } {
+  const file = resolve(SRC, hub);
+  const text = readFileSync(file, "utf8");
+  const declared = declarationsOf(text);
+  const imported = importsOf(file, text);
+  const files = new Map<string, string>();
+  const imports: Import[] = [];
+  const queue = [...names];
+  while (queue.length) {
+    const name = queue.pop() as string;
+    const label = `${hub} › ${name}`;
+    if (files.has(label)) continue;
+    const code = declared.get(name);
+    if (code === undefined) {
+      // Not declared here: passed on from another module (`export { name }`, `export … from`).
+      const from = imported.find((found) => found.locals.includes(name) || found.names.includes(name));
+      if (!from) throw new Error(`${hub} has no ${name} this test can find`);
+      const at = from.locals.includes(name) ? from.locals.indexOf(name) : from.names.indexOf(name);
+      imports.push({ from: hub, to: from.to, names: [from.names[at]], locals: [name] });
+      files.set(label, "");
+      continue;
+    }
+    files.set(label, code);
+    const used = namesIn(code);
+    used.delete(name);
+    for (const other of used) if (declared.has(other)) queue.push(other);
+    for (const found of imported) {
+      const at = found.locals.flatMap((local, i) => (used.has(local) ? [i] : []));
+      if (at.length)
+        imports.push({
+          from: label,
+          to: found.to,
+          names: at.map((i) => found.names[i]),
+          locals: at.map((i) => found.locals[i]),
+        });
+    }
+  }
+  return { files, imports };
 }
 
 /** The code a note window runs: what views/NoteWindow.tsx imports, and what that imports, up to
@@ -261,15 +344,37 @@ function noteWindowCode(): { files: Map<string, string>; imports: Import[] } {
   const files = new Map<string, string>();
   const imports: Import[] = [];
   const queue = [...ENTRIES];
-  while (queue.length) {
-    const file = queue.pop() as string;
-    if (files.has(file) || !/\.tsx?$/.test(file)) continue;
-    const text = readFileSync(resolve(SRC, file), "utf8");
-    files.set(file, text);
-    for (const found of importsOf(resolve(SRC, file), text)) {
-      if (found.to.startsWith("ipc/mock") || NOT_SHIPPED.includes(found.to)) continue;
-      imports.push(found);
-      if (!(found.to in HUBS)) queue.push(found.to);
+  const taken = new Map<string, Set<string>>();
+  const follow = (found: Import[]) => {
+    for (const one of found) {
+      if (one.to.startsWith("ipc/mock") || NOT_SHIPPED.includes(one.to)) continue;
+      imports.push(one);
+      if (!(one.to in HUBS)) queue.push(one.to);
+      else if (!HUBS[one.to].unread) {
+        const names = taken.get(one.to) ?? new Set();
+        for (const name of one.names) names.add(name);
+        taken.set(one.to, names);
+      }
+    }
+  };
+  // The modules the walk reaches, then the code of what it takes from the hubs, and again, until
+  // that code takes nothing new.
+  const count = () => [...taken.values()].reduce((n, names) => n + names.size, 0);
+  for (let read = -1; ; ) {
+    while (queue.length) {
+      const file = queue.pop() as string;
+      if (files.has(file) || !/\.tsx?$/.test(file)) continue;
+      const text = readFileSync(resolve(SRC, file), "utf8");
+      files.set(file, text);
+      follow(importsOf(resolve(SRC, file), text));
+    }
+    if (count() === read) break;
+    read = count();
+    for (const [hub, names] of taken) {
+      const code = hubCode(hub, [...names]);
+      for (const [label, text] of code.files) files.set(label, text);
+      const seen = new Set(imports.map((one) => JSON.stringify(one)));
+      follow(code.imports.filter((one) => !seen.has(JSON.stringify(one))));
     }
   }
   return { files, imports };
@@ -447,18 +552,54 @@ describe("what the code of a note window asks the host for", () => {
       .filter(([file, text]) => file !== module && !file.startsWith("ipc/") && pattern.test(text))
       .map(([file]) => file);
 
-  describe("never reaches a main-window command in a module it shares", () => {
-    test("several items are deleted, and links fixed after a move, from the main window's panels only", () => {
-      // `removeAll` (delete_paths) is the file tree's; `fixLinks` (fix_links) the notice bar's.
-      expect(usedOutside("state/vault.ts", /\bremoveAll\b/)).toEqual([]);
-      expect(usedOutside("state/vault.ts", /\bfixLinks\b/)).toEqual([]);
+  /** The `MAIN_WINDOW_ONLY` commands whose guard a test exercises, noted as the tests are declared. */
+  const guardsTested = new Set<string>();
+  /** A test of what keeps a note window from the `guarded` commands' calls. */
+  const guardTest = (guarded: string[], name: string, body: () => unknown) => {
+    for (const command of guarded) guardsTested.add(command);
+    test(name, async () => {
+      await body();
     });
+  };
 
-    test("a chat is neither sent nor stopped", () => {
+  test("has a test of the guard of every main-window command it shares a module with", () => {
+    expect(Object.keys(MAIN_WINDOW_ONLY).filter((command) => !guardsTested.has(command))).toEqual([]);
+    expect([...guardsTested].filter((command) => !(command in MAIN_WINDOW_ONLY))).toEqual([]);
+  });
+
+  describe("never reaches a main-window command in a module it shares", () => {
+    guardTest(
+      ["delete_paths", "fix_links"],
+      "several items are deleted, and links fixed after a move, from the main window's panels only",
+      () => {
+        // `removeAll` (delete_paths) is the file tree's; `fixLinks` (fix_links) the notice bar's.
+        expect(usedOutside("state/vault.ts", /\bremoveAll\b/)).toEqual([]);
+        expect(usedOutside("state/vault.ts", /\bfixLinks\b/)).toEqual([]);
+      },
+    );
+
+    guardTest(["chat_send", "chat_stop"], "a chat is neither sent nor stopped", () => {
       // The editor and the canvas make a chat and its draft (in the main window only, see below);
       // sending is the chat view's.
+      // Each use names what it takes: `useChat.getState().x`, or `const { x, y: z } = useChat.getState()`.
+      const taken = (file: string, before: string, after: string) => {
+        const member = after.match(/^\s*\??\.\s*(\w+)/);
+        if (member) return [member[1]];
+        const destructured = before.match(/\{([^{}]*)\}\s*=\s*$/);
+        if (destructured)
+          return destructured[1]
+            .split(",")
+            .map((name) => name.trim().split(/\s*:/)[0])
+            .filter(Boolean);
+        throw new Error(`${file} uses useChat.getState() in a way this test can't trace`);
+      };
       const uses = [...code.files].flatMap(([file, text]) =>
-        file === "state/chat.ts" ? [] : [...text.matchAll(/\buseChat\.getState\(\)\.(\w+)/g)].map((m) => m[1]),
+        file === "state/chat.ts"
+          ? []
+          : [...text.matchAll(/\buseChat\s*\.\s*getState\s*\(\s*\)/g)].flatMap((m) => {
+              const at = m.index as number;
+              return taken(file, text.slice(0, at), text.slice(at + m[0].length));
+            }),
       );
       // `restore` loads the vault's chats from the app's storage, with the tree.
       expect([...new Set(uses)].sort()).toEqual(["create", "restore", "update"]);
@@ -474,7 +615,7 @@ describe("what the code of a note window asks the host for", () => {
       view.destroy();
     });
 
-    test("no workflow is offered, so none is started", async () => {
+    guardTest(["tessera_run_on"], "no workflow is offered, so none is started", async () => {
       const translate = { name: "translate", title: "Translate", run_on: ["selection", "note"], ask: null } as Agent;
       useAttention.setState({ agents: [translate] });
       vi.spyOn(api, "agentRules").mockResolvedValue([]);
@@ -489,7 +630,7 @@ describe("what the code of a note window asks the host for", () => {
       useAttention.setState({ agents: [] });
     });
 
-    test("no vault is opened", async () => {
+    guardTest(["open_vault"], "no vault is opened", async () => {
       const open = vi.spyOn(api, "openVault");
       useVault.setState({ vault: { root: "/a", name: "A" } } as never);
       await useVault.getState().openVault("/b");
@@ -497,13 +638,13 @@ describe("what the code of a note window asks the host for", () => {
       useVault.setState({ vault: null });
     });
 
-    test("the other note windows are not closed", async () => {
+    guardTest(["close_note_windows"], "the other note windows are not closed", async () => {
       const close = vi.spyOn(api, "closeNoteWindows");
       expect(await closeNoteWindows()).toBe(true);
       expect(close).not.toHaveBeenCalled();
     });
 
-    test("the vault's old settings are not moved over", async () => {
+    guardTest(["set_vault_preferences"], "the vault's old settings are not moved over", async () => {
       vi.spyOn(api, "vaultPreferences").mockResolvedValue({ legacy_migrated: false } as never);
       const set = vi.spyOn(api, "setVaultPreferences").mockResolvedValue(null);
       useVault.setState({ vault: { root: "/a", name: "A" } } as never);

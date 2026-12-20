@@ -3189,7 +3189,10 @@ fn tauri_commands() -> Vec<String> {
             }
             plain.push_str(rest);
             for entry in plain.split(',').map(str::trim).filter(|e| !e.is_empty()) {
-                let name = entry.rsplit("::").next().unwrap();
+                // A command that is generic over the runtime (so its handler runs on Tauri's test
+                // runtime too) is registered for the app's own: `module::name::<tauri::Wry>`.
+                let path = entry.strip_suffix("::<tauri::Wry>").unwrap_or(entry);
+                let name = path.rsplit("::").next().unwrap();
                 assert!(
                     name.chars()
                         .all(|ch| ch.is_ascii_alphanumeric() || ch == '_'),

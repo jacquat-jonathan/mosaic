@@ -116,6 +116,7 @@ export function resetMock() {
   M.syncSignIn?.cancel();
   M.syncSignIn = null;
   M.syncHoldSignIn = false;
+  M.syncHoldPass = false;
   M.tesseraRuns.length = 0;
   M.waitingSubjects.clear();
   M.tesseraPausedAgents.length = 0;

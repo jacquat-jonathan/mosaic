@@ -30,6 +30,8 @@ export const PASSWORD_MISSING = "this calendar account's password is not in this
 export const SIGN_IN_MISSING = "this calendar account's sign-in is not in this Mac's Keychain; sign in again";
 export const CLIENT_MISSING =
   "the Google sign-in client this account signed in with is not in this Mac's Keychain; set the client up again, then sign in again";
+/** The host's sentence for a request that would overlap a running pass of the same account (`service::BUSY`). */
+export const BUSY = "this account is syncing right now; try again in a moment";
 export const SIGN_IN_WAITING = "a sign-in is already waiting in the browser; finish it or cancel it first";
 export const ACCESS_NOT_CONFIRMED =
   "The account was removed from Mosaic, but Google didn't confirm that Mosaic's access ended. You can remove Mosaic's access in your Google account, under Security, in the list of third-party apps with access.";
@@ -182,6 +184,8 @@ export function mockSyncConnect(kind: "caldav" | "google", name: string, user: s
     retry_at: null,
     calendars,
     secret: true,
+    running: false,
+    again: false,
   };
   M.sync.accounts.push(account);
   return account;
@@ -215,10 +219,9 @@ export function calendarView(calendar: MockSyncCalendar): SyncCalendarView {
 export const googleClientReady = () => !!M.syncGoogleClient && M.syncGoogleClientSecret;
 
 export function accountView(account: MockSyncAccount): SyncAccountView {
-  const { calendars, secret: _secret, ...rest } = account;
+  const { calendars, secret: _secret, again: _again, ...rest } = account;
   return {
     ...structuredClone(rest),
-    running: false,
     // Asked only of an account that waits to be signed in again, as in the host.
     needs_client: account.kind === "google" && account.status === "needs_credentials" && !googleClientReady(),
     calendars: calendars.map(calendarView),
@@ -364,6 +367,8 @@ function additions(calendar: MockSyncCalendar): SyncChange[] {
 export function mockSyncPreview(account: MockSyncAccount, calendarIds: string[]): SyncReport {
   for (const id of calendarIds)
     if (!account.calendars.some((calendar) => calendar.id === id)) throw err("not_found", `not found: calendar ${id}`);
+  // Not while a pass of the account runs, as in the host.
+  if (account.running) throw err("invalid", BUSY);
   if (withoutSecret(account))
     return {
       account_id: account.id,
@@ -503,6 +508,36 @@ export function mockSyncPass(account: MockSyncAccount) {
 export const syncChanged = () => emit("calendar-sync-changed", {});
 
 /**
+ * Asks for a pass of an account, as the host's scheduler does: one pass of an account at a time,
+ * and a request while one runs becomes one more pass after it, however many requests there were.
+ * Passes run at once unless the test hook `hold_pass` keeps them open until `finish_pass`.
+ */
+export function mockSyncRequest(account: MockSyncAccount): "started" | "queued" {
+  if (account.running) {
+    account.again = true;
+    return "queued";
+  }
+  if (M.syncHoldPass) account.running = true;
+  else mockSyncPass(account);
+  return "started";
+}
+
+/** Ends the held pass of an account: it does its work now, and the one more that was asked for starts. */
+function finishPass(account: MockSyncAccount) {
+  if (!account.running) return;
+  account.running = false;
+  mockSyncPass(account);
+  if (!account.again) return;
+  account.again = false;
+  mockSyncRequest(account);
+}
+
+/** Refuses what must not overlap a pass of the account, with the host's sentence. */
+export function mockSyncFree(account: MockSyncAccount) {
+  if (account.running) throw err("invalid", BUSY);
+}
+
+/**
  * An event is about to be changed in Mosaic. Like the planner, this refuses a read-only synced
  * event with the core's sentence; any other synced event now waits to be sent.
  */
@@ -555,8 +590,9 @@ export function mockSyncWritable(calendar: MockSyncCalendar) {
  * `server_removes`: the server loses `count` events of a calendar. `server_edits`: the server's
  * copy of an event gets another title. `refuse_create`: the server refused a new event for good.
  * `account` / `calendar`: sets fields of one (a status, a retry time, a flag). `keychain_lost`: no
- * secret is in the Keychain any more (the vault on another Mac). `vault_copy`, `hold_sign_in`,
- * `finish_sign_in`: as named.
+ * secret is in the Keychain any more (the vault on another Mac). `hold_pass`: passes that are
+ * asked for from now on stay running; `finish_pass`: the running ones end (and one more starts
+ * where one was asked for meanwhile). `vault_copy`, `hold_sign_in`, `finish_sign_in`: as named.
  */
 export function mockCalendarSync(a: Record<string, unknown>): unknown {
   const calendarNamed = (name: unknown) => {
@@ -609,6 +645,13 @@ export function mockCalendarSync(a: Record<string, unknown>): unknown {
       // The vault on another Mac: no account's secret and no client's secret is there.
       for (const account of M.sync.accounts) account.secret = false;
       M.syncGoogleClientSecret = false;
+      syncChanged();
+      return null;
+    case "hold_pass":
+      M.syncHoldPass = a.value !== false;
+      return null;
+    case "finish_pass":
+      for (const account of M.sync.accounts.filter((item) => !a.id || item.id === a.id)) finishPass(account);
       syncChanged();
       return null;
     case "hold_sign_in":

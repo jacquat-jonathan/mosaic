@@ -19,8 +19,9 @@ import {
   googleClientReady,
   mockSyncConnect,
   mockSyncEdited,
+  mockSyncFree,
   mockSyncLink,
-  mockSyncPass,
+  mockSyncRequest,
   mockSyncPreview,
   mockSyncWritable,
   syncAccount,
@@ -80,9 +81,10 @@ export const calendarSyncCommands = {
     const account = syncAccount(accountId);
     if (account.kind !== "caldav") throw err("invalid", "this account doesn't sign in with a password");
     if (!password) throw err("invalid", "enter the new password");
+    mockSyncFree(account);
     if (password === WRONG_PASSWORD) throw err("invalid", "the calendar server refused the sign-in");
     Object.assign(account, { status: "active", status_detail: null, last_error: null, retry_at: null, secret: true });
-    mockSyncPass(account);
+    mockSyncRequest(account);
     syncChanged();
     return accountView(account);
   },
@@ -133,11 +135,12 @@ export const calendarSyncCommands = {
     const account = syncAccount(accountId);
     if (account.kind !== "google") throw err("invalid", "this is not a Google account");
     if (M.sync.vaultCopy) throw err("invalid", VAULT_COPY);
+    mockSyncFree(account);
     // A sign-in can't start without the client's secret: the browser is not opened.
     if (!googleClientReady()) throw err("invalid", MISSING_CLIENT);
     await browser();
     Object.assign(account, { status: "active", status_detail: null, last_error: null, retry_at: null, secret: true });
-    mockSyncPass(account);
+    mockSyncRequest(account);
     syncChanged();
     return accountView(account);
   },
@@ -150,7 +153,7 @@ export const calendarSyncCommands = {
     const calendar = syncCalendar(calendarId);
     if (enabled !== null) calendar.enabled = enabled;
     if (readOnly !== null) calendar.user_read_only = readOnly;
-    if (calendar.enabled) mockSyncPass(syncAccount(calendar.account_id));
+    if (calendar.enabled) mockSyncRequest(syncAccount(calendar.account_id));
     syncChanged();
     return calendarView(calendar);
   },
@@ -160,9 +163,10 @@ export const calendarSyncCommands = {
     const accounts = accountId
       ? [syncAccount(accountId)]
       : M.sync.accounts.filter((account) => account.status !== "disabled");
-    for (const account of accounts) mockSyncPass(account);
+    const asked = accounts.map((account) => [account.id, mockSyncRequest(account)] as const);
     syncChanged();
-    return { started: accounts.map((account) => account.id), queued: [] };
+    const ids = (answer: "started" | "queued") => asked.filter(([, was]) => was === answer).map(([id]) => id);
+    return { started: ids("started"), queued: ids("queued") };
   },
   calendarSyncConfirmDeletions: async (calendarId, at, deletions, generation) => {
     checkGeneration(generation);
@@ -175,7 +179,7 @@ export const calendarSyncCommands = {
     }
     // For the next pass only, and for at most the number that was shown.
     calendar.confirmed = calendar.needs_confirmation.deletions;
-    mockSyncPass(syncAccount(calendar.account_id));
+    mockSyncRequest(syncAccount(calendar.account_id));
     syncChanged();
     return calendarView(calendar);
   },
@@ -184,7 +188,7 @@ export const calendarSyncCommands = {
     const calendar = syncCalendar(calendarId);
     calendar.cannot_read_changes = false;
     calendar.last_error = null;
-    mockSyncPass(syncAccount(calendar.account_id));
+    mockSyncRequest(syncAccount(calendar.account_id));
     syncChanged();
     return calendarView(calendar);
   },
@@ -194,7 +198,7 @@ export const calendarSyncCommands = {
     if (!enabled) account.status = "disabled";
     else if (account.status === "disabled") {
       account.status = "active";
-      mockSyncPass(account);
+      mockSyncRequest(account);
     }
     syncChanged();
     return accountView(account) satisfies SyncAccountView;
@@ -203,6 +207,7 @@ export const calendarSyncCommands = {
     checkGeneration(generation);
     const account = syncAccount(accountId),
       at = plannerNow();
+    mockSyncFree(account);
     for (const link of M.sync.links.filter((candidate) => candidate.account_id === account.id)) {
       const event = M.plannerEvents.find((candidate) => candidate.id === link.event_id);
       if (trashEvents && event && !event.trashed_at)

@@ -403,6 +403,62 @@ describe("calendars and passes", () => {
   });
 });
 
+describe("passes that take time", () => {
+  test("requests while a pass runs become one more pass after it, and what can't overlap is refused", async () => {
+    const account = await connect();
+    await calendarSync.setCalendar((await calendarNamed("Personal")).id, { enabled: true });
+    const running = async () => (await calendarSync.overview()).accounts[0].running;
+    await hook("hold_pass");
+    expect(await calendarSync.now(account.id)).toEqual({ started: [account.id], queued: [] });
+    expect(await running()).toBe(true);
+    // The account is syncing: asked again, twice, it is queued once.
+    expect(await calendarSync.now(account.id)).toEqual({ started: [], queued: [account.id] });
+    expect(await calendarSync.now()).toEqual({ started: [], queued: [account.id] });
+    for (const overlapping of [
+      calendarSync.preview(account.id, []),
+      calendarSync.updatePassword(account.id, PASSWORD),
+      calendarSync.removeAccount(account.id, false),
+    ])
+      await refuses(overlapping, "invalid", /^this account is syncing right now; try again in a moment$/);
+
+    // The pass does its work when it ends, with what the server has then.
+    await hook("server_adds", { calendar: "Personal", count: 2, title: "Late" });
+    const before = (await events()).length;
+    await hook("finish_pass");
+    expect((await events()).length).toBe(before + 2);
+    // One more pass started for the requests made meanwhile: one, not two.
+    expect(await running()).toBe(true);
+    await hook("finish_pass");
+    expect(await running()).toBe(false);
+    await hook("finish_pass");
+    expect(await running()).toBe(false);
+    // Without the hook passes run at once again.
+    await hook("hold_pass", { value: false });
+    expect(await calendarSync.now(account.id)).toEqual({ started: [account.id], queued: [] });
+    expect(await running()).toBe(false);
+  });
+
+  test("deletions confirmed while a pass runs allow that many, and the pass that finds more asks again", async () => {
+    await connect();
+    await hook("server_adds", { calendar: "Personal", count: 27, title: "Standup" });
+    const personal = await calendarNamed("Personal");
+    await calendarSync.setCalendar(personal.id, { enabled: true });
+    await hook("server_removes", { calendar: "Personal", count: 12 });
+    await calendarSync.now();
+    const shown = (await calendarNamed("Personal")).needs_confirmation!;
+    expect(shown.deletions).toBe(12);
+    // A pass is running when the person confirms the 12; the server loses the rest meanwhile.
+    await hook("hold_pass");
+    await calendarSync.now();
+    await hook("server_removes", { calendar: "Personal", count: 18 });
+    await calendarSync.confirmDeletions(personal.id, shown.at, shown.deletions);
+    await hook("finish_pass");
+    await hook("finish_pass");
+    expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
+    expect((await calendarNamed("Personal")).needs_confirmation).toMatchObject({ deletions: 30, total: 30 });
+  });
+});
+
 describe("events in synced calendars", () => {
   test("a new event goes into a synced calendar and is sent by the next pass", async () => {
     await connect();

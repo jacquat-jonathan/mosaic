@@ -53,6 +53,9 @@ export type MockSyncAccount = Omit<SyncAccountView, "calendars" | "running" | "n
   calendars: MockSyncCalendar[];
   /** Whether "the Keychain" has the account's password or sign-in. The mock keeps no secret, only this. */
   secret: boolean;
+  /** A pass of the account is held open (test hook `hold_pass`); `again`: one more was asked for meanwhile. */
+  running: boolean;
+  again: boolean;
 };
 /** Where an event is synced, and what the server had when it was last looked at. */
 export type MockSyncLink = {
@@ -148,6 +151,8 @@ class MockState {
   syncSignIn: { finish(): void; cancel(): void } | null = null;
   /** Test hook: the next Google sign-in waits (as for a browser) instead of completing at once. */
   syncHoldSignIn = false;
+  /** Test hook: a pass that is asked for stays running until `finish_pass`, as a real one takes time. */
+  syncHoldPass = false;
   readonly versions: MockVersion[] = [];
   nextVersion = 1;
   chatRuns = 0;

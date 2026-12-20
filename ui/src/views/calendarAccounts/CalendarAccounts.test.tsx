@@ -414,6 +414,62 @@ describe("the account list", () => {
     expect(within(dialog).getByText("and 22 more")).toBeTruthy();
   });
 
+  test("a pass that takes time shows as Syncing…, takes one more request, and ends up to date", async () => {
+    const user = userEvent.setup();
+    const { account: connected } = await connectAndSync();
+    await show();
+    await hook("hold_pass");
+    const asked = vi.spyOn(calendarSync, "now");
+    await user.click(within(account("iCloud")).getByRole("button", { name: "Sync now" }));
+    expect(await within(account("iCloud")).findByText("Syncing…")).toBeTruthy();
+    // The account's own button waits for the pass; "Sync all now" asks, and is queued behind it.
+    expect((within(account("iCloud")).getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Sync all now" }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    await user.click(screen.getByRole("button", { name: "Sync all now" }));
+    await waitFor(() => expect(asked).toHaveBeenCalledTimes(2));
+    expect(await asked.mock.results[1].value).toEqual({ started: [], queued: [connected.id] });
+    // The first pass ends: the queued one runs, so the account is still syncing.
+    await hook("finish_pass");
+    await waitFor(async () => expect((await calendarSync.overview()).accounts[0].running).toBe(true));
+    expect(within(account("iCloud")).getByText("Syncing…")).toBeTruthy();
+    await hook("finish_pass");
+    expect(await within(account("iCloud")).findByText("Up to date")).toBeTruthy();
+    expect((within(account("iCloud")).getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
+
+  test("a pass that ends while the deletion dialog is open and found more closes the dialog", async () => {
+    const user = userEvent.setup();
+    laidOut();
+    await connect();
+    await hook("server_adds", { calendar: "Personal", count: 27, title: "Standup" });
+    const personal = (await calendarSync.overview()).accounts[0].calendars.find((item) => item.name === "Personal")!;
+    await calendarSync.setCalendar(personal.id, { enabled: true });
+    await hook("server_removes", { calendar: "Personal", count: 12 });
+    await calendarSync.now();
+    await show();
+    await user.click(within(account("iCloud")).getByRole("button", { name: "Review…" }));
+    const dialog = await screen.findByRole("dialog", { name: "12 events would be deleted" });
+    // A timed pass starts and is still running: what waits has not changed, and the dialog stays.
+    await hook("hold_pass");
+    await calendarSync.now();
+    await hook("server_removes", { calendar: "Personal", count: 18 });
+    expect((await calendarSync.overview()).accounts[0].running).toBe(true);
+    await waitFor(() => expect(screen.getByText("Syncing…", { ignore: "[hidden]" })).toBeTruthy());
+    expect(dialog.isConnected).toBe(true);
+    expect(within(dialog).getByRole("button", { name: "Move 12 events to Trash" })).toBeTruthy();
+    // It ends with another report: the dialog about the 12 is gone before anyone can press it.
+    await hook("finish_pass");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText(/changed while you were looking at them\. Nothing was deleted\./)).toBeTruthy();
+    expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
+  });
+
   test("an account whose password was refused is reconnected, and the field never keeps one", async () => {
     const user = userEvent.setup();
     await connectAndSync();

@@ -595,10 +595,16 @@ read up to 64 KB and never logged; of an error only the `error` code is looked a
   The **access token is in memory only** (`TokenCache`, one per process), with its expiry. It
   is renewed when less than a minute of it is left, and once more when the server answers 401:
   `Authorizer::refused` renews and the request is sent again once. A second 401 is
-  `ProviderError::Auth`: the account pauses as `needs_credentials`.
+  `ProviderError::Auth`: the account pauses as `needs_credentials`. The life the service
+  names (`expires_in`) is taken as at most a day and at least ten seconds (`MAX_LIFE`,
+  `MIN_USE`): a number no clock can hold doesn't stop the pass, and a service that says "0"
+  doesn't make every request fetch a token of its own.
 - **One renewal at a time per account and process.** Requests that need a token while one is
   being fetched wait for it; a request that was refused with a token older than the current
-  one just takes the current one. The app and the `mosaic` command are separate processes and
+  one just takes the current one. When that renewal fails, the requests that waited for it get
+  its error; none of them asks the token endpoint again (after a refresh token that couldn't
+  be stored, a second question would send one the service has already replaced). The app and
+  the `mosaic` command are separate processes and
   renew independently; each then holds its own access token, which a provider allows.
 - **A refresh token the service replaces** (rotation) is written to the Keychain **before**
   the new access token is used. If that write fails, the request and the pass fail with

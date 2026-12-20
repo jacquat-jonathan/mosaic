@@ -115,7 +115,10 @@ fn granted(status: u16, body: &str) -> Result<Granted, TokenError> {
                 .ok_or(TokenError::Refused)?;
             Ok(Granted {
                 access: Secret::new(access),
-                expires_in: answer.expires_in.map(Duration::from_secs),
+                // Capped: a number no clock can hold is not a life.
+                expires_in: answer
+                    .expires_in
+                    .map(|seconds| Duration::from_secs(seconds).min(super::bearer::MAX_LIFE)),
                 refresh: answer
                     .refresh_token
                     .filter(|token| !token.is_empty())

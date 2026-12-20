@@ -551,20 +551,127 @@ fn requests_that_need_a_token_at_the_same_time_ask_for_one_between_them() {
 #[test]
 fn a_token_that_is_about_to_run_out_is_renewed_before_it_is_used() {
     let oauth = FakeOAuth::start();
-    oauth.quirks(|quirks| quirks.expires_in = Some(0));
     let secrets = stored(&oauth);
     let cache = TokenCache::new();
     let bearer = bearer(&oauth, &cache, &secrets);
     let inside = format!("{RESOURCE}/caldav/v2/");
     let (first, _) = signed(&bearer, &inside).unwrap();
+    assert_eq!(signed(&bearer, &inside).unwrap().0, first);
+    assert_eq!(oauth.token_calls("refresh_token"), 1);
+    // Its time is up: the next request gets another before it sends anything.
+    cache.expire("calsync-account");
     let (second, _) = signed(&bearer, &inside).unwrap();
     assert_ne!(first, second);
+    assert_eq!(signed(&bearer, &inside).unwrap().0, second);
     assert_eq!(oauth.token_calls("refresh_token"), 2);
-    // A token with an hour to live is kept.
-    oauth.quirks(|quirks| quirks.expires_in = Some(3600));
-    let (third, _) = signed(&bearer, &inside).unwrap();
-    assert_eq!(signed(&bearer, &inside).unwrap().0, third);
+}
+
+#[test]
+fn a_token_said_to_live_no_time_at_all_is_still_used_for_more_than_one_request() {
+    for life in [0, 1] {
+        let oauth = FakeOAuth::start();
+        oauth.quirks(|quirks| quirks.expires_in = Some(life));
+        let secrets = stored(&oauth);
+        let cache = TokenCache::new();
+        let bearer = bearer(&oauth, &cache, &secrets);
+        let inside = format!("{RESOURCE}/caldav/v2/");
+        let (first, used) = signed(&bearer, &inside).unwrap();
+        for _ in 0..5 {
+            assert_eq!(signed(&bearer, &inside).unwrap().0, first);
+        }
+        assert_eq!(oauth.token_calls("refresh_token"), 1, "expires_in {life}");
+        // If the server does refuse it that early, it is renewed then, once.
+        assert_eq!(block_on(bearer.refused(used)), Ok(true));
+        assert_ne!(signed(&bearer, &inside).unwrap().0, first);
+        assert_eq!(oauth.token_calls("refresh_token"), 2);
+    }
+}
+
+#[test]
+fn a_token_life_no_clock_can_hold_is_capped_at_the_exchange_and_at_a_renewal() {
+    let oauth = FakeOAuth::start();
+    oauth.quirks(|quirks| quirks.expires_in = Some(u64::MAX));
+    // The exchange: the answer is read, and keeping its access token doesn't panic.
+    let tokens = sign_in(&oauth);
+    assert_eq!(tokens.expires_in, Some(Duration::from_secs(24 * 60 * 60)));
+    let cache = TokenCache::new();
+    cache.keep("calsync-account", &tokens);
+    assert!(cache.holds("calsync-account"));
+    let secrets = MemorySecrets::default();
+    secrets
+        .set("calsync-account", tokens.refresh.expose())
+        .unwrap();
+    let bearer = bearer(&oauth, &cache, &secrets);
+    let inside = format!("{RESOURCE}/caldav/v2/");
+    let (first, used) = signed(&bearer, &inside).unwrap();
+    assert_eq!(first, format!("Bearer {}", tokens.access.expose()));
+    // A renewal with the same answer: a new token, kept, and used again.
+    assert_eq!(block_on(bearer.refused(used)), Ok(true));
+    let (second, _) = signed(&bearer, &inside).unwrap();
+    assert_ne!(second, first);
+    assert_eq!(signed(&bearer, &inside).unwrap().0, second);
+    assert_eq!(oauth.token_calls("refresh_token"), 1);
+}
+
+#[test]
+fn a_renewal_that_fails_is_one_question_to_the_token_endpoint_for_everyone_who_waited() {
+    let oauth = FakeOAuth::start();
+    let secrets = stored(&oauth);
+    let cache = TokenCache::new();
+    let bearer = bearer(&oauth, &cache, &secrets);
+    let url = reqwest::Url::parse(&format!("{RESOURCE}/caldav/v2/")).unwrap();
+    let sign = || async {
+        bearer
+            .authorize(&url, reqwest::Client::new().get(url.clone()))
+            .await
+            .map(|(_, used)| used)
+    };
+    oauth.fail_next(503, "");
+    let answers = block_on(async { tokio::join!(sign(), sign(), sign(), sign(), sign()) });
+    let busy = Err(ProviderError::Busy { retry_after: None });
+    assert_eq!(
+        answers,
+        (busy.clone(), busy.clone(), busy.clone(), busy.clone(), busy)
+    );
+    assert_eq!(oauth.token_calls("refresh_token"), 1);
+    // A withdrawn sign-in: one refusal, told to all.
+    oauth.withdraw_refresh_tokens();
+    let answers = block_on(async { tokio::join!(sign(), sign(), sign()) });
+    assert_eq!(
+        answers,
+        (
+            Err(ProviderError::Auth),
+            Err(ProviderError::Auth),
+            Err(ProviderError::Auth)
+        )
+    );
+    assert_eq!(oauth.token_calls("refresh_token"), 2);
+    // A request that comes after the failure asks for itself.
+    assert_eq!(block_on(sign()), Err(ProviderError::Auth));
     assert_eq!(oauth.token_calls("refresh_token"), 3);
+}
+
+#[test]
+fn requests_on_several_threads_ask_for_one_token_between_them() {
+    let oauth = FakeOAuth::start();
+    let secrets = stored(&oauth);
+    let cache = TokenCache::new();
+    let bearer = bearer(&oauth, &cache, &secrets);
+    let inside = format!("{RESOURCE}/caldav/v2/");
+    for round in 1..=3 {
+        let headers: Vec<String> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| signed(&bearer, &inside).unwrap().0))
+                .collect();
+            threads
+                .into_iter()
+                .map(|thread| thread.join().unwrap())
+                .collect()
+        });
+        assert!(headers.iter().all(|header| *header == headers[0]));
+        assert_eq!(oauth.token_calls("refresh_token"), round);
+        cache.expire("calsync-account");
+    }
 }
 
 #[test]

@@ -17,7 +17,7 @@ fn valid(language: &str) -> bool {
 
 /// Tells every window that the interface language is now `language` (already stored by the
 /// window that changed it).
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn set_interface_language<R: Runtime>(
     app: AppHandle<R>,

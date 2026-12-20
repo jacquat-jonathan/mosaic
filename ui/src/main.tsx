@@ -5,10 +5,13 @@ import { CaptureWindow } from "./views/CaptureWindow";
 import { NoteWindow } from "./views/NoteWindow";
 import { windowKind } from "./noteWindow";
 import { ErrorBoundary } from "./views/ErrorBoundary";
-import { noBackend } from "./ipc/api";
 import { installNavigationGuard } from "./navigationGuard";
 import { markOnce } from "./perfMarks";
+import { useSettings } from "./state/settings";
+import { loadLanguage } from "./i18n/loader";
+import { listenTo, noBackend } from "./ipc/api";
 import "./styles.css";
+import { t } from "./i18n";
 
 // A file dropped from Finder where nothing handles it would make the webview navigate to it.
 for (const type of ["dragover", "drop"]) {
@@ -32,15 +35,15 @@ const isCapture = kind === "capture";
 function AppCrashed({ error, reset }: { error: Error; reset(): void }) {
   return (
     <div className="app-crashed" role="alert">
-      <h1>Something went wrong</h1>
-      <p>Mosaic couldn't show this window. Your notes are safe on disk.</p>
+      <h1>{t("Something went wrong")}</h1>
+      <p>{t("Mosaic couldn't show this window. Your notes are safe on disk.")}</p>
       <pre>{error.message}</pre>
       <div>
         <button type="button" onClick={reset}>
-          Try again
+          {t("Try again")}
         </button>
         <button type="button" onClick={() => location.reload()}>
-          Reload
+          {t("Reload")}
         </button>
       </div>
     </div>
@@ -52,22 +55,35 @@ function AppCrashed({ error, reset }: { error: Error; reset(): void }) {
 function NoBackend() {
   return (
     <div className="app-crashed" role="alert">
-      <h1>Mosaic can't run here</h1>
+      <h1>{t("Mosaic can't run here")}</h1>
       <p>
-        This is Mosaic's interface without the app around it, so it can't open your notes. Open the Mosaic app instead.
+        {t(
+          "This is Mosaic's interface without the app around it, so it can't open your notes. Open the Mosaic app instead.",
+        )}
       </p>
     </div>
   );
 }
 
 markOnce("mosaic:ui-start");
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <ErrorBoundary label="window" fallback={(error, reset) => <AppCrashed error={error} reset={reset} />}>
-      {noBackend ? <NoBackend /> : isCapture ? <CaptureWindow /> : kind === "note" ? <NoteWindow /> : <App />}
-    </ErrorBoundary>
-  </StrictMode>,
-);
+// Every window (main, note, quick capture) starts here, so each shows the stored language from its
+// first render. A language that fails to load leaves the window in English, and says so. (Not a
+// top-level await: that splits the entry into many chunks, about 21 KB more for every launch.)
+void loadLanguage(useSettings.getState().interfaceLanguage).then((language) => {
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      <ErrorBoundary logName="window" fallback={(error, reset) => <AppCrashed error={error} reset={reset} />}>
+        {noBackend ? <NoBackend /> : isCapture ? <CaptureWindow /> : kind === "note" ? <NoteWindow /> : <App />}
+      </ErrorBoundary>
+    </StrictMode>,
+  );
+  const failed = language.failed;
+  if (failed) void import("./i18n/listen").then((m) => m.reportLanguageFailure(failed));
+  if (!noBackend)
+    void listenTo<{ language: string }>("interface-language-changed", ({ language }) =>
+      import("./i18n/listen").then((m) => m.onLanguageChanged(language, isCapture)),
+    );
+});
 
 // Dev-only handle for driving the mock backend from browser automation.
 if (import.meta.env.DEV && !isCapture) {
@@ -81,6 +97,7 @@ if (import.meta.env.DEV && !isCapture) {
     Object.assign(window, {
       __mosaic: {
         mockInvoke: mock.mockInvoke,
+        mockFileText: mock.mockFileText,
         /** What this window asked the mock for and was refused (ipc/mock/surface.ts). */
         refusedRequests: mock.refusedRequests,
         /** The commands this window has asked the mock for, sorted. */

@@ -3,6 +3,7 @@ import { AlertTriangle, ClipboardCopy, Copy, Trash2, Wand2 } from "lucide-react"
 import { Button, TextField } from "../design-system/components";
 import { normalizeHex } from "../colorMath";
 import {
+  type ContrastIssue,
   contrastIssues,
   type CustomTheme,
   CUSTOM_THEME_NAME_MAX,
@@ -15,18 +16,33 @@ import {
 import { deleteCustomTheme, duplicateTheme, setCustomThemeColor, updateCustomTheme } from "../state/customThemes";
 import { useSettings } from "../state/settings";
 import { useUi } from "../state/ui";
+import { msg, t, tn, type MessageKey } from "../i18n";
 
-export const COLOR_LABELS: Record<keyof ThemeColors, { label: string; hint: string }> = {
-  bg: { label: "Page", hint: "Background of notes and dialogs" },
-  side: { label: "Sidebar", hint: "Navigation and panels" },
-  text: { label: "Text", hint: "Body text and headings" },
-  muted: { label: "Secondary text", hint: "Hints, labels and metadata" },
-  faint: { label: "Faint text", hint: "Placeholders and disabled items" },
-  border: { label: "Borders", hint: "Dividers and outlines" },
-  accent: { label: "Accent", hint: "Links, buttons and selection" },
+export const COLOR_LABELS: Record<keyof ThemeColors, { label: MessageKey; hint: MessageKey }> = {
+  bg: { label: msg("Page"), hint: msg("Background of notes and dialogs") },
+  side: { label: msg("Sidebar"), hint: msg("Navigation and panels") },
+  text: { label: msg("Text"), hint: msg("Body text and headings") },
+  muted: { label: msg("Secondary text"), hint: msg("Hints, labels and metadata") },
+  faint: { label: msg("Faint text"), hint: msg("Placeholders and disabled items") },
+  border: { label: msg("Borders"), hint: msg("Dividers and outlines") },
+  accent: { label: msg("Accent"), hint: msg("Links, buttons and selection") },
 };
 
-export const MODE_LABELS = { light: "Light", dark: "Dark" } as const;
+export const MODE_LABELS = { light: msg("Light"), dark: msg("Dark") } as const;
+
+/** The numbers of a contrast problem, for its sentence. */
+const contrastValues = (issue: ContrastIssue) => ({
+  color: t(COLOR_LABELS[issue.color].label),
+  background: t(COLOR_LABELS[issue.on].label),
+  ratio: issue.ratio.toFixed(1),
+  minimum: issue.minimum,
+});
+
+/** "Light Page", "Dark Accent": a colour field's name. */
+export const colorFieldLabel = (mode: "light" | "dark", key: keyof ThemeColors) =>
+  mode === "light"
+    ? t("Light {color}", { color: t(COLOR_LABELS[key].label) })
+    : t("Dark {color}", { color: t(COLOR_LABELS[key].label) });
 
 /** One colour: a native picker plus a hex field that accepts #abc and #aabbcc. */
 export function ColorField({
@@ -45,7 +61,7 @@ export function ColorField({
     <div className="custom-color-field">
       <input
         type="color"
-        aria-label={`${label} color picker`}
+        aria-label={t("{label} color picker", { label })}
         value={value}
         onChange={(event) => {
           setDraft(null);
@@ -55,7 +71,7 @@ export function ColorField({
       <input
         id={id}
         className="mds-input"
-        aria-label={`${label} hex value`}
+        aria-label={t("{label} hex value", { label })}
         aria-invalid={invalid || undefined}
         spellCheck={false}
         maxLength={7}
@@ -81,8 +97,12 @@ export function ContrastWarnings({
   const issues = contrastIssues(theme).filter((issue) => modes.includes(issue.mode));
   const summary =
     issues.length === 0
-      ? `Text, secondary text and accent are readable in ${modes.length === 2 ? "both modes" : `${MODE_LABELS[modes[0]].toLowerCase()} mode`}.`
-      : `${issues.length} color ${issues.length === 1 ? "pair is" : "pairs are"} hard to read.`;
+      ? modes.length === 2
+        ? t("Text, secondary text and accent are readable in both modes.")
+        : modes[0] === "light"
+          ? t("Text, secondary text and accent are readable in light mode.")
+          : t("Text, secondary text and accent are readable in dark mode.")
+      : tn(issues.length, "{count} color pair is hard to read.", "{count} color pairs are hard to read.");
   return (
     <div className="custom-theme-contrast" data-ok={issues.length === 0}>
       {/* One short, always-mounted live region; the detailed list is not re-announced on every change. */}
@@ -94,8 +114,9 @@ export function ContrastWarnings({
         <ul>
           {issues.map((issue) => (
             <li key={`${issue.mode}-${issue.color}-${issue.on}`}>
-              {MODE_LABELS[issue.mode]}: {COLOR_LABELS[issue.color].label} on {COLOR_LABELS[issue.on].label} is{" "}
-              {issue.ratio.toFixed(1)}:1, aim for at least {issue.minimum}:1.
+              {issue.mode === "light"
+                ? t("Light: {color} on {background} is {ratio}:1, aim for at least {minimum}:1.", contrastValues(issue))
+                : t("Dark: {color} on {background} is {ratio}:1, aim for at least {minimum}:1.", contrastValues(issue))}
             </li>
           ))}
         </ul>
@@ -111,33 +132,33 @@ export function CustomThemeEditor({ theme }: { theme: CustomTheme }) {
   const [copied, setCopied] = useState<string | null>(null);
   return (
     <section className="custom-theme-editor" aria-labelledby={headingId}>
-      <h4 id={headingId}>Edit “{theme.name}”</h4>
+      <h4 id={headingId}>{t("Edit “{name}”", { name: theme.name })}</h4>
       <TextField
-        label="Theme name"
+        label={t("Theme name")}
         value={theme.name}
         maxLength={CUSTOM_THEME_NAME_MAX}
         onChange={(event) => updateCustomTheme(theme.id, { name: event.target.value })}
         onBlur={(event) => {
-          if (!event.target.value.trim()) updateCustomTheme(theme.id, { name: "My theme" });
+          if (!event.target.value.trim()) updateCustomTheme(theme.id, { name: t("My theme") });
         }}
       />
-      <div className="custom-theme-grid" role="group" aria-label="Theme colors">
+      <div className="custom-theme-grid" role="group" aria-label={t("Theme colors")}>
         <span />
         {(["light", "dark"] as const).map((mode) => (
           <strong key={mode} className="custom-theme-mode">
-            {MODE_LABELS[mode]}
+            {t(MODE_LABELS[mode])}
           </strong>
         ))}
         {THEME_COLOR_KEYS.map((key) => (
           <div key={key} className="custom-theme-row">
             <span className="custom-theme-label">
-              {COLOR_LABELS[key].label}
-              <small>{COLOR_LABELS[key].hint}</small>
+              {t(COLOR_LABELS[key].label)}
+              <small>{t(COLOR_LABELS[key].hint)}</small>
             </span>
             {(["light", "dark"] as const).map((mode) => (
               <ColorField
                 key={mode}
-                label={`${MODE_LABELS[mode]} ${COLOR_LABELS[key].label}`}
+                label={colorFieldLabel(mode, key)}
                 value={theme[mode][key]}
                 onChange={(value) => setCustomThemeColor(theme.id, mode, key, value)}
               />
@@ -150,13 +171,13 @@ export function CustomThemeEditor({ theme }: { theme: CustomTheme }) {
           variant="secondary"
           onClick={() => updateCustomTheme(theme.id, { dark: deriveCounterpart(theme.light, "dark") })}
         >
-          <Wand2 aria-hidden="true" /> Suggest dark from light
+          <Wand2 aria-hidden="true" /> {t("Suggest dark from light")}
         </Button>
         <Button
           variant="secondary"
           onClick={() => updateCustomTheme(theme.id, { light: deriveCounterpart(theme.dark, "light") })}
         >
-          <Wand2 aria-hidden="true" /> Suggest light from dark
+          <Wand2 aria-hidden="true" /> {t("Suggest light from dark")}
         </Button>
       </div>
       <ContrastWarnings theme={theme} />
@@ -166,14 +187,14 @@ export function CustomThemeEditor({ theme }: { theme: CustomTheme }) {
           onClick={() =>
             void navigator.clipboard
               .writeText(themeCode(theme))
-              .then(() => setCopied("Theme code copied. Paste it into the theme builder's Import a theme."))
-              .catch(() => setCopied("Couldn't copy to the clipboard."))
+              .then(() => setCopied(t("Theme code copied. Paste it into the theme builder's Import a theme.")))
+              .catch(() => setCopied(t("Couldn't copy to the clipboard.")))
           }
         >
-          <ClipboardCopy aria-hidden="true" /> Copy theme code
+          <ClipboardCopy aria-hidden="true" /> {t("Copy theme code")}
         </Button>
         <Button variant="secondary" disabled={!canDuplicate} onClick={() => duplicateTheme(theme.id)}>
-          <Copy aria-hidden="true" /> Duplicate
+          <Copy aria-hidden="true" /> {t("Duplicate")}
         </Button>
         <Button
           variant="danger"
@@ -182,9 +203,9 @@ export function CustomThemeEditor({ theme }: { theme: CustomTheme }) {
             void useUi
               .getState()
               .ask({
-                title: `Delete “${theme.name}”?`,
-                body: "This custom theme is removed from this Mac. If it is in use, Mosaic switches to Classic.",
-                confirmLabel: "Delete theme",
+                title: t("Delete “{name}”?", { name: theme.name }),
+                body: t("This custom theme is removed from this Mac. If it is in use, Mosaic switches to Classic."),
+                confirmLabel: t("Delete theme"),
                 danger: true,
               })
               .then((ok) => {
@@ -193,7 +214,7 @@ export function CustomThemeEditor({ theme }: { theme: CustomTheme }) {
               });
           }}
         >
-          <Trash2 aria-hidden="true" /> Delete…
+          <Trash2 aria-hidden="true" /> {t("Delete…")}
         </Button>
       </div>
       {copied && (

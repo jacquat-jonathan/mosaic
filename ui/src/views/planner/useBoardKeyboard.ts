@@ -9,6 +9,7 @@ import {
 } from "./boardKeys";
 import { announce } from "./plannerAnnouncer";
 import { useKeptFocus } from "./plannerFocus";
+import { t, tc } from "../../i18n";
 
 /** A move the Board carries out, with the code a pointer drop runs. */
 export type BoardMove<Status extends string> = Extract<BoardIntent<Status>, { kind: "reorder" | "status" | "lane" }>;
@@ -62,14 +63,33 @@ export function useBoardKeyboard<Status extends string>(options: {
       // A card moved to another column goes to its end.
       landing = (lane: string, status: Status) => {
         const there = order.columns.find((column) => column.lane === lane && column.status === status);
-        return there ? `, position ${there.ids.length + 1} of ${there.ids.length + 1}` : "";
+        return there ? there.ids.length + 1 : null;
       },
-      said =
-        intent.kind === "reorder"
-          ? `${title} moved to position ${intent.position} of ${intent.of} in ${statusTitle(from.status)}.`
-          : intent.kind === "status"
-            ? `${title} moved to ${statusTitle(intent.status)}${landing(from.lane, intent.status)}.`
-            : `${title} moved to ${laneTitle(intent.lane)}, ${statusTitle(from.status)}${landing(intent.lane, from.status)}.`;
+      said = (() => {
+        if (intent.kind === "reorder")
+          return t("{title} moved to position {position} of {of} in {status}.", {
+            title,
+            position: intent.position,
+            of: intent.of,
+            status: statusTitle(from.status),
+          });
+        if (intent.kind === "status") {
+          const last = landing(from.lane, intent.status),
+            status = statusTitle(intent.status);
+          return last === null
+            ? t("{title} moved to {status}.", { title, status })
+            : t("{title} moved to {status}, position {position} of {of}.", { title, status, position: last, of: last });
+        }
+        const last = landing(intent.lane, from.status),
+          values = { title, lane: laneTitle(intent.lane), status: statusTitle(from.status) };
+        return last === null
+          ? t("{title} moved to {lane}, {status}.", values)
+          : t("{title} moved to {lane}, {status}, position {position} of {of}.", {
+              ...values,
+              position: last,
+              of: last,
+            });
+      })();
     const note = latest.current.note?.(intent) ?? "";
     focus.keep(intent.id);
     try {
@@ -106,20 +126,20 @@ export function useBoardKeyboard<Status extends string>(options: {
         return true;
       }
       if (refusal) {
-        announce(`Can't move ${cardTitle(id)}: ${refusal}`);
+        announce(t("Can't move {cardTitle}: {refusal}", { cardTitle: cardTitle(id), refusal }));
         return true;
       }
       if (intent.kind === "edge") {
         const column = columnOf(order, id),
-          where = column ? statusTitle(column.status) : "its column";
+          where = column ? statusTitle(column.status) : tc("board column", "its column");
         announce(
           {
-            first: `${cardTitle(id)} is already first in ${where}.`,
-            last: `${cardTitle(id)} is already last in ${where}.`,
-            "first-status": `${cardTitle(id)} is already in the first column.`,
-            "last-status": `${cardTitle(id)} is already in the last column.`,
-            "first-lane": `${cardTitle(id)} is already in the first lane.`,
-            "last-lane": `${cardTitle(id)} is already in the last lane.`,
+            first: t("{title} is already first in {where}.", { title: cardTitle(id), where }),
+            last: t("{title} is already last in {where}.", { title: cardTitle(id), where }),
+            "first-status": t("{title} is already in the first column.", { title: cardTitle(id) }),
+            "last-status": t("{title} is already in the last column.", { title: cardTitle(id) }),
+            "first-lane": t("{title} is already in the first lane.", { title: cardTitle(id) }),
+            "last-lane": t("{title} is already in the last lane.", { title: cardTitle(id) }),
           }[intent.edge],
         );
         return true;

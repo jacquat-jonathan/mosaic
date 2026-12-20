@@ -5,6 +5,10 @@ import { useDark } from "../theme";
 import { openExternal } from "../ipc/api";
 import { registerDraft } from "../state/drafts";
 import { saveQueue } from "./excalidrawSave";
+import { activeLanguage } from "../i18n";
+
+/** Excalidraw's own text follows the interface language; it has no pseudo locale, so that shows English. */
+const EXCALIDRAW_LANGS: Readonly<Record<string, string>> = { fr: "fr-FR", de: "de-DE", it: "it-IT" };
 
 type Scene = {
   elements: readonly { version: number }[];
@@ -76,6 +80,7 @@ export default function ExcalidrawCanvas({
           scrollToContent: true,
         }}
         theme={dark ? "dark" : "light"}
+        langCode={EXCALIDRAW_LANGS[activeLanguage()] ?? "en"}
         // Excalidraw opens a link by navigating a window, which here is the app itself: web links go
         // to the browser instead, and nothing else navigates.
         onLinkOpen={(element, event) => {

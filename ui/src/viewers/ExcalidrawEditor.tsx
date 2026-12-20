@@ -5,6 +5,7 @@ import { CodeEditor } from "./CodeEditor";
 import { DocumentToolbar } from "./Toolbar";
 import { Notice, SegmentedControl } from "../design-system/components";
 import { DesignSystemScope } from "../views/DesignSystemScope";
+import { t } from "../i18n";
 
 // Fonts are served from the app bundle (see vite.config.ts), never from Excalidraw's CDN.
 (window as unknown as { EXCALIDRAW_ASSET_PATH: string }).EXCALIDRAW_ASSET_PATH = "/excalidraw-assets/";
@@ -45,18 +46,20 @@ export function ExcalidrawEditor({ buffer }: { buffer: Buffer }) {
 
   return (
     <div className="viewer">
-      <DocumentToolbar label="Drawing controls">
+      <DocumentToolbar label={t("Drawing controls")}>
         <SegmentedControl<"draw" | "source">
-          label="Drawing view"
+          label={t("Drawing view")}
           value={showSource ? "source" : "draw"}
           onChange={setMode}
           options={[
-            { value: "draw", label: "Drawing" },
-            { value: "source", label: "Source" },
+            { value: "draw", label: t("Drawing") },
+            { value: "source", label: t("Source") },
           ]}
         />
         {parsed.error && (
-          <Notice tone="error">Can't open this drawing: {parsed.error}. The file is left untouched.</Notice>
+          <Notice tone="error">
+            {t("Can't open this drawing: {error}. The file is left untouched.", { error: parsed.error })}
+          </Notice>
         )}
       </DocumentToolbar>
       {showSource ? (
@@ -65,7 +68,7 @@ export function ExcalidrawEditor({ buffer }: { buffer: Buffer }) {
         <Suspense
           fallback={
             <DesignSystemScope>
-              <Notice>Loading drawing tools…</Notice>
+              <Notice>{t("Loading drawing tools…")}</Notice>
             </DesignSystemScope>
           }
         >

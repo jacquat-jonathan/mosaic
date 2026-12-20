@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useId, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import {
   Bell,
@@ -32,6 +33,7 @@ import {
   moveRelativeTo,
   moveToSection,
   RAIL_LABELS,
+  sectionTitle,
   sanitizeRail,
   sectionOf,
   setHidden,
@@ -78,11 +80,11 @@ export function openRailView(id: ViewItem) {
 export function railMenu(rawLayout: RailLayout, id?: RailItem): MenuItem[] {
   const layout = sanitizeRail(rawLayout);
   const customize: MenuItem = {
-    label: "Customize left bar…",
+    label: t("Customize left bar…"),
     action: () => useUi.getState().openSettings("workspace"),
   };
   const hidden = layout.hidden.map((other) => ({
-    label: `Show ${RAIL_LABELS[other]}`,
+    label: t("Show {name}", { name: t(RAIL_LABELS[other]) }),
     action: () => saveRail(setHidden(sanitizeRail(useSettings.getState().rail), other, false)),
   }));
   const currentSection = id ? sectionOf(layout, id) : null;
@@ -93,23 +95,23 @@ export function railMenu(rawLayout: RailLayout, id?: RailItem): MenuItem[] {
         ...(isMovable(id)
           ? [
               {
-                label: "Move up",
+                label: t("Move up"),
                 disabled: !canMove(layout, id, -1),
                 action: () => saveRail(moveBy(sanitizeRail(useSettings.getState().rail), id, -1)),
               },
               {
-                label: "Move down",
+                label: t("Move down"),
                 disabled: !canMove(layout, id, 1),
                 action: () => saveRail(moveBy(sanitizeRail(useSettings.getState().rail), id, 1)),
               },
               ...otherSections.map((section) => ({
-                label: `Move to ${section.title}`,
+                label: t("Move to {section}", { section: sectionTitle(section) }),
                 action: () => saveRail(moveToSection(sanitizeRail(useSettings.getState().rail), id, section.id)),
               })),
             ]
           : []),
         {
-          label: `Hide ${RAIL_LABELS[id]}`,
+          label: t("Hide {name}", { name: t(RAIL_LABELS[id]) }),
           action: () => saveRail(setHidden(sanitizeRail(useSettings.getState().rail), id, true)),
         },
         { label: "", separator: true },
@@ -211,7 +213,7 @@ export function DestinationNavigation() {
 
   const renderItem = (id: MovableRailItem, sectionStart: boolean): ReactNode => {
     const Icon = ICONS[id];
-    const label = RAIL_LABELS[id];
+    const label = t(RAIL_LABELS[id]);
     if (isSidebarItem(id)) {
       const tabIndexAt = visibleSidebarTabs.indexOf(id);
       return (
@@ -230,7 +232,7 @@ export function DestinationNavigation() {
             selected === id || (!visibleSidebarTabs.includes(selected as SidebarItem) && tabIndexAt === 0) ? 0 : -1
           }
           aria-describedby={id === "ai" && count > 0 ? description : undefined}
-          title={sidebar && selected === id ? `${label} — click to hide the sidebar` : label}
+          title={sidebar && selected === id ? t("{label} — click to hide the sidebar", { label }) : label}
           onClick={() => useUi.getState().selectDestination(id)}
           onKeyDown={(event) => {
             if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
@@ -298,7 +300,7 @@ export function DestinationNavigation() {
     <DesignSystemScope
       as="nav"
       className="icon-bar destination-navigation"
-      aria-label="Destinations"
+      aria-label={t("Destinations")}
       data-focus-region
       data-dragging={dragging ?? undefined}
       tabIndex={-1}
@@ -311,7 +313,7 @@ export function DestinationNavigation() {
             key={section.id}
             // A tab list's name and orientation come with its role, never without it.
             {...(hasTabs
-              ? { role: "tablist", "aria-label": section.title, "aria-orientation": "vertical" as const }
+              ? { role: "tablist", "aria-label": sectionTitle(section), "aria-orientation": "vertical" as const }
               : {})}
             className="destination-group"
             data-rail-section={section.id}
@@ -321,10 +323,16 @@ export function DestinationNavigation() {
         );
       })}
       <IconButton
-        label="Settings"
+        label={t("Settings")}
         data-section-start="true"
         aria-pressed={active === "mosaic:settings"}
-        title={`${updateReady ? "Update ready to install · " : updateAvailable ? "Update available · " : ""}Settings (${shortcutOf("settings")})`}
+        title={
+          updateReady
+            ? t("Update ready to install · Settings ({shortcut})", { shortcut: shortcutOf("settings") })
+            : updateAvailable
+              ? t("Update available · Settings ({shortcut})", { shortcut: shortcutOf("settings") })
+              : t("Settings ({shortcut})", { shortcut: shortcutOf("settings") })
+        }
         aria-describedby={updateReady || updateAvailable ? `${description}-update` : undefined}
         onClick={() => useUi.getState().openSettings()}
         onContextMenu={(event: MouseEvent) => menu(event)}
@@ -334,7 +342,7 @@ export function DestinationNavigation() {
           <Badge
             aria-hidden="true"
             className="destination-attention"
-            title={updateReady ? "Update ready to install" : "Update available"}
+            title={updateReady ? t("Update ready to install") : t("Update available")}
           >
             •
           </Badge>
@@ -342,7 +350,7 @@ export function DestinationNavigation() {
       </IconButton>
       {(updateReady || updateAvailable) && (
         <span className="destination-description" id={`${description}-update`}>
-          {updateReady ? "Update ready to install" : "Update available"}
+          {updateReady ? t("Update ready to install") : t("Update available")}
         </span>
       )}
       {/* Pinned to the bottom of the rail, apart from the destinations, and shown with the sidebar hidden too.
@@ -350,7 +358,7 @@ export function DestinationNavigation() {
       <div className="destination-spacer" aria-hidden="true" />
       {!layout.hidden.includes("feedback") && (
         <IconButton
-          label="Send feedback"
+          label={t("Send feedback")}
           className="destination-feedback"
           data-section-start="true"
           aria-haspopup="dialog"

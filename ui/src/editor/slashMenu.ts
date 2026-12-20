@@ -4,11 +4,13 @@ import type { EditorView } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { splitFrontmatter } from "../markdownSource";
 import { TASK_BOX } from "../taskMarks";
+import { msg, t, type MessageKey } from "../i18n";
 
 export interface Insertion {
-  label: string;
-  detail: string;
-  group: string;
+  /** English (msg); shown through `t`, and matched in English too. */
+  label: MessageKey;
+  detail: MessageKey;
+  group: SlashGroup;
   text: string;
   cursor: number;
   select?: [number, number];
@@ -56,8 +58,8 @@ export function footnoteEdit(state: EditorState, slash: number, to: number): Sla
 }
 
 const footnote: Insertion = {
-  label: "Footnote",
-  detail: "Add a numbered note at the end",
+  label: msg("Footnote"),
+  detail: msg("Add a numbered note at the end"),
   group: "Links & media",
   icon: "¹",
   text: "[^1]",
@@ -67,16 +69,16 @@ const footnote: Insertion = {
   edit: footnoteEdit,
 };
 
-const panel = (type: string, label: string, detail: string, icon: string): Insertion => {
+const panel = (type: string, label: MessageKey, detail: MessageKey, icon: string): Insertion => {
   const text = `> [!${type}]\n> `;
   return { label, detail, group: "Panels", icon, text, cursor: text.length, hint: `> [!${type}]`, wraps: true };
 };
 
 export const insertions: Insertion[] = [
   {
-    label: "Heading 1",
+    label: msg("Heading 1"),
     wraps: true,
-    detail: "Largest section heading",
+    detail: msg("Largest section heading"),
     group: "Basic",
     icon: "H1",
     text: "# ",
@@ -84,9 +86,9 @@ export const insertions: Insertion[] = [
     hint: "#",
   },
   {
-    label: "Heading 2",
+    label: msg("Heading 2"),
     wraps: true,
-    detail: "Second-level section heading",
+    detail: msg("Second-level section heading"),
     group: "Basic",
     icon: "H2",
     text: "## ",
@@ -94,9 +96,9 @@ export const insertions: Insertion[] = [
     hint: "##",
   },
   {
-    label: "Heading 3",
+    label: msg("Heading 3"),
     wraps: true,
-    detail: "Third-level section heading",
+    detail: msg("Third-level section heading"),
     group: "Basic",
     icon: "H3",
     text: "### ",
@@ -104,9 +106,9 @@ export const insertions: Insertion[] = [
     hint: "###",
   },
   {
-    label: "Bullet list",
+    label: msg("Bullet list"),
     wraps: true,
-    detail: "Start an unordered list",
+    detail: msg("Start an unordered list"),
     group: "Basic",
     icon: "•",
     text: "- ",
@@ -114,9 +116,9 @@ export const insertions: Insertion[] = [
     hint: "-",
   },
   {
-    label: "Numbered list",
+    label: msg("Numbered list"),
     wraps: true,
-    detail: "Start an ordered list",
+    detail: msg("Start an ordered list"),
     group: "Basic",
     icon: "1.",
     text: "1. ",
@@ -124,9 +126,9 @@ export const insertions: Insertion[] = [
     hint: "1.",
   },
   {
-    label: "Checkbox",
+    label: msg("Checkbox"),
     wraps: true,
-    detail: "Add a checklist item",
+    detail: msg("Add a checklist item"),
     group: "Basic",
     icon: "✓",
     text: "- [ ] ",
@@ -134,9 +136,9 @@ export const insertions: Insertion[] = [
     hint: "[]",
   },
   {
-    label: "Quote",
+    label: msg("Quote"),
     wraps: true,
-    detail: "Add a blockquote for emphasis",
+    detail: msg("Add a blockquote for emphasis"),
     group: "Basic",
     icon: "❝",
     text: "> ",
@@ -144,43 +146,46 @@ export const insertions: Insertion[] = [
     hint: ">",
   },
   {
-    label: "Divider",
-    detail: "Separate content with a rule",
+    label: msg("Divider"),
+    detail: msg("Separate content with a rule"),
     group: "Basic",
     icon: "—",
     text: "---\n\n",
     cursor: 5,
     hint: "---",
   },
-  panel("info", "Info panel", "Highlight information in a blue panel", "i"),
-  panel("note", "Note panel", "Add a side note in a purple panel", "✎"),
-  panel("success", "Success panel", "Call out a tip or a result in green", "✓"),
-  panel("warning", "Warning panel", "Warn about something in amber", "!"),
-  panel("error", "Error panel", "Flag a problem or a risk in red", "×"),
-  panel("decision", "Decision", "Record a decision that was made", "⇢"),
+  panel("info", msg("Info panel"), msg("Highlight information in a blue panel"), "i"),
+  panel("note", msg("Note panel"), msg("Add a side note in a purple panel"), "✎"),
+  panel("success", msg("Success panel"), msg("Call out a tip or a result in green"), "✓"),
+  panel("warning", msg("Warning panel"), msg("Warn about something in amber"), "!"),
+  panel("error", msg("Error panel"), msg("Flag a problem or a risk in red"), "×"),
+  panel("decision", msg("Decision"), msg("Record a decision that was made"), "⇢"),
   {
-    label: "Custom panel",
-    detail: "A neutral panel with a title you choose",
+    label: msg("Custom panel"),
+    detail: msg("A neutral panel with a title you choose"),
     group: "Panels",
     icon: "◆",
+    // i18n-ignore: Markdown inserted into the note (content stays English)
     text: "> [!custom] Title\n> ",
     cursor: 12,
     select: [12, 17],
+    // i18n-ignore: Markdown inserted into the note (content stays English)
     hint: "> [!custom]",
     wraps: true,
   },
   {
-    label: "Table",
-    detail: "Insert a two-column table",
+    label: msg("Table"),
+    detail: msg("Insert a two-column table"),
     group: "Blocks",
     icon: "▦",
+    // i18n-ignore: Markdown inserted into the note (content stays English)
     text: "| Column 1 | Column 2 |\n| --- | --- |\n|  |  |\n",
     cursor: 0,
     placeAfter: true,
   },
   {
-    label: "Code block",
-    detail: "Add a fenced code snippet",
+    label: msg("Code block"),
+    detail: msg("Add a fenced code snippet"),
     group: "Blocks",
     icon: "<>",
     text: "```\n\n```\n",
@@ -188,8 +193,8 @@ export const insertions: Insertion[] = [
     hint: "```",
   },
   {
-    label: "Math block",
-    detail: "Write a display equation",
+    label: msg("Math block"),
+    detail: msg("Write a display equation"),
     group: "Blocks",
     icon: "∑",
     text: "$$\n\n$$\n",
@@ -197,48 +202,53 @@ export const insertions: Insertion[] = [
     hint: "$$",
   },
   {
-    label: "Mermaid diagram",
-    detail: "Create a flowchart block",
+    label: msg("Mermaid diagram"),
+    detail: msg("Create a flowchart block"),
     group: "Blocks",
     icon: "◇",
+    // i18n-ignore: Markdown inserted into the note (content stays English)
     text: "```mermaid\nflowchart TD\n  A --> B\n```\n",
     cursor: 24,
   },
   {
-    label: "Query",
-    detail: "Insert a live vault query",
+    label: msg("Query"),
+    detail: msg("Insert a live vault query"),
     group: "Blocks",
     icon: "?",
+    // i18n-ignore: Markdown inserted into the note (content stays English)
     text: "```query\ntask:open\n```\n",
     cursor: 9,
   },
   {
-    label: "Wikilink",
+    label: msg("Wikilink"),
     inline: true,
-    detail: "Link to another Mosaic file",
+    detail: msg("Link to another Mosaic file"),
     group: "Links & media",
     icon: "[[",
+    // i18n-ignore: Markdown inserted into the note (content stays English)
     text: "[[Note]]",
     cursor: 6,
     select: [2, 6],
     hint: "[[",
   },
   {
-    label: "Web link",
+    label: msg("Web link"),
     inline: true,
-    detail: "Link text to a web address",
+    detail: msg("Link text to a web address"),
     group: "Links & media",
     icon: "↗",
+    // i18n-ignore: Markdown inserted into the note (content stays English)
     text: "[Link text](https://example.com)",
     cursor: 10,
     select: [1, 10],
   },
   {
-    label: "Embed file",
+    label: msg("Embed file"),
     inline: true,
-    detail: "Show an image, PDF, note or canvas",
+    detail: msg("Show an image, PDF, note or canvas"),
     group: "Links & media",
     icon: "+",
+    // i18n-ignore: Markdown inserted into the note (content stays English)
     text: "![[File]]",
     cursor: 7,
     select: [3, 7],
@@ -263,8 +273,8 @@ export function dateInsertions(now = new Date()): Insertion[] {
   const dateTime = formatDateTime(now);
   return [
     {
-      label: "Date",
-      detail: "Insert today's date",
+      label: msg("Date"),
+      detail: msg("Insert today's date"),
       group: "Date & time",
       icon: "▤",
       text: date,
@@ -273,8 +283,8 @@ export function dateInsertions(now = new Date()): Insertion[] {
       inline: true,
     },
     {
-      label: "Date and time",
-      detail: "Insert the current date and time",
+      label: msg("Date and time"),
+      detail: msg("Insert the current date and time"),
       group: "Date & time",
       icon: "◷",
       text: dateTime,
@@ -286,9 +296,22 @@ export function dateInsertions(now = new Date()): Insertion[] {
 }
 
 /** Groups in menu order (plain-string sections would be sorted by name). */
-export const sections: Record<string, CompletionSection> = Object.fromEntries(
-  ["Basic", "Date & time", "Panels", "Blocks", "Links & media"].map((name, rank) => [name, { name, rank }]),
-);
+const GROUPS = {
+  Basic: msg("Basic"),
+  "Date & time": msg("Date & time"),
+  Panels: msg("Panels"),
+  Blocks: msg("Blocks"),
+  "Links & media": msg("Links & media"),
+} as const;
+export type SlashGroup = keyof typeof GROUPS;
+
+let shownSections: Record<string, CompletionSection> | null = null;
+/** The menu's sections, named in the interface language (built on first use, once a language is in place). */
+export function sections(): Record<string, CompletionSection> {
+  return (shownSections ??= Object.fromEntries(
+    Object.entries(GROUPS).map(([group, name], rank) => [group, { name: t(name), rank }]),
+  ));
+}
 
 /** Quote markers, then an optional list marker (with its checkbox), at the start of a line. */
 const containerMarker = new RegExp(String.raw`^(\s*(?:>[ \t]*)*)((?:[-*+]|\d{1,9}[.)])[ \t]+(?:${TASK_BOX}[ \t]+)?)?`);
@@ -377,19 +400,24 @@ export function slashCompletion(ctx: CompletionContext): CompletionResult | null
   return {
     from: command.slash + 1,
     // Keep the menu open while the filter still is a command; mid-line a leading space closes it.
-    validFor: command.midLine ? /^(?:[\w-][\w -]*)?$/ : /^[\w -]*$/,
-    options: [...insertions, footnote, ...dateInsertions()].map((item) => ({
-      label: item.label,
-      detail: item.detail,
-      section: sections[item.group] ?? item.group,
-      type: `mosaic-slash:${item.icon}`,
-      hint: item.hint,
-      apply(view: EditorView, _completion: Completion, from: number, to: number) {
-        // `from` follows edits made while the menu was open; the slash sits just before it.
-        const at = { ...command, slash: from - 1 };
-        view.dispatch({ ...slashEdit(view.state, at, item, to), userEvent: "input.complete" });
-      },
-    })),
+    // Letters of any script: a translated label can have accents.
+    validFor: command.midLine ? /^(?:[\p{L}\p{N}_-][\p{L}\p{N}_ -]*)?$/u : /^[\p{L}\p{N}_ -]*$/u,
+    options: [...insertions, footnote, ...dateInsertions()].map((item) => {
+      const shown = t(item.label);
+      return {
+        // Typing the English finds an option in any language; the menu shows the translation.
+        ...(shown === item.label ? { label: shown } : { label: `${shown} ${item.label}`, displayLabel: shown }),
+        detail: t(item.detail),
+        section: sections()[item.group],
+        type: `mosaic-slash:${item.icon}`,
+        hint: item.hint,
+        apply(view: EditorView, _completion: Completion, from: number, to: number) {
+          // `from` follows edits made while the menu was open; the slash sits just before it.
+          const at = { ...command, slash: from - 1 };
+          view.dispatch({ ...slashEdit(view.state, at, item, to), userEvent: "input.complete" });
+        },
+      };
+    }),
   };
 }
 

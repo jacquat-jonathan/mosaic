@@ -6,6 +6,7 @@ import { useWorkspace } from "./state/workspace";
 import { useVault } from "./state/vault";
 import { errorMessage } from "./ipc/types";
 import { linkMatches } from "./links";
+import { t, tc, tn } from "./i18n";
 
 /** A vault path as shown to the person: notes without `.md`. */
 const shown = (path: string) => path.replace(/\.md$/i, "");
@@ -18,29 +19,58 @@ const shown = (path: string) => path.replace(/\.md$/i, "");
 export function offerOtherMatches(target: string, matches: string[], newTab: boolean): void {
   if (matches.length < 2) return;
   const [opened, ...others] = matches;
-  const what = matches.every((p) => /\.md$/i.test(p)) ? "notes" : "files";
+  const notes = matches.every((p) => /\.md$/i.test(p));
   const written = target
     .trim()
     .replace(/\\/g, "/")
     .replace(/^\.?\/+/, "");
-  const named = written.includes("/") ? `match “${written}”` : `are named “${written}”`;
+  const values = { written, name: shown(opened) };
+  const count = matches.length;
   const ui = useUi.getState();
   ui.showMessage({
-    text: `${matches.length} ${what} ${named} — opened ${shown(opened)}`,
+    text: written.includes("/")
+      ? notes
+        ? tn(
+            count,
+            "{count} note matches “{written}” — opened {name}",
+            "{count} notes match “{written}” — opened {name}",
+            values,
+          )
+        : tn(
+            count,
+            "{count} file matches “{written}” — opened {name}",
+            "{count} files match “{written}” — opened {name}",
+            values,
+          )
+      : notes
+        ? tn(
+            count,
+            "{count} note is named “{written}” — opened {name}",
+            "{count} notes are named “{written}” — opened {name}",
+            values,
+          )
+        : tn(
+            count,
+            "{count} file is named “{written}” — opened {name}",
+            "{count} files are named “{written}” — opened {name}",
+            values,
+          ),
     tone: "info",
     action: {
-      label: "Open another…",
+      label: t("Open another…"),
       run: () =>
         useUi.getState().openPicker({
-          placeholder: `Open another “${written}”…`,
+          placeholder: t("Open another “{written}”…", { written }),
           items: others.map((p) => ({ id: p, label: shown(p) })),
-          hint: "↵ open · esc cancel",
+          hint: tc("keyboard hint", "↵ open · esc cancel"),
           onPick: (item) =>
             void useWorkspace
               .getState()
               .open(item.id, { newTab })
               .catch((cause) =>
-                useVault.getState().setError(`Couldn't open “${shown(item.id)}”: ${errorMessage(cause)}`),
+                useVault
+                  .getState()
+                  .setError(t("Couldn't open “{name}”: {error}", { name: shown(item.id), error: errorMessage(cause) })),
               ),
         }),
     },

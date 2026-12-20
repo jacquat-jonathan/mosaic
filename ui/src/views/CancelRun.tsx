@@ -5,6 +5,7 @@ import { type AgentRun, errorMessage } from "../ipc/types";
 import { useAttention } from "../state/attention";
 import { useUi } from "../state/ui";
 import { vaultOperation } from "../state/vaultSession";
+import { t, tc } from "../i18n";
 
 /** Cancels a waiting run. The button goes with the wait, so `focusAfter` finds where its focus moves to. */
 export function CancelRun({
@@ -35,10 +36,13 @@ export function CancelRun({
   return (
     <Button
       variant="secondary"
-      aria-label={`Cancel ${run.title}: ${run.trigger || "Manual"}`}
+      aria-label={t("Cancel {title}: {trigger}", {
+        title: run.title,
+        trigger: run.trigger || tc("run trigger", "Manual"),
+      })}
       onClick={(event) => void cancel(event.currentTarget)}
     >
-      Cancel
+      {t("Cancel")}
     </Button>
   );
 }

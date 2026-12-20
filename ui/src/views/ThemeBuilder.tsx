@@ -9,6 +9,7 @@ import {
   findPalette,
   MAX_CUSTOM_THEMES,
   paletteFromColor,
+  paletteName,
   parseThemeCode,
   THEME_COLOR_KEYS,
   type ThemeColors,
@@ -16,14 +17,15 @@ import {
 } from "../colorThemes";
 import { addCustomTheme } from "../state/customThemes";
 import { useSettings } from "../state/settings";
-import { COLOR_LABELS, ColorField, ContrastWarnings, MODE_LABELS } from "./CustomThemeEditor";
+import { COLOR_LABELS, ColorField, colorFieldLabel, ContrastWarnings, MODE_LABELS } from "./CustomThemeEditor";
 import "./themeBuilder.css";
+import { msg, t, tx } from "../i18n";
 
 type Draft = Pick<CustomTheme, "name" | "light" | "dark">;
 type Start = "color" | "palette" | "import";
 type Mode = "light" | "dark";
 
-const STEPS = ["Start", "Light mode", "Dark mode", "Review"] as const;
+const STEPS = [msg("Start"), msg("Light mode"), msg("Dark mode"), msg("Review")] as const;
 
 /** A small mock of the app drawn with a draft's colours, so a scheme can be judged before saving. */
 export function ThemePreview({ colors, mode }: { colors: ThemeColors; mode: Mode }) {
@@ -38,24 +40,30 @@ export function ThemePreview({ colors, mode }: { colors: ThemeColors; mode: Mode
     "--p-on-accent": mode === "dark" ? colors.bg : "#ffffff",
   } as CSSProperties;
   return (
-    <figure className="theme-preview" style={style} aria-label={`${MODE_LABELS[mode]} mode preview`}>
+    <figure
+      className="theme-preview"
+      style={style}
+      aria-label={mode === "light" ? t("Light mode preview") : t("Dark mode preview")}
+    >
       <div className="theme-preview-side" aria-hidden="true">
         <span className="theme-preview-item" data-active="true">
-          Welcome
+          {t("Welcome")}
         </span>
-        <span className="theme-preview-item">Projects</span>
-        <span className="theme-preview-item">Daily</span>
-        <span className="theme-preview-faint">3 more…</span>
+        <span className="theme-preview-item">{t("Projects")}</span>
+        <span className="theme-preview-item">{t("Daily")}</span>
+        <span className="theme-preview-faint">{t("3 more…")}</span>
       </div>
       <div className="theme-preview-page" aria-hidden="true">
-        <strong>Meeting notes</strong>
+        <strong>{t("Meeting notes")}</strong>
         <p>
-          Capture ideas, connect your <u>project notes</u>, and decide what comes next.
+          {tx("Capture ideas, connect your <u>project notes</u>, and decide what comes next.", {
+            u: (text) => <u>{text}</u>,
+          })}
         </p>
-        <small>Edited 2 minutes ago</small>
-        <span className="theme-preview-button">Share</span>
+        <small>{t("Edited 2 minutes ago")}</small>
+        <span className="theme-preview-button">{t("Share")}</span>
       </div>
-      <figcaption>{MODE_LABELS[mode]}</figcaption>
+      <figcaption>{t(MODE_LABELS[mode])}</figcaption>
     </figure>
   );
 }
@@ -71,15 +79,19 @@ function ColorsStep({
 }) {
   return (
     <div className="theme-builder-split">
-      <div className="theme-builder-fields" role="group" aria-label={`${MODE_LABELS[mode]} colors`}>
+      <div
+        className="theme-builder-fields"
+        role="group"
+        aria-label={mode === "light" ? t("Light colors") : t("Dark colors")}
+      >
         {THEME_COLOR_KEYS.map((key) => (
           <div key={key} className="theme-builder-field">
             <span className="custom-theme-label">
-              {COLOR_LABELS[key].label}
-              <small>{COLOR_LABELS[key].hint}</small>
+              {t(COLOR_LABELS[key].label)}
+              <small>{t(COLOR_LABELS[key].hint)}</small>
             </span>
             <ColorField
-              label={`${MODE_LABELS[mode]} ${COLOR_LABELS[key].label}`}
+              label={colorFieldLabel(mode, key)}
               value={colors[key]}
               onChange={(value) => onChange(key, value)}
             />
@@ -103,7 +115,7 @@ export function ThemeBuilder({ onClose }: { onClose(): void }) {
   const [source, setSource] = useState<string>(selected);
   const [code, setCode] = useState("");
   const [importError, setImportError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<Draft>(() => ({ name: "My theme", ...paletteFromColor(seed) }));
+  const [draft, setDraft] = useState<Draft>(() => ({ name: t("My theme"), ...paletteFromColor(seed) }));
   const [darkEdited, setDarkEdited] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [imported, setImported] = useState<string | null>(null);
@@ -121,7 +133,7 @@ export function ThemeBuilder({ onClose }: { onClose(): void }) {
   const importCode = (text: string) => {
     const theme = parseThemeCode(text);
     if (!theme) {
-      setImportError("That isn't a Mosaic theme. Paste the code from Copy theme code, or choose its .json file.");
+      setImportError(t("That isn't a Mosaic theme. Paste the code from Copy theme code, or choose its .json file."));
       return false;
     }
     setImportError(null);
@@ -145,22 +157,22 @@ export function ThemeBuilder({ onClose }: { onClose(): void }) {
   const copy = (text: string) =>
     void navigator.clipboard
       .writeText(text)
-      .then(() => setCopied("Theme code copied. Share it, or paste it into Import a theme."))
-      .catch(() => setCopied("Couldn't copy to the clipboard."));
+      .then(() => setCopied(t("Theme code copied. Share it, or paste it into Import a theme.")))
+      .catch(() => setCopied(t("Couldn't copy to the clipboard.")));
 
   return (
     <section className="theme-builder" aria-labelledby={headingId}>
       <header className="theme-builder-head">
         <Button variant="quiet" onClick={onClose}>
-          <ArrowLeft aria-hidden="true" /> Appearance
+          <ArrowLeft aria-hidden="true" /> {t("Appearance")}
         </Button>
-        <h3 id={headingId}>Theme builder</h3>
+        <h3 id={headingId}>{t("Theme builder")}</h3>
       </header>
-      <ol className="theme-builder-steps" aria-label="Steps">
+      <ol className="theme-builder-steps" aria-label={t("Steps")}>
         {STEPS.map((label, index) => (
-          <li key={label} aria-current={index === step ? "step" : undefined} data-done={index < step || undefined}>
+          <li key={index} aria-current={index === step ? "step" : undefined} data-done={index < step || undefined}>
             <span aria-hidden="true">{index < step ? <Check /> : index + 1}</span>
-            {label}
+            {t(label)}
           </li>
         ))}
       </ol>
@@ -169,20 +181,24 @@ export function ThemeBuilder({ onClose }: { onClose(): void }) {
         {step === 0 && (
           <>
             <h4 ref={stepHeading} tabIndex={-1}>
-              How do you want to start?
+              {t("How do you want to start?")}
             </h4>
             <TextField
-              label="Theme name"
+              label={t("Theme name")}
               value={draft.name}
               maxLength={CUSTOM_THEME_NAME_MAX}
               onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
             />
-            <div className="theme-builder-starts" role="radiogroup" aria-label="Starting point">
+            <div className="theme-builder-starts" role="radiogroup" aria-label={t("Starting point")}>
               {(
                 [
-                  ["color", "From one color", "Pick a color you like. Mosaic builds the rest around it."],
-                  ["palette", "From a palette", "Copy a preset or one of your themes, then change what you want."],
-                  ["import", "Import a theme", "Paste theme code someone shared, or choose a .json file."],
+                  ["color", t("From one color"), t("Pick a color you like. Mosaic builds the rest around it.")],
+                  [
+                    "palette",
+                    t("From a palette"),
+                    t("Copy a preset or one of your themes, then change what you want."),
+                  ],
+                  ["import", t("Import a theme"), t("Paste theme code someone shared, or choose a .json file.")],
                 ] as const
               ).map(([value, label, hint]) => (
                 <label key={value} className="theme-builder-start" data-selected={start === value}>
@@ -206,9 +222,9 @@ export function ThemeBuilder({ onClose }: { onClose(): void }) {
             </div>
             {start === "color" && (
               <div className="theme-builder-option">
-                <span className="custom-theme-label">Your color</span>
+                <span className="custom-theme-label">{t("Your color")}</span>
                 <ColorField
-                  label="Starting color"
+                  label={t("Starting color")}
                   value={seed}
                   onChange={(value) => {
                     setSeed(value);
@@ -220,7 +236,7 @@ export function ThemeBuilder({ onClose }: { onClose(): void }) {
             {start === "palette" && (
               <div className="theme-builder-option">
                 <label className="custom-theme-label" htmlFor={`${headingId}-source`}>
-                  Palette
+                  {t("Palette")}
                 </label>
                 <select
                   id={`${headingId}-source`}
@@ -234,7 +250,7 @@ export function ThemeBuilder({ onClose }: { onClose(): void }) {
                 >
                   {[...COLOR_THEMES, ...customThemes].map((palette) => (
                     <option key={palette.id} value={palette.id}>
-                      {palette.name}
+                      {paletteName(palette)}
                     </option>
                   ))}
                 </select>
@@ -243,7 +259,7 @@ export function ThemeBuilder({ onClose }: { onClose(): void }) {
             {start === "import" && (
               <div className="theme-builder-import">
                 <TextArea
-                  label="Theme code"
+                  label={t("Theme code")}
                   rows={6}
                   spellCheck={false}
                   value={code}
@@ -269,7 +285,7 @@ export function ThemeBuilder({ onClose }: { onClose(): void }) {
                   }}
                 />
                 <Button variant="secondary" onClick={() => fileInput.current?.click()}>
-                  <Upload aria-hidden="true" /> Choose file…
+                  <Upload aria-hidden="true" /> {t("Choose file…")}
                 </Button>
               </div>
             )}
@@ -280,9 +296,9 @@ export function ThemeBuilder({ onClose }: { onClose(): void }) {
         {step === 1 && (
           <>
             <h4 ref={stepHeading} tabIndex={-1}>
-              Pick the light mode colors
+              {t("Pick the light mode colors")}
             </h4>
-            <p className="mds-hint">Used when Mosaic is light. The preview shows each change right away.</p>
+            <p className="mds-hint">{t("Used when Mosaic is light. The preview shows each change right away.")}</p>
             <ColorsStep mode="light" colors={draft.light} onChange={(key, value) => setColor("light", key, value)} />
             <ContrastWarnings theme={draft} modes={["light"]} />
           </>
@@ -291,10 +307,10 @@ export function ThemeBuilder({ onClose }: { onClose(): void }) {
         {step === 2 && (
           <>
             <h4 ref={stepHeading} tabIndex={-1}>
-              Check the dark mode colors
+              {t("Check the dark mode colors")}
             </h4>
             <p className="mds-hint">
-              Mosaic suggested these from your light colors. Change anything, or suggest them again.
+              {t("Mosaic suggested these from your light colors. Change anything, or suggest them again.")}
             </p>
             <div className="custom-theme-actions">
               <Button
@@ -304,7 +320,7 @@ export function ThemeBuilder({ onClose }: { onClose(): void }) {
                   setDarkEdited(false);
                 }}
               >
-                <Wand2 aria-hidden="true" /> Suggest again from light
+                <Wand2 aria-hidden="true" /> {t("Suggest again from light")}
               </Button>
             </div>
             <ColorsStep mode="dark" colors={draft.dark} onChange={(key, value) => setColor("dark", key, value)} />
@@ -315,7 +331,7 @@ export function ThemeBuilder({ onClose }: { onClose(): void }) {
         {step === 3 && (
           <>
             <h4 ref={stepHeading} tabIndex={-1}>
-              Review “{draft.name.trim() || "My theme"}”
+              {t("Review “{name}”", { name: draft.name.trim() || t("My theme") })}
             </h4>
             <div className="theme-builder-previews">
               <ThemePreview colors={draft.light} mode="light" />
@@ -327,17 +343,19 @@ export function ThemeBuilder({ onClose }: { onClose(): void }) {
                 variant="primary"
                 disabled={full}
                 onClick={() => {
-                  if (addCustomTheme({ ...draft, name: draft.name.trim() || "My theme" })) onClose();
+                  if (addCustomTheme({ ...draft, name: draft.name.trim() || t("My theme") })) onClose();
                 }}
               >
-                <Check aria-hidden="true" /> Save and use theme
+                <Check aria-hidden="true" /> {t("Save and use theme")}
               </Button>
               <Button variant="secondary" onClick={() => copy(themeCode(draft))}>
-                <ClipboardCopy aria-hidden="true" /> Copy theme code
+                <ClipboardCopy aria-hidden="true" /> {t("Copy theme code")}
               </Button>
             </div>
             {full && (
-              <p className="mds-hint">You can keep up to {MAX_CUSTOM_THEMES} custom themes. Delete one first.</p>
+              <p className="mds-hint">
+                {t("You can keep up to {count} custom themes. Delete one first.", { count: MAX_CUSTOM_THEMES })}
+              </p>
             )}
             {copied && (
               <p className="mds-hint" role="status">
@@ -350,11 +368,11 @@ export function ThemeBuilder({ onClose }: { onClose(): void }) {
 
       <footer className="theme-builder-foot">
         <Button variant="secondary" onClick={() => (step === 0 ? onClose() : goTo(step - 1))}>
-          <ArrowLeft aria-hidden="true" /> {step === 0 ? "Cancel" : "Back"}
+          <ArrowLeft aria-hidden="true" /> {step === 0 ? t("Cancel") : t("Back")}
         </Button>
         {step < STEPS.length - 1 && (
           <Button variant="primary" onClick={() => goTo(step + 1)}>
-            Next: {STEPS[step + 1]} <ArrowRight aria-hidden="true" />
+            {t("Next: {step}", { step: t(STEPS[step + 1]) })} <ArrowRight aria-hidden="true" />
           </Button>
         )}
       </footer>

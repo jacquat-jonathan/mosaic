@@ -15,6 +15,7 @@ import { useVault } from "./vault";
 import { vaultOperation } from "./vaultSession";
 import { useWorkspace } from "./workspace";
 import { isNoteWindow, useNoteWindows } from "../noteWindow";
+import { t } from "../i18n";
 
 export interface JournalEntry {
   /** The vault's id, or its folder when it has no id: entries are only offered back in that vault. */
@@ -221,21 +222,21 @@ export async function recoverUnsavedEdits() {
     }
     const name = fileName(e.path);
     const why = !disk
-      ? "The note isn't on disk any more. Restore them to save it again."
+      ? t("The note isn't on disk any more. Restore them to save it again.")
       : disk.hash === e.baseHash
-        ? "Restore them, or discard them to keep the note as it is on disk."
-        : "The note changed on disk since. Restore them to compare with what is on disk.";
+        ? t("Restore them, or discard them to keep the note as it is on disk.")
+        : t("The note changed on disk since. Restore them to compare with what is on disk.");
     const restore = await useUi.getState().ask({
-      title: `Recover unsaved changes to “${name}”?`,
-      body: `Mosaic closed before your last changes to “${name}” were saved. ${why}`,
-      confirmLabel: "Restore changes",
+      title: t("Recover unsaved changes to “{name}”?", { name }),
+      body: t("Mosaic closed before your last changes to “{name}” were saved. {why}", { name, why }),
+      confirmLabel: t("Restore changes"),
     });
     if (!current()) return;
     if (!restore) {
       const discard = await useUi.getState().ask({
-        title: `Discard the unsaved changes to “${name}”?`,
-        body: "They can't be recovered afterwards. Cancel to be asked again the next time this vault opens.",
-        confirmLabel: "Discard changes",
+        title: t("Discard the unsaved changes to “{name}”?", { name }),
+        body: t("They can't be recovered afterwards. Cancel to be asked again the next time this vault opens."),
+        confirmLabel: t("Discard changes"),
         danger: true,
       });
       if (!current()) return;

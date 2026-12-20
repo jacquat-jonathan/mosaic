@@ -42,6 +42,7 @@ import type {
   UpdatePlannerTask,
   UpdatePlannerWorkSession,
 } from "./types";
+import { t } from "../i18n";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -463,6 +464,7 @@ export const api = {
   agentRules: () => cmd.getAgentRules(),
   printWindow: () => (inTauri ? cmd.printWindow() : Promise.resolve(window.print())),
   syncMenu: (items: MenuItemSync[]) => cmd.syncMenu(items),
+  setMenuTexts: (texts: Record<string, string>) => cmd.setMenuTexts(texts),
   /** The global quick capture shortcut, as a menu accelerator ("Shift+Cmd+Space"); null: none. */
   setCaptureShortcut: (accelerator: string | null) => cmd.setCaptureShortcut(accelerator),
   showCapture: () => cmd.showCapture(),
@@ -470,6 +472,8 @@ export const api = {
   /** The languages the Mac's spell checker offers (NSSpellChecker identifiers), preferred first. */
   spellcheckLanguages: () => cmd.spellcheckLanguages(),
   setSpellcheckLanguage: (choice: SpellcheckLanguage) => cmd.setSpellcheckLanguage(choice),
+  /** Tells every window that the interface language changed; each saves what it can and reloads. */
+  setInterfaceLanguage: (language: string) => cmd.setInterfaceLanguage(language),
   unlinkedMentions: (path: string) => cmd.unlinkedMentions(path),
   /** Notes related to `path` (links, co-citation, tags, folder, shared words), best first. */
   similarNotes: (path: string, limit = 10) => cmd.similarNotes(path, limit),
@@ -511,7 +515,7 @@ export const api = {
 };
 
 /** Asks the user for a folder with the native dialog (or a prompt-free mock in the browser). */
-export async function pickFolder(title = "Open a folder as a vault"): Promise<string | null> {
+export async function pickFolder(title = t("Open a folder as a vault")): Promise<string | null> {
   if (!inTauri) return import.meta.env.DEV ? "/mock/vault" : null;
   const { open } = await import("@tauri-apps/plugin-dialog");
   const picked = await open({ directory: true, multiple: false, title });

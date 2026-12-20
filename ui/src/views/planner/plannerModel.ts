@@ -1,12 +1,19 @@
 import type { PlannerEpic, PlannerTask, PlannerTaskStatus } from "../../ipc/types";
+import { msgc, t, type MessageKey } from "../../i18n";
 
-export const PLANNER_STATUSES: { id: PlannerTaskStatus; title: string }[] = [
-  { id: "new", title: "New" },
-  { id: "blocked", title: "Blocked" },
-  { id: "in-progress", title: "In progress" },
-  { id: "in-qa", title: "In QA" },
-  { id: "done", title: "Done" },
+export const PLANNER_STATUSES: { id: PlannerTaskStatus; title: MessageKey }[] = [
+  { id: "new", title: msgc("task status", "New") },
+  { id: "blocked", title: msgc("task status", "Blocked") },
+  { id: "in-progress", title: msgc("task status", "In progress") },
+  { id: "in-qa", title: msgc("task status", "In QA") },
+  { id: "done", title: msgc("task status", "Done") },
 ];
+
+/** A status's title in the interface's language; an unknown status shows its id. */
+export function statusTitle(id: string): string {
+  const status = PLANNER_STATUSES.find((item) => item.id === id);
+  return status ? t(status.title) : id;
+}
 
 export interface Swimlane {
   id: string | null;
@@ -136,7 +143,7 @@ export function swimlanes(epics: PlannerEpic[], tasks: PlannerTask[]): Swimlane[
     }));
   active.push({
     id: null,
-    title: "Unassigned",
+    title: t("Unassigned"),
     color: null,
     epic: null,
     tasks: roots.get(null) ?? [],

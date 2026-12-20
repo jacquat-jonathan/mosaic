@@ -12,15 +12,16 @@ import {
 import { DesignSystemScope } from "./DesignSystemScope";
 import { AppPreference, SectionReset } from "./PreferenceControls";
 import "./preferenceSettings.css";
+import { msg, t } from "../i18n";
 
 const VAULT_CHOICES = [
   {
     name: "link_style",
-    label: "New link syntax",
-    hint: "Only new Mosaic-generated links change. Both styles remain readable.",
+    label: msg("New link syntax"),
+    hint: msg("Only new Mosaic-generated links change. Both styles remain readable."),
     options: [
-      ["wiki", "Wiki [[title]]"],
-      ["markdown", "Markdown [title](path)"],
+      ["wiki", msg("Wiki [[title]]")],
+      ["markdown", msg("Markdown [title](path)")],
     ],
   },
 ] as const;
@@ -53,7 +54,7 @@ function VaultChoices({ root }: { root: string | null }) {
     <>
       {VAULT_CHOICES.map(({ name, label, hint, options }) => (
         <div key={name}>
-          <SettingRow label={label} hint={hint} controlId={`${id}-${name}`} hintId={`${id}-${name}-hint`}>
+          <SettingRow label={t(label)} hint={t(hint)} controlId={`${id}-${name}`} hintId={`${id}-${name}-hint`}>
             <select
               id={`${id}-${name}`}
               className="mds-input"
@@ -64,12 +65,12 @@ function VaultChoices({ root }: { root: string | null }) {
             >
               {options.map(([value, label]) => (
                 <option key={value} value={value}>
-                  {label}
+                  {t(label)}
                 </option>
               ))}
             </select>
             <IconButton
-              label={`Reset ${label}`}
+              label={t("Reset {label}", { label: t(label) })}
               disabled={disabled}
               onClick={() => void update(name, DEFAULT_VAULT_PREFS[name])}
             >
@@ -80,7 +81,7 @@ function VaultChoices({ root }: { root: string | null }) {
       ))}
       {busy && (
         <p className="mds-hint preference-note" role="status">
-          Saving vault preferences…
+          {t("Saving vault preferences…")}
         </p>
       )}
       {problem && (
@@ -91,14 +92,14 @@ function VaultChoices({ root }: { root: string | null }) {
               <>
                 {" "}
                 <Button variant="secondary" onClick={() => void loadVaultPreferences(root)}>
-                  Retry vault preferences
+                  {t("Retry vault preferences")}
                 </Button>
               </>
             )}
           </Notice>
         </div>
       )}
-      {!root && <Notice>Open a vault to configure link syntax.</Notice>}
+      {!root && <Notice>{t("Open a vault to configure link syntax.")}</Notice>}
     </>
   );
 }
@@ -106,29 +107,34 @@ function VaultChoices({ root }: { root: string | null }) {
 export function CalendarLinksSettings() {
   const root = useVault((state) => state.vault?.root ?? null);
   return (
-    <DesignSystemScope className="preference-settings" role="group" aria-label="Calendar & note links preferences">
+    <DesignSystemScope className="preference-settings" role="group" aria-label={t("Calendar & note links preferences")}>
       <p className="mds-hint preference-note">
-        Week start and link opening apply app-wide. Generated link syntax belongs to the open vault.
+        {t("Week start and link opening apply app-wide. Generated link syntax belongs to the open vault.")}
       </p>
-      <SettingsGroup title="Calendar" description="App-wide">
+      <SettingsGroup title={t("Calendar")} description={t("App-wide")}>
         <AppPreference
           name="weekStart"
-          label="Week starts on"
+          label={t("Week starts on")}
           options={[
-            ["monday", "Monday"],
-            ["sunday", "Sunday"],
+            ["monday", t("Monday")],
+            ["sunday", t("Sunday")],
           ]}
         />
       </SettingsGroup>
-      <SettingsGroup title="Note links" description="Generated syntax is vault-specific; link opening is app-wide.">
+      <SettingsGroup
+        title={t("Note links")}
+        description={t("Generated syntax is vault-specific; link opening is app-wide.")}
+      >
         <VaultChoices key={root} root={root} />
         <AppPreference
           name="openLinksNewTab"
-          label="Open note links in a new tab"
-          hint="Explicit new-tab modifiers and commands take precedence. External links still open in your browser."
+          label={t("Open note links in a new tab")}
+          hint={t(
+            "Explicit new-tab modifiers and commands take precedence. External links still open in your browser.",
+          )}
         />
       </SettingsGroup>
-      <SectionReset keys={["weekStart", "openLinksNewTab"]} label="Calendar app preferences" />
+      <SectionReset keys={["weekStart", "openLinksNewTab"]} label={t("Calendar app preferences")} />
     </DesignSystemScope>
   );
 }

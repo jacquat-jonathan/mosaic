@@ -8,6 +8,7 @@ import { Button, Dialog, TextField } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./searchOverlay.css";
 import { newNote } from "../actions";
+import { t, tc } from "../i18n";
 
 /** Subsequence match score: consecutive and word-start matches rank higher; -1 if no match. */
 export function fuzzyScore(query: string, text: string): number {
@@ -73,13 +74,13 @@ function SwitcherDialog() {
     <DesignSystemScope className="search-overlay-scope">
       <Dialog
         open
-        title="Quick switcher"
+        title={t("Quick switcher")}
         initialFocusRef={input}
         onClose={close}
-        actions={<Button onClick={close}>Cancel</Button>}
+        actions={<Button onClick={close}>{t("Cancel")}</Button>}
       >
         <TextField
-          label="Find or create a note"
+          label={t("Find or create a note")}
           role="combobox"
           aria-autocomplete="list"
           aria-expanded="true"
@@ -87,7 +88,7 @@ function SwitcherDialog() {
           aria-activedescendant={results[sel] ? `${listId}-${sel}` : q.trim() ? `${listId}-create` : undefined}
           ref={input}
           value={q}
-          placeholder="Find or create a note…"
+          placeholder={t("Find or create a note…")}
           onChange={(e) => {
             setQ(e.target.value);
             setSel(0);
@@ -106,7 +107,7 @@ function SwitcherDialog() {
             }
           }}
         />
-        <div id={listId} ref={list} className="search-overlay-results" role="listbox" aria-label="Notes">
+        <div id={listId} ref={list} className="search-overlay-results" role="listbox" aria-label={t("Notes")}>
           {results.map((e, i) => (
             <button
               key={e.path}
@@ -140,14 +141,14 @@ function SwitcherDialog() {
               className="selected"
               onClick={() => void choose(-1, false)}
             >
-              Create “{q.trim()}”
+              {t("Create “{q}”", { q: q.trim() })}
             </button>
           )}
           {results.length === 0 && !q.trim() && (
-            <p className="search-overlay-empty">No notes yet. Type a name to create one.</p>
+            <p className="search-overlay-empty">{t("No notes yet. Type a name to create one.")}</p>
           )}
         </div>
-        <div className="mds-hint">↵ open · ⌘↵ new tab · ⇧↵ create · esc close</div>
+        <div className="mds-hint">{tc("keyboard hint", "↵ open · ⌘↵ new tab · ⇧↵ create · esc close")}</div>
       </Dialog>
     </DesignSystemScope>
   );

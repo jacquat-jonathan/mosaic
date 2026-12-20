@@ -37,6 +37,7 @@ import {
   when,
 } from "./words";
 import "./calendarAccounts.css";
+import { type MessageKey, msg, t, tc, tn, tx } from "../../i18n";
 
 /** How long after the numbers in the deletion dialog changed a click on its Delete button is ignored. */
 const GUARD_SETTLE_MS = 1000;
@@ -227,19 +228,20 @@ export default function CalendarAccounts() {
     if (target.isConnected) target.focus();
   }, [asking]);
 
-  if (!root) return <Notice>Open a vault to connect calendar accounts.</Notice>;
+  if (!root) return <Notice>{t("Open a vault to connect calendar accounts.")}</Notice>;
   const copy = overview?.vault_copy ?? false;
   return (
-    <DesignSystemScope className="calendar-accounts" role="group" aria-label="Calendar accounts">
+    <DesignSystemScope className="calendar-accounts" role="group" aria-label={t("Calendar accounts")}>
       <p className="mds-hint calendar-accounts-note">
-        Two-way sync between Mosaic's calendar and your calendar accounts. Connecting imports nothing: you choose which
-        calendars sync. Accounts belong to the open vault; passwords and sign-ins stay in your macOS Keychain.
+        {t(
+          "Two-way sync between Mosaic's calendar and your calendar accounts. Connecting imports nothing: you choose which calendars sync. Accounts belong to the open vault; passwords and sign-ins stay in your macOS Keychain.",
+        )}
       </p>
       {copy && overview && (
         <Notice tone="warning">
           {sentence(overview.vault_copy_message)}{" "}
           <Button variant="secondary" disabled={busy} onClick={() => void run(() => calendarSync.adoptVault())}>
-            Sync from this copy
+            {t("Sync from this copy")}
           </Button>
         </Notice>
       )}
@@ -247,18 +249,18 @@ export default function CalendarAccounts() {
       {notice && (
         <Notice tone="warning">
           {notice}{" "}
-          <Button onClick={() => setNotice(null)} aria-label="Dismiss this notice">
-            OK
+          <Button onClick={() => setNotice(null)} aria-label={t("Dismiss this notice")}>
+            {t("OK")}
           </Button>
         </Notice>
       )}
-      <SettingsGroup title="Accounts" description="This vault">
+      <SettingsGroup title={t("Accounts")} description={t("This vault")}>
         {overview && overview.accounts.length === 0 && (
-          <p className="mds-hint">No calendar account is connected to this vault.</p>
+          <p className="mds-hint">{t("No calendar account is connected to this vault.")}</p>
         )}
         {!overview && !error && (
           <p className="mds-hint" role="status">
-            Loading calendar accounts…
+            {t("Loading calendar accounts…")}
           </p>
         )}
         {overview?.accounts.map((account) => {
@@ -303,7 +305,7 @@ export default function CalendarAccounts() {
                     disabled={busy || copy}
                     onClick={(event) => reconnect(account, event.currentTarget)}
                   >
-                    Reconnect
+                    {t("Reconnect")}
                   </Button>
                 ) : (
                   account.status !== "disabled" && (
@@ -312,29 +314,29 @@ export default function CalendarAccounts() {
                       disabled={busy || copy || account.running}
                       onClick={() => void run(() => calendarSync.now(account.id))}
                     >
-                      {account.status === "needs_setup" ? "Try now" : "Sync now"}
+                      {account.status === "needs_setup" ? t("Try now") : t("Sync now")}
                     </Button>
                   )
                 )}
                 <MenuButton
-                  label="More"
+                  label={t("More")}
                   items={[
                     account.status === "disabled"
                       ? {
                           id: "resume",
-                          label: "Resume syncing",
+                          label: t("Resume syncing"),
                           disabled: busy,
                           onSelect: () => void run(() => calendarSync.setAccountEnabled(account.id, true)),
                         }
                       : {
                           id: "pause",
-                          label: "Pause syncing",
+                          label: t("Pause syncing"),
                           disabled: busy,
                           onSelect: () => void run(() => calendarSync.setAccountEnabled(account.id, false)),
                         },
                     {
                       id: "remove",
-                      label: "Remove account…",
+                      label: t("Remove account…"),
                       danger: true,
                       separatorBefore: true,
                       disabled: busy,
@@ -343,18 +345,18 @@ export default function CalendarAccounts() {
                   ]}
                 />
               </div>
-              <ul className="calendar-account-calendars" aria-label={`Calendars of ${account.name}`}>
+              <ul className="calendar-account-calendars" aria-label={t("Calendars of {name}", { name: account.name })}>
                 {account.calendars.map((calendar) => (
                   <li key={calendar.id}>
                     <div className="calendar-account-calendar">
                       <i style={{ background: calendar.color ?? "var(--mds-accent)" }} aria-hidden="true" />
                       <div>
                         <strong>{calendar.name}</strong>
-                        {calendar.server_read_only && <Badge>Read-only</Badge>}
+                        {calendar.server_read_only && <Badge>{t("Read-only")}</Badge>}
                         <p className="mds-hint">{calendarStatus(calendar)}</p>
                       </div>
                       <Switch
-                        label={`Sync ${calendar.name}`}
+                        label={t("Sync {name}", { name: calendar.name })}
                         checked={calendar.enabled}
                         disabled={busy || copy || calendar.missing}
                         onCheckedChange={(enabled, control) => toggle(calendar, enabled, control)}
@@ -370,12 +372,14 @@ export default function CalendarAccounts() {
                             void run(() => calendarSync.setCalendar(calendar.id, { readOnly: event.target.checked }))
                           }
                         />{" "}
-                        Read-only in Mosaic: changes made here are not sent
+                        {t("Read-only in Mosaic: changes made here are not sent")}
                       </label>
                     )}
                     {calendar.needs_confirmation && (
                       <Notice tone="warning">
-                        {guardSentence(calendar.needs_confirmation, calendar.name)} Nothing was deleted.{" "}
+                        {t("{guardSentence} Nothing was deleted.", {
+                          guardSentence: guardSentence(calendar.needs_confirmation, calendar.name),
+                        })}{" "}
                         <Button
                           variant="secondary"
                           disabled={busy}
@@ -393,20 +397,22 @@ export default function CalendarAccounts() {
                               );
                           }}
                         >
-                          Review…
+                          {t("Review…")}
                         </Button>
                       </Notice>
                     )}
                     {calendar.cannot_read_changes && (
                       <Notice tone="warning">
-                        The calendar server has refused several times to say what changed in “{calendar.name}”. Mosaic
-                        can list the whole calendar again instead.{" "}
+                        {t(
+                          "The calendar server has refused several times to say what changed in “{name}”. Mosaic can list the whole calendar again instead.",
+                          { name: calendar.name },
+                        )}{" "}
                         <Button
                           variant="secondary"
                           disabled={busy || copy}
                           onClick={() => void run(() => calendarSync.relistCalendar(calendar.id))}
                         >
-                          List everything again
+                          {t("List everything again")}
                         </Button>
                       </Notice>
                     )}
@@ -422,11 +428,11 @@ export default function CalendarAccounts() {
             disabled={!overview || busy || copy}
             onClick={(event) => ask({ kind: "add" }, event.currentTarget)}
           >
-            Add account…
+            {t("Add account…")}
           </Button>
           {!!overview?.accounts.length && (
             <Button disabled={busy || copy} onClick={() => void run(() => calendarSync.now())}>
-              Sync all now
+              {t("Sync all now")}
             </Button>
           )}
         </div>
@@ -434,38 +440,40 @@ export default function CalendarAccounts() {
 
       {conflicts.length > 0 && (
         <SettingsGroup
-          title="Versions that sync replaced"
-          description="Mosaic kept what it had. Restore it, or dismiss it to keep the calendar account's version."
+          title={t("Versions that sync replaced")}
+          description={t("Mosaic kept what it had. Restore it, or dismiss it to keep the calendar account's version.")}
         >
-          <ul className="calendar-account-conflicts" aria-label="Versions that sync replaced">
+          <ul className="calendar-account-conflicts" aria-label={t("Versions that sync replaced")}>
             {conflicts.map((conflict) => (
               <li key={conflict.id}>
                 <div>
-                  <strong>{conflict.local_title || "(no title)"}</strong>
+                  <strong>{conflict.local_title || tc("an event without a title", "(no title)")}</strong>
                   <span className="mds-hint">
                     {" "}
                     · {eventTime(conflict.local_start)}
-                    {conflict.local_deleted ? " · was in Trash" : ""}
+                    {conflict.local_deleted && <> · {tc("after an event's time", "was in Trash")}</>}
                   </span>
                   <p className="mds-hint">
                     {conflictReason(conflict)}
-                    {conflict.title !== conflict.local_title ? ` It is now called “${conflict.title}”.` : ""}
+                    {conflict.title !== conflict.local_title && (
+                      <> {t("It is now called “{title}”.", { title: conflict.title })}</>
+                    )}
                   </p>
                 </div>
                 <Button
                   variant="secondary"
                   disabled={busy}
-                  aria-label={`Restore Mosaic's version of ${conflict.local_title}`}
+                  aria-label={t("Restore Mosaic's version of {local_title}", { local_title: conflict.local_title })}
                   onClick={() => void run(() => calendarSync.restoreConflict(conflict.id))}
                 >
-                  Restore
+                  {t("Restore")}
                 </Button>
                 <Button
                   disabled={busy}
-                  aria-label={`Dismiss Mosaic's version of ${conflict.local_title}`}
+                  aria-label={t("Dismiss Mosaic's version of {local_title}", { local_title: conflict.local_title })}
                   onClick={() => void run(() => calendarSync.dismissConflict(conflict.id))}
                 >
-                  Dismiss
+                  {t("Dismiss")}
                 </Button>
               </li>
             ))}
@@ -474,12 +482,18 @@ export default function CalendarAccounts() {
       )}
 
       {overview?.google_client.client_id && (
-        <SettingsGroup title="Google sign-in client" description="App-wide">
+        <SettingsGroup title={t("Google sign-in client")} description={t("App-wide")}>
           <p className="mds-hint">
-            Client id <code>{overview.google_client.client_id}</code>.{" "}
+            {tx(
+              "Client id <code>{client_id}</code>.",
+              { code: (text) => <code>{text}</code> },
+              { client_id: overview.google_client.client_id },
+            )}{" "}
             {overview.google_client.ready
-              ? "Its secret is in your Keychain."
-              : "Its secret is not in this Mac's Keychain. Google accounts can't sign in until you set the client up again."}
+              ? t("Its secret is in your Keychain.")
+              : t(
+                  "Its secret is not in this Mac's Keychain. Google accounts can't sign in until you set the client up again.",
+                )}
           </p>
           {!overview.google_client.ready && (
             <Button
@@ -487,17 +501,17 @@ export default function CalendarAccounts() {
               disabled={busy}
               onClick={(event) => ask({ kind: "client", account: null }, event.currentTarget)}
             >
-              Set up the client again…
+              {t("Set up the client again…")}
             </Button>
           )}
           <Button disabled={busy} onClick={() => void run(() => calendarSync.forgetGoogleClient())}>
-            Forget this client
+            {t("Forget this client")}
           </Button>
         </SettingsGroup>
       )}
 
       {!!overview?.accounts.length && (
-        <SettingsGroup title="Recent sync activity" description="What sync sent, changed or held back">
+        <SettingsGroup title={t("Recent sync activity")} description={t("What sync sent, changed or held back")}>
           {log === null ? (
             <Button
               disabled={busy}
@@ -508,16 +522,17 @@ export default function CalendarAccounts() {
                 })
               }
             >
-              Show recent activity
+              {t("Show recent activity")}
             </Button>
           ) : log.length === 0 ? (
-            <p className="mds-hint">Nothing yet. Events that are only added from an account are not listed.</p>
+            <p className="mds-hint">{t("Nothing yet. Events that are only added from an account are not listed.")}</p>
           ) : (
-            <ul className="calendar-account-log" aria-label="Recent sync activity">
+            <ul className="calendar-account-log" aria-label={t("Recent sync activity")}>
               {log.map((entry) => (
                 <li key={entry.id}>
-                  <span className="mds-hint">{when(entry.at)}</span> {LOG_WORDS[entry.action] ?? entry.action}:{" "}
-                  {entry.title || "(no title)"}
+                  <span className="mds-hint">{when(entry.at)}</span>{" "}
+                  {Object.hasOwn(LOG_WORDS, entry.action) ? t(LOG_WORDS[entry.action]) : entry.action}:{" "}
+                  {entry.title || tc("an event without a title", "(no title)")}
                   {entry.result !== "ok" && <Badge>{entry.result}</Badge>}
                   {entry.detail && <span className="mds-hint"> · {entry.detail}</span>}
                 </li>
@@ -550,15 +565,15 @@ export default function CalendarAccounts() {
       {asking?.kind === "enable" && (
         <Dialog
           open
-          title={`Sync “${asking.calendar.name}”?`}
-          description="This is what a first sync would bring in. Nothing has been imported yet."
+          title={t("Sync “{name}”?", { name: asking.calendar.name })}
+          description={t("This is what a first sync would bring in. Nothing has been imported yet.")}
           onClose={close}
           dismissible={!busy}
           returnFocusRef={opener}
           actions={
             <>
               <Button disabled={busy} onClick={close}>
-                Not now
+                {t("Not now")}
               </Button>
               <Button
                 variant="primary"
@@ -569,7 +584,7 @@ export default function CalendarAccounts() {
                   void run(() => calendarSync.setCalendar(id, { enabled: true }));
                 }}
               >
-                Switch on and sync
+                {t("Switch on and sync")}
               </Button>
             </>
           }
@@ -583,8 +598,8 @@ export default function CalendarAccounts() {
           open
           title={
             trip
-              ? `${trip.deletions} ${trip.deletions === 1 ? "event" : "events"} would be deleted`
-              : "No deletions are waiting"
+              ? tn(trip.deletions, "{count} event would be deleted", "{count} events would be deleted")
+              : t("No deletions are waiting")
           }
           description={trip ? guardSentence(trip, guarded.name) : undefined}
           onClose={close}
@@ -617,7 +632,7 @@ export default function CalendarAccounts() {
                 </Button>
               )}
               <Button ref={keep} variant="primary" disabled={busy} onClick={close}>
-                {trip ? "Keep the events" : "Close"}
+                {trip ? t("Keep the events") : t("Close")}
               </Button>
             </>
           }
@@ -629,27 +644,33 @@ export default function CalendarAccounts() {
             {!error && (replaced || shown.changed !== undefined) && (
               <div className="mds-notice mds-notice--warning">
                 {trip
-                  ? `The deletions waiting changed while you were looking at them. Nothing was deleted. These are the ones waiting now: ${trip.deletions} ${trip.deletions === 1 ? "event" : "events"}.`
-                  : "The deletions you were looking at are no longer waiting. Nothing was deleted."}
+                  ? tn(
+                      trip.deletions,
+                      "The deletions waiting changed while you were looking at them. Nothing was deleted. These are the ones waiting now: {count} event.",
+                      "The deletions waiting changed while you were looking at them. Nothing was deleted. These are the ones waiting now: {count} events.",
+                    )
+                  : t("The deletions you were looking at are no longer waiting. Nothing was deleted.")}
               </div>
             )}
           </div>
           {trip && (
             <>
               <p>
-                Nothing has been deleted. Mosaic stopped because this is an unusually large part of the calendar. If you
-                did not expect it, keep the events and look at the calendar account first: they stay held back until you
-                decide.
+                {t(
+                  "Nothing has been deleted. Mosaic stopped because this is an unusually large part of the calendar. If you did not expect it, keep the events and look at the calendar account first: they stay held back until you decide.",
+                )}
               </p>
               {/* Always in full, in the dialog's own body: the core sends at most 20 titles and
                   "and N more" says the rest, so nothing about to be deleted is out of sight in a
                   box of its own, or folded away, while the confirm button is there. */}
-              <ul className="calendar-account-guard" aria-label="Events that would be deleted">
+              <ul className="calendar-account-guard" aria-label={t("Events that would be deleted")}>
                 {trip.titles.map((title, index) => (
-                  <li key={`${title}:${index}`}>{title || "(no title)"}</li>
+                  <li key={`${title}:${index}`}>{title || tc("an event without a title", "(no title)")}</li>
                 ))}
                 {trip.deletions > trip.titles.length && (
-                  <li className="mds-hint">and {trip.deletions - trip.titles.length} more</li>
+                  <li className="mds-hint">
+                    {tn(trip.deletions - trip.titles.length, "and {count} more", "and {count} more")}
+                  </li>
                 )}
               </ul>
             </>
@@ -659,35 +680,35 @@ export default function CalendarAccounts() {
       {asking?.kind === "remove" && (
         <Dialog
           open
-          title={`Remove ${asking.account.name}?`}
-          description={
+          title={t("Remove {name}?", { name: asking.account.name })}
+          description={t(
             REMOVING[asking.account.kind] ??
-            (signInOf(overview?.kinds ?? [], asking.account) === "browser" ? REMOVING.browser : REMOVING.password)
-          }
+              (signInOf(overview?.kinds ?? [], asking.account) === "browser" ? REMOVING.browser : REMOVING.password),
+          )}
           onClose={close}
           dismissible={!busy}
           returnFocusRef={opener}
           actions={
             <>
               <Button disabled={busy} onClick={close}>
-                Cancel
+                {t("Cancel")}
               </Button>
               <Button variant="danger" disabled={busy} onClick={() => remove(asking.account)}>
-                {busy ? "Removing…" : "Remove account"}
+                {busy ? t("Removing…") : t("Remove account")}
               </Button>
             </>
           }
         >
           {error && <Notice tone="error">{error}</Notice>}
           <fieldset className="calendar-account-choice" disabled={busy}>
-            <legend>Its events in Mosaic</legend>
+            <legend>{t("Its events in Mosaic")}</legend>
             <label>
               <input type="radio" name="calendar-account-events" checked={!trash} onChange={() => setTrash(false)} />{" "}
-              Keep them, as events of this vault only
+              {t("Keep them, as events of this vault only")}
             </label>
             <label>
-              <input type="radio" name="calendar-account-events" checked={trash} onChange={() => setTrash(true)} /> Move
-              them to Mosaic's Trash
+              <input type="radio" name="calendar-account-events" checked={trash} onChange={() => setTrash(true)} />{" "}
+              {t("Move them to Mosaic's Trash")}
             </label>
           </fieldset>
         </Dialog>
@@ -695,18 +716,26 @@ export default function CalendarAccounts() {
       {asking?.kind === "password" && (
         <Dialog
           open
-          title={`Password for ${asking.account.name}`}
-          description={`${sentence(asking.account.status_detail ?? "the calendar server refused the sign-in")} The app password you enter goes to your macOS Keychain; the account's calendars and events stay as they are.`}
+          title={t("Password for {name}", { name: asking.account.name })}
+          description={t(
+            "{sentence} The app password you enter goes to your macOS Keychain; the account's calendars and events stay as they are.",
+            {
+              sentence: sentence(
+                asking.account.status_detail ??
+                  tc("why a calendar account needs its password", "the calendar server refused the sign-in"),
+              ),
+            },
+          )}
           onClose={close}
           dismissible={!busy}
           returnFocusRef={opener}
           actions={
             <>
               <Button disabled={busy} onClick={close}>
-                Cancel
+                {t("Cancel")}
               </Button>
               <Button variant="primary" type="submit" form={passwordForm} disabled={busy || !password}>
-                {busy ? "Checking…" : "Save and sync"}
+                {busy ? t("Checking…") : t("Save and sync")}
               </Button>
             </>
           }
@@ -714,7 +743,7 @@ export default function CalendarAccounts() {
           <form id={passwordForm} onSubmit={(event) => savePassword(event, asking.account)}>
             {error && <Notice tone="error">{error}</Notice>}
             <TextField
-              label="App password"
+              label={t("App password")}
               type="password"
               value={password}
               autoComplete="off"
@@ -727,22 +756,25 @@ export default function CalendarAccounts() {
       {asking?.kind === "reauthorize" && (
         <Dialog
           open
-          title="Waiting for your browser"
-          description={`Sign in to ${asking.account.user || asking.account.name} on Google's page, then come back here.`}
+          title={t("Waiting for your browser")}
+          description={t("Sign in to {value} on Google's page, then come back here.", {
+            value: asking.account.user || asking.account.name,
+          })}
           onClose={close}
           dismissible={false}
           returnFocusRef={opener}
           actions={
             <Button variant="secondary" autoFocus onClick={() => void calendarSync.cancelSignIn()}>
-              Cancel sign-in
+              {t("Cancel sign-in")}
             </Button>
           }
         >
           <div role="status">
-            <p>Mosaic waits up to five minutes. The account's calendars and events stay as they are.</p>
+            <p>{t("Mosaic waits up to five minutes. The account's calendars and events stay as they are.")}</p>
             <p>
-              If the page in your browser says that the app is blocked or not allowed, Google doesn't tell Mosaic. Press
-              Cancel: the wait ends and nothing changes.
+              {t(
+                "If the page in your browser says that the app is blocked or not allowed, Google doesn't tell Mosaic. Press Cancel: the wait ends and nothing changes.",
+              )}
             </p>
           </div>
         </Dialog>
@@ -753,44 +785,50 @@ export default function CalendarAccounts() {
 
 /** What removing an account does and does not undo outside Mosaic, by kind, then by how the
  *  account signs in. */
-const REMOVING: Record<string, string> = {
-  browser:
+const REMOVING: Record<string, MessageKey> = {
+  browser: msg(
     "Mosaic stops syncing this account, asks its service to end Mosaic's access and deletes the sign-in from your Keychain. Nothing changes in the calendars on the server.",
-  password:
+  ),
+  password: msg(
     "Mosaic stops syncing this account and deletes its app password from your Keychain. The app password still works at your provider until you revoke it there, where you made it. Nothing changes in the calendars on the server.",
-  google:
+  ),
+  google: msg(
     "Mosaic stops syncing this account, asks Google to end its access and deletes the sign-in from your Keychain. The Google sign-in client stays, with its secret in your Keychain, until you choose Forget this client. Nothing changes in the calendars on the server.",
+  ),
 };
 
-const LOG_WORDS: Record<string, string> = {
-  push_create: "Added to the account",
-  push_update: "Changed in the account",
-  push_delete: "Deleted from the account",
-  pull_update: "Changed from the account",
-  pull_delete: "Moved to Trash",
-  pull_restore: "Brought back from Trash",
-  conflict: "Replaced a version kept to restore",
-  guard: "Held back deletions",
-  calendar: "Calendar",
-  account: "Account",
+const LOG_WORDS: Record<string, MessageKey> = {
+  push_create: msg("Added to the account"),
+  push_update: msg("Changed in the account"),
+  push_delete: msg("Deleted from the account"),
+  pull_update: msg("Changed from the account"),
+  pull_delete: msg("Moved to Trash"),
+  pull_restore: msg("Brought back from Trash"),
+  conflict: msg("Replaced a version kept to restore"),
+  guard: msg("Held back deletions"),
+  calendar: msg("Calendar"),
+  account: msg("Account"),
 };
 
 function Preview({ report, calendar }: { report: SyncReport | null; calendar: string }) {
   const found = report?.calendars.find((item) => item.calendar_id === calendar);
-  if (!found) return <p className="mds-hint">Mosaic couldn't look into the calendar. You can still switch it on.</p>;
+  if (!found)
+    return <p className="mds-hint">{t("Mosaic couldn't look into the calendar. You can still switch it on.")}</p>;
   const added = found.changes.filter((change) => change.action === "pull_create");
   return (
     <>
       <p>{found.error ? sentence(found.error) : additions(added.length)}</p>
       {added.length > 0 && (
-        <ul className="calendar-account-guard" aria-label="Events that would be added">
+        <ul className="calendar-account-guard" aria-label={t("Events that would be added")}>
           {added.slice(0, 8).map((change, index) => (
             <li key={`${change.title}:${change.event_time}:${index}`}>
-              {change.title || "(no title)"}
+              {change.title || tc("an event without a title", "(no title)")}
               <span className="mds-hint"> · {eventTime(change.event_time)}</span>
             </li>
           ))}
-          {added.length > 8 && <li className="mds-hint">and {added.length - 8} more</li>}
+          {added.length > 8 && (
+            <li className="mds-hint">{tn(added.length - 8, "and {count} more", "and {count} more")}</li>
+          )}
         </ul>
       )}
     </>

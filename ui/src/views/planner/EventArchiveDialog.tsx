@@ -6,6 +6,8 @@ import { useVault } from "../../state/vault";
 import { DesignSystemScope } from "../DesignSystemScope";
 import "./calendarDialogs.css";
 import { sessionGeneration } from "../../state/vaultSession";
+import { t } from "../../i18n";
+import { dateTime } from "../../i18n/format";
 
 export function EventArchiveDialog({
   readOnly,
@@ -94,25 +96,25 @@ export function EventArchiveDialog({
     <DesignSystemScope className="calendar-dialog-scope">
       <Dialog
         open
-        title="Local event archive"
+        title={t("Local event archive")}
         size="wide"
         onClose={onClose}
         dismissible={!busy}
         returnFocusRef={returnFocusRef}
         actions={
-          <Button variant="secondary" disabled={busy} aria-label="Close event archive" onClick={onClose}>
-            Close
+          <Button variant="secondary" disabled={busy} aria-label={t("Close event archive")} onClick={onClose}>
+            {t("Close")}
           </Button>
         }
       >
         <div ref={controls}>
           <SegmentedControl<"archive" | "trash">
-            label="Archived event view"
+            label={t("Archived event view")}
             value={view}
             disabled={busy}
             options={[
-              { value: "archive", label: "Archive" },
-              { value: "trash", label: "Deleted" },
+              { value: "archive", label: t("Archive") },
+              { value: "trash", label: t("Deleted") },
             ]}
             onChange={setView}
           />
@@ -121,32 +123,30 @@ export function EventArchiveDialog({
           <Notice tone="error">
             {error}
             <Button ref={retry} disabled={busy || loading} onClick={() => void load().then(returnActionFocus)}>
-              Retry archived events
+              {t("Retry archived events")}
             </Button>
           </Notice>
         )}
         {loading ? (
           <p className="mds-hint" role="status">
-            Loading archived events…
+            {t("Loading archived events…")}
           </p>
         ) : !error && !visible.length ? (
-          <p className="mds-hint">No events here.</p>
+          <p className="mds-hint">{t("No events here.")}</p>
         ) : (
-          <ul className="calendar-archive-list" aria-label="Archived events">
+          <ul className="calendar-archive-list" aria-label={t("Archived events")}>
             {visible.map((item) => {
               const locked = readOnly?.(item) ?? null;
               return (
                 <li key={item.id}>
                   <div>
                     <strong>{item.title}</strong>
-                    <p className="mds-hint">
-                      {item.all_day ? item.start_value : new Date(item.start_value).toLocaleString()}
-                    </p>
+                    <p className="mds-hint">{item.all_day ? item.start_value : dateTime(new Date(item.start_value))}</p>
                     {locked && (
                       <p className="mds-hint">
                         {view === "trash"
-                          ? `Can't be restored here because ${locked}.`
-                          : `Can't be deleted here because ${locked}.`}
+                          ? t("Can't be restored here because {locked}.", { locked })
+                          : t("Can't be deleted here because {locked}.", { locked })}
                       </p>
                     )}
                   </div>
@@ -156,7 +156,7 @@ export function EventArchiveDialog({
                       disabled={busy}
                       onClick={() => void run(() => api.restorePlannerEvent(item.id, item.revision, vaultGeneration))}
                     >
-                      Restore
+                      {t("Restore")}
                     </Button>
                   )}
                   {view === "archive" && !locked && (
@@ -165,7 +165,7 @@ export function EventArchiveDialog({
                       disabled={busy}
                       onClick={() => void run(() => api.trashPlannerEvent(item.id, item.revision, vaultGeneration))}
                     >
-                      Delete
+                      {t("Delete")}
                     </Button>
                   )}
                 </li>

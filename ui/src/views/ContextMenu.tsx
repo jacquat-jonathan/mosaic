@@ -4,6 +4,7 @@ import { dismissOnEscape, useDismissLayer } from "../design-system/dismiss";
 import { useUi, type MenuItem } from "../state/ui";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./contextMenu.css";
+import { t } from "../i18n";
 
 export function ContextMenu() {
   const menu = useUi((s) => s.menu);
@@ -126,7 +127,7 @@ function MenuList({
         className="mds-context-menu"
         style={pos}
         role="menu"
-        aria-label="Actions"
+        aria-label={t("Actions")}
         onKeyDown={(event) => {
           const all = buttons(),
             current = all.indexOf(document.activeElement as HTMLButtonElement);

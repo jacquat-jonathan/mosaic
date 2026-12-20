@@ -12,17 +12,21 @@ import { ago } from "../time";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "../design-system/patterns.css";
 import "./reviewModal.css";
+import { t, tc, tn, tx } from "../i18n";
 
 export const proposalWho = (proposal: Proposal) =>
-  proposal.actor ?? (proposal.source === "cli" ? "mosaic command" : "an agent");
-export function proposalWhat(proposal: Proposal): string {
+  proposal.actor ??
+  (proposal.source === "cli" ? tc("who proposed a change", "mosaic command") : tc("who proposed a change", "an agent"));
+/** "{who} wants to create “{name}”.", one sentence per action. */
+export function proposalSentence(proposal: Proposal, name: string): string {
+  const values = { who: proposalWho(proposal), name };
   return proposal.action === "created"
-    ? "wants to create"
+    ? t("{who} wants to create “{name}”.", values)
     : proposal.action === "deleted"
-      ? "wants to delete"
+      ? t("{who} wants to delete “{name}”.", values)
       : proposal.action === "renamed"
-        ? "wants to rename"
-        : "wants to change";
+        ? t("{who} wants to rename “{name}”.", values)
+        : t("{who} wants to change “{name}”.", values);
 }
 type Props = { proposal: Proposal; onClose(): void; returnFocusRef?: RefObject<HTMLElement | null> };
 export function ReviewModal(props: Props) {
@@ -207,7 +211,10 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
       if (currentVault()) onClose();
     } catch (cause) {
       if (!currentVault()) return;
-      if (applied) setError(`The change was accepted, but the file could not be opened: ${errorMessage(cause)}`);
+      if (applied)
+        setError(
+          t("The change was accepted, but the file could not be opened: {error}", { error: errorMessage(cause) }),
+        );
       else if ((cause as { code?: string }).code === "conflict") {
         if (await proposalChanged()) return;
         setConflict(true);
@@ -245,15 +252,15 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
       <Dialog
         open
         size="wide"
-        title={`Review the change to ${name}`}
-        description={`${proposal.path} · proposed ${ago(proposal.updated)}`}
+        title={t("Review the change to {name}", { name })}
+        description={t("{path} · proposed {ago}", { path: proposal.path, ago: ago(proposal.updated) })}
         onClose={onClose}
         returnFocusRef={returnFocusRef}
         dismissible={!busy}
         actions={
           decision ? (
             <Button variant="secondary" disabled={busy} onClick={onClose}>
-              Close
+              {t("Close")}
             </Button>
           ) : rejecting ? (
             <>
@@ -264,18 +271,18 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
                   requestAnimationFrame(() => rejectButton.current?.focus());
                 }}
               >
-                Back
+                {t("Back")}
               </Button>
               <Button variant="secondary" disabled={busy} onClick={() => void reject()}>
                 <X aria-hidden="true" />
-                {busy ? "Rejecting…" : "Reject"}
+                {busy ? t("Rejecting…") : t("Reject")}
               </Button>
             </>
           ) : (
             <>
               <Button ref={rejectButton} disabled={busy} onClick={() => setRejecting(true)}>
                 <X aria-hidden="true" />
-                Reject…
+                {t("Reject…")}
               </Button>
               <Button
                 variant="secondary"
@@ -284,54 +291,58 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
               >
                 <Check aria-hidden="true" />
                 {busy
-                  ? "Accepting…"
+                  ? t("Accepting…")
                   : conflict
-                    ? "Accept anyway"
+                    ? t("Accept anyway")
                     : selectable && selectedHunks.size < hunkCount
-                      ? `Accept ${selectedHunks.size} of ${hunkCount}`
-                      : "Accept"}
+                      ? t("Accept {size} of {hunkCount}", { size: selectedHunks.size, hunkCount })
+                      : t("Accept")}
               </Button>
             </>
           )
         }
       >
         <p>
-          {proposalWho(proposal)} {proposalWhat(proposal)} “{name}”.{" "}
+          {proposalSentence(proposal, name)}{" "}
           {proposal.action === "renamed"
-            ? `Accepting renames it to ${proposal.to_path}.`
+            ? t("Accepting renames it to {to_path}.", { to_path: proposal.to_path })
             : proposal.binary
               ? proposal.action === "deleted"
-                ? "Accepting moves this binary file to the Trash."
-                : "Accepting adds this binary file."
+                ? t("Accepting moves this binary file to the Trash.")
+                : t("Accepting adds this binary file.")
               : proposal.action === "deleted"
-                ? "Accepting moves the file to the Trash."
+                ? t("Accepting moves the file to the Trash.")
                 : proposal.action === "created"
-                  ? "Accepting creates the file."
-                  : "Red lines go, green lines come."}{" "}
+                  ? t("Accepting creates the file.")
+                  : t("Red lines go, green lines come.")}{" "}
           {proposal.binary
-            ? "Binary changes are applied after your review."
-            : "Accepted changes show in AI activity, with Undo."}
+            ? t("Binary changes are applied after your review.")
+            : t("Accepted changes show in AI activity, with Undo.")}
         </p>
         {changed && (
           <Notice tone="warning" role="status">
-            <strong>The agent changed this proposal while you were reviewing it.</strong> This is its latest version;
-            review it again before you decide.
+            {tx(
+              "<strong>The agent changed this proposal while you were reviewing it.</strong> This is its latest version; review it again before you decide.",
+              { strong: (text) => <strong>{text}</strong> },
+            )}
           </Notice>
         )}
         {conflict && (
           <Notice tone="warning" role="alert">
-            <strong>The file changed after the agent proposed this.</strong>{" "}
+            {tx("<strong>The file changed after the agent proposed this.</strong>", {
+              strong: (text) => <strong>{text}</strong>,
+            })}{" "}
             {proposal.action === "deleted"
-              ? "Accepting deletes it, with those changes."
-              : "Accepting replaces those changes with the agent's version."}{" "}
-            They stay in the file's history.
+              ? t("Accepting deletes it, with those changes.")
+              : t("Accepting replaces those changes with the agent's version.")}{" "}
+            {t("They stay in the file's history.")}
             {yours && (
               <SegmentedControl
-                label="Which change to show"
+                label={t("Which change to show")}
                 value={showYours ? "yours" : "accepting"}
                 options={[
-                  { value: "accepting", label: "What accepting does" },
-                  { value: "yours", label: "What changed since" },
+                  { value: "accepting", label: t("What accepting does") },
+                  { value: "yours", label: t("What changed since") },
                 ]}
                 onChange={(value) => setShowYours(value === "yours")}
                 disabled={busy}
@@ -340,14 +351,20 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
           </Notice>
         )}
         {endings && !showYours && (
-          <Notice>Line endings change ({endings}) on every line; the lines below show only changes to the text.</Notice>
+          <Notice>
+            {t("Line endings change ({endings}) on every line; the lines below show only changes to the text.", {
+              endings,
+            })}
+          </Notice>
         )}
         {proposal.binary ? (
-          <Notice>Binary files do not have a text diff.</Notice>
+          <Notice>{t("Binary files do not have a text diff.")}</Notice>
         ) : proposal.action === "renamed" ? (
           <p>
-            <code>{proposal.path}</code> → <code>{proposal.to_path}</code>
-            {proposal.update_links ? "; links will follow." : "."}
+            {tx(proposal.update_links ? "<from/> → <to/>; links will follow." : "<from/> → <to/>.", {
+              from: () => <code>{proposal.path}</code>,
+              to: () => <code>{proposal.to_path}</code>,
+            })}
           </p>
         ) : shown && rows ? (
           // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
@@ -367,28 +384,29 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
               <div className="review-diff-nav">
                 <span>
                   {goingTo
-                    ? `Change ${goingTo.change + 1} of ${changeStarts.length}`
-                    : `${changeStarts.length} changes`}
+                    ? t("Change {number} of {count}", { number: goingTo.change + 1, count: changeStarts.length })
+                    : t("{count} changes", { count: changeStarts.length })}
                 </span>
-                <Button variant="secondary" onClick={() => goTo(-1)} title="Previous change (P)">
-                  Previous change
+                <Button variant="secondary" onClick={() => goTo(-1)} title={t("Previous change (P)")}>
+                  {t("Previous change")}
                 </Button>
-                <Button variant="secondary" onClick={() => goTo(1)} title="Next change (N)">
-                  Next change
+                <Button variant="secondary" onClick={() => goTo(1)} title={t("Next change (N)")}>
+                  {t("Next change")}
                 </Button>
               </div>
             )}
             <DiffView
-              label={showYours ? "Changes since proposal" : "Proposed changes"}
+              label={showYours ? t("Changes since proposal") : t("Proposed changes")}
               lines={rows.map((row) => {
                 if (row.kind === "gap") {
-                  const what = row.changed ? "more lines" : "unchanged lines";
                   return {
                     type: "context" as const,
                     text: "",
                     control: (
                       <button type="button" className="review-gap" onClick={() => openGap(row.start)}>
-                        Show {row.count} {what}
+                        {row.changed
+                          ? tn(row.count, "Show {count} more lines", "Show {count} more lines")
+                          : tn(row.count, "Show {count} unchanged lines", "Show {count} unchanged lines")}
                       </button>
                     ),
                   };
@@ -405,7 +423,7 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
                         type="checkbox"
                         checked={selectedHunks.has(line.hunk)}
                         disabled={busy || !!decision}
-                        aria-label={`Accept change ${line.hunk + 1}`}
+                        aria-label={t("Accept change {number}", { number: line.hunk + 1 })}
                         onChange={(event) =>
                           setSelectedHunks((previous) => {
                             const next = new Set(previous);
@@ -421,16 +439,16 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
             />
           </div>
         ) : (
-          !loadError && <Notice>Loading comparison…</Notice>
+          !loadError && <Notice>{t("Loading comparison…")}</Notice>
         )}
         {rejecting && (
           <TextArea
             ref={reasonField}
-            label="Tell the agent why (optional; it sees this when it checks its proposals)"
+            label={t("Tell the agent why (optional; it sees this when it checks its proposals)")}
             value={reason}
             rows={2}
             onChange={(event) => setReason(event.target.value)}
-            placeholder="e.g. keep the old wording"
+            placeholder={tc("example reason", "e.g. keep the old wording")}
             disabled={busy || !!decision}
           />
         )}
@@ -439,7 +457,7 @@ function Review({ proposal, onClose, returnFocusRef, root }: Props & { root?: st
             {error}
             {loadError && (
               <Button variant="secondary" onClick={() => setLoadTick((tick) => tick + 1)}>
-                Retry comparison
+                {t("Retry comparison")}
               </Button>
             )}
           </Notice>

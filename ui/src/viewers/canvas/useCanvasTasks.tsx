@@ -6,7 +6,7 @@ import { useUi, type MenuItem } from "../../state/ui";
 import { api } from "../../ipc/api";
 import { errorMessage, type PlannerEpic, type PlannerTask } from "../../ipc/types";
 import { vaultOperation } from "../../state/vaultSession";
-import { PLANNER_STATUSES } from "../../views/planner/plannerModel";
+import { statusTitle } from "../../views/planner/plannerModel";
 import { takeEpicCanvasRequest, useEpicCanvasRequests } from "../../state/epicCanvas";
 import { newId, type CanvasEdge, type CanvasNode } from "./jsonCanvas";
 import { loadBoardTasks, useBoardTasks } from "./taskCards";
@@ -22,6 +22,7 @@ import {
   type TaskPair,
 } from "./canvasModel";
 import type { CanvasState, EditDoc } from "./canvasState";
+import { t, tn } from "../../i18n";
 
 /**
  * Board tasks on the canvas: an epic opened as a canvas, task cards made from cards or picked from
@@ -58,14 +59,30 @@ export function useCanvasTasks(
       arrows = merge.arrows.length;
       return merge.doc;
     }, new Set());
-    const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
     useUi.getState().showMessage({
       text:
         cards || arrows
-          ? `Added ${[cards ? count(cards, "task card") : "", arrows ? count(arrows, "arrow") : ""].filter(Boolean).join(" and ")} from “${request.epicTitle}”.`
+          ? cards && arrows
+            ? t("Added {cards} and {arrows} from “{epicTitle}”.", {
+                cards: tn(cards, "{count} task card", "{count} task cards"),
+                arrows: tn(arrows, "{count} arrow", "{count} arrows"),
+                epicTitle: request.epicTitle,
+              })
+            : cards
+              ? tn(
+                  cards,
+                  "Added {count} task card from “{epicTitle}”.",
+                  "Added {count} task cards from “{epicTitle}”.",
+                  {
+                    epicTitle: request.epicTitle,
+                  },
+                )
+              : tn(arrows, "Added {count} arrow from “{epicTitle}”.", "Added {count} arrows from “{epicTitle}”.", {
+                  epicTitle: request.epicTitle,
+                })
           : request.tasks.length
-            ? `Every task of “${request.epicTitle}” is on this canvas already.`
-            : `“${request.epicTitle}” has no tasks yet.`,
+            ? t("Every task of “{epicTitle}” is on this canvas already.", { epicTitle: request.epicTitle })
+            : t("“{epicTitle}” has no tasks yet.", { epicTitle: request.epicTitle }),
       tone: "info",
     });
     if (cards)
@@ -93,7 +110,9 @@ export function useCanvasTasks(
       epics = await api.plannerEpics(false, false);
     } catch (e) {
       if (current())
-        useUi.getState().showMessage({ text: `Couldn't read the Board: ${errorMessage(e)}`, tone: "error" });
+        useUi
+          .getState()
+          .showMessage({ text: t("Couldn't read the Board: {error}", { error: errorMessage(e) }), tone: "error" });
       return;
     }
     if (!current() || !s.open.current) return;
@@ -125,9 +144,10 @@ export function useCanvasTasks(
       if (!current()) return;
       const root = useVault.getState().vault?.root;
       if (root && made.size) void loadBoardTasks(root);
-      const tasks = made.size === 1 ? "1 task" : `${made.size} tasks`;
+      const tasks = tn(made.size, "1 task", "{count} tasks");
       if (!s.open.current) {
-        if (made.size) useUi.getState().showMessage({ text: `Created ${tasks} on the Board`, tone: "info" });
+        if (made.size)
+          useUi.getState().showMessage({ text: t("Created {tasks} on the Board", { tasks }), tone: "info" });
         return;
       }
       // Each card that still holds the text it was made from becomes a task card: one ⌘Z step.
@@ -159,10 +179,13 @@ export function useCanvasTasks(
       useUi.getState().showMessage(
         failure
           ? {
-              text: `Created ${tasks}, then couldn't create the next one: ${errorMessage(failure)}`,
+              text: t("Created {tasks}, then couldn't create the next one: {error}", {
+                tasks,
+                error: errorMessage(failure),
+              }),
               tone: "error",
             }
-          : { text: `Created ${tasks} on the Board`, tone: "info" },
+          : { text: t("Created {tasks} on the Board", { tasks }), tone: "info" },
       );
     };
     if (!epics.length) {
@@ -170,10 +193,12 @@ export function useCanvasTasks(
       return;
     }
     useUi.getState().openPicker({
-      title: cards.length === 1 ? "Make a Board task" : `Make ${cards.length} Board tasks`,
-      placeholder: "Search epics…",
-      items: [{ id: "", label: "No epic" }, ...epics.map((e) => ({ id: e.id, label: e.title }))],
-      hint: "Each card's first line becomes the task's title and the rest its description; the card then follows the task.",
+      title: cards.length === 1 ? t("Make a Board task") : t("Make {count} Board tasks", { count: cards.length }),
+      placeholder: t("Search epics…"),
+      items: [{ id: "", label: t("No epic") }, ...epics.map((e) => ({ id: e.id, label: e.title }))],
+      hint: t(
+        "Each card's first line becomes the task's title and the rest its description; the card then follows the task.",
+      ),
       onPick: (item) => void create(item.id || null),
     });
   };
@@ -188,19 +213,21 @@ export function useCanvasTasks(
       epics = new Map(e.map((x) => [x.id, x]));
     } catch (e) {
       if (current())
-        useUi.getState().showMessage({ text: `Couldn't read the Board: ${errorMessage(e)}`, tone: "error" });
+        useUi
+          .getState()
+          .showMessage({ text: t("Couldn't read the Board: {error}", { error: errorMessage(e) }), tone: "error" });
       return;
     }
     if (!current() || !s.open.current) return;
     if (!tasks.length) {
-      useUi.getState().showMessage({ text: "There are no tasks on the Board yet.", tone: "info" });
+      useUi.getState().showMessage({ text: t("There are no tasks on the Board yet."), tone: "info" });
       return;
     }
-    const status = (t: PlannerTask) => PLANNER_STATUSES.find((s) => s.id === t.status)?.title ?? t.status;
+    const status = (t: PlannerTask) => statusTitle(t.status);
     const byId = new Map(tasks.map((t) => [t.id, t]));
     useUi.getState().openPicker({
-      title: "Add a Board task",
-      placeholder: "Search tasks…",
+      title: t("Add a Board task"),
+      placeholder: t("Search tasks…"),
       items: tasks.map((t) => ({
         id: t.id,
         // A sub-task says whose it is.
@@ -209,7 +236,7 @@ export function useCanvasTasks(
           .filter(Boolean)
           .join(" · "),
       })),
-      hint: "The card follows the task: its title, status and due date update when the Board changes.",
+      hint: t("The card follows the task: its title, status and due date update when the Board changes."),
       onPick: (item) => {
         if (!current() || !s.open.current) return;
         addNode({ type: "text", text: byId.get(item.id)?.title ?? item.label, task: item.id, width: 260, height: 110 });
@@ -250,18 +277,22 @@ export function useCanvasTasks(
     for (const id of moved) s.madeTasks.current.delete(id);
     if (moved.length) s.history.dropFuture();
     if (s.open.current) s.setStrayTasks((stray) => stray.filter((id) => !moved.includes(id) && !shown.has(id)));
-    const tasks = moved.length === 1 ? "1 task" : `${moved.length} tasks`;
-    useUi
-      .getState()
-      .showMessage(
-        failure
-          ? { text: `Couldn't move the tasks to the Board's trash: ${errorMessage(failure)}`, tone: "error" }
-          : { text: `Moved ${tasks} to the Board's trash: restore them from Deleted on the Board`, tone: "info" },
-      );
+    const tasks = tn(moved.length, "1 task", "{count} tasks");
+    useUi.getState().showMessage(
+      failure
+        ? {
+            text: t("Couldn't move the tasks to the Board's trash: {error}", { error: errorMessage(failure) }),
+            tone: "error",
+          }
+        : {
+            text: t("Moved {tasks} to the Board's trash: restore them from Deleted on the Board", { tasks }),
+            tone: "info",
+          },
+    );
   };
   /** A Board task's title as the cards show it (the live title, else the one the card stored). */
   const taskTitle = (task: string, card: CanvasNode | undefined) =>
-    useBoardTasks.getState().tasks.get(task)?.title ?? (card?.text?.trim() || "Board task");
+    useBoardTasks.getState().tasks.get(task)?.title ?? (card?.text?.trim() || t("Board task"));
   /**
    * Makes the task `pair.to` wait on `pair.from` on the Board (`wait` false: stops it waiting), and
    * says so. Only these menu items change the Board: deleting the arrow, undo and redo never do.
@@ -276,7 +307,13 @@ export function useCanvasTasks(
     } catch (e) {
       if (current())
         useUi.getState().showMessage({
-          text: `${wait ? `Couldn't make “${waiter}” wait on` : `Couldn't stop “${waiter}” waiting on`} “${blocker}”: ${errorMessage(e)}`,
+          text: wait
+            ? t("Couldn't make “{waiter}” wait on “{blocker}”: {error}", { waiter, blocker, error: errorMessage(e) })
+            : t("Couldn't stop “{waiter}” waiting on “{blocker}”: {error}", {
+                waiter,
+                blocker,
+                error: errorMessage(e),
+              }),
           tone: "error",
         });
       return;
@@ -285,7 +322,9 @@ export function useCanvasTasks(
     const root = useVault.getState().vault?.root;
     if (root) void loadBoardTasks(root);
     useUi.getState().showMessage({
-      text: wait ? `“${waiter}” now waits on “${blocker}”` : `“${waiter}” no longer waits on “${blocker}”`,
+      text: wait
+        ? t("“{waiter}” now waits on “{blocker}”", { waiter, blocker })
+        : t("“{waiter}” no longer waits on “{blocker}”", { waiter, blocker }),
       tone: "info",
     });
   };
@@ -298,12 +337,12 @@ export function useCanvasTasks(
     const blocker = taskTitle(pair.from, pair.fromCard);
     return waitsOn(pair)
       ? {
-          label: `Stop “${waiter}” waiting on “${blocker}”`,
+          label: t("Stop “{waiter}” waiting on “{blocker}”", { waiter, blocker }),
           icon: <KanbanSquare size={14} />,
           action: () => void changeDependency(pair, false),
         }
       : {
-          label: `Make “${waiter}” wait on “${blocker}”`,
+          label: t("Make “{waiter}” wait on “{blocker}”", { waiter, blocker }),
           icon: <KanbanSquare size={14} />,
           action: () => void changeDependency(pair, true),
         };
@@ -312,7 +351,7 @@ export function useCanvasTasks(
   const offerDependency = (pair: TaskPair, at?: { x: number; y: number }) => {
     if (!s.open.current || waitsOn(pair)) return;
     const { x, y } = at ?? s.lastPointer.current ?? viewCentre();
-    useUi.getState().showMenu(x, y, [dependencyItem(pair), { label: "Just an arrow", action: () => {} }]);
+    useUi.getState().showMenu(x, y, [dependencyItem(pair), { label: t("Just an arrow"), action: () => {} }]);
   };
   const offerDependencyRef = useRef(offerDependency);
   offerDependencyRef.current = offerDependency;

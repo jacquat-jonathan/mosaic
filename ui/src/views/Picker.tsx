@@ -4,6 +4,7 @@ import { Button, Dialog, TextField } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./searchOverlay.css";
 import { fuzzyScore } from "./QuickSwitcher";
+import { t } from "../i18n";
 
 /** Fuzzy-filtered list in a modal: command palette, "Move to…" folder picker. */
 export function Picker() {
@@ -15,7 +16,14 @@ export function Picker() {
 export function filterItems(items: PickerItem[], q: string): PickerItem[] {
   if (!q.trim()) return items;
   return items
-    .map((it) => ({ it, s: Math.max(fuzzyScore(q, it.label) * 2, fuzzyScore(q, `${it.detail ?? ""} ${it.label}`)) }))
+    .map((it) => ({
+      it,
+      s: Math.max(
+        fuzzyScore(q, it.label) * 2,
+        fuzzyScore(q, `${it.detail ?? ""} ${it.label}`),
+        it.english && it.english !== it.label ? fuzzyScore(q, it.english) * 2 : -1,
+      ),
+    }))
     .filter((r) => r.s >= 0)
     .sort((a, b) => b.s - a.s)
     .map((r) => r.it);
@@ -83,7 +91,7 @@ function PickerDialog({ spec }: { spec: PickerSpec }) {
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => remove(i)}
         >
-          Remove
+          {t("Remove")}
         </button>
       </div>
     );
@@ -103,7 +111,7 @@ function PickerDialog({ spec }: { spec: PickerSpec }) {
         title={spec.title ?? spec.placeholder}
         initialFocusRef={input}
         onClose={close}
-        actions={<Button onClick={close}>Cancel</Button>}
+        actions={<Button onClick={close}>{t("Cancel")}</Button>}
       >
         <TextField
           label={spec.title ?? spec.placeholder}
@@ -137,7 +145,7 @@ function PickerDialog({ spec }: { spec: PickerSpec }) {
             }
           }}
         />
-        <div id={listId} className="search-overlay-results" ref={list} role="listbox" aria-label="Matches">
+        <div id={listId} className="search-overlay-results" ref={list} role="listbox" aria-label={t("Matches")}>
           {groups.map((group) =>
             group.name ? (
               <div key={`group:${group.name}`} role="group" aria-labelledby={`${listId}-g-${group.name}`}>
@@ -150,7 +158,7 @@ function PickerDialog({ spec }: { spec: PickerSpec }) {
               group.items.map(({ it, i }) => option(it, i))
             ),
           )}
-          {results.length === 0 && <p className="search-overlay-empty">No matches</p>}
+          {results.length === 0 && <p className="search-overlay-empty">{t("No matches")}</p>}
         </div>
         {spec.hint && <div className="mds-hint">{spec.hint}</div>}
       </Dialog>

@@ -2,10 +2,13 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 import { CaseSensitive, Regex, WholeWord } from "lucide-react";
 import { errorMessage, isCoreError, type ReplaceFile, type ReplaceMatch } from "../ipc/types";
 import {
+  amount,
   applyReplace,
-  count,
+  filesCount,
+  notesCount,
   previewReplace,
   replaceQueryOf,
+  replacementsCount,
   selectionOf,
   useReplace,
   type ReplaceFound,
@@ -18,6 +21,7 @@ import { useWorkspace } from "../state/workspace";
 import { Badge, Button, Dialog, IconButton, Notice, TextField } from "../design-system/components";
 import { focusRow, nearEnd, rowFor, rowsOf } from "./longList";
 import "./replacePanel.css";
+import { t, tc, tn } from "../i18n";
 
 /** A row of the preview: a file, or one change in it. The list is flat, one row after another. */
 export type ReplaceRow =
@@ -63,7 +67,7 @@ const ReplaceRowView = memo(function ReplaceRowView({ row, position, size, busy,
       <div role="listitem" className="replace-file" {...place}>
         <input
           type="checkbox"
-          aria-label={`${row.file.path}: ${count(row.file.matches.length, "replacement")}`}
+          aria-label={`${row.file.path}: ${replacementsCount(row.file.matches.length)}`}
           checked={row.chosen === row.file.matches.length}
           ref={(box) => {
             if (box) box.indeterminate = row.chosen > 0 && row.chosen < row.file.matches.length;
@@ -85,8 +89,9 @@ const ReplaceRowView = memo(function ReplaceRowView({ row, position, size, busy,
           {row.file.path}
         </Button>
         <Badge>
-          {row.chosen < row.file.matches.length ? `${row.chosen} of ` : ""}
-          {row.file.matches.length}
+          {row.chosen < row.file.matches.length
+            ? t("{chosen} of {total}", { chosen: row.chosen, total: row.file.matches.length })
+            : row.file.matches.length}
         </Badge>
       </div>
     );
@@ -96,8 +101,12 @@ const ReplaceRowView = memo(function ReplaceRowView({ row, position, size, busy,
         type="checkbox"
         aria-label={
           row.match.replacement === ""
-            ? `Line ${row.match.line}: remove ${quoted(row.match.matched)}`
-            : `Line ${row.match.line}: ${quoted(row.match.matched)} becomes ${quoted(row.match.replacement)}`
+            ? t("Line {line}: remove {quoted}", { line: row.match.line, quoted: quoted(row.match.matched) })
+            : t("Line {line}: {quoted} becomes {quoted2}", {
+                line: row.match.line,
+                quoted: quoted(row.match.matched),
+                quoted2: quoted(row.match.replacement),
+              })
         }
         checked={row.chosen}
         disabled={busy}
@@ -329,35 +338,48 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
   // How far a search or a replace has got, shown beside the status but not part of it: the status
   // is read out when it changes, which is at the start and the end, not at every page or batch.
   const progress = busy
-    ? ` ${applying.done.toLocaleString("en-US")} of ${count(applying.of, "note")}`
+    ? ` ${t("{done} of {notes}", { done: amount(applying.done), notes: notesCount(applying.of) })}`
     : request.find && !invalid && !problem && found && searching && !found.done
-      ? ` ${found.searched.toLocaleString("en-US")} of ${count(found.total, "file")}`
+      ? ` ${t("{done} of {files}", { done: amount(found.searched), files: filesCount(found.total) })}`
       : "";
   const summary = busy
-    ? "Replacing…"
+    ? t("Replacing…")
     : !request.find
-      ? "Type the text to find above."
+      ? t("Type the text to find above.")
       : invalid || problem
         ? ""
         : !found || (searching && !found.done)
-          ? "Looking for matches…"
+          ? t("Looking for matches…")
           : !changes
             ? stopped
-              ? `Stopped after ${found.searched.toLocaleString("en-US")} of ${count(found.total, "file")}. No matches so far.`
-              : "No matches."
-            : `${count(changes, "replacement")} in ${count(found.files.length, "note")}` +
-              (chosen < changes ? ` · ${chosen.toLocaleString("en-US")} selected` : "") +
+              ? t("Stopped after {searched} of {files}. No matches so far.", {
+                  searched: amount(found.searched),
+                  files: filesCount(found.total),
+                })
+              : t("No matches.")
+            : t("{replacements} in {notes}", {
+                replacements: replacementsCount(changes),
+                notes: notesCount(found.files.length),
+              }) +
+              (chosen < changes ? ` · ${t("{number} selected", { number: amount(chosen) })}` : "") +
               (stopped
-                ? ` · stopped after ${found.searched.toLocaleString("en-US")} of ${count(found.total, "file")}`
+                ? ` · ${tc("replace status", "stopped after {searched} of {files}", {
+                    searched: amount(found.searched),
+                    files: filesCount(found.total),
+                  })}`
                 : "");
-  const left = found ? skippedText(found.skipped, "are") : "";
+  const left = found ? skippedText(found.skipped, "present") : "";
   return (
     <>
       <div className="replace-controls">
         <TextField
           ref={field}
-          label="Replace with"
-          hint={regex ? "$1 puts a group back, \\n starts a new line." : "Leave it empty to remove each match."}
+          label={t("Replace with")}
+          hint={
+            regex
+              ? tc("regular expression hint", "$1 puts a group back, \\n starts a new line.")
+              : t("Leave it empty to remove each match.")
+          }
           value={replace}
           disabled={busy}
           autoComplete="off"
@@ -371,9 +393,9 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
             }
           }}
         />
-        <div className="replace-options" role="group" aria-label="How to match">
+        <div className="replace-options" role="group" aria-label={t("How to match")}>
           <IconButton
-            label="Match case"
+            label={t("Match case")}
             aria-pressed={matchCase}
             disabled={busy}
             onClick={() => useReplace.setState({ matchCase: !matchCase })}
@@ -381,7 +403,7 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
             <CaseSensitive aria-hidden="true" />
           </IconButton>
           <IconButton
-            label="Whole word"
+            label={t("Whole word")}
             aria-pressed={wholeWord}
             disabled={busy}
             onClick={() => useReplace.setState({ wholeWord: !wholeWord })}
@@ -389,7 +411,7 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
             <WholeWord aria-hidden="true" />
           </IconButton>
           <IconButton
-            label="Regular expression"
+            label={t("Regular expression")}
             aria-pressed={regex}
             disabled={busy}
             onClick={() => useReplace.setState({ regex: !regex })}
@@ -407,7 +429,7 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
         <Notice tone="error">
           {problem}
           <Button variant="secondary" onClick={() => setAttempt((value) => value + 1)}>
-            Search again
+            {t("Search again")}
           </Button>
         </Notice>
       )}
@@ -416,22 +438,24 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
           <span role="status">{summary}</span>
           {progress}
         </p>
-        {searching && found && !found.done && <Button onClick={stopSearch}>Stop</Button>}
-        {stopped && !busy && <Button onClick={() => setAttempt((value) => value + 1)}>Search again</Button>}
+        {searching && found && !found.done && <Button onClick={stopSearch}>{t("Stop")}</Button>}
+        {stopped && !busy && <Button onClick={() => setAttempt((value) => value + 1)}>{t("Search again")}</Button>}
         {busy && (
           <Button
             onClick={() => {
               halt.current = true;
             }}
           >
-            Stop
+            {t("Stop")}
           </Button>
         )}
       </div>
       {found?.capped && (
         <Notice>
-          Too many matches to list at once. These are the first {changes.toLocaleString("en-US")}; one replace makes at
-          most that many. Replace them and the next ones are listed, or narrow the search.
+          {t(
+            "Too many matches to list at once. These are the first {changes}; one replace makes at most that many. Replace them and the next ones are listed, or narrow the search.",
+            { changes: amount(changes) },
+          )}
         </Notice>
       )}
       {(left || (found?.unsearched ?? 0) > 0) && (
@@ -439,7 +463,12 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
           {left}
           {left && found?.unsearched ? " " : ""}
           {found?.unsearched
-            ? `${count(found.unsearched, "file was", "files were")} not searched (over 2 MB, or not text).`
+            ? tn(
+                found.unsearched,
+                "1 file was not searched (over 2 MB, or not text).",
+                "{count} files were not searched (over 2 MB, or not text).",
+                { count: amount(found.unsearched) },
+              )
             : ""}
         </p>
       )}
@@ -455,10 +484,12 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
               disabled={busy}
               onChange={(event) => all(event.target.checked)}
             />
-            All
+            {t("All")}
           </label>
           <Button ref={start} variant="primary" disabled={!ready} onClick={() => setConfirming(true)}>
-            {removing ? "Remove" : "Replace"} {chosen.toLocaleString("en-US")} in {count(selection.length, "note")}…
+            {removing
+              ? t("Remove {number} in {notes}…", { number: amount(chosen), notes: notesCount(selection.length) })
+              : t("Replace {number} in {notes}…", { number: amount(chosen), notes: notesCount(selection.length) })}
           </Button>
         </div>
       )}
@@ -466,7 +497,7 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
       <div
         className="search-results replace-results"
         role="list"
-        aria-label="Replacements"
+        aria-label={t("Replacements")}
         ref={list}
         onScroll={(event) => {
           if (drawn < rows.length && nearEnd(event.currentTarget)) setRowsShown(drawn + ROWS_STEP);
@@ -497,20 +528,40 @@ export function ReplacePanel({ query, root }: { query: string; root: string | un
       {confirming && (
         <Dialog
           open
-          title={`${removing ? "Remove" : "Replace"} in ${count(selection.length, "note")}?`}
+          title={
+            removing
+              ? t("Remove in {notes}?", { notes: notesCount(selection.length) })
+              : t("Replace in {notes}?", { notes: notesCount(selection.length) })
+          }
           description={
             (removing
-              ? `Removes ${quoted(request.find)} ${chosen === 1 ? "once" : `${chosen.toLocaleString("en-US")} times`} in ${count(selection.length, "note")}. Nothing is put in its place.`
-              : `Replaces ${quoted(request.find)} with ${quoted(replace)} ${chosen === 1 ? "once" : `${chosen.toLocaleString("en-US")} times`} in ${count(selection.length, "note")}.`) +
-            " A note that changed since this list was made is left as it is. Undo puts every note back."
+              ? tn(
+                  chosen,
+                  "Removes {find} once in {notes}. Nothing is put in its place.",
+                  "Removes {find} {count} times in {notes}. Nothing is put in its place.",
+                  { count: amount(chosen), find: quoted(request.find), notes: notesCount(selection.length) },
+                )
+              : tn(
+                  chosen,
+                  "Replaces {find} with {replacement} once in {notes}.",
+                  "Replaces {find} with {replacement} {count} times in {notes}.",
+                  {
+                    count: amount(chosen),
+                    find: quoted(request.find),
+                    replacement: quoted(replace),
+                    notes: notesCount(selection.length),
+                  },
+                )) +
+            " " +
+            t("A note that changed since this list was made is left as it is. Undo puts every note back.")
           }
           returnFocusRef={start}
           onClose={() => setConfirming(false)}
           actions={
             <>
-              <Button onClick={() => setConfirming(false)}>Cancel</Button>
+              <Button onClick={() => setConfirming(false)}>{t("Cancel")}</Button>
               <Button variant="primary" onClick={() => void apply()}>
-                {removing ? "Remove" : "Replace"}
+                {removing ? t("Remove") : t("Replace")}
               </Button>
             </>
           }

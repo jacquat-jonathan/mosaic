@@ -11,6 +11,7 @@ import { movedHour, shiftDay, spokenDay, spokenSlot, spokenTime, spokenWhen } fr
 import { announce } from "./plannerAnnouncer";
 import { useKeptFocus, useSerialQueue } from "./plannerFocus";
 import { toZoned, viewerZone } from "./zonedTime";
+import { t, tc } from "../../i18n";
 
 /** Something the calendar draws that can take the focus. */
 export type CalendarItem =
@@ -43,10 +44,17 @@ const times = (item: CalendarItem) =>
 /** An item's accessible name: what it is and when, and that a subscribed event can't be changed. */
 export const calendarItemLabel = (item: CalendarItem) =>
   item.kind === "event"
-    ? `${item.event.title}, ${spokenWhen(item.event)}`
+    ? tc("an event's accessible name", "{title}, {when}", { title: item.event.title, when: spokenWhen(item.event) })
     : item.kind === "session"
-      ? `Work session: ${item.session.task_title}, ${spokenWhen(item.session.session)}`
-      : `${item.overlay.title}, ${spokenWhen(item.overlay)}, read-only, from ${item.overlay.source_name}`;
+      ? t("Work session: {title}, {when}", {
+          title: item.session.task_title,
+          when: spokenWhen(item.session.session),
+        })
+      : t("{title}, {when}, read-only, from {source}", {
+          title: item.overlay.title,
+          when: spokenWhen(item.overlay),
+          source: item.overlay.source_name,
+        });
 
 /** The item as it is loaded now: a queued move starts from where the move before it ended. */
 function loaded(data: PlannerCalendarRange, item: CalendarItem): CalendarItem | null {
@@ -111,7 +119,12 @@ export function useCalendarItemKeys(options: {
   const move = (item: CalendarItem, byDays: number, bySteps: number) => {
     const title = calendarItemTitle(item);
     if (item.kind === "overlay")
-      return announce(`Can't move ${title}: ${item.overlay.source_name} is a read-only calendar.`);
+      return announce(
+        t("Can't move {title}: {source_name} is a read-only calendar.", {
+          title,
+          source_name: item.overlay.source_name,
+        }),
+      );
     const id = calendarItemId(item);
     focus.keep(id);
     enqueue(async () => {
@@ -131,7 +144,9 @@ export function useCalendarItemKeys(options: {
         else if (byDays) day = shiftDay(day, byDays, now.weekdaysOnly);
         if (!start) {
           if (bySteps && now.vertical === "time")
-            return announce(`${title} lasts all day. Move it by day with Alt and the left or right arrow.`);
+            return announce(
+              t("{title} lasts all day. Move it by day with Alt and the left or right arrow.", { title }),
+            );
           said = spokenWhen({ ...when, start_value: day, end_value: shiftDay(day, daysBetween(when), false) });
         } else {
           const length = Math.max(0.25, (Date.parse(when.end_value) - Date.parse(when.start_value)) / 3600000);
@@ -140,14 +155,28 @@ export function useCalendarItemKeys(options: {
             const target = movedHour(start.hour, start.hour + length, bySteps);
             if (target === null)
               return announce(
-                `Can't move ${title} ${bySteps < 0 ? "earlier" : "later"}: the calendar shows ${spokenTime(CALENDAR_START_HOUR)} to ${spokenTime(CALENDAR_END_HOUR)}.`,
+                bySteps < 0
+                  ? t("Can't move {title} earlier: the calendar shows {start} to {end}.", {
+                      title,
+                      start: spokenTime(CALENDAR_START_HOUR),
+                      end: spokenTime(CALENDAR_END_HOUR),
+                    })
+                  : t("Can't move {title} later: the calendar shows {start} to {end}.", {
+                      title,
+                      start: spokenTime(CALENDAR_START_HOUR),
+                      end: spokenTime(CALENDAR_END_HOUR),
+                    }),
               );
             hour = target;
           }
           said =
             hour + length <= 24
               ? spokenSlot(day, hour, hour + length)
-              : `${spokenDay(day)}, ${spokenTime(hour)}, for ${Math.round(length * 10) / 10} hours`;
+              : t("{day}, {time}, for {hours} hours", {
+                  day: spokenDay(day),
+                  time: spokenTime(hour),
+                  hours: Math.round(length * 10) / 10,
+                });
         }
         const written = await (fresh.kind === "event"
           ? now.onEventMove(fresh.event, day, hour)
@@ -156,7 +185,9 @@ export function useCalendarItemKeys(options: {
         if (written === false) return;
         if (!now.days.includes(day)) now.onNavigate?.(day);
         announce(
-          `${title} moved to ${said}.${fresh.kind === "event" && fresh.event.recurring ? " Only this occurrence moved." : ""}`,
+          fresh.kind === "event" && fresh.event.recurring
+            ? t("{title} moved to {said}. Only this occurrence moved.", { title, said })
+            : t("{title} moved to {said}.", { title, said }),
         );
       } finally {
         focus.settle();
@@ -185,14 +216,21 @@ export function useCalendarItemKeys(options: {
     };
     if (event.altKey && event.shiftKey && (key === "ArrowUp" || key === "ArrowDown")) {
       if (item.kind === "overlay")
-        announce(`Can't resize ${title}: ${item.overlay.source_name} is a read-only calendar.`);
-      else if (!context.resizeEnd) announce(`Open ${title} to change how long it lasts.`);
+        announce(
+          t("Can't resize {title}: {source_name} is a read-only calendar.", {
+            title,
+            source_name: item.overlay.source_name,
+          }),
+        );
+      else if (!context.resizeEnd) announce(t("Open {title} to change how long it lasts.", { title }));
       else {
         const end = context.resizeEnd(key === "ArrowUp" ? -15 : 15);
         announce(
           end === null
-            ? `Can't make ${title} ${key === "ArrowUp" ? "shorter than 15 minutes" : "end any later here"}.`
-            : `${title} now ends at ${spokenTime(end)}.`,
+            ? key === "ArrowUp"
+              ? t("Can't make {title} shorter than 15 minutes.", { title })
+              : t("Can't make {title} end any later here.", { title })
+            : t("{title} now ends at {spokenTime}.", { title, spokenTime: spokenTime(end) }),
         );
       }
       return used();
@@ -205,7 +243,12 @@ export function useCalendarItemKeys(options: {
     if (event.altKey || event.shiftKey) return false;
     if (key === "Delete" || key === "Backspace") {
       if (item.kind === "overlay")
-        announce(`Can't delete ${title}: ${item.overlay.source_name} is a read-only calendar.`);
+        announce(
+          t("Can't delete {title}: {source_name} is a read-only calendar.", {
+            title,
+            source_name: item.overlay.source_name,
+          }),
+        );
       else latest.current.onDelete(item, event.currentTarget);
       return used();
     }

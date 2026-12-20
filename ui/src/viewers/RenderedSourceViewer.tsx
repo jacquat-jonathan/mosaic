@@ -11,6 +11,7 @@ import { CodeEditor } from "./CodeEditor";
 import { Notice, SegmentedControl } from "../design-system/components";
 import { DocumentToolbar } from "./Toolbar";
 import { errorMessage } from "../ipc/types";
+import { t } from "../i18n";
 
 /** A text file shown rendered (chart, graph…) with a Source tab; render errors appear inline. */
 export function RenderedSourceViewer({
@@ -57,18 +58,18 @@ export function RenderedSourceViewer({
 
   const options = [
     { value: "view" as const, label },
-    { value: "source" as const, label: "Source" },
+    { value: "source" as const, label: t("Source") },
   ];
   return (
     <div className="viewer">
-      <DocumentToolbar label={`${label} controls`}>
+      <DocumentToolbar label={t("{label} controls", { label })}>
         <SegmentedControl<"view" | "source">
-          label={`${label} view`}
+          label={t("{label} view", { label })}
           value={mode}
           onChange={setMode}
           options={options}
         />
-        {rendering && mode === "view" && <Notice>Rendering {label.toLowerCase()}…</Notice>}
+        {rendering && mode === "view" && <Notice>{t("Rendering {label}…", { label: label.toLowerCase() })}</Notice>}
         {error && mode === "view" && <Notice tone="error">{error}</Notice>}
       </DocumentToolbar>
       {mode === "source" ? (
@@ -78,7 +79,7 @@ export function RenderedSourceViewer({
           className="rendered-scroll"
           aria-busy={rendering || undefined}
           role="region"
-          aria-label={`${label} preview`}
+          aria-label={t("{label} preview", { label })}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline
           tabIndex={0}
         >

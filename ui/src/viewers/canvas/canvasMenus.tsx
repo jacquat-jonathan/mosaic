@@ -38,6 +38,7 @@ import {
   type TaskPair,
 } from "./canvasModel";
 import type { CanvasState, EditDoc } from "./canvasState";
+import { t, tn } from "../../i18n";
 
 // The card and connection context menus. They build their items from an explicit set of actions
 // (CanvasMenuActions) that CanvasFlow puts together from its own functions and its hooks'.
@@ -109,7 +110,7 @@ export const colorItems = (
   current: string | undefined,
   set: (c: string | undefined) => void,
   uniform = true,
-  noneLabel = "No colour",
+  noneLabel = t("No colour"),
 ): MenuItem[] => {
   const apply = (c: string | undefined) => {
     if (c) rememberColor(c);
@@ -123,7 +124,7 @@ export const colorItems = (
     .filter((x): x is { value: string; hex: string } => !!x.hex);
   const custom = uniform && current && !named(current) ? colorOf(current) : undefined;
   return [
-    ...(recent.length ? [{ label: "Recent", disabled: true }] : []),
+    ...(recent.length ? [{ label: t("Recent"), disabled: true }] : []),
     ...recent.map((x) => ({
       label: named(x.value)?.name ?? x.hex,
       icon: swatch(x.hex),
@@ -139,7 +140,7 @@ export const colorItems = (
     })),
     ...(custom ? [{ label: custom, icon: swatch(custom), checked: true, action: () => apply(custom) }] : []),
     // The picker remembers only the colour it settles on (onChange below), not each one on the way.
-    { label: "Custom colour…", icon: <Pipette size={14} />, action: () => a.pickColor(current, set) },
+    { label: t("Custom colour…"), icon: <Pipette size={14} />, action: () => a.pickColor(current, set) },
   ];
 };
 
@@ -172,26 +173,33 @@ export const onNodeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, n: F
   if (many)
     items.push(
       {
-        label: `${targets.length} cards${targetEdges.length ? `, ${targetEdges.length} connections` : ""}`,
+        label: targetEdges.length
+          ? tn(targetEdges.length, "{cards} cards, {count} connections", "{cards} cards, {count} connections", {
+              cards: targets.length,
+            })
+          : tn(targets.length, "{count} cards", "{count} cards"),
         disabled: true,
       },
       { label: "", separator: true },
     );
   if (!many && node.type === "file" && node.file)
-    items.push({ label: "Open file", action: () => void useWorkspace.getState().open(node.file!, { newTab: true }) });
+    items.push({
+      label: t("Open file"),
+      action: () => void useWorkspace.getState().open(node.file!, { newTab: true }),
+    });
   if (!many && node.type === "file" && node.file && kindOf(node.file) === "pdf")
-    items.push({ label: "Show page…", action: () => void a.askPage(node.id, node.file!, pageOf(node)) });
+    items.push({ label: t("Show page…"), action: () => void a.askPage(node.id, node.file!, pageOf(node)) });
   if (!many && node.type === "link" && node.url)
-    items.push({ label: "Open link in browser", action: () => void openExternal(node.url!) });
+    items.push({ label: t("Open link in browser"), action: () => void openExternal(node.url!) });
   if (!many && typeof node.task === "string" && node.task) {
     const id = node.task;
-    items.push({ label: "Open on Board", action: () => openBoardTask(id) });
+    items.push({ label: t("Open on Board"), action: () => openBoardTask(id) });
   }
   if (!many && node.type === "group")
     items.push({
-      label: "Rename group",
+      label: t("Rename group"),
       action: async () => {
-        const label = await useUi.getState().askText({ title: "Group label", value: node.label ?? "" });
+        const label = await useUi.getState().askText({ title: t("Group label"), value: node.label ?? "" });
         if (label !== null) a.setNodeField(node.id, { label });
       },
     });
@@ -203,9 +211,9 @@ export const onNodeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, n: F
     const icon = shared((x) => x.icon, texts);
     const sameIcon = texts.every((x) => x.icon === icon);
     items.push({
-      label: "Shape",
+      label: t("Shape"),
       children: [
-        { label: "Card (no shape)", checked: sameShape && !shape, action: () => setNode("shape", undefined) },
+        { label: t("Card (no shape)"), checked: sameShape && !shape, action: () => setNode("shape", undefined) },
         ...SHAPE_GROUPS.map((g) => ({
           label: g,
           children: SHAPES.filter((sh) => sh.group === g).map((sh) => ({
@@ -217,9 +225,9 @@ export const onNodeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, n: F
       ],
     });
     items.push({
-      label: "Icon",
+      label: t("Icon"),
       children: [
-        { label: "No icon", checked: sameIcon && !icon, action: () => setNode("icon", undefined) },
+        { label: t("No icon"), checked: sameIcon && !icon, action: () => setNode("icon", undefined) },
         ...ICON_NAMES.map((name) => {
           const Glyph = ICONS[name];
           return {
@@ -235,7 +243,7 @@ export const onNodeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, n: F
     if (shaped.length) {
       const border = shared((x) => x.border ?? "solid", shaped);
       items.push({
-        label: "Border",
+        label: t("Border"),
         children: BORDERS.map((b) => ({
           label: b[0].toUpperCase() + b.slice(1),
           checked: border === b,
@@ -260,13 +268,13 @@ export const onNodeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, n: F
     const align = shared((x) => textAlignOf(x) ?? (isShape(x.shape) ? "center" : "left"), styled);
     const valign = shared((x) => verticalAlignOf(x) ?? defaultVerticalAlign(x), styled);
     items.push({
-      label: "Text",
+      label: t("Text"),
       children: [
         ...[
-          ["Small", "small"],
-          ["Medium", "medium"],
-          ["Large", "large"],
-          ["Extra large", "x-large"],
+          [t("Small"), "small"],
+          [t("Medium"), "medium"],
+          [t("Large"), "large"],
+          [t("Extra large"), "x-large"],
         ].map(([label, name]) => ({
           label,
           checked: size === TEXT_SIZES[name],
@@ -274,9 +282,9 @@ export const onNodeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, n: F
         })),
         { label: "", separator: true },
         ...[
-          ["Align left", "left"],
-          ["Centre", "center"],
-          ["Align right", "right"],
+          [t("Align left"), "left"],
+          [t("Centre"), "center"],
+          [t("Align right"), "right"],
         ].map(([label, name]) => ({
           label,
           checked: align === name,
@@ -291,9 +299,9 @@ export const onNodeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, n: F
         })),
         { label: "", separator: true },
         ...[
-          ["Top", "top"],
-          ["Middle", "middle"],
-          ["Bottom", "bottom"],
+          [t("Top"), "top"],
+          [t("Middle"), "middle"],
+          [t("Bottom"), "bottom"],
         ].map(([label, name]) => ({
           label,
           checked: valign === name,
@@ -307,7 +315,7 @@ export const onNodeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, n: F
         })),
         { label: "", separator: true },
         {
-          label: "Fit to text",
+          label: t("Fit to text"),
           disabled: styled.every((x) => isLocked(x)),
           action: () => a.fitToText(styled.filter((x) => !isLocked(x)).map((x) => x.id)),
         },
@@ -317,7 +325,7 @@ export const onNodeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, n: F
   const color = shared((x) => x.color);
   items.push(
     {
-      label: "Colour",
+      label: t("Colour"),
       children: colorItems(
         a,
         color,
@@ -340,12 +348,12 @@ export const onNodeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, n: F
   if (many) items.push(...a.arrangeItems(movable, node.id), { label: "", separator: true });
   const ids = targets.map((x) => x.id);
   items.push(
-    { label: "Bring to front", action: () => a.editDoc((doc) => reorderNodes(doc, ids, "front")) },
-    { label: "Send to back", action: () => a.editDoc((doc) => reorderNodes(doc, ids, "back")) },
+    { label: t("Bring to front"), action: () => a.editDoc((doc) => reorderNodes(doc, ids, "front")) },
+    { label: t("Send to back"), action: () => a.editDoc((doc) => reorderNodes(doc, ids, "back")) },
   );
   const anyUnlocked = targets.some((x) => !isLocked(x));
   items.push({
-    label: anyUnlocked ? "Lock" : "Unlock",
+    label: anyUnlocked ? t("Lock") : t("Unlock"),
     icon: <Lock size={14} />,
     action: () => a.setCardsField(ids, "locked", anyUnlocked ? true : undefined),
   });
@@ -353,7 +361,7 @@ export const onNodeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, n: F
   const taskable = targets.filter((x) => growsToFit(x) && cardTaskFields(x.text ?? ""));
   if (taskable.length)
     items.push({
-      label: taskable.length === 1 ? "Make Board task…" : `Make ${taskable.length} Board tasks…`,
+      label: taskable.length === 1 ? t("Make Board task…") : t("Make {count} Board tasks…", { count: taskable.length }),
       icon: <KanbanSquare size={14} />,
       action: () => void a.makeBoardTasks(taskable.map((x) => x.id)),
     });
@@ -361,22 +369,22 @@ export const onNodeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, n: F
   if (!many && !(node.type === "text" && node.task)) {
     const note = aiNoteOf(node);
     items.push({
-      label: note ? "Edit note for AI…" : "Note for AI…",
+      label: note ? t("Edit note for AI…") : t("Note for AI…"),
       icon: <Bot size={14} />,
       action: () => void a.editAiNote(node.id, note),
     });
     if (note)
-      items.push({ label: "Remove note for AI", action: () => a.setCardsField([node.id], "aiNote", undefined) });
+      items.push({ label: t("Remove note for AI"), action: () => a.setCardsField([node.id], "aiNote", undefined) });
   }
   items.push({ label: "", separator: true });
   items.push({
-    label: "Duplicate",
+    label: t("Duplicate"),
     shortcut: "⌘D",
     action: () => a.duplicate(new Set(ids)),
   });
   const deletable = movable.map((x) => x.id);
   items.push({
-    label: "Delete",
+    label: t("Delete"),
     danger: true,
     disabled: !deletable.length,
     action: () =>
@@ -442,19 +450,19 @@ export const onEdgeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, edge
   const labelColor = shared((x) => x.labelColor, labelled);
   const single: MenuItem[] = [
     {
-      label: "Edit label",
+      label: t("Edit label"),
       action: async () => {
         const label = await useUi
           .getState()
-          .askText({ title: "Connection label", value: typeof edge.label === "string" ? edge.label : "" });
+          .askText({ title: t("Connection label"), value: typeof edge.label === "string" ? edge.label : "" });
         if (label !== null) setEdgeField({ label: label || undefined });
       },
     },
     {
-      label: flowsOf(current).length ? `Flows: ${flowsOf(current).join(", ")}…` : "Flows…",
+      label: flowsOf(current).length ? t("Flows: {list}…", { list: flowsOf(current).join(", ") }) : t("Flows…"),
       action: async () => {
         const text = await useUi.getState().askText({
-          title: "Flows through this connection (comma-separated, e.g. A, B)",
+          title: t("Flows through this connection (comma-separated, e.g. A, B)"),
           value: flowsOf(current).join(", "),
         });
         if (text === null) return;
@@ -463,15 +471,15 @@ export const onEdgeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, edge
       },
     },
     {
-      label: "Labels at the ends…",
+      label: t("Labels at the ends…"),
       action: async () => {
         const fromLabel = await useUi
           .getState()
-          .askText({ title: "Label at the start (e.g. 1)", value: current.fromLabel ?? "" });
+          .askText({ title: t("Label at the start (e.g. 1)"), value: current.fromLabel ?? "" });
         if (fromLabel === null) return;
         const toLabel = await useUi
           .getState()
-          .askText({ title: "Label at the end (e.g. 1..*)", value: current.toLabel ?? "" });
+          .askText({ title: t("Label at the end (e.g. 1..*)"), value: current.toLabel ?? "" });
         if (toLabel === null) return;
         setEdgeField({ fromLabel: fromLabel || undefined, toLabel: toLabel || undefined });
       },
@@ -484,16 +492,16 @@ export const onEdgeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, edge
     ...(pair ? [a.dependencyItem(pair), { label: "", separator: true }] : []),
     ...(many
       ? [
-          { label: `${ids.length} connections`, disabled: true },
+          { label: t("{count} connections", { count: ids.length }), disabled: true },
           { label: "", separator: true },
         ]
       : single),
     {
-      label: "Path",
+      label: t("Path"),
       children: [
-        ["Curved", "curved"],
-        ["Straight", "straight"],
-        ["Around cards", "orthogonal"],
+        [t("Curved"), "curved"],
+        [t("Straight"), "straight"],
+        [t("Around cards"), "orthogonal"],
       ].map(([label, r]) => ({
         label,
         checked: route === r,
@@ -501,7 +509,7 @@ export const onEdgeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, edge
       })),
     },
     {
-      label: "Line",
+      label: t("Line"),
       children: LINES.map((l) => ({
         label: l[0].toUpperCase() + l.slice(1),
         checked: line === l,
@@ -509,7 +517,7 @@ export const onEdgeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, edge
       })),
     },
     {
-      label: "Start",
+      label: t("Start"),
       children: ENDS.map((x) => ({
         label: x.label,
         checked: fromEnd === x.name,
@@ -517,7 +525,7 @@ export const onEdgeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, edge
       })),
     },
     {
-      label: "End",
+      label: t("End"),
       children: ENDS.map((x) => ({
         label: x.label,
         checked: toEnd === x.name,
@@ -525,7 +533,7 @@ export const onEdgeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, edge
       })),
     },
     {
-      label: "Reverse direction",
+      label: t("Reverse direction"),
       action: () =>
         setEdgeField(
           (x) => {
@@ -536,11 +544,11 @@ export const onEdgeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, edge
         ),
     },
     {
-      label: "Thickness",
+      label: t("Thickness"),
       children: [
-        ["Thin", 1],
-        ["Normal", 2],
-        ["Thick", 4],
+        [t("Thin"), 1],
+        [t("Normal"), 2],
+        [t("Thick"), 4],
       ].map(([label, w]) => ({
         label: label as string,
         checked: thickness === w,
@@ -548,7 +556,7 @@ export const onEdgeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, edge
       })),
     },
     {
-      label: "Colour",
+      label: t("Colour"),
       children: colorItems(
         a,
         color,
@@ -559,7 +567,7 @@ export const onEdgeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, edge
     ...(labelled.length
       ? [
           {
-            label: "Label colour",
+            label: t("Label colour"),
             children: colorItems(
               a,
               labelColor,
@@ -570,14 +578,14 @@ export const onEdgeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, edge
                   { labelColor: c },
                 ),
               labelled.every((x) => x.labelColor === labelColor),
-              "Same as text",
+              t("Same as text"),
             ),
           },
         ]
       : []),
     { label: "", separator: true },
     {
-      label: many ? "Delete connections" : "Delete connection",
+      label: many ? t("Delete connections") : t("Delete connection"),
       danger: true,
       action: () => a.onEdgesChange(new EdgeChangeset<Edge>(ids.map((id) => ({ type: "remove" as const, id })))),
     },

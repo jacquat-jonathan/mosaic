@@ -11,32 +11,35 @@ import { showReleaseHistory } from "../state/releaseHistory";
 import { AppPreference } from "./PreferenceControls";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./aboutSettings.css";
+import { t } from "../i18n";
 
 export function AboutSettings() {
   const autoCheck = useSettings((s) => s.autoCheckUpdates);
   return (
-    <DesignSystemScope className="about-settings" role="group" aria-label="About and update preferences">
+    <DesignSystemScope className="about-settings" role="group" aria-label={t("About and update preferences")}>
       <Updates />
       <AppPreference
         name="autoCheckUpdates"
-        label="Automatically check for updates"
-        hint="App-wide · Check on launch and once a day while Mosaic is open."
+        label={t("Automatically check for updates")}
+        hint={t("App-wide · Check on launch and once a day while Mosaic is open.")}
       />
       {autoCheck && (
         <AppPreference
           name="autoDownloadUpdates"
-          label="Automatically download updates"
-          hint="App-wide · Download and verify signed updates in the background. You choose when to install and restart."
+          label={t("Automatically download updates")}
+          hint={t(
+            "App-wide · Download and verify signed updates in the background. You choose when to install and restart.",
+          )}
         />
       )}
-      <SettingRow label="Feature tour" hint="A short look at what Mosaic can do.">
+      <SettingRow label={t("Feature tour")} hint={t("A short look at what Mosaic can do.")}>
         <Button variant="secondary" onClick={showTour}>
-          Show tour
+          {t("Show tour")}
         </Button>
       </SettingRow>
-      <SettingRow label="Release notes" hint="Look back at what changed in each version.">
+      <SettingRow label={t("Release notes")} hint={t("Look back at what changed in each version.")}>
         <Button variant="secondary" onClick={showReleaseHistory}>
-          View release notes
+          {t("View release notes")}
         </Button>
       </SettingRow>
     </DesignSystemScope>
@@ -133,11 +136,11 @@ function Updates() {
             setReload((value) => value + 1);
           }}
         >
-          Retry update status
+          {t("Retry update status")}
         </Button>
       </Notice>
     ) : (
-      <Notice>Loading update status…</Notice>
+      <Notice>{t("Loading update status…")}</Notice>
     );
   const dev = status.app_path === null;
   const hasNews = !!check?.update_available;
@@ -146,43 +149,52 @@ function Updates() {
   const headline =
     phase === "built"
       ? latest
-        ? `Mosaic ${latest} is ready to install`
-        : "The update is ready to install"
+        ? t("Mosaic {latest} is ready to install", { latest })
+        : t("The update is ready to install")
       : phase === "running"
         ? latest
-          ? `Downloading Mosaic ${latest}…`
-          : "Downloading the update…"
+          ? t("Downloading Mosaic {latest}…", { latest })
+          : t("Downloading the update…")
         : hasNews
-          ? `Mosaic ${latest} is available`
+          ? t("Mosaic {latest} is available", { latest })
           : check
             ? check.latest_version
-              ? "Mosaic is up to date"
-              : "No update to download"
-            : "Updates";
+              ? t("Mosaic is up to date")
+              : t("No update to download")
+            : t("Updates");
   const summary =
     phase === "built"
-      ? "Restart to switch to it; unsaved notes are saved first. The previous app is retained for recovery."
+      ? t("Restart to switch to it; unsaved notes are saved first. The previous app is retained for recovery.")
       : phase === "running"
-        ? "Downloading and verifying… You can keep working meanwhile."
+        ? t("Downloading and verifying… You can keep working meanwhile.")
         : hasNews
-          ? `You have ${status.version}. The package is verified before installation. Your vault and settings are preserved.`
+          ? t(
+              "You have {version}. The package is verified before installation. Your vault and settings are preserved.",
+              { version: status.version },
+            )
           : check
             ? check.latest_version
-              ? "You're up to date with downloadable releases."
-              : "No complete signed downloadable release is available yet."
-            : `You have ${status.version}. Check to see whether a newer version is available.`;
+              ? t("You're up to date with downloadable releases.")
+              : t("No complete signed downloadable release is available yet.")
+            : t("You have {version}. Check to see whether a newer version is available.", { version: status.version });
   return (
     <>
       <SettingRow
-        label={status.commit ? `Mosaic ${status.version} (${status.commit})` : `Mosaic ${status.version}`}
-        hint={status.commit ? undefined : "Build commit unknown"}
+        label={
+          status.commit
+            ? t("Mosaic {version} ({commit})", { version: status.version, commit: status.commit })
+            : t("Mosaic {version}", { version: status.version })
+        }
+        hint={status.commit ? undefined : t("Build commit unknown")}
       >
-        <Badge>{dev ? "Development build" : status.app_path}</Badge>
-        {hasNews && <Badge className="about-update-badge">Update available</Badge>}
+        <Badge data-untranslated={!dev || undefined}>{dev ? t("Development build") : status.app_path}</Badge>
+        {hasNews && <Badge className="about-update-badge">{t("Update available")}</Badge>}
       </SettingRow>
       {status.last_install_error && (
         <Notice tone="warning">
-          The last update was downloaded but not installed: {status.last_install_error}{" "}
+          {t("The last update was downloaded but not installed: {last_install_error}", {
+            last_install_error: status.last_install_error,
+          })}{" "}
           <Button
             variant="secondary"
             onClick={() =>
@@ -192,7 +204,7 @@ function Updates() {
               )
             }
           >
-            Dismiss
+            {t("Dismiss")}
           </Button>
         </Notice>
       )}
@@ -200,7 +212,7 @@ function Updates() {
         <section
           className="about-update-card"
           data-state={phase === "built" ? "ready" : phase === "running" ? "running" : hasNews ? "available" : "idle"}
-          aria-label="Download and install"
+          aria-label={t("Download and install")}
         >
           <div className="about-update-headline">
             <span className="about-update-icon" aria-hidden="true">
@@ -212,13 +224,13 @@ function Updates() {
             </div>
           </div>
           {phase === "running" && (
-            <div className="about-update-progress" role="progressbar" aria-label="Downloading the update">
+            <div className="about-update-progress" role="progressbar" aria-label={t("Downloading the update")}>
               <span />
             </div>
           )}
           {dev && (
             <Notice tone="warning">
-              This is a development build (pnpm dev); it can't replace itself. Use scripts/install.sh.
+              {t("This is a development build (pnpm dev); it can't replace itself. Use scripts/install.sh.")}
             </Notice>
           )}
           {status.location_problem && phase !== "running" && <Notice tone="warning">{status.location_problem}</Notice>}
@@ -231,7 +243,7 @@ function Updates() {
                 onClick={() => void update()}
               >
                 <Download aria-hidden="true" />{" "}
-                {phase === "failed" && hasNews ? "Try download again" : "Download update"}
+                {phase === "failed" && hasNews ? t("Try download again") : t("Download update")}
               </Button>
             )}
             {phase === "built" && (
@@ -241,18 +253,18 @@ function Updates() {
                 aria-describedby={error ? errorId : undefined}
                 onClick={() => void restart()}
               >
-                {action === "restart" ? "Preparing restart…" : "Restart to finish"}
+                {action === "restart" ? t("Preparing restart…") : t("Restart to finish")}
               </Button>
             )}
             {phase === "running" && (
               <Button
                 variant="secondary"
                 disabled={!!action}
-                title="Stop the download; the installed app stays as it is"
+                title={t("Stop the download; the installed app stays as it is")}
                 aria-describedby={error ? errorId : undefined}
                 onClick={() => void cancel()}
               >
-                <X aria-hidden="true" /> {action === "cancel" ? "Cancelling…" : "Cancel"}
+                <X aria-hidden="true" /> {action === "cancel" ? t("Cancelling…") : t("Cancel")}
               </Button>
             )}
             <Button
@@ -263,7 +275,7 @@ function Updates() {
               onClick={() => void runCheck()}
             >
               <RefreshCw aria-hidden="true" className={checking ? "spin" : undefined} />{" "}
-              {checking ? "Checking…" : "Check for updates"}
+              {checking ? t("Checking…") : t("Check for updates")}
             </Button>
           </div>
           {(error || checkError) && (
@@ -272,12 +284,12 @@ function Updates() {
             </div>
           )}
           {phase === "failed" && flow.error && <Notice tone="error">{flow.error}</Notice>}
-          {phase === "cancelled" && <Notice>Update cancelled. The installed app wasn't changed.</Notice>}
+          {phase === "cancelled" && <Notice>{t("Update cancelled. The installed app wasn't changed.")}</Notice>}
           {flow.log.length > 0 && (
             <details className="about-update-log" open={phase !== "built"}>
-              <summary>Update log</summary>
+              <summary>{t("Update log")}</summary>
               {/** biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline */}
-              <pre ref={logRef} role="log" aria-label="Update log" aria-live="off" tabIndex={0}>
+              <pre ref={logRef} role="log" aria-label={t("Update log")} aria-live="off" tabIndex={0}>
                 {flow.log.join("\n")}
               </pre>
             </details>
@@ -285,21 +297,24 @@ function Updates() {
         </section>
         {check && check.releases.length > 0 && (
           // biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline
-          <section className="about-update-result" aria-label="Available releases" tabIndex={0}>
+          <section className="about-update-result" aria-label={t("Available releases")} tabIndex={0}>
             <p className="about-update-result-title">
-              What's new {check.releases.length > 1 ? `since ${status.version}` : `in ${check.releases[0].version}`}
+              {check.releases.length > 1
+                ? t("What's new since {version}", { version: status.version })
+                : t("What's new in {version}", { version: check.releases[0].version })}
             </p>
             <ReleaseNotes releases={check.releases} />
           </section>
         )}
         <p className="mds-hint">
-          Mosaic downloads signed universal packages from GitHub Releases. Checks follow your automatic-check
-          preference; downloads are manual unless enabled above. Installation and restart happen when you choose. There
-          is no telemetry.
+          {t(
+            "Mosaic downloads signed universal packages from GitHub Releases. Checks follow your automatic-check preference; downloads are manual unless enabled above. Installation and restart happen when you choose. There is no telemetry.",
+          )}
         </p>
         <p className="mds-hint">
-          Mosaic is ad-hoc signed, not Apple-notarized. macOS may ask you to approve it in Privacy &amp; Security.
-          Mosaic never disables Gatekeeper or removes quarantine. Restart connected MCP clients after updating.
+          {t(
+            "Mosaic is ad-hoc signed, not Apple-notarized. macOS may ask you to approve it in Privacy & Security. Mosaic never disables Gatekeeper or removes quarantine. Restart connected MCP clients after updating.",
+          )}
         </p>
       </div>
     </>
@@ -311,7 +326,8 @@ export function ReleaseNotes({ releases, tag }: { releases: Release[]; tag?: (re
   return (
     <>
       {releases.map((release) => (
-        <div key={release.version} className="about-release">
+        // Release notes stay in English, as written in the changelog.
+        <div key={release.version} className="about-release" data-untranslated>
           <h3>
             {release.version} {release.date && <span className="mds-hint">{release.date}</span>}
             {tag?.(release)}

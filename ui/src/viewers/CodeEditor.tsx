@@ -12,6 +12,7 @@ import { DesignSystemScope } from "../views/DesignSystemScope";
 import "./sourceControls.css";
 import "./documentStates.css";
 import { useSettings } from "../state/settings";
+import { t } from "../i18n";
 
 /** Loads the CodeMirror language for a file name (bundled locally, loaded on demand). */
 function useLanguage(path: string): LanguageSupport | null | undefined {
@@ -64,15 +65,19 @@ export function CodeEditor({
   if (!extensions)
     return (
       <DesignSystemScope className="document-state">
-        <Notice>Loading source editor…</Notice>
+        <Notice>{t("Loading source editor…")}</Notice>
       </DesignSystemScope>
     );
   return (
-    <DesignSystemScope className="code-scroll source-editor-controls" role="region" aria-label="Source editor controls">
+    <DesignSystemScope
+      className="code-scroll source-editor-controls"
+      role="region"
+      aria-label={t("Source editor controls")}
+    >
       {large ? (
-        <Notice tone="warning">This file is larger than 5 MB and opened read-only.</Notice>
+        <Notice tone="warning">{t("This file is larger than 5 MB and opened read-only.")}</Notice>
       ) : (
-        viewOnly && <Notice>Hidden files are view-only in Mosaic.</Notice>
+        viewOnly && <Notice>{t("Hidden files are view-only in Mosaic.")}</Notice>
       )}
       <CodeMirror
         className="code-editor"

@@ -16,6 +16,7 @@ import { renderBlocksAll } from "../editor/blocks";
 import { useVault } from "../state/vault";
 import { parentOf } from "../paths";
 import { useWorkspace } from "../state/workspace";
+import { t } from "../i18n";
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -270,8 +271,8 @@ export async function noteToHtml(path: string): Promise<string> {
 }
 
 /** Shows why an export failed instead of letting the menu command fail silently. */
-function reportExportError(what: string, error: unknown): null {
-  useVault.getState().setError(`Couldn't ${what}: ${errorMessage(error)}`);
+function reportExportError(message: string): null {
+  useVault.getState().setError(message);
   return null;
 }
 
@@ -285,7 +286,7 @@ export async function exportNoteHtml(path: string): Promise<string | null> {
     await useWorkspace.getState().open(written.path, { newTab: true });
     return written.path;
   } catch (error) {
-    return reportExportError("export the note as HTML", error);
+    return reportExportError(t("Couldn't export the note as HTML: {error}", { error: errorMessage(error) }));
   }
 }
 
@@ -300,14 +301,14 @@ export async function printNote(path: string): Promise<void> {
   try {
     body = await noteBody(path, await noteText(path));
   } catch (error) {
-    reportExportError("print the note", error);
+    reportExportError(t("Couldn't print the note: {error}", { error: errorMessage(error) }));
     return;
   }
   closePreview?.();
   document.querySelector(".print-root")?.remove();
   const root = document.createElement("div");
   root.className = "print-root";
-  root.innerHTML = `<div class="print-toolbar"><span>${escapeHtml(titleOf(path))}</span><span class="spacer"></span><button class="secondary" data-act="close">Close</button><button class="primary" data-act="print">Print / Save as PDF</button></div><div class="print-page"><style>${exportCss(".print-page")}</style>${body}</div>`;
+  root.innerHTML = `<div class="print-toolbar"><span>${escapeHtml(titleOf(path))}</span><span class="spacer"></span><button class="secondary" data-act="close">${escapeHtml(t("Close"))}</button><button class="primary" data-act="print">${escapeHtml(t("Print / Save as PDF"))}</button></div><div class="print-page"><style>${exportCss(".print-page")}</style>${body}</div>`;
   const close = () => {
     removeLayer();
     root.remove();

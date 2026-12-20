@@ -8,6 +8,7 @@ import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./taskQueryView.css";
+import { t, tn } from "../i18n";
 
 export function TaskQueryView({ kind, id }: { kind: string; id: string }) {
   const root = useVault((s) => s.vault?.root);
@@ -15,14 +16,14 @@ export function TaskQueryView({ kind, id }: { kind: string; id: string }) {
   const saved = usePlanning((s) => s.views.find((view) => view.id === id));
   const title =
     kind === "planning"
-      ? (saved?.title ?? "Planning")
+      ? (saved?.title ?? t("Planning"))
       : kind === "query"
-        ? "Query"
+        ? t("Query")
         : kind === "overdue"
-          ? "Overdue"
+          ? t("Overdue")
           : kind === "projects"
-            ? "Project tasks"
-            : "Tasks";
+            ? t("Project tasks")
+            : t("Tasks");
   const query =
     kind === "query"
       ? id
@@ -122,7 +123,7 @@ export function TaskQueryView({ kind, id }: { kind: string; id: string }) {
         )}
         {error && (
           <Notice tone="error" role="alert">
-            <strong>{loadError ? "Could not load this view" : "Could not update task"}</strong>
+            <strong>{loadError ? t("Could not load this view") : t("Could not update task")}</strong>
             <p>{error}</p>
             {loadError && (
               <Button
@@ -133,38 +134,42 @@ export function TaskQueryView({ kind, id }: { kind: string; id: string }) {
                   setTick((value) => value + 1);
                 }}
               >
-                Retry
+                {t("Retry")}
               </Button>
             )}
           </Notice>
         )}
         {!query ? (
-          <Notice>This saved view is unavailable.</Notice>
+          <Notice>{t("This saved view is unavailable.")}</Notice>
         ) : (
           !result &&
           !loadError && (
             <p className="mds-hint" role="status">
-              Loading results…
+              {t("Loading results…")}
             </p>
           )
         )}
         {pending && (
           <p className="mds-hint" role="status">
-            Saving task…
+            {t("Saving task…")}
           </p>
         )}
         {result && (
           <>
             <p className="mds-hint" role="status">
-              {result.total} results{result.total > result.rows.length ? ` · showing ${result.rows.length}` : ""}
+              {result.total > result.rows.length
+                ? tn(result.total, "{count} results · showing {shown}", "{count} results · showing {shown}", {
+                    shown: result.rows.length,
+                  })
+                : tn(result.total, "{count} results", "{count} results")}
             </p>
-            <ul className="task-query-results" aria-label="Query results">
+            <ul className="task-query-results" aria-label={t("Query results")}>
               {result.rows.map((row, index) => (
                 <li key={`${row.path}:${row.task?.line ?? index}`} className="task-query-row">
                   {row.task && (
                     <input
                       type="checkbox"
-                      aria-label={row.task.text || "Empty task"}
+                      aria-label={row.task.text || t("Empty task")}
                       data-task-key={`${row.path}:${row.task.line}`}
                       checked={row.task.status === "done"}
                       disabled={pending || !["open", "done"].includes(row.task.status)}
@@ -192,7 +197,9 @@ export function TaskQueryView({ kind, id }: { kind: string; id: string }) {
               ))}
             </ul>
             {result.total === 0 && (
-              <p className="mds-hint">No {query?.includes("task:") ? "tasks" : "notes"} match this view.</p>
+              <p className="mds-hint">
+                {query?.includes("task:") ? t("No tasks match this view.") : t("No notes match this view.")}
+              </p>
             )}
           </>
         )}

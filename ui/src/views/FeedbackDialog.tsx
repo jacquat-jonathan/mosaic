@@ -6,10 +6,11 @@ import { useFeedback } from "../feedback/store";
 import { openExternal } from "../ipc/api";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./feedbackDialog.css";
+import { msg, t, tc } from "../i18n";
 
 const KINDS = [
-  { value: "bug", label: "Bug" },
-  { value: "idea", label: "Idea" },
+  { value: "bug", label: msg("Bug") },
+  { value: "idea", label: msg("Idea") },
 ] as const satisfies readonly { value: FeedbackKind; label: string }[];
 
 /**
@@ -59,7 +60,7 @@ export function FeedbackDialog({
       onClose();
     } catch {
       // Keep what was typed so it can be retried.
-      setError("Couldn't open your browser. Try again.");
+      setError(t("Couldn't open your browser. Try again."));
       setSending(false);
     }
   };
@@ -67,17 +68,19 @@ export function FeedbackDialog({
     <DesignSystemScope>
       <Dialog
         open
-        title="Send feedback"
-        description="Opens a prefilled GitHub issue in your browser to review and submit. Issues are public, so leave out private notes."
+        title={t("Send feedback")}
+        description={t(
+          "Opens a prefilled GitHub issue in your browser to review and submit. Issues are public, so leave out private notes.",
+        )}
         size="wide"
         initialFocusRef={titleInput}
         returnFocusRef={returnFocusRef}
         onClose={onClose}
         actions={
           <>
-            <Button onClick={onClose}>Cancel</Button>
+            <Button onClick={onClose}>{t("Cancel")}</Button>
             <Button variant="primary" type="submit" form="mosaic-feedback-form" disabled={!ready || sending}>
-              Open in GitHub
+              {t("Open in GitHub")}
             </Button>
           </>
         }
@@ -90,45 +93,55 @@ export function FeedbackDialog({
             void submit();
           }}
         >
-          <SegmentedControl<FeedbackKind> label="Feedback type" value={kind} options={KINDS} onChange={setKind} />
+          <SegmentedControl<FeedbackKind>
+            label={t("Feedback type")}
+            value={kind}
+            options={KINDS.map((kind) => ({ ...kind, label: t(kind.label) }))}
+            onChange={setKind}
+          />
           <TextField
             ref={titleInput}
-            label="Title"
+            label={t("Title")}
             value={title}
             maxLength={MAX_TITLE_LENGTH}
-            placeholder={kind === "bug" ? "What went wrong?" : "What would you like Mosaic to do?"}
+            placeholder={kind === "bug" ? t("What went wrong?") : t("What would you like Mosaic to do?")}
             onChange={(event) => setTitle(event.target.value)}
             required
           />
           <TextArea
-            label="Message"
+            label={t("Message")}
             value={message}
             rows={10}
             placeholder={
               kind === "bug"
-                ? "What did you do, what did you expect, and what happened instead?"
-                : "Describe the idea and the problem it solves."
+                ? t("What did you do, what did you expect, and what happened instead?")
+                : t("Describe the idea and the problem it solves.")
             }
             onChange={(event) => setMessage(event.target.value)}
           />
           {error && <Notice tone="error">{error}</Notice>}
           {issue.truncated && (
             <Notice tone="warning">
-              This message is too long for a link. It will be shortened; paste the rest in a comment on GitHub.
+              {t("This message is too long for a link. It will be shortened; paste the rest in a comment on GitHub.")}
             </Notice>
           )}
           <div className="feedback-footer">
             <Switch
               id={switchId}
-              label="Include app version and OS"
+              label={t("Include app version and OS")}
               checked={includeEnvironment}
               onCheckedChange={setIncludeEnvironment}
               aria-describedby={`${switchId}-hint`}
             />
             <label htmlFor={switchId}>
-              Include app version and OS{" "}
+              {t("Include app version and OS")}{" "}
               <span className="mds-hint" id={`${switchId}-hint`}>
-                (Mosaic {version ? `v${version}` : "(unknown version)"} · {os})
+                {t("(Mosaic {version} · {os})", {
+                  version: version
+                    ? tc("app version", "v{version}", { version })
+                    : tc("app version", "(unknown version)"),
+                  os,
+                })}
               </span>
             </label>
           </div>

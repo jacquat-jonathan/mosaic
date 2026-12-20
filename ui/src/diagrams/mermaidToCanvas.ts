@@ -5,6 +5,7 @@
 
 import { renderMermaid } from "../editor/render";
 import { newId, type CanvasDoc, type CanvasEdge, type CanvasNode } from "../viewers/canvas/jsonCanvas";
+import { t } from "../i18n";
 
 /** Flowchart node shapes from their brackets in the source: `A[(DB)]` is a cylinder, `B{x}` a diamond… */
 export function flowchartShapes(src: string): Map<string, string> {
@@ -58,7 +59,7 @@ const SPREAD = 1.35;
 
 export async function mermaidToCanvas(src: string): Promise<CanvasDoc> {
   const kind = diagramKind(src);
-  if (!kind) throw new Error("Only flowcharts, state and class diagrams can be opened as diagrams for now.");
+  if (!kind) throw new Error(t("Only flowcharts, state and class diagrams can be opened as diagrams for now."));
   const svgText = await renderMermaid(src);
   // Laid out at 1:1 off screen, so client rectangles are in the SVG's own units.
   const host = document.createElement("div");

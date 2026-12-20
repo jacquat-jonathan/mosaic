@@ -19,6 +19,9 @@ node --test scripts/performance/report.test.mjs
 node --test scripts/dev/css-rules.test.mjs
 node --test scripts/tests/ui-styles.test.mjs
 node --test scripts/tests/a11y-baseline.test.mjs
+node --test scripts/tests/i18n-key-diff.test.mjs
+# Interface text keys added, removed or renamed against the PR's base: information, never a failure.
+if [[ -n "${COVERAGE_BASE_SHA:-}" ]]; then node scripts/i18n-key-diff.mjs "$COVERAGE_BASE_SHA"; fi
 
 pnpm --dir ui lint
 pnpm --dir ui check:biome

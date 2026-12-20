@@ -8,6 +8,7 @@
     "design-system:build": "tsc --noEmit && vite build --config vite.design-system.config.ts",
     "build": "tsc --noEmit && vite build && node ../scripts/check-ui-bundle.mjs dist --move-maps dist-maps",
     "lint": "tsc --noEmit",
+    "i18n:extract": "node scripts/i18n-extract.mjs",
     "test": "vitest run",
     "coverage": "bash scripts/coverage.sh",
     "format": "biome format --write .",

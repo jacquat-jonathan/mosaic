@@ -34,6 +34,7 @@ import { editTableSource } from "./tableSource";
 import { editorScope, editorButton } from "./designSystemDom";
 import "./editorControls.css";
 import { markdownLinkPath, markdownLinkSubpath } from "../markdownSource";
+import { t } from "../i18n";
 
 /**
  * A cell to focus once its table is drawn again. `from`–`to` is where the table's widget may now
@@ -69,7 +70,7 @@ export function restoreTableFocus(view: EditorView, focus: TableFocus, changes: 
     to: changes.mapPos(focus.from, 1),
     row: focus.row,
     col: focus.col,
-    notice: "This table was changed outside the editor.",
+    notice: t("This table was changed outside the editor."),
   };
   tableFocus.set(view, entry);
   // The redrawn table claims it in a microtask queued during the reload. If the table is gone,
@@ -145,20 +146,24 @@ export class TableWidget extends WidgetType {
     toolbar.className = "table-toolbar";
     editorScope(toolbar);
     toolbar.setAttribute("role", "group");
-    toolbar.setAttribute("aria-label", "Table editing");
+    toolbar.setAttribute("aria-label", t("Table editing"));
     // A small chevron in the corner of the cell being edited opens that cell's menu.
     const cellMenu = document.createElement("button");
     cellMenu.className = "table-cell-menu";
-    cellMenu.setAttribute("aria-label", "Cell options");
-    cellMenu.title = "Cell options";
+    cellMenu.setAttribute("aria-label", t("Cell options"));
+    cellMenu.title = t("Cell options");
     cellMenu.hidden = true;
     const alignSelect = document.createElement("select");
-    alignSelect.setAttribute("aria-label", "Column alignment");
+    alignSelect.setAttribute("aria-label", t("Column alignment"));
     alignSelect.className = "mds-input";
-    for (const value of ["left", "center", "right"]) {
+    for (const [value, label] of [
+      ["left", t("Align left")],
+      ["center", t("Align center")],
+      ["right", t("Align right")],
+    ]) {
       const option = document.createElement("option");
       option.value = value;
-      option.textContent = `Align ${value}`;
+      option.textContent = label;
       alignSelect.append(option);
     }
     const updateToolbar = (row: number, col: number) => {
@@ -343,7 +348,7 @@ export class TableWidget extends WidgetType {
       handles.forEach((handle, i) => {
         const value = widths ? Math.round(widths[i]) : Math.round(measuredWidths()[i]);
         handle.setAttribute("aria-valuenow", String(value));
-        handle.setAttribute("aria-valuetext", `${value} percent`);
+        handle.setAttribute("aria-valuetext", t("{percent} percent", { percent: value }));
       });
       positionHandles();
       if (wrap.contains(document.activeElement)) placeCellMenu();
@@ -408,8 +413,8 @@ export class TableWidget extends WidgetType {
       model.header.slice(0, -1).forEach((_, col) => {
         const handle = document.createElement("button");
         handle.className = "table-resize";
-        handle.setAttribute("aria-label", `Resize column ${col + 1}`);
-        handle.title = "Drag to resize · Arrow keys adjust · Double-click to reset widths";
+        handle.setAttribute("aria-label", t("Resize column {number}", { number: col + 1 }));
+        handle.title = t("Drag to resize · Arrow keys adjust · Double-click to reset widths");
         handle.setAttribute("role", "separator");
         handle.setAttribute("aria-orientation", "vertical");
         handle.setAttribute("aria-valuemin", "0");
@@ -651,7 +656,7 @@ export class TableWidget extends WidgetType {
       commit(insertColumn(typed(), col + 1), { row, col: col + 1 }, widths ? insertWidth(widths, col + 1) : undefined);
     const addRowBelow = (row: number, col: number) => commit(insertRow(typed(), row + 1), { row: row + 1, col });
     const alignmentMenu = (col: number): MenuItem => ({
-      label: "Column alignment",
+      label: t("Column alignment"),
       children: (["left", "center", "right"] as const).map((a) => ({
         label: a[0].toUpperCase() + a.slice(1),
         checked: (model.align[col] ?? "left") === a,
@@ -662,12 +667,12 @@ export class TableWidget extends WidgetType {
     const cellMenuFor = (row: number, col: number): MenuItem[] => [
       alignmentMenu(col),
       { label: "", separator: true },
-      { label: "Add column right", shortcut: "⌃⌥→", action: () => addColumnRight(row, col) },
-      { label: "Add row below", shortcut: "⌃⌥↓", action: () => addRowBelow(row, col) },
+      { label: t("Add column right"), shortcut: "⌃⌥→", action: () => addColumnRight(row, col) },
+      { label: t("Add row below"), shortcut: "⌃⌥↓", action: () => addRowBelow(row, col) },
       { label: "", separator: true },
-      { label: "Clear cell", action: () => commit(setCell(typed(), row, col, ""), { row, col }) },
+      { label: t("Clear cell"), action: () => commit(setCell(typed(), row, col, ""), { row, col }) },
       {
-        label: "Delete column",
+        label: t("Delete column"),
         danger: true,
         disabled: model.header.length <= 1,
         action: () =>
@@ -678,82 +683,87 @@ export class TableWidget extends WidgetType {
           ),
       },
       {
-        label: "Delete row",
+        label: t("Delete row"),
         danger: true,
         disabled: row < 0,
         action: () => commit(deleteRow(typed(), row), { row: Math.min(row, model.rows.length - 2), col }),
       },
     ];
     const menuFor = (row: number, col: number, axis?: "row" | "column"): MenuItem[] => {
-      const t = () => typed();
+      const value = () => typed();
       const at = (focus: { row: number; col: number }) => focus;
       const rows: MenuItem[] = [
-        { label: "Insert row above", disabled: row < 0, action: () => commit(insertRow(t(), row), at({ row, col })) },
-        { label: "Insert row below", action: () => commit(insertRow(t(), row + 1), at({ row: row + 1, col })) },
         {
-          label: "Delete row",
+          label: t("Insert row above"),
+          disabled: row < 0,
+          action: () => commit(insertRow(value(), row), at({ row, col })),
+        },
+        { label: t("Insert row below"), action: () => commit(insertRow(value(), row + 1), at({ row: row + 1, col })) },
+        {
+          label: t("Delete row"),
           disabled: row < 0,
           danger: true,
-          action: () => commit(deleteRow(t(), row), { row: Math.min(row, model.rows.length - 2), col }),
+          action: () => commit(deleteRow(value(), row), { row: Math.min(row, model.rows.length - 2), col }),
         },
-        { label: "Move row up", disabled: row <= 0, action: () => reorder("row", row, row - 1) },
+        { label: t("Move row up"), disabled: row <= 0, action: () => reorder("row", row, row - 1) },
         {
-          label: "Move row down",
+          label: t("Move row down"),
           disabled: row < 0 || row >= model.rows.length - 1,
           action: () => reorder("row", row, row + 2),
         },
       ];
       const columns: MenuItem[] = [
         {
-          label: "Insert column left",
-          action: () => commit(insertColumn(t(), col), at({ row, col }), widths ? insertWidth(widths, col) : undefined),
+          label: t("Insert column left"),
+          action: () =>
+            commit(insertColumn(value(), col), at({ row, col }), widths ? insertWidth(widths, col) : undefined),
         },
         {
-          label: "Insert column right",
+          label: t("Insert column right"),
           action: () =>
             commit(
-              insertColumn(t(), col + 1),
+              insertColumn(value(), col + 1),
               at({ row, col: col + 1 }),
               widths ? insertWidth(widths, col + 1) : undefined,
             ),
         },
         {
-          label: "Delete column",
+          label: t("Delete column"),
           disabled: model.header.length <= 1,
           danger: true,
           action: () =>
             commit(
-              deleteColumn(t(), col),
+              deleteColumn(value(), col),
               { row, col: Math.min(col, model.header.length - 2) },
               widths ? deleteWidth(widths, col) : undefined,
             ),
         },
         { label: "", separator: true },
-        { label: "Move column left", disabled: col === 0, action: () => reorder("column", col, col - 1) },
+        { label: t("Move column left"), disabled: col === 0, action: () => reorder("column", col, col - 1) },
         {
-          label: "Move column right",
+          label: t("Move column right"),
           disabled: col >= model.header.length - 1,
           action: () => reorder("column", col, col + 2),
         },
       ];
       const alignment: MenuItem = {
-        label: "Alignment",
+        label: t("Alignment"),
         children: (["left", "center", "right"] as const).map((a) => ({
           label: a[0].toUpperCase() + a.slice(1),
           checked: (model.align[col] ?? "left") === a,
-          action: () => commit(setAlign(t(), col, a === "left" ? null : a)),
+          action: () => commit(setAlign(value(), col, a === "left" ? null : a)),
         })),
       };
       if (axis === "row") return rows;
-      if (axis === "column") return [...columns, alignment, { label: "Reset column widths", action: resetWidths }];
+      if (axis === "column") return [...columns, alignment, { label: t("Reset column widths"), action: resetWidths }];
       return [
-        { label: "Row", children: rows },
-        { label: "Column", children: columns },
+        { label: t("Row"), children: rows },
+        { label: t("Column"), children: columns },
         alignment,
-        { label: "Reset widths", action: resetWidths },
+        { label: t("Reset widths"), action: resetWidths },
         { label: "", separator: true },
         {
-          label: "Edit as Markdown",
+          label: t("Edit as Markdown"),
           action: () => {
             const start = tableFrom();
             commit(typed());
@@ -786,11 +796,11 @@ export class TableWidget extends WidgetType {
       const label =
         kind === "row"
           ? index < 0
-            ? "Header row options"
-            : `Row ${index + 1} options`
-          : `Column ${index + 1} options`;
+            ? t("Header row options")
+            : t("Row {number} options", { number: index + 1 })
+          : t("Column {number} options", { number: index + 1 });
       button.setAttribute("aria-label", label);
-      button.title = `${label} · drag to reorder · Alt + Arrow keys to move`;
+      button.title = t("{label} · drag to reorder · Alt + Arrow keys to move", { label });
       button.textContent = "⋮⋮";
       button.draggable = !(kind === "row" && index < 0);
       button.addEventListener("click", () => {
@@ -839,7 +849,12 @@ export class TableWidget extends WidgetType {
       const insertButton = (kind: "row" | "column", index: number) => {
         const button = document.createElement("button");
         button.className = `table-insert insert-${kind}`;
-        button.setAttribute("aria-label", kind === "row" ? `Insert row ${index + 1}` : `Insert column ${index + 1}`);
+        button.setAttribute(
+          "aria-label",
+          kind === "row"
+            ? t("Insert row {number}", { number: index + 1 })
+            : t("Insert column {number}", { number: index + 1 }),
+        );
         button.textContent = "+";
         button.addEventListener("mousedown", (event) => event.preventDefault());
         button.addEventListener("click", () => {
@@ -918,8 +933,8 @@ export class TableWidget extends WidgetType {
         commit(setAlign(typed(), active.col, value === "left" ? null : value), active);
       });
       const sourceButton = editorButton(document.createElement("button"));
-      sourceButton.textContent = "Markdown";
-      sourceButton.title = "Edit table as Markdown";
+      sourceButton.textContent = t("Markdown");
+      sourceButton.title = t("Edit table as Markdown");
       // Keep the cell focused (macOS WebKit doesn't focus a clicked button), so the toolbar stays up.
       sourceButton.addEventListener("mousedown", (event) => event.preventDefault());
       sourceButton.addEventListener("click", () => {
@@ -933,27 +948,28 @@ export class TableWidget extends WidgetType {
       });
       const formatButtons: HTMLButtonElement[] = [];
       for (const [label, command, text] of [
-        ["Bold", "bold", "B"],
-        ["Italic", "italic", "I"],
-        ["Strikethrough", "strikeThrough", "S"],
+        [t("Bold"), "bold", "B"],
+        [t("Italic"), "italic", "I"],
+        [t("Strikethrough"), "strikeThrough", "S"],
       ]) {
         const button = editorButton(document.createElement("button"));
         button.textContent = text;
         button.setAttribute("aria-label", label);
+        button.dataset.format = command;
         button.title = label;
         button.addEventListener("mousedown", (event) => event.preventDefault());
         button.addEventListener("click", () => formatCells(command));
         formatButtons.push(button);
       }
       const distribute = editorButton(document.createElement("button"));
-      distribute.textContent = "Distribute columns";
-      distribute.title = "Give every column the same width";
+      distribute.textContent = t("Distribute columns");
+      distribute.title = t("Give every column the same width");
       distribute.addEventListener("mousedown", (event) => event.preventDefault());
       distribute.addEventListener("click", () => saveWidths(model.header.map(() => 100 / model.header.length)));
       const more = editorButton(document.createElement("button"));
       more.textContent = "⋯";
-      more.setAttribute("aria-label", "More table options");
-      more.title = "More table options";
+      more.setAttribute("aria-label", t("More table options"));
+      more.title = t("More table options");
       more.addEventListener("mousedown", (event) => event.preventDefault());
       more.addEventListener("click", () => {
         const rect = more.getBoundingClientRect();
@@ -961,10 +977,10 @@ export class TableWidget extends WidgetType {
           rect.left,
           rect.bottom,
           [
-            { label: "Automatic column widths", disabled: !widths, action: resetWidths },
-            { label: "Copy as Markdown", action: () => void navigator.clipboard?.writeText(source) },
+            { label: t("Automatic column widths"), disabled: !widths, action: resetWidths },
+            { label: t("Copy as Markdown"), action: () => void navigator.clipboard?.writeText(source) },
             { label: "", separator: true },
-            { label: "Delete table", danger: true, action: deleteTable },
+            { label: t("Delete table"), danger: true, action: deleteTable },
           ],
           more,
         );

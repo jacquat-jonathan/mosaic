@@ -9,6 +9,7 @@ import { useVault } from "../state/vault";
 import { parentOf } from "../paths";
 import { useWorkspace } from "../state/workspace";
 import { type ConfluenceFlavor, type ConfluenceResult, splitFrontmatter, toConfluence } from "./confluence";
+import { t, tn } from "../i18n";
 
 const titleOf = (path: string) =>
   path
@@ -36,11 +37,14 @@ export async function noteForConfluence(
 }
 
 /** "pic.png", "pic.png and spec.pdf", "its 4 files (a.png, b.png, c.png…)". */
-function attachmentList(names: string[]): string {
-  if (names.length === 1) return names[0];
-  if (names.length === 2) return `${names[0]} and ${names[1]}`;
-  const shown = names.slice(0, 3).join(", ");
-  return `its ${names.length} files (${shown}${names.length > 3 ? "…" : ""})`;
+/** The attachments to upload, for the messages below: one name, two names, or "its N files (a, b, c…)". */
+function attachmentValues(names: string[]) {
+  return {
+    count: names.length,
+    name: names[0],
+    other: names[1] ?? "",
+    list: `${names.slice(0, 3).join(", ")}${names.length > 3 ? "…" : ""}`,
+  };
 }
 
 const say = (text: string, tone: "info" | "error" = "info") => useUi.getState().showMessage({ text, tone });
@@ -94,7 +98,7 @@ export async function writeRichClipboard(content: Promise<{ html: string; text: 
   }
   const { html, text } = await content;
   if (copyWithEvent(html, text)) return "rich";
-  if (!clipboard?.writeText) throw new Error("The clipboard isn't available here.");
+  if (!clipboard?.writeText) throw new Error(t("The clipboard isn't available here."));
   await clipboard.writeText(text);
   return "plain";
 }
@@ -109,14 +113,37 @@ export function copyNoteForConfluence(path: string): Promise<void> {
   return writeRichClipboard(content).then(
     async (how) => {
       const { attachments } = await note;
-      const upload = attachments.length ? `, then upload ${attachmentList(attachments)} to it` : "";
+      const v = attachmentValues(attachments);
+      const rich = how === "rich";
       say(
-        how === "rich"
-          ? `Copied for Confluence — paste into a Confluence page${upload}.`
-          : `Copied as Markdown — paste into a Confluence page${upload}.`,
+        attachments.length === 0
+          ? rich
+            ? t("Copied for Confluence — paste into a Confluence page.")
+            : t("Copied as Markdown — paste into a Confluence page.")
+          : attachments.length === 1
+            ? rich
+              ? t("Copied for Confluence — paste into a Confluence page, then upload {name} to it.", v)
+              : t("Copied as Markdown — paste into a Confluence page, then upload {name} to it.", v)
+            : attachments.length === 2
+              ? rich
+                ? t("Copied for Confluence — paste into a Confluence page, then upload {name} and {other} to it.", v)
+                : t("Copied as Markdown — paste into a Confluence page, then upload {name} and {other} to it.", v)
+              : rich
+                ? tn(
+                    v.count,
+                    "Copied for Confluence — paste into a Confluence page, then upload its {count} file ({list}) to it.",
+                    "Copied for Confluence — paste into a Confluence page, then upload its {count} files ({list}) to it.",
+                    v,
+                  )
+                : tn(
+                    v.count,
+                    "Copied as Markdown — paste into a Confluence page, then upload its {count} file ({list}) to it.",
+                    "Copied as Markdown — paste into a Confluence page, then upload its {count} files ({list}) to it.",
+                    v,
+                  ),
       );
     },
-    (cause) => say(`Couldn't copy for Confluence: ${errorMessage(cause)}`, "error"),
+    (cause) => say(t("Couldn't copy for Confluence: {error}", { error: errorMessage(cause) }), "error"),
   );
 }
 
@@ -131,13 +158,25 @@ export async function exportNoteForConfluence(path: string): Promise<string | nu
     const name = `${titleOf(path)}.confluence.xml`;
     const written = await api.importFile(dir ? `${dir}/${name}` : name, new TextEncoder().encode(`${html}\n`));
     await useWorkspace.getState().open(written.path, { newTab: true });
-    const upload = attachments.length
-      ? ` Upload ${attachmentList(attachments)} to the page as ${attachments.length === 1 ? "an attachment" : "attachments"}.`
-      : "";
-    say(`Exported ${written.path.split("/").pop()} in Confluence storage format.${upload}`);
+    const v = attachmentValues(attachments);
+    const exported = t("Exported {name} in Confluence storage format.", { name: written.path.split("/").pop() });
+    const upload =
+      attachments.length === 0
+        ? null
+        : attachments.length === 1
+          ? t("Upload {name} to the page as an attachment.", v)
+          : attachments.length === 2
+            ? t("Upload {name} and {other} to the page as attachments.", v)
+            : tn(
+                v.count,
+                "Upload its {count} file ({list}) to the page as attachments.",
+                "Upload its {count} files ({list}) to the page as attachments.",
+                v,
+              );
+    say(upload ? `${exported} ${upload}` : exported);
     return written.path;
   } catch (cause) {
-    say(`Couldn't export for Confluence: ${errorMessage(cause)}`, "error");
+    say(t("Couldn't export for Confluence: {error}", { error: errorMessage(cause) }), "error");
     return null;
   }
 }

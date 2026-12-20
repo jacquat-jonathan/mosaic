@@ -20,6 +20,7 @@ import "./documentStates.css";
 import { SpecialView } from "../views/SpecialView";
 import { ViewLoading } from "../views/ViewLoading";
 import { isNoteWindow } from "../noteWindow";
+import { t, tx } from "../i18n";
 
 // The canvas editor and its diagram libraries are fetched when the first canvas is opened.
 const CanvasEditor = lazy(() => import("./canvas/CanvasEditor").then((m) => ({ default: m.CanvasEditor })));
@@ -37,7 +38,7 @@ export function FileView({ path, paneId }: { path: string; paneId?: string }) {
   if (!buffer)
     return (
       <DesignSystemScope className="document-state">
-        <Notice>Loading file…</Notice>
+        <Notice>{t("Loading file…")}</Notice>
       </DesignSystemScope>
     );
   return (
@@ -55,7 +56,7 @@ export function FileView({ path, paneId }: { path: string; paneId?: string }) {
 }
 
 /** A note in a window of its own has no tab: closing it closes the window. */
-const closeLabel = () => (isNoteWindow() ? "Close window" : "Close tab");
+const closeLabel = () => (isNoteWindow() ? t("Close window") : t("Close tab"));
 
 /** Closes `path`'s tab in `paneId`, or in the first pane showing it. */
 function closeTabOf(path: string, paneId?: string) {
@@ -69,7 +70,11 @@ function MissingFile({ path, paneId }: { path: string; paneId?: string }) {
   return (
     <DesignSystemScope className="document-state">
       <Notice>
-        <strong>This file no longer exists.</strong> “{path.split("/").pop()}” was deleted or moved outside Mosaic.
+        {tx(
+          "<strong>This file no longer exists.</strong> “{pop}” was deleted or moved outside Mosaic.",
+          { strong: (text) => <strong>{text}</strong> },
+          { pop: path.split("/").pop() },
+        )}
       </Notice>
       <div className="document-state-actions">
         <Button variant="secondary" onClick={() => closeTabOf(path, paneId)}>
@@ -91,17 +96,21 @@ function ViewerBoundary({ buffer, paneId }: { buffer: Buffer; paneId?: string })
     return <CodeEditor buffer={buffer} wrap={buffer.kind === "text" || buffer.kind === "markdown"} />;
   return (
     <ErrorBoundary
-      label={`viewer for ${buffer.path}`}
+      logName={`viewer for ${buffer.path}`}
       resetKey={`${buffer.path}\n${buffer.version}`}
       fallback={(error) => (
         <DesignSystemScope className="document-state">
           <Notice tone="error">
-            <strong>This file couldn't be shown.</strong> {error.message}
+            {tx(
+              "<strong>This file couldn't be shown.</strong> {message}",
+              { strong: (text) => <strong>{text}</strong> },
+              { message: error.message },
+            )}
           </Notice>
           <div className="document-state-actions">
             {buffer.content !== null && (
               <Button variant="secondary" onClick={() => setAsSource(true)}>
-                Open as text
+                {t("Open as text")}
               </Button>
             )}
             <Button variant="secondary" onClick={() => closeTabOf(buffer.path, paneId)}>
@@ -122,7 +131,7 @@ function Viewer({ buffer }: { buffer: Buffer }) {
   // Hidden files (see hidden.ts) are shown as plain source, view-only, whatever their kind.
   if (buffer.readOnly) {
     if (buffer.content === null)
-      return <Unsupported path={buffer.path} message="Mosaic shows hidden files only when they are text." />;
+      return <Unsupported path={buffer.path} message={t("Mosaic shows hidden files only when they are text.")} />;
     return <CodeEditor buffer={buffer} wrap={buffer.kind === "text" || buffer.kind === "markdown"} readOnly />;
   }
   switch (buffer.kind) {
@@ -133,11 +142,15 @@ function Viewer({ buffer }: { buffer: Buffer }) {
     case "excalidraw":
       return <ExcalidrawEditor buffer={buffer} />;
     case "graphviz":
-      return <RenderedSourceViewer buffer={buffer} label="Graph" render={renderGraphviz} />;
+      return <RenderedSourceViewer buffer={buffer} label={t("Graph")} render={renderGraphviz} />;
     case "json":
       if (buffer.path.toLowerCase().endsWith(".vl.json")) {
         return (
-          <RenderedSourceViewer buffer={buffer} label="Chart" render={(src, el) => renderChart(src, el, buffer.path)} />
+          <RenderedSourceViewer
+            buffer={buffer}
+            label={t("Chart")}
+            render={(src, el) => renderChart(src, el, buffer.path)}
+          />
         );
       }
       return <CodeEditor buffer={buffer} />;
@@ -155,7 +168,7 @@ function Viewer({ buffer }: { buffer: Buffer }) {
     case "video":
       return <MediaViewer path={buffer.path} kind={buffer.kind} />;
     case "other":
-      return <Unsupported path={buffer.path} message="Mosaic has no viewer for this file type." />;
+      return <Unsupported path={buffer.path} message={t("Mosaic has no viewer for this file type.")} />;
     default:
       return <CodeEditor buffer={buffer} />;
   }

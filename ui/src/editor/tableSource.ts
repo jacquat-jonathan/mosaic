@@ -1,6 +1,7 @@
 import { StateEffect, StateField } from "@codemirror/state";
 import { WidgetType, type EditorView } from "@codemirror/view";
 import { editorButton } from "./designSystemDom";
+import { t } from "../i18n";
 export const editTableSource = StateEffect.define<{ from: number; to: number } | null>();
 export const tableSource = StateField.define<{ from: number; to: number } | null>({
   create: () => null,
@@ -16,7 +17,7 @@ export class TableSourceButton extends WidgetType {
   toDOM(view: EditorView) {
     const button = editorButton(document.createElement("button"));
     button.classList.add("table-source-back");
-    button.textContent = "Back to table";
+    button.textContent = t("Back to table");
     button.addEventListener("mousedown", (e) => e.preventDefault());
     button.addEventListener("click", () => {
       view.dispatch({ effects: editTableSource.of(null) });

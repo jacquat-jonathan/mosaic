@@ -77,6 +77,11 @@ pub(crate) const MAIN_ONLY: &[&str] = &[
     "set_template_config",
     "set_capture_shortcut",
     "set_spellcheck_language",
+    // Every window reloads into the new language; only Settings (the main window) changes it.
+    "set_interface_language",
+    // The menu bar's texts are the app's, in its one interface language: the main window sends
+    // them when it starts (a note window reloads into the same language and sends none).
+    "set_menu_texts",
     "install_cli",
     "write_claude_desktop_config",
     "remove_claude_desktop_entry",
@@ -465,6 +470,8 @@ mod tests {
             "set_template_config",
             "set_capture_shortcut",
             "set_spellcheck_language",
+            "set_interface_language",
+            "set_menu_texts",
             "accept_proposal",
             "reject_proposal",
             "undo_operation",

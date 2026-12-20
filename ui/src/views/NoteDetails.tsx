@@ -22,6 +22,7 @@ import { DesignSystemScope } from "./DesignSystemScope";
 import { graphTab } from "./specialTabs";
 import { SimilarNotes } from "./SimilarNotes";
 import "./noteDetails.css";
+import { t } from "../i18n";
 
 export function NoteDetails({ path }: { path: string }) {
   const content = useWorkspace((s) => s.buffers[path]?.content);
@@ -124,16 +125,21 @@ export function NoteDetails({ path }: { path: string }) {
     return [...result];
   }, [backlinks]);
   return (
-    <DesignSystemScope className="links-panel note-details" role="group" aria-label="Note details" aria-busy={busy}>
+    <DesignSystemScope
+      className="links-panel note-details"
+      role="group"
+      aria-label={t("Note details")}
+      aria-busy={busy}
+    >
       {problem && (
         <Notice tone="error">
           {problem}
-          <Button onClick={() => setProblem(null)}>Dismiss</Button>
+          <Button onClick={() => setProblem(null)}>{t("Dismiss")}</Button>
         </Notice>
       )}
       {path.endsWith(".md") && content !== null && content !== undefined && (
-        <section aria-label="Properties">
-          <h3>Properties</h3>
+        <section aria-label={t("Properties")}>
+          <h3>{t("Properties")}</h3>
           <PropertiesEditor
             inheritScope
             key={content.match(FRONTMATTER_RE)?.[1] ?? ""}
@@ -146,16 +152,17 @@ export function NoteDetails({ path }: { path: string }) {
         </section>
       )}
       {path.endsWith(".md") && (
-        <section aria-label="Attachments">
+        <section aria-label={t("Attachments")}>
           <h3>
-            Attachments <Badge>{attachments.length}</Badge>
+            {t("Attachments")} <Badge>{attachments.length}</Badge>
           </h3>
           {!attachments.length ? (
-            <p className="mds-hint">No local files are embedded in this note.</p>
+            <p className="mds-hint">{t("No local files are embedded in this note.")}</p>
           ) : (
             attachments.map((target) => (
               <Button
                 className="detail-link"
+                data-user-content
                 key={target}
                 title={target}
                 disabled={busy}
@@ -172,14 +179,14 @@ export function NoteDetails({ path }: { path: string }) {
               disabled={busy}
               onClick={() => void act(() => saveVaultPreferences({ show_attachments_in_tree: true }))}
             >
-              Show attachments in file tree
+              {t("Show attachments in file tree")}
             </Button>
           )}
         </section>
       )}
-      <section aria-label="Backlinks" aria-busy={loading}>
+      <section aria-label={t("Backlinks")} aria-busy={loading}>
         <h3 ref={backlinkHeading} tabIndex={-1}>
-          Backlinks <Badge>{backlinks.length}</Badge>
+          {t("Backlinks")} <Badge>{backlinks.length}</Badge>
         </h3>
         <Button
           variant="secondary"
@@ -187,11 +194,11 @@ export function NoteDetails({ path }: { path: string }) {
           disabled={busy}
           onClick={() => open(graphTab(path), true)}
         >
-          Open local graph
+          {t("Open local graph")}
         </Button>
         {loading ? (
           <p className="mds-hint" role="status">
-            Loading backlinks…
+            {t("Loading backlinks…")}
           </p>
         ) : loadProblem ? (
           <Notice tone="error">
@@ -207,14 +214,14 @@ export function NoteDetails({ path }: { path: string }) {
                 setTick((value) => value + 1);
               }}
             >
-              Retry backlinks
+              {t("Retry backlinks")}
             </Button>
           </Notice>
         ) : !grouped.length ? (
-          <p className="mds-hint">No other notes link here yet.</p>
+          <p className="mds-hint">{t("No other notes link here yet.")}</p>
         ) : (
           grouped.map(([source, links]) => (
-            <div className="backlink" key={source}>
+            <div className="backlink" key={source} data-user-content>
               <Button
                 className="detail-link backlink-source"
                 disabled={busy}
@@ -224,7 +231,11 @@ export function NoteDetails({ path }: { path: string }) {
               </Button>
               {links.map((link, index) =>
                 link.context ? (
-                  <p className="backlink-context" key={index} title={link.line ? `Line ${link.line}` : undefined}>
+                  <p
+                    className="backlink-context"
+                    key={index}
+                    title={link.line ? t("Line {line}", { line: link.line }) : undefined}
+                  >
                     {link.context}
                   </p>
                 ) : null,
@@ -236,15 +247,16 @@ export function NoteDetails({ path }: { path: string }) {
       {path.endsWith(".md") && <SimilarNotes path={path} root={root} revision={revision} />}
       {path.endsWith(".md") && <UnlinkedMentions path={path} root={root} revision={revision} />}
       {!!headings.length && (
-        <section aria-label="Outline">
-          <h3>Outline</h3>
-          <p className="mds-hint">Drag sibling sections to reorder. Use ⌥↑/⌥↓ from the keyboard.</p>
+        <section aria-label={t("Outline")}>
+          <h3>{t("Outline")}</h3>
+          <p className="mds-hint">{t("Drag sibling sections to reorder. Use ⌥↑/⌥↓ from the keyboard.")}</p>
           <div ref={outline} className="outline">
             {headings.map((heading) => (
               // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
               // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
               <div
                 key={`${heading.line}:${heading.text}`}
+                data-user-content
                 className={`outline-row${dragLine === heading.line ? " dragging" : ""}${dropLine === heading.line ? " drop" : ""}`}
                 style={{ paddingLeft: (heading.level - 1) * 12 }}
                 onDragOver={(event) => {
@@ -280,7 +292,9 @@ export function NoteDetails({ path }: { path: string }) {
                   aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
                   draggable
                   disabled={busy}
-                  aria-label={`${heading.text}. Drag to reorder; Option Up or Option Down moves among sibling sections.`}
+                  aria-label={t("{text}. Drag to reorder; Option Up or Option Down moves among sibling sections.", {
+                    text: heading.text,
+                  })}
                   onDragStart={(event) => {
                     event.dataTransfer.effectAllowed = "move";
                     event.dataTransfer.setData("application/x-mosaic-section", String(heading.line));
@@ -303,8 +317,8 @@ export function NoteDetails({ path }: { path: string }) {
                 </Button>
                 <IconButton
                   className="outline-add"
-                  label={`Add a section after ${heading.text}`}
-                  title={`Add a level ${heading.level} section after “${heading.text}”`}
+                  label={t("Add a section after {text}", { text: heading.text })}
+                  title={t("Add a level {level} section after “{text}”", { level: heading.level, text: heading.text })}
                   disabled={busy}
                   onClick={() => addSiblingNoteSection(path, heading.line)}
                 >
@@ -384,24 +398,24 @@ function UnlinkedMentions({ path, root, revision }: { path: string; root: string
     }
   };
   return (
-    <section aria-label="Unlinked mentions" aria-busy={loading || busy}>
+    <section aria-label={t("Unlinked mentions")} aria-busy={loading || busy}>
       <h3>
         <Button ref={toggle} className="section-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-          {open ? "▾" : "▸"} Unlinked mentions {mentions && open && <Badge>{mentions.length}</Badge>}
+          {open ? "▾" : "▸"} {t("Unlinked mentions")} {mentions && open && <Badge>{mentions.length}</Badge>}
         </Button>
       </h3>
       {open && loading && (
         <p className="mds-hint" role="status">
-          Loading mentions…
+          {t("Loading mentions…")}
         </p>
       )}
       {open && !loading && mentions?.length === 0 && (
-        <p className="mds-hint">No other notes mention this one without a link.</p>
+        <p className="mds-hint">{t("No other notes mention this one without a link.")}</p>
       )}
       {open &&
         !loading &&
         mentions?.map((mention) => (
-          <div key={`${mention.source}:${mention.line}`} className="backlink mention">
+          <div key={`${mention.source}:${mention.line}`} className="backlink mention" data-user-content>
             <Button
               className="detail-link backlink-source"
               disabled={busy}
@@ -418,10 +432,10 @@ function UnlinkedMentions({ path, root, revision }: { path: string; root: string
             <Button
               variant="secondary"
               disabled={busy}
-              title={`Turn “${mention.text}” into a link to this note`}
+              title={t("Turn “{text}” into a link to this note", { text: mention.text })}
               onClick={() => void link(mention)}
             >
-              Link
+              {t("Link")}
             </Button>
           </div>
         ))}
@@ -436,7 +450,7 @@ function UnlinkedMentions({ path, root, revision }: { path: string; root: string
               setTick((value) => value + 1);
             }}
           >
-            Retry mentions
+            {t("Retry mentions")}
           </Button>
         </Notice>
       )}

@@ -27,6 +27,7 @@ import { attachmentDir, importPastedImages, pastedMedia } from "./paste";
 import { LARGE_FILE_BYTES } from "./largeFile";
 import "./sourceControls.css";
 import "../editor/editorControls.css";
+import { t, tc } from "../i18n";
 
 export function editorContextFor(path: string): EditorContext {
   const entries = () => useVault.getState().entries;
@@ -57,13 +58,15 @@ export function editorContextFor(path: string): EditorContext {
         return;
       }
       const created = await newFileOfKind("", name, /\.[a-z0-9]+$/i.test(name) ? "" : "md", "");
-      if (!created) useVault.getState().setError(`Couldn't create “${name}”.`);
+      if (!created) useVault.getState().setError(t("Couldn't create “{name}”.", { name }));
     },
     openFile: (file) => {
       void useWorkspace
         .getState()
         .open(file, { newTab: true })
-        .catch((cause) => useVault.getState().setError(`Couldn't open image: ${errorMessage(cause)}`));
+        .catch((cause) =>
+          useVault.getState().setError(t("Couldn't open image: {error}", { error: errorMessage(cause) })),
+        );
     },
     openExternal: (url) => void openExternal(url),
     openTag: (tag) => useUi.getState().showSearch(`tag:${tag}`),
@@ -75,8 +78,14 @@ export function editorContextFor(path: string): EditorContext {
       return importPastedImages(pasted, attachmentDir(path)).then(
         (paths) => embedsFor(paths, path),
         (e) => {
-          const what = pasted.every((f) => f.type.startsWith("image/")) ? "image" : "file";
-          useVault.getState().setError(`Couldn't save the pasted ${what}: ${errorMessage(e)}`);
+          const error = errorMessage(e);
+          useVault
+            .getState()
+            .setError(
+              pasted.every((f) => f.type.startsWith("image/"))
+                ? t("Couldn't save the pasted image: {error}", { error })
+                : t("Couldn't save the pasted file: {error}", { error }),
+            );
           return "";
         },
       );
@@ -103,7 +112,7 @@ export function editorContextFor(path: string): EditorContext {
         const stem = `${path.split("/").pop()!.replace(/\.md$/i, "")} diagram`;
         await newFileOfKind(parentOf(path), stem, "canvas", serializeCanvas(doc));
       } catch (e) {
-        useVault.getState().setError(`Couldn't open the diagram: ${errorMessage(e)}`);
+        useVault.getState().setError(t("Couldn't open the diagram: {error}", { error: errorMessage(e) }));
       }
     },
     linkCandidates: () => {
@@ -120,8 +129,12 @@ export function editorContextFor(path: string): EditorContext {
       const aliases = useVault.getState().aliases.map(([alias, p]) => {
         const text = linkTextFor(p, all, path);
         return wikiSafe(text) && !/[[\]]/.test(alias)
-          ? { label: alias, detail: `alias of ${p}`, insert: `${text}|${alias}` }
-          : { label: alias, detail: `alias of ${p}`, markdown: markdownLinkFor(alias, p, path) };
+          ? { label: alias, detail: tc("link completion", "alias of {path}", { path: p }), insert: `${text}|${alias}` }
+          : {
+              label: alias,
+              detail: tc("link completion", "alias of {path}", { path: p }),
+              markdown: markdownLinkFor(alias, p, path),
+            };
       });
       return [...files, ...aliases];
     },
@@ -162,7 +175,7 @@ export function MarkdownEditor({ buffer }: { buffer: Buffer }) {
     <DesignSystemScope className="md-scroll note-editor-controls source-editor-controls">
       {readOnly && (
         <DesignSystemScope className="note-readonly">
-          <Notice tone="warning">This file is larger than 5 MB and opened read-only.</Notice>
+          <Notice tone="warning">{t("This file is larger than 5 MB and opened read-only.")}</Notice>
         </DesignSystemScope>
       )}
       {!readOnly && (

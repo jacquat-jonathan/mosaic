@@ -6,6 +6,7 @@ import { errorMessage } from "../ipc/types";
 import { useVault } from "../state/vault";
 import { DesignSystemScope } from "../views/DesignSystemScope";
 import "./documentStates.css";
+import { t } from "../i18n";
 export function UnsupportedFile({ path, message }: { path: string; message: string }) {
   const root = useVault((s) => s.vault?.root);
   const [refused, setRefused] = useState<string | null>(null),
@@ -50,12 +51,12 @@ export function UnsupportedFile({ path, message }: { path: string; message: stri
     }
   };
   return (
-    <DesignSystemScope className="document-state" role="region" aria-label="File preview unavailable">
+    <DesignSystemScope className="document-state" role="region" aria-label={t("File preview unavailable")}>
       <Notice>{message}</Notice>
       <div>
         <Button variant="secondary" disabled={busy} onClick={() => void open()}>
           <ExternalLink size={14} />
-          {busy ? "Opening…" : "Open in default app"}
+          {busy ? t("Opening…") : t("Open in default app")}
         </Button>
       </div>
       {refused && <Notice tone="error">{refused}</Notice>}

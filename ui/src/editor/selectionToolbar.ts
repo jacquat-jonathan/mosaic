@@ -17,6 +17,7 @@ import "../design-system/tokens.css";
 import "../design-system/controls.css";
 import "./noteControls.css";
 import { TASK_BOX } from "../taskMarks";
+import { t, tc } from "../i18n";
 
 /** Quote marks, then a heading's `#`s or a list marker with a task's box (any mark). */
 const LINE_MARKERS = new RegExp(String.raw`^[ \t>]*(?:#{1,6}[ \t]+|(?:[-*+]|\d+[.)])[ \t]+(?:${TASK_BOX}[ \t]+)?)?`);
@@ -109,7 +110,8 @@ export function addWebLink(view: EditorView): boolean {
   const root = useVault.getState().vault?.root;
   void useUi
     .getState()
-    .askText({ title: "Link selected text", value: "https://", placeholder: "https://example.com" })
+    // i18n-ignore: an example address, the same in every language
+    .askText({ title: t("Link selected text"), value: "https://", placeholder: "https://example.com" })
     .then((url) => {
       if (!view.dom.isConnected || useVault.getState().vault?.root !== root) return;
       if (url?.trim()) replaceCaptured(view, capture, `[${capture.text}](${url.trim()})`);
@@ -124,7 +126,7 @@ export function addNoteLink(view: EditorView): boolean {
   const vault = useVault.getState();
   const fromPath = view.state.facet(editorContext).path;
   useUi.getState().openPicker({
-    placeholder: "Link selected text to a Mosaic note",
+    placeholder: t("Link selected text to a Mosaic note"),
     items: vault.entries
       .filter((entry) => !entry.is_dir && entry.kind === "markdown" && entry.path !== fromPath)
       .map((entry) => ({ id: entry.path, label: entry.path.replace(/\.md$/i, "") })),
@@ -196,14 +198,20 @@ export function moveSelectionToNewNote(view: EditorView): boolean {
   const root = useVault.getState().vault?.root;
   const ui = useUi.getState();
   void ui
-    .askText({ title: "Move to new note", value: suggestNoteName(capture.text), placeholder: "Name of the new note" })
+    .askText({
+      title: t("Move to new note"),
+      value: suggestNoteName(capture.text),
+      placeholder: t("Name of the new note"),
+    })
     .then(async (answer) => {
       const current = () => view.dom.isConnected && useVault.getState().vault?.root === root;
       if (!current()) return;
       const name = cleanNoteName(answer ?? "");
       if (!name) return view.focus();
       if (view.state.sliceDoc(capture.from, capture.to) !== capture.text) {
-        useUi.getState().showMessage({ text: "The selected text changed: select it again to move it.", tone: "error" });
+        useUi
+          .getState()
+          .showMessage({ text: t("The selected text changed: select it again to move it."), tone: "error" });
         return;
       }
       const vault = useVault.getState();
@@ -213,7 +221,10 @@ export function moveSelectionToNewNote(view: EditorView): boolean {
         await api.create(path, capture.text.endsWith("\n") ? capture.text : `${capture.text}\n`);
       } catch (e) {
         if (current())
-          useUi.getState().showMessage({ text: `Couldn't create “${name}”: ${errorMessage(e)}`, tone: "error" });
+          useUi.getState().showMessage({
+            text: t("Couldn't create “{name}”: {error}", { name, error: errorMessage(e) }),
+            tone: "error",
+          });
         return;
       }
       if (!current()) return;
@@ -224,10 +235,10 @@ export function moveSelectionToNewNote(view: EditorView): boolean {
       if (!current()) return;
       const title = baseName(path).replace(/\.md$/i, "");
       if (replaceCaptured(view, capture, linkTo(path, fromPath)))
-        useUi.getState().showMessage({ text: `Moved to “${title}”`, tone: "info" });
+        useUi.getState().showMessage({ text: t("Moved to “{title}”", { title }), tone: "info" });
       else
         useUi.getState().showMessage({
-          text: `Created “${title}”, but the selected text changed meanwhile, so it stays here too.`,
+          text: t("Created “{title}”, but the selected text changed meanwhile, so it stays here too.", { title }),
           tone: "error",
         });
     });
@@ -272,16 +283,16 @@ function toolbar(view: EditorView) {
   syncTheme();
   const stopTheme = useSettings.subscribe(syncTheme);
   dom.setAttribute("role", "toolbar");
-  dom.setAttribute("aria-label", "Format selected text");
+  dom.setAttribute("aria-label", t("Format selected text"));
   dom.append(
-    button("B", "Bold (⌘B)", () => void toggleSelectionMark(view, "**"), "strong"),
-    button("I", "Italic (⌘I)", () => void toggleSelectionMark(view, "*"), "emphasis"),
-    button("↗", "Add web link (⌘K)", () => void addWebLink(view)),
-    button("[[ ]]", "Link to a Mosaic note", () => void addNoteLink(view), "note-link"),
-    button("Move", "Move to new note", () => void moveSelectionToNewNote(view), "move-note"),
-    button("AI", "Add note for the AI", () => void addAiNote(view), "ai-note"),
+    button(tc("bold button", "B"), t("Bold (⌘B)"), () => void toggleSelectionMark(view, "**"), "strong"),
+    button(tc("italic button", "I"), t("Italic (⌘I)"), () => void toggleSelectionMark(view, "*"), "emphasis"),
+    button("↗", t("Add web link (⌘K)"), () => void addWebLink(view)),
+    button("[[ ]]", t("Link to a Mosaic note"), () => void addNoteLink(view), "note-link"),
+    button(t("Move"), t("Move to new note"), () => void moveSelectionToNewNote(view), "move-note"),
+    button(t("AI"), t("Add note for the AI"), () => void addAiNote(view), "ai-note"),
   );
-  const run = button("Run", "Run workflow on selected text", () => runOnSelection(view, run));
+  const run = button(t("Run"), t("Run workflow on selected text"), () => runOnSelection(view, run));
   run.setAttribute("aria-haspopup", "menu");
   const syncRun = () => {
     const offered = workflowsFor("selection").length > 0;

@@ -1,4 +1,5 @@
 import type { Notification } from "./registry";
+import { tn } from "../i18n";
 
 /** Kinds worth a macOS notification, and whether one is shown while Mosaic is in front. */
 const NATIVE: Record<string, { whileFocused: boolean; freshOnly: boolean }> = {
@@ -41,7 +42,7 @@ export function pickBanners(
     show.length > MAX_BANNERS
       ? [
           {
-            title: `${show.length} new notifications in Mosaic`,
+            title: tn(show.length, "{count} new notifications in Mosaic", "{count} new notifications in Mosaic"),
             body: show
               .map((n) => n.title)
               .slice(0, 3)

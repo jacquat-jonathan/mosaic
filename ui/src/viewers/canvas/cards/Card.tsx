@@ -29,6 +29,7 @@ import { AiNoteBadge, CardIcon, LockBadge } from "./badges";
 import { FileCard, LinkCard } from "./FileCard";
 import { Handles } from "./Handles";
 import { TextCard, TimingCard } from "./TextCard";
+import { t } from "../../../i18n";
 
 /** Where the free space goes around the text, by vertical alignment: [above, below]. */
 const VALIGN_MARGINS = { top: ["0", "auto"], middle: ["auto", "auto"], bottom: ["auto", "0"] } as const;
@@ -103,9 +104,9 @@ export const Card = memo(function Card({ data, selected, width, height }: NodePr
         {!KNOWN_NODE_TYPES.includes(n.type) && (
           <div
             className="canvas-unknown"
-            title="Mosaic can't show this card yet. It is kept as is when the canvas is saved."
+            title={t("Mosaic can't show this card yet. It is kept as is when the canvas is saved.")}
           >
-            Unsupported card type “{n.type}”
+            {t("Unsupported card type “{type}”", { type: n.type })}
           </div>
         )}
       </div>
@@ -219,7 +220,7 @@ export const GroupCard = memo(function GroupCard({ data, selected }: NodeProps<F
       {isLocked(n) && <LockBadge />}
       <AiNoteBadge node={n} />
       {n.label && (
-        <div className="canvas-group-label" style={color ? { color } : undefined}>
+        <div className="canvas-group-label" data-user-content style={color ? { color } : undefined}>
           {n.label}
         </div>
       )}

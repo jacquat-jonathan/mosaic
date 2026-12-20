@@ -13,6 +13,7 @@ import { errorMessage } from "../ipc/types";
 import { Button, IconButton, Notice } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./bookmarksPanel.css";
+import { t, tc } from "../i18n";
 
 const BOOKMARK_DRAG = "application/x-mosaic-bookmark";
 
@@ -72,9 +73,11 @@ export function BookmarksPanel() {
   };
   const saveQuery = () =>
     act(async () => {
-      const query = await useUi
-        .getState()
-        .askText({ title: "Save a query", value: "", placeholder: "tag:project status=active OR priority>2" });
+      const query = await useUi.getState().askText({
+        title: t("Save a query"),
+        value: "",
+        placeholder: tc("query example", "tag:project status=active OR priority>2"),
+      });
       if (!query?.trim() || !current()) return;
       const value = query.trim();
       await api.query(value);
@@ -102,7 +105,7 @@ export function BookmarksPanel() {
     setDropAt(index);
   };
   return (
-    <DesignSystemScope className="bookmarks-panel" role="group" aria-label="Bookmarks" aria-busy={busy}>
+    <DesignSystemScope className="bookmarks-panel" role="group" aria-label={t("Bookmarks")} aria-busy={busy}>
       <Button
         variant="secondary"
         ref={saveButton}
@@ -112,20 +115,20 @@ export function BookmarksPanel() {
           void saveQuery();
         }}
       >
-        <Plus aria-hidden="true" /> Save query…
+        <Plus aria-hidden="true" /> {t("Save query…")}
       </Button>
       {problem && (
         <Notice tone="error">
           {problem}
-          <Button onClick={() => setProblem(null)}>Dismiss</Button>
+          <Button onClick={() => setProblem(null)}>{t("Dismiss")}</Button>
         </Notice>
       )}
       {bookmarks.length === 0 && (
         <p className="mds-hint">
-          No bookmarks yet. Right-click a file or folder, star a search, or save a structured query.
+          {t("No bookmarks yet. Right-click a file or folder, star a search, or save a structured query.")}
         </p>
       )}
-      <div role="list" aria-label="Saved bookmarks" className="bookmarks-list">
+      <div role="list" aria-label={t("Saved bookmarks")} className="bookmarks-list">
         {bookmarks.map((path, index) => {
           const search = path.startsWith("search:"),
             query = path.startsWith("query:");
@@ -145,7 +148,7 @@ export function BookmarksPanel() {
             : query
               ? `Query: ${label}`
               : missing
-                ? `${path} (missing: moved outside Mosaic or deleted)`
+                ? t("{path} (missing: moved outside Mosaic or deleted)", { path })
                 : path;
           const open = (newTab = false) => {
             if (missing) return;
@@ -159,23 +162,27 @@ export function BookmarksPanel() {
           };
           const items = (): MenuItem[] => [
             ...(search
-              ? [{ label: "Run search", action: () => open() }]
+              ? [{ label: t("Run search"), action: () => open() }]
               : query
-                ? [{ label: "Run query", action: () => open() }]
+                ? [{ label: t("Run query"), action: () => open() }]
                 : missing
                   ? []
                   : isDir
-                    ? [{ label: "Reveal in file tree", action: () => revealInTree(path) }]
+                    ? [{ label: t("Reveal in file tree"), action: () => revealInTree(path) }]
                     : [
-                        { label: "Open in new tab", action: () => open(true) },
-                        { label: "Open to the right", action: () => void act(() => openToTheRight(path)) },
-                        { label: "Reveal in file tree", action: () => revealInTree(path) },
+                        { label: t("Open in new tab"), action: () => open(true) },
+                        { label: t("Open to the right"), action: () => void act(() => openToTheRight(path)) },
+                        { label: t("Reveal in file tree"), action: () => revealInTree(path) },
                       ]),
             { label: "", separator: true },
-            { label: "Move up", disabled: index === 0, action: () => void move(index, index - 1) },
-            { label: "Move down", disabled: index === bookmarks.length - 1, action: () => void move(index, index + 2) },
+            { label: t("Move up"), disabled: index === 0, action: () => void move(index, index - 1) },
             {
-              label: "Remove bookmark",
+              label: t("Move down"),
+              disabled: index === bookmarks.length - 1,
+              action: () => void move(index, index + 2),
+            },
+            {
+              label: t("Remove bookmark"),
               action: () => void act(() => persist(useVault.getState().bookmarks.filter((item) => item !== path))),
             },
           ];
@@ -225,13 +232,13 @@ export function BookmarksPanel() {
                 </span>
                 <span className="bookmark-label">
                   {label}
-                  {missing && <span className="bookmark-detail">Missing file</span>}
+                  {missing && <span className="bookmark-detail">{t("Missing file")}</span>}
                   {!search && !query && parentOf(path) && <span className="bookmark-detail">{parentOf(path)}</span>}
                 </span>
               </Button>
               <IconButton
                 className="bookmark-actions"
-                label={`Actions for bookmark ${label}`}
+                label={t("Actions for bookmark {label}", { label })}
                 disabled={busy}
                 aria-haspopup="menu"
                 onClick={(event) => {

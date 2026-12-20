@@ -18,6 +18,7 @@ import { useVault } from "../state/vault";
 import { aiSetup, ALL_TOOLSETS, problemText, removeCommand, TOOLSETS, toolsFlag } from "../aiSetup";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./connectionsSettings.css";
+import { t, tc, tn, tx } from "../i18n";
 
 function CopyBlock({ label, text }: { label: string; text: string }) {
   const [copied, setCopied] = useState(false);
@@ -36,7 +37,7 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
         <span>{label}</span>
         <Button
           variant="secondary"
-          aria-label={`Copy ${label}`}
+          aria-label={t("Copy {label}", { label })}
           disabled={busy}
           onClick={() => {
             setBusy(true);
@@ -55,14 +56,14 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
               .finally(() => setBusy(false));
           }}
         >
-          {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />} {copied ? "Copied" : "Copy"}
+          {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />} {copied ? t("Copied") : t("Copy")}
         </Button>
       </div>
       {/** biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline */}
       <pre tabIndex={0}>{text}</pre>
       {copied && (
         <p className="mds-hint connection-note" role="status">
-          Copied to clipboard.
+          {t("Copied to clipboard.")}
         </p>
       )}
       {error && <Notice tone="error">{error}</Notice>}
@@ -181,11 +182,11 @@ function useVaultValue<T>(root: string, source: { read(): Promise<T>; write(next
 export function ConnectAiSection() {
   const vault = useVault((state) => state.vault);
   return (
-    <DesignSystemScope className="connections-settings" role="group" aria-label="Connections and safety">
+    <DesignSystemScope className="connections-settings" role="group" aria-label={t("Connections and safety")}>
       {vault ? (
         <ConnectionDetails key={vault.root} root={vault.root} name={vault.name} />
       ) : (
-        <Notice>Open a vault to configure connections and agent safety.</Notice>
+        <Notice>{t("Open a vault to configure connections and agent safety.")}</Notice>
       )}
     </DesignSystemScope>
   );
@@ -245,36 +246,46 @@ function ConnectionDetails({ root, name }: { root: string; name: string }) {
   return (
     <>
       <p className="connection-lede">
-        AI tools get the same abilities you have in “{name}” — read, search, create, edit, rename and delete notes and
-        canvases — through the <strong>mosaic</strong> MCP server or command line. Everything they change shows up here
-        within a second.
+        {tx(
+          "AI tools get the same abilities you have in “{name}” — read, search, create, edit, rename and delete notes and canvases — through the <strong>mosaic</strong> MCP server or command line. Everything they change shows up here within a second.",
+          { strong: (text) => <strong>{text}</strong> },
+          { name },
+        )}
       </p>
-      <h2>1 · Command-line tool</h2>
+      <h2>{t("1 · Command-line tool")}</h2>
       {loading ? (
-        <Notice>Checking command-line tool…</Notice>
+        <Notice>{t("Checking command-line tool…")}</Notice>
       ) : info?.path ? (
         <div className="connection-cli-status connection-cli-tool" ref={statusRef} tabIndex={-1}>
           <Terminal aria-hidden="true" />
           {info.installed ? (
             <>
-              <Badge>Installed</Badge>
+              <Badge>{t("Installed")}</Badge>
               <span>
-                Available as <code>mosaic</code> ({info.link}).
+                {tx(
+                  "Available as <code>mosaic</code> ({link}).",
+                  { code: (text) => <code>{text}</code> },
+                  { link: info.link },
+                )}
               </span>
             </>
           ) : (
             <>
               <span>
-                Link the bundled tool into {info.link} so terminals and agents can run <code>mosaic</code>.
+                {tx(
+                  "Link the bundled tool into {link} so terminals and agents can run <code>mosaic</code>.",
+                  { code: (text) => <code>{text}</code> },
+                  { link: info.link },
+                )}
               </span>
               <Button ref={installRef} variant="secondary" disabled={busy} onClick={() => void install()}>
-                {busy ? "Installing…" : "Install"}
+                {busy ? t("Installing…") : t("Install")}
               </Button>
             </>
           )}
         </div>
       ) : (
-        !error && <Notice>This build doesn't include the command-line tool (development mode).</Notice>
+        !error && <Notice>{t("This build doesn't include the command-line tool (development mode).")}</Notice>
       )}
       {error && (
         <Notice tone="error">
@@ -283,16 +294,16 @@ function ConnectionDetails({ root, name }: { root: string; name: string }) {
             <>
               {" "}
               <Button variant="secondary" onClick={() => setRevision((value) => value + 1)}>
-                Retry command-line status
+                {t("Retry command-line status")}
               </Button>
             </>
           )}
         </Notice>
       )}
       <AiClients info={info} loading={loading} name={name} />
-      <h2>4 · Folder rules for agents</h2>
+      <h2>{t("4 · Folder rules for agents")}</h2>
       <AgentRules root={root} />
-      <h2>5 · Workflow chains</h2>
+      <h2>{t("5 · Workflow chains")}</h2>
       <WorkflowChainSettings root={root} />
       <WorkflowTimeLimit root={root} />
     </>
@@ -302,25 +313,25 @@ function ConnectionDetails({ root, name }: { root: string; name: string }) {
 function ToolChoice({ tools, onChange }: { tools: readonly Toolset[]; onChange: (tools: Toolset[]) => void }) {
   const id = useId();
   return (
-    <section className="connection-tools" aria-label="Tools Claude gets">
+    <section className="connection-tools" aria-label={t("Tools Claude gets")}>
       <p className="mds-hint connection-note">
-        Claude loads the description of every tool it is offered into each session, before your first question. Turn off
-        the groups you don't use with Claude to leave it more room. The setup below follows your choice: run or save it
-        again after changing it.
+        {t(
+          "Claude loads the description of every tool it is offered into each session, before your first question. Turn off the groups you don't use with Claude to leave it more room. The setup below follows your choice: run or save it again after changing it.",
+        )}
       </p>
       {TOOLSETS.map((set) => {
         const on = tools.includes(set.id);
         return (
           <SettingRow
             key={set.id}
-            label={set.label}
-            hint={set.hint}
+            label={t(set.label)}
+            hint={t(set.hint)}
             controlId={`${id}-${set.id}`}
             hintId={`${id}-${set.id}-hint`}
           >
             <Switch
               id={`${id}-${set.id}`}
-              label={set.label}
+              label={t(set.label)}
               aria-describedby={`${id}-${set.id}-hint`}
               checked={on}
               disabled={on && tools.length === 1}
@@ -338,13 +349,19 @@ function ToolChoice({ tools, onChange }: { tools: readonly Toolset[]; onChange: 
 function skillSummary(status: SkillStatus) {
   switch (status.state) {
     case "current":
-      return `Installed in ${status.path}.`;
+      return t("Installed in {path}.", { path: status.path });
     case "missing":
-      return "Not installed.";
+      return t("Not installed.");
     case "outdated":
-      return `The copy in ${status.path} is not this version's: an older Mosaic wrote it, or it was edited. Updating replaces it.`;
+      return t(
+        "The copy in {path} is not this version's: an older Mosaic wrote it, or it was edited. Updating replaces it.",
+        { path: status.path },
+      );
     case "foreign":
-      return `${status.path} holds another skill named mosaic, which Mosaic didn't write and leaves alone. Rename or move it to install Mosaic's.`;
+      return t(
+        "{path} holds another skill named mosaic, which Mosaic didn't write and leaves alone. Rename or move it to install Mosaic's.",
+        { path: status.path },
+      );
   }
 }
 
@@ -379,18 +396,19 @@ function SkillSetup() {
     }
   };
   return (
-    <section className="connection-skill" aria-label="Skill for Claude Code">
+    <section className="connection-skill" aria-label={t("Skill for Claude Code")}>
       <p className="connection-note">
-        <strong>Skill for Claude Code</strong> (optional)
+        {tx("<strong>Skill for Claude Code</strong> (optional)", { strong: (text) => <strong>{text}</strong> })}
       </p>
       <p className="mds-hint connection-note">
-        Teaches Claude Code how to work in a vault: the rules that prevent damage, and Mosaic's guide by topic, read
-        only when the work needs it. Until Claude uses it, it costs a session one line. It works with the connection
-        above, or with the <code>mosaic</code> command alone.
+        {tx(
+          "Teaches Claude Code how to work in a vault: the rules that prevent damage, and Mosaic's guide by topic, read only when the work needs it. Until Claude uses it, it costs a session one line. It works with the connection above, or with the <code>mosaic</code> command alone.",
+          { code: (text) => <code>{text}</code> },
+        )}
       </p>
       {status && (
         <div className="connection-cli-status connection-skill-status" role="status">
-          {status.state === "current" && <Badge>Installed</Badge>}
+          {status.state === "current" && <Badge>{t("Installed")}</Badge>}
           <span>{skillSummary(status)}</span>
         </div>
       )}
@@ -398,21 +416,26 @@ function SkillSetup() {
         <div className="connection-actions">
           {status.state !== "current" && (
             <Button variant="secondary" disabled={busy} onClick={() => void change("install")}>
-              {busy ? "Saving…" : status.state === "outdated" ? "Update the skill" : "Install the skill"}
+              {busy ? t("Saving…") : status.state === "outdated" ? t("Update the skill") : t("Install the skill")}
             </Button>
           )}{" "}
           {status.state !== "missing" && (
             <Button variant="secondary" disabled={busy} onClick={() => void change("remove")}>
-              Remove the skill
+              {t("Remove the skill")}
             </Button>
           )}
         </div>
       )}
       {error && <Notice tone="error">{error}</Notice>}
       <p className="mds-hint connection-note">
-        Installing and updating replace the skill's own files (<code>SKILL.md</code> and <code>reference/</code>), so
-        edits you made to them are lost; anything else in the folder is kept. If you installed the <code>mosaic</code>{" "}
-        plugin from the marketplace instead, skip this: Claude Code would list the skill twice.
+        {tx(
+          "Installing and updating replace the skill's own files (<code>SKILL.md</code> and <code2>reference/</code2>), so edits you made to them are lost; anything else in the folder is kept. If you installed the <code3>mosaic</code3> plugin from the marketplace instead, skip this: Claude Code would list the skill twice.",
+          {
+            code: (text) => <code>{text}</code>,
+            code2: (text) => <code>{text}</code>,
+            code3: (text) => <code>{text}</code>,
+          },
+        )}
       </p>
     </section>
   );
@@ -457,10 +480,12 @@ function AiClients({ info, loading, name }: { info: CliInfo | null; loading: boo
   if (!claudeCode || !desktop) {
     return (
       <>
-        <h2>2 · Claude Code and Claude Desktop</h2>
+        <h2>{t("2 · Claude Code and Claude Desktop")}</h2>
         <Notice tone="warning">
-          Setup needs the <code>mosaic</code> command inside the app, which this build doesn't include. Open Mosaic from
-          your Applications folder, or follow “Connect AI” in the README with the path to an installed Mosaic.app.
+          {tx(
+            "Setup needs the <code>mosaic</code> command inside the app, which this build doesn't include. Open Mosaic from your Applications folder, or follow “Connect AI” in the README with the path to an installed Mosaic.app.",
+            { code: (text) => <code>{text}</code> },
+          )}
         </Notice>
       </>
     );
@@ -475,31 +500,56 @@ function AiClients({ info, loading, name }: { info: CliInfo | null; loading: boo
           setTools(next);
         }}
       />
-      <h2>2 · Claude Code</h2>
+      <h2>{t("2 · Claude Code")}</h2>
       <p className="mds-hint connection-note">
-        Recommended: available in all your projects, private to your user account. It follows the vault selected in
-        Mosaic, not the project folder where you start Claude.
+        {t(
+          "Recommended: available in all your projects, private to your user account. It follows the vault selected in Mosaic, not the project folder where you start Claude.",
+        )}
       </p>
-      <CopyBlock label="Run once in any terminal — all your projects" text={claudeCode} />
+      <CopyBlock label={t("Run once in any terminal — all your projects")} text={claudeCode} />
       <p className="mds-hint connection-note">
-        It replaces an older Mosaic registration for all projects (for example one tied to a vault). Then start a new
-        Claude session and check <code>/mcp</code>, or run <code>claude mcp get mosaic</code>. For one project only, run
-        it in that project with <code>--scope local</code> instead of <code>--scope user</code>.
+        {tx(
+          "It replaces an older Mosaic registration for all projects (for example one tied to a vault). Then start a new Claude session and check <code>/mcp</code>, or run <code2>claude mcp get mosaic</code2>. For one project only, run it in that project with <code3>--scope local</code3> instead of <code4>--scope user</code4>.",
+          {
+            code: (text) => <code>{text}</code>,
+            code2: (text) => <code>{text}</code>,
+            code3: (text) => <code>{text}</code>,
+            code4: (text) => <code>{text}</code>,
+          },
+        )}
       </p>
-      {statusError && <Notice tone="error">Couldn't read the current registrations: {statusError}</Notice>}
+      {statusError && (
+        <Notice tone="error">{t("Couldn't read the current registrations: {statusError}", { statusError })}</Notice>
+      )}
       {conflicts.length > 0 && (
-        <section className="connection-conflicts" aria-label="Other Mosaic registrations in Claude Code">
+        <section className="connection-conflicts" aria-label={t("Other Mosaic registrations in Claude Code")}>
           <Notice tone="warning">
-            Claude Code has {conflicts.length === 1 ? "a Mosaic registration" : "Mosaic registrations"} that can stop it
-            from finding this one. A local or project registration wins over the one for all projects.
+            {tn(
+              conflicts.length,
+              "Claude Code has a Mosaic registration that can stop it from finding this one. A local or project registration wins over the one for all projects.",
+              "Claude Code has Mosaic registrations that can stop it from finding this one. A local or project registration wins over the one for all projects.",
+            )}
           </Notice>
           {conflicts.map((reg) => {
             const fix = removeCommand(reg);
-            const where = reg.project ? `${reg.scope} registration in ${reg.project}` : "registration for all projects";
             return (
               <div key={`${reg.scope}:${reg.project ?? ""}`} className="connection-conflict">
                 <p className="connection-note">
-                  <strong>The {where}</strong> runs <code>{[reg.entry.command, ...reg.entry.args].join(" ")}</code>.
+                  {reg.project
+                    ? tx(
+                        "<strong>The {scope} registration in {project}</strong> runs <code>{list}</code>.",
+                        { strong: (text) => <strong>{text}</strong>, code: (text) => <code>{text}</code> },
+                        {
+                          scope: reg.scope,
+                          project: reg.project,
+                          list: [reg.entry.command, ...reg.entry.args].join(" "),
+                        },
+                      )
+                    : tx(
+                        "<strong>The registration for all projects</strong> runs <code>{list}</code>.",
+                        { strong: (text) => <strong>{text}</strong>, code: (text) => <code>{text}</code> },
+                        { list: [reg.entry.command, ...reg.entry.args].join(" ") },
+                      )}
                 </p>
                 <ul className="mds-hint connection-note">
                   {reg.problems.map((problem) => (
@@ -507,14 +557,16 @@ function AiClients({ info, loading, name }: { info: CliInfo | null; loading: boo
                   ))}
                 </ul>
                 {fix ? (
-                  <CopyBlock label={`Remove the ${reg.scope} registration`} text={fix} />
+                  <CopyBlock label={t("Remove the {scope} registration", { scope: reg.scope })} text={fix} />
                 ) : (
-                  <p className="mds-hint connection-note">The command above replaces it.</p>
+                  <p className="mds-hint connection-note">{t("The command above replaces it.")}</p>
                 )}
                 {reg.scope === "project" && (
                   <p className="mds-hint connection-note">
-                    Project registrations live in that project's shared <code>.mcp.json</code>; check with your team
-                    before removing it.
+                    {tx(
+                      "Project registrations live in that project's shared <code>.mcp.json</code>; check with your team before removing it.",
+                      { code: (text) => <code>{text}</code> },
+                    )}
                   </p>
                 )}
               </div>
@@ -523,7 +575,7 @@ function AiClients({ info, loading, name }: { info: CliInfo | null; loading: boo
         </section>
       )}
       <SkillSetup />
-      <h2>3 · Claude Desktop</h2>
+      <h2>{t("3 · Claude Desktop")}</h2>
       <DesktopSetup
         status={status?.desktop ?? null}
         json={desktop}
@@ -534,11 +586,11 @@ function AiClients({ info, loading, name }: { info: CliInfo | null; loading: boo
         onRefresh={() => setRevision((value) => value + 1)}
       />
       <p className="mds-hint connection-note">
-        The server always works on the vault open in Mosaic (now “{name}”) and follows when you switch. To tie an agent
-        to one vault instead, add <code>--vault "/path/to/vault"</code> before <code>mcp</code>; it then warns the agent
-        when Mosaic shows another vault. Switching vaults changes the target of every connected unpinned Mosaic session,
-        including sessions already running in other projects. When the app is closed, the server uses the last selected
-        vault.
+        {tx(
+          'The server always works on the vault open in Mosaic (now “{name}”) and follows when you switch. To tie an agent to one vault instead, add <code>--vault "/path/to/vault"</code> before <code2>mcp</code2>; it then warns the agent when Mosaic shows another vault. Switching vaults changes the target of every connected unpinned Mosaic session, including sessions already running in other projects. When the app is closed, the server uses the last selected vault.',
+          { code: (text) => <code>{text}</code>, code2: (text) => <code>{text}</code> },
+          { name },
+        )}
       </p>
       <TestConnection />
     </>
@@ -550,19 +602,26 @@ function desktopSummary(status: DesktopStatus) {
     case "configured": {
       const sets = desktopTools(status);
       return toolsFlag(sets) === null
-        ? "Mosaic is set up in Claude Desktop."
-        : `Mosaic is set up in Claude Desktop with: ${TOOLSETS.filter((set) => sets.includes(set.id))
-            .map((set) => set.label)
-            .join(", ")}.`;
+        ? t("Mosaic is set up in Claude Desktop.")
+        : t("Mosaic is set up in Claude Desktop with: {list}.", {
+            list: TOOLSETS.filter((set) => sets.includes(set.id))
+              .map((set) => t(set.label))
+              .join(", "),
+          });
     }
     case "missing":
-      return "Claude Desktop has no settings file yet. Adding Mosaic creates it.";
+      return t("Claude Desktop has no settings file yet. Adding Mosaic creates it.");
     case "not-configured":
-      return "Mosaic isn't in Claude Desktop's settings yet.";
+      return t("Mosaic isn't in Claude Desktop's settings yet.");
     case "different":
-      return `Claude Desktop runs an older Mosaic setup: ${[status.state.entry.command, ...status.state.entry.args].join(" ")}. Update it to follow the vault open in Mosaic.`;
+      return t("Claude Desktop runs an older Mosaic setup: {list}. Update it to follow the vault open in Mosaic.", {
+        list: [status.state.entry.command, ...status.state.entry.args].join(" "),
+      });
     case "invalid":
-      return `Claude Desktop's settings file isn't valid JSON, so Claude Desktop ignores every server in it (${status.state.error}). Fix the file by hand, then check again.`;
+      return t(
+        "Claude Desktop's settings file isn't valid JSON, so Claude Desktop ignores every server in it ({error}). Fix the file by hand, then check again.",
+        { error: status.state.error },
+      );
   }
 }
 
@@ -607,28 +666,30 @@ function DesktopSetup({
     <>
       {status && (
         <div className="connection-cli-status connection-desktop-status" role="status">
-          {state === "configured" && <Badge>Set up</Badge>}
+          {state === "configured" && <Badge>{t("Set up")}</Badge>}
           <span>{desktopSummary(status)}</span>
         </div>
       )}
       {stale && (
         <p className="mds-hint connection-note">
-          Your choice of tools above differs from what Claude Desktop has. Update it to apply your choice.
+          {t("Your choice of tools above differs from what Claude Desktop has. Update it to apply your choice.")}
         </p>
       )}
       {canWrite && (
         <>
           <p className="mds-hint connection-note">
-            Quit Claude Desktop first (Claude › Quit), so it doesn't overwrite the change. Your other servers are kept,
-            and the previous file is saved next to it as <code>claude_desktop_config.json.bak</code>.
+            {tx(
+              "Quit Claude Desktop first (Claude › Quit), so it doesn't overwrite the change. Your other servers are kept, and the previous file is saved next to it as <code>claude_desktop_config.json.bak</code>.",
+              { code: (text) => <code>{text}</code> },
+            )}
           </p>
           <div className="connection-actions">
             <Button variant="secondary" disabled={busy} onClick={() => void write()}>
               {busy
-                ? "Saving…"
+                ? t("Saving…")
                 : state === "different" || stale
-                  ? "Update Mosaic in Claude Desktop"
-                  : "Add Mosaic to Claude Desktop"}
+                  ? t("Update Mosaic in Claude Desktop")
+                  : t("Add Mosaic to Claude Desktop")}
             </Button>
           </div>
         </>
@@ -636,43 +697,60 @@ function DesktopSetup({
       {canRemove && (
         <div className="connection-actions">
           <Button variant="secondary" disabled={busy} onClick={() => void change("remove")}>
-            Remove Mosaic from Claude Desktop
+            {t("Remove Mosaic from Claude Desktop")}
           </Button>
         </div>
       )}
       {removed && state === "not-configured" && (
         <p className="mds-hint connection-note" role="status">
-          Removed. Your other servers and settings are unchanged; quit and reopen Claude Desktop.
+          {t("Removed. Your other servers and settings are unchanged; quit and reopen Claude Desktop.")}
         </p>
       )}
       {state === "invalid" && (
         <div className="connection-actions">
           <Button variant="secondary" onClick={onRefresh}>
-            Check again
+            {t("Check again")}
           </Button>
         </div>
       )}
       {written && state === "configured" && !stale && (
         <p className="mds-hint connection-note" role="status">
-          Saved. Open Claude Desktop again; Mosaic appears under “Connectors” in the chat box.
+          {t("Saved. Open Claude Desktop again; Mosaic appears under “Connectors” in the chat box.")}
         </p>
       )}
       {error && <Notice tone="error">{error}</Notice>}
-      <CopyBlock label={`Or add by hand to ${path}`} text={json} />
+      <CopyBlock label={t("Or add by hand to {path}", { path })} text={json} />
       <p className="mds-hint connection-note">
-        Adding by hand: put the <code>mosaic</code> entry inside the existing <code>"mcpServers"</code> (don't paste a
-        second <code>"mcpServers"</code>), then quit Claude Desktop completely and open it again.
+        {tx(
+          'Adding by hand: put the <code>mosaic</code> entry inside the existing <code2>"mcpServers"</code2> (don\'t paste a second <code3>"mcpServers"</code3>), then quit Claude Desktop completely and open it again.',
+          {
+            code: (text) => <code>{text}</code>,
+            code2: (text) => <code>{text}</code>,
+            code3: (text) => <code>{text}</code>,
+          },
+        )}
       </p>
     </>
   );
 }
 
 function probeSummary(result: ProbeResult) {
-  if (!result.ok) return `The server didn't respond correctly: ${result.error ?? "unknown error"}`;
-  const tools = `${result.tools} tools`;
+  if (!result.ok)
+    return t("The server didn't respond correctly: {error}", {
+      error: result.error ?? tc("an error without a message", "unknown error"),
+    });
   return result.no_vault
-    ? `The server works (${tools}), but no vault opens yet: ${result.no_vault}`
-    : `The server works: Claude can connect and use its ${tools}.`;
+    ? tn(
+        result.tools,
+        "The server works ({count} tools), but no vault opens yet: {reason}",
+        "The server works ({count} tools), but no vault opens yet: {reason}",
+        { reason: result.no_vault },
+      )
+    : tn(
+        result.tools,
+        "The server works: Claude can connect and use its {count} tools.",
+        "The server works: Claude can connect and use its {count} tools.",
+      );
 }
 
 /** Runs the bundled server like Claude Desktop does and reports whether a client could use it. */
@@ -693,14 +771,15 @@ function TestConnection() {
     }
   };
   return (
-    <section aria-label="Test connection">
+    <section aria-label={t("Test connection")}>
       <p className="mds-hint connection-note">
-        Test connection starts the server the way Claude does, without your terminal's settings, and checks that it
-        answers.
+        {t(
+          "Test connection starts the server the way Claude does, without your terminal's settings, and checks that it answers.",
+        )}
       </p>
       <div className="connection-actions">
         <Button variant="secondary" disabled={busy} onClick={() => void run()}>
-          {busy ? "Testing…" : "Test connection"}
+          {busy ? t("Testing…") : t("Test connection")}
         </Button>
       </div>
       {result && (
@@ -720,15 +799,17 @@ function WorkflowChainSettings({ root }: { root: string }) {
   return (
     <>
       <SettingRow
-        label="Maximum agent-generated depth"
+        label={t("Maximum agent-generated depth")}
         controlId={id}
         hintId={`${id}-hint`}
-        hint="An event workflow may create a note that triggers another workflow. Mosaic tracks the chain, prevents repeated workflow/event/note cycles, and stops after this depth. Use 0 to prevent agent-originated chains."
+        hint={t(
+          "An event workflow may create a note that triggers another workflow. Mosaic tracks the chain, prevents repeated workflow/event/note cycles, and stops after this depth. Use 0 to prevent agent-originated chains.",
+        )}
       >
         <select
           id={id}
           className="mds-input"
-          aria-label="Maximum workflow chain depth"
+          aria-label={t("Maximum workflow chain depth")}
           aria-describedby={`${id}-hint${depth.error ? ` ${depth.errorId}` : ""}`}
           disabled={depth.disabled}
           value={depth.value ?? 0}
@@ -741,10 +822,10 @@ function WorkflowChainSettings({ root }: { root: string }) {
           ))}
         </select>
       </SettingRow>
-      {depth.loading && <Notice>Loading workflow chain settings…</Notice>}
+      {depth.loading && <Notice>{t("Loading workflow chain settings…")}</Notice>}
       {depth.busy && (
         <p className="mds-hint connection-note" role="status">
-          Saving workflow chain depth…
+          {t("Saving workflow chain depth…")}
         </p>
       )}
       {depth.error && (
@@ -755,7 +836,7 @@ function WorkflowChainSettings({ root }: { root: string }) {
               <>
                 {" "}
                 <Button variant="secondary" disabled={depth.loading} onClick={depth.retry}>
-                  Retry workflow chain settings
+                  {t("Retry workflow chain settings")}
                 </Button>
               </>
             )}
@@ -772,10 +853,12 @@ function WorkflowTimeLimit({ root }: { root: string }) {
   return (
     <>
       <SettingRow
-        label="Workflow time limit"
+        label={t("Workflow time limit")}
         controlId={id}
         hintId={`${id}-hint`}
-        hint="A workflow run still going after this long is stopped, so a run that hangs or loops can't hold its workflow or keep changing the vault."
+        hint={t(
+          "A workflow run still going after this long is stopped, so a run that hangs or loops can't hold its workflow or keep changing the vault.",
+        )}
       >
         <select
           id={id}
@@ -787,14 +870,16 @@ function WorkflowTimeLimit({ root }: { root: string }) {
         >
           {choices.map((value) => (
             <option key={value} value={value}>
-              {value < 60 ? `${value} minutes` : `${value / 60} ${value === 60 ? "hour" : "hours"}`}
+              {value < 60
+                ? tn(value, "{count} minutes", "{count} minutes")
+                : tn(value / 60, "{count} hour", "{count} hours")}
             </option>
           ))}
         </select>
       </SettingRow>
       {minutes.busy && (
         <p className="mds-hint connection-note" role="status">
-          Saving the workflow time limit…
+          {t("Saving the workflow time limit…")}
         </p>
       )}
       {minutes.error && (
@@ -805,7 +890,7 @@ function WorkflowTimeLimit({ root }: { root: string }) {
               <>
                 {" "}
                 <Button variant="secondary" disabled={minutes.loading} onClick={minutes.retry}>
-                  Retry the workflow time limit
+                  {t("Retry the workflow time limit")}
                 </Button>
               </>
             )}
@@ -844,21 +929,25 @@ function AgentRules({ root }: { root: string }) {
         label: folder.path.split("/").pop()!,
         detail: folder.path.includes("/") ? folder.path : undefined,
       })),
-      hint: "↵ choose · esc cancel",
+      hint: tc("keyboard hint", "↵ choose · esc cancel"),
       onPick: (item) => onPick(item.id),
     });
   };
   return (
-    <section aria-label="Agent folder rules">
+    <section aria-label={t("Agent folder rules")} data-section="agent-folder-rules">
       <p className="mds-hint connection-note">
-        <strong>Review changes:</strong> agents' edits, new files and deletions wait for you under AI activity, where
-        you see each change and accept or reject it; nothing changes until you do. <strong>Read-only:</strong> agents
-        can read and search it but not change, move or delete anything. <strong>Hidden:</strong> agents can't see it at
-        all: it's left out of listings, search and backlinks. This applies to the MCP server and the <code>mosaic</code>{" "}
-        command, never to you.
+        {tx(
+          "<strong>Review changes:</strong> agents' edits, new files and deletions wait for you under AI activity, where you see each change and accept or reject it; nothing changes until you do. <strong2>Read-only:</strong2> agents can read and search it but not change, move or delete anything. <strong3>Hidden:</strong3> agents can't see it at all: it's left out of listings, search and backlinks. This applies to the MCP server and the <code>mosaic</code> command, never to you.",
+          {
+            strong: (text) => <strong>{text}</strong>,
+            strong2: (text) => <strong>{text}</strong>,
+            strong3: (text) => <strong>{text}</strong>,
+            code: (text) => <code>{text}</code>,
+          },
+        )}
       </p>
-      {rules.loading && <Notice>Loading folder rules…</Notice>}
-      {rules.value?.length === 0 && <p className="mds-hint connection-note">No folder rules yet.</p>}
+      {rules.loading && <Notice>{t("Loading folder rules…")}</Notice>}
+      {rules.value?.length === 0 && <p className="mds-hint connection-note">{t("No folder rules yet.")}</p>}
       {rules.value?.map((rule, index) => (
         <SettingRow
           key={rule.path}
@@ -866,16 +955,18 @@ function AgentRules({ root }: { root: string }) {
           controlId={`${id}-${index}`}
           hint={
             missing(rule.path)
-              ? "Not found in the vault: it may have been renamed or moved outside Mosaic. Choose its folder again or remove the rule."
+              ? t(
+                  "Not found in the vault: it may have been renamed or moved outside Mosaic. Choose its folder again or remove the rule.",
+                )
               : undefined
           }
         >
-          {missing(rule.path) && <Badge>Missing</Badge>}
+          {missing(rule.path) && <Badge>{t("Missing")}</Badge>}
           <select
             id={`${id}-${index}`}
             className="mds-input"
             value={rule.access}
-            aria-label={`Access for ${rule.path}`}
+            aria-label={t("Access for {path}", { path: rule.path })}
             aria-describedby={rules.error ? rules.errorId : undefined}
             disabled={rules.disabled}
             onChange={(event) =>
@@ -887,9 +978,9 @@ function AgentRules({ root }: { root: string }) {
               )
             }
           >
-            <option value="review">Review changes</option>
-            <option value="read-only">Read-only</option>
-            <option value="hidden">Hidden</option>
+            <option value="review">{t("Review changes")}</option>
+            <option value="read-only">{t("Read-only")}</option>
+            <option value="hidden">{t("Hidden")}</option>
           </select>
           {missing(rule.path) && (
             <Button
@@ -898,7 +989,7 @@ function AgentRules({ root }: { root: string }) {
               onClick={(event) =>
                 pick(
                   event.currentTarget,
-                  `Which folder is ${rule.path} now?`,
+                  t("Which folder is {path} now?", { path: rule.path }),
                   (path) =>
                     void rules.save(
                       rules.value!.map((current, position) => (position === index ? { ...current, path } : current)),
@@ -906,11 +997,11 @@ function AgentRules({ root }: { root: string }) {
                 )
               }
             >
-              Choose folder…
+              {t("Choose folder…")}
             </Button>
           )}
           <IconButton
-            label={`Remove the rule for ${rule.path}`}
+            label={t("Remove the rule for {path}", { path: rule.path })}
             disabled={rules.disabled}
             onClick={() =>
               void rules.save(
@@ -931,19 +1022,19 @@ function AgentRules({ root }: { root: string }) {
         onClick={(event) =>
           pick(
             event.currentTarget,
-            "Which folder should agents treat differently?",
+            t("Which folder should agents treat differently?"),
             (path) => void rules.save([...(rules.value ?? []), { path, access: "review" }]),
           )
         }
       >
-        Add a folder…
+        {t("Add a folder…")}
       </Button>
       {!rules.disabled && !folders.length && (
-        <p className="mds-hint connection-note">No more folders are available to add.</p>
+        <p className="mds-hint connection-note">{t("No more folders are available to add.")}</p>
       )}
       {rules.busy && (
         <p className="mds-hint connection-note" role="status">
-          Saving folder rules…
+          {t("Saving folder rules…")}
         </p>
       )}
       {rules.error && (
@@ -954,7 +1045,7 @@ function AgentRules({ root }: { root: string }) {
               <>
                 {" "}
                 <Button variant="secondary" disabled={rules.loading} onClick={rules.retry}>
-                  Retry folder rules
+                  {t("Retry folder rules")}
                 </Button>
               </>
             )}

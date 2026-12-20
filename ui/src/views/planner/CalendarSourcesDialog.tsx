@@ -6,6 +6,8 @@ import { errorMessage, type CalendarSubscription } from "../../ipc/types";
 import { useVault } from "../../state/vault";
 import { DesignSystemScope } from "../DesignSystemScope";
 import "./calendarDialogs.css";
+import { t, tc } from "../../i18n";
+import { dateTime } from "../../i18n/format";
 
 export function CalendarSourcesDialog({
   subscriptions,
@@ -97,19 +99,21 @@ export function CalendarSourcesDialog({
       <Dialog
         open
         size="wide"
-        title="Calendar subscriptions"
-        description="Read-only ICS feeds or calendar pages with a subscription link. Addresses are kept in your macOS Keychain."
+        title={t("Calendar subscriptions")}
+        description={t(
+          "Read-only ICS feeds or calendar pages with a subscription link. Addresses are kept in your macOS Keychain.",
+        )}
         onClose={onClose}
         dismissible={!busy}
         initialFocusRef={first}
         returnFocusRef={returnFocusRef}
         actions={
           <>
-            <Button disabled={busy} aria-label="Close calendar subscriptions" onClick={onClose}>
-              Close
+            <Button disabled={busy} aria-label={t("Close calendar subscriptions")} onClick={onClose}>
+              {t("Close")}
             </Button>
             <Button disabled={busy} onClick={() => void run(() => api.refreshCalendarSubscriptions(true))}>
-              <RefreshCw size={16} /> Refresh all
+              <RefreshCw size={16} /> {t("Refresh all")}
             </Button>
             {editing && (
               <Button
@@ -119,7 +123,7 @@ export function CalendarSourcesDialog({
                   first.current?.focus();
                 }}
               >
-                Cancel editing
+                {t("Cancel editing")}
               </Button>
             )}
             <Button
@@ -128,13 +132,13 @@ export function CalendarSourcesDialog({
               form={form}
               disabled={busy || !name.trim() || (!editing && !url.trim())}
             >
-              {busy ? "Working…" : editing ? "Save changes" : "Add calendar"}
+              {busy ? t("Working…") : editing ? t("Save changes") : t("Add calendar")}
             </Button>
           </>
         }
       >
-        <div className="calendar-source-list" role="list" aria-label="Calendar subscriptions">
-          {!subscriptions.length && <p className="mds-hint">No external calendars yet.</p>}
+        <div className="calendar-source-list" role="list" aria-label={t("Calendar subscriptions")}>
+          {!subscriptions.length && <p className="mds-hint">{t("No external calendars yet.")}</p>}
           {subscriptions.map((item) => (
             <article
               role="listitem"
@@ -165,14 +169,14 @@ export function CalendarSourcesDialog({
                 <p className="mds-hint">
                   {item.has_cache
                     ? item.last_success
-                      ? `Updated ${new Date(item.last_success).toLocaleString()}`
-                      : "Cached"
-                    : "Not cached yet"}
+                      ? t("Updated {when}", { when: dateTime(new Date(item.last_success)) })
+                      : t("Cached")
+                    : t("Not cached yet")}
                 </p>
                 {item.last_error && <Notice tone="warning">{item.last_error}</Notice>}
               </div>
               <IconButton
-                label={`Edit ${item.name}`}
+                label={t("Edit {name}", { name: item.name })}
                 disabled={busy}
                 onClick={() => {
                   setEditing(item);
@@ -187,7 +191,7 @@ export function CalendarSourcesDialog({
                 <Pencil size={16} />
               </IconButton>
               <IconButton
-                label={`Remove ${item.name}`}
+                label={t("Remove {name}", { name: item.name })}
                 disabled={busy}
                 onClick={() => void run(() => api.removeCalendarSubscription(item.id), true)}
               >
@@ -205,50 +209,51 @@ export function CalendarSourcesDialog({
           }}
           aria-busy={busy}
         >
-          <h3>{editing ? `Edit ${editing.name}` : "Add subscription"}</h3>
+          <h3>{editing ? t("Edit {name}", { name: editing.name }) : t("Add subscription")}</h3>
           <TextField
             ref={first}
-            label="Name"
+            label={t("Name")}
             value={name}
             required
             disabled={busy}
             onChange={(event) => setName(event.target.value)}
-            placeholder="Team calendar"
+            placeholder={t("Team calendar")}
           />
           <TextField
-            label={editing ? "Replacement URL (optional)" : "Subscription URL"}
+            label={editing ? t("Replacement URL (optional)") : t("Subscription URL")}
             value={url}
             required={!editing}
             type="url"
             disabled={busy}
             onChange={(event) => setUrl(event.target.value)}
-            placeholder="https://… or webcal://…"
+            placeholder={tc("calendar address", "https://… or webcal://…")}
           />
-          {editing && <p className="mds-hint">Leave the URL blank to keep the current address.</p>}
+          {editing && <p className="mds-hint">{t("Leave the URL blank to keep the current address.")}</p>}
           <div className="calendar-dialog-fields">
             <TextField
-              label="Color"
+              label={t("Color")}
               type="color"
               value={color}
               disabled={busy}
               onChange={(event) => setColor(event.target.value)}
             />
             <Select
-              label="Refresh"
+              label={t("Refresh")}
               value={interval}
               disabled={busy}
               onChange={(event) => setIntervalValue(Number(event.target.value))}
             >
-              <option value={5}>5 minutes</option>
-              <option value={15}>15 minutes</option>
-              <option value={30}>30 minutes</option>
-              <option value={60}>Hourly</option>
+              <option value={5}>{t("5 minutes")}</option>
+              <option value={15}>{t("15 minutes")}</option>
+              <option value={30}>{t("30 minutes")}</option>
+              <option value={60}>{t("Hourly")}</option>
             </Select>
           </div>
           {editing?.source_color && (
             <p className="mds-hint">
-              This feed sets its own calendar color, so its events use that instead of the color above. The color above
-              applies again if the feed stops setting one.
+              {t(
+                "This feed sets its own calendar color, so its events use that instead of the color above. The color above applies again if the feed stops setting one.",
+              )}
             </p>
           )}
           {error && <Notice tone="error">{error}</Notice>}

@@ -28,6 +28,7 @@ import {
 import { BackupSettings } from "./BackupSettings";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./vaultFoldersSettings.css";
+import { type MessageKey, msg, msgc, t, tx } from "../i18n";
 
 const FOLDER_KEYS = [
   "agents_folder",
@@ -47,11 +48,11 @@ type FolderKey = Exclude<
   (typeof FOLDER_KEYS)[number],
   "show_attachments_in_tree" | "show_hidden_files" | "folder_colors" | "daily_notes_enabled" | "daily_format"
 >;
-const CHOICE_LABELS: Record<string, string> = {
-  current: "Current file's folder",
-  root: "Vault root",
-  folder: "Selected folder",
-  "next-to-note": "Next to note",
+const CHOICE_LABELS: Record<string, MessageKey> = {
+  current: msg("Current file's folder"),
+  root: msg("Vault root"),
+  folder: msg("Selected folder"),
+  "next-to-note": msg("Next to note"),
 };
 
 function useFolderActions(root: string | null) {
@@ -120,6 +121,15 @@ function useFolderActions(root: string | null) {
 }
 type FolderActions = ReturnType<typeof useFolderActions>;
 
+/** How a folder field is named inside a sentence ("Choose agents folder"): lower-case in English. */
+const PHRASES: Partial<Record<FolderKey, MessageKey>> = {
+  agents_folder: msgc("in a sentence", "agents folder"),
+  daily_folder: msgc("in a sentence", "daily notes folder"),
+  daily_template: msgc("in a sentence", "daily note template"),
+  new_note_folder: msgc("in a sentence", "new notes folder"),
+  attachment_folder: msgc("in a sentence", "attachments folder"),
+};
+
 function FolderField({
   name,
   label,
@@ -137,6 +147,8 @@ function FolderField({
 }) {
   const path = useVaultPreferences((s) => String(s.value[name]));
   const entries = useVault((s) => s.entries);
+  const named = PHRASES[name];
+  const phrase = named ? t(named) : label.toLowerCase();
   const id = useId();
   const missing =
     !options && !!path && !entries.some((entry) => entry.path === path && (note ? !entry.is_dir : entry.is_dir));
@@ -157,7 +169,7 @@ function FolderField({
           >
             {options.map((option) => (
               <option key={option} value={option}>
-                {CHOICE_LABELS[option] ?? option}
+                {CHOICE_LABELS[option] ? t(CHOICE_LABELS[option]) : option}
               </option>
             ))}
           </select>
@@ -166,17 +178,19 @@ function FolderField({
             <Button
               id={id}
               variant="secondary"
+              // The folder's path is the vault's own.
+              data-user-content={path ? true : undefined}
               aria-label={label}
               aria-describedby={describedBy}
               disabled={actions.disabled}
               onClick={(event) =>
                 actions.pick(event.currentTarget, {
-                  placeholder: `Choose ${label.toLowerCase()}`,
+                  placeholder: t("Choose {label}", { label: phrase }),
                   items: [
                     ...(!note && name !== "agents_folder"
-                      ? [{ id: "", label: "Vault root" }]
+                      ? [{ id: "", label: t("Vault root") }]
                       : note
-                        ? [{ id: "", label: "None" }]
+                        ? [{ id: "", label: t("None") }]
                         : []),
                     ...entries
                       .filter((entry) => (note ? !entry.is_dir && entry.path.endsWith(".md") : entry.is_dir))
@@ -186,31 +200,31 @@ function FolderField({
                 })
               }
             >
-              {path || (note ? "None" : "Vault root")}…
+              {path || (note ? t("None") : t("Vault root"))}…
             </Button>
             {!note && (
               <Button
                 variant="secondary"
                 disabled={actions.disabled}
-                aria-label={`Set path for ${label.toLowerCase()}`}
+                aria-label={t("Set path for {label}", { label: phrase })}
                 onClick={async (event) => {
                   const opener = event.currentTarget;
                   const next = await useUi.getState().askText({
-                    title: `Set ${label.toLowerCase()}`,
+                    title: t("Set {label}", { label: phrase }),
                     value: path,
-                    placeholder: "Vault-relative folder",
+                    placeholder: t("Vault-relative folder"),
                   });
                   if (next !== null) await actions.save({ [name]: next });
                   actions.restoreFocus(opener);
                 }}
               >
-                Set path…
+                {t("Set path…")}
               </Button>
             )}
           </>
         )}
         <IconButton
-          label={`Reset ${label}`}
+          label={t("Reset {label}", { label })}
           disabled={actions.disabled}
           onClick={() => void actions.save({ [name]: DEFAULT_VAULT_PREFS[name] })}
         >
@@ -220,27 +234,34 @@ function FolderField({
       {missing && (
         <div id={`${id}-missing`} className="vault-setting-notice">
           <Notice tone="warning">
-            Missing: <code>{path}</code>. Choose a replacement
-            {!note && (
-              <>
-                {" "}
-                or{" "}
-                <Button
-                  variant="secondary"
-                  disabled={actions.disabled}
-                  aria-label={`Create ${label.toLowerCase()}`}
-                  onClick={() =>
-                    void actions.run(async () => {
-                      await api.mkdir(path);
-                      if (actions.current()) await useVault.getState().refresh();
-                    })
-                  }
-                >
-                  Create folder
-                </Button>
-              </>
-            )}
-            .
+            {note
+              ? tx(
+                  "Missing: <code>{path}</code>. Choose a replacement.",
+                  { code: (text) => <code>{text}</code> },
+                  { path },
+                )
+              : tx(
+                  "Missing: <code>{path}</code>. Choose a replacement or <create>Create folder</create>.",
+                  {
+                    code: (text) => <code>{text}</code>,
+                    create: (text) => (
+                      <Button
+                        variant="secondary"
+                        disabled={actions.disabled}
+                        aria-label={t("Create {label}", { label: phrase })}
+                        onClick={() =>
+                          void actions.run(async () => {
+                            await api.mkdir(path);
+                            if (actions.current()) await useVault.getState().refresh();
+                          })
+                        }
+                      >
+                        {text}
+                      </Button>
+                    ),
+                  },
+                  { path },
+                )}
           </Notice>
         </div>
       )}
@@ -266,9 +287,12 @@ function PlanningTemplateRow({ actions, current }: { actions: FolderActions; cur
     actions.run(async () => {
       if (current && !inUse) {
         const ok = await useUi.getState().ask({
-          title: "Use the planning template for new daily notes?",
-          body: `Your current template “${current}” stays in the vault, unchanged. New daily notes start from the planning template instead.`,
-          confirmLabel: "Use the planning template",
+          title: t("Use the planning template for new daily notes?"),
+          body: t(
+            "Your current template “{current}” stays in the vault, unchanged. New daily notes start from the planning template instead.",
+            { current },
+          ),
+          confirmLabel: t("Use the planning template"),
         });
         if (!ok || !actions.current()) return;
       }
@@ -278,20 +302,22 @@ function PlanningTemplateRow({ actions, current }: { actions: FolderActions; cur
       setPlanningPath(path);
       useUi.getState().showMessage({
         text: created
-          ? `Created ${path} and made it the daily note template.`
-          : `${path} was already in the vault: it is kept as it is and is now the daily note template.`,
+          ? t("Created {path} and made it the daily note template.", { path })
+          : t("{path} was already in the vault: it is kept as it is and is now the daily note template.", { path }),
         tone: "info",
-        action: { label: "Open", run: () => void useWorkspace.getState().open(path, { newTab: true }) },
+        action: { label: t("Open"), run: () => void useWorkspace.getState().open(path, { newTab: true }) },
       });
     });
   return (
     <SettingRow
-      label="Planning template"
-      hint="A daily note with “Today”, “Notes” and “End of day” sections, which the ready-made workflows Morning plan and End of day fill in. Never overwrites a note."
+      label={t("Planning template")}
+      hint={t(
+        "A daily note with “Today”, “Notes” and “End of day” sections, which the ready-made workflows Morning plan and End of day fill in. Never overwrites a note.",
+      )}
       controlId={`${id}-planning`}
     >
       <Button id={`${id}-planning`} variant="secondary" disabled={actions.disabled || inUse} onClick={() => void use()}>
-        {inUse ? "Planning template in use" : "Use the planning template"}
+        {inUse ? t("Planning template in use") : t("Use the planning template")}
       </Button>
     </SettingRow>
   );
@@ -379,12 +405,16 @@ function FolderColors({ actions }: { actions: FolderActions }) {
         return (
           <li key={path}>
             <div className="vault-color-row">
-              <div className="vault-color-name" style={{ paddingInlineStart: Math.min(depth, 5) * 16 }}>
+              <div
+                className="vault-color-name"
+                data-user-content
+                style={{ paddingInlineStart: Math.min(depth, 5) * 16 }}
+              >
                 {hasChildren ? (
                   <Button
                     className="vault-color-toggle"
                     title={path}
-                    aria-label={`${open ? "Collapse" : "Expand"} ${path}`}
+                    aria-label={open ? t("Collapse {path}", { path }) : t("Expand {path}", { path })}
                     aria-expanded={open}
                     aria-controls={childId}
                     onClick={() => toggle(path)}
@@ -398,7 +428,7 @@ function FolderColors({ actions }: { actions: FolderActions }) {
                 )}
               </div>
               <ColorPicker
-                label={`Color for ${path}`}
+                label={t("Color for {path}", { path })}
                 value={pendingColor?.path === path ? pendingColor.color : (colors[path] ?? "")}
                 options={FOLDER_COLOR_OPTIONS}
                 disabled={actions.disabled}
@@ -416,22 +446,22 @@ function FolderColors({ actions }: { actions: FolderActions }) {
       });
   return (
     <SettingsGroup
-      title="Folder colors"
-      description="Vault-specific · Choose a color for each folder in the file tree."
+      title={t("Folder colors")}
+      description={t("Vault-specific · Choose a color for each folder in the file tree.")}
     >
       <TextField
-        label="Filter folders"
+        label={t("Filter folders")}
         value={query}
         onChange={(event) => {
           setQuery(event.target.value);
           setSearchCollapsed(new Set());
         }}
-        placeholder="Find a folder…"
+        placeholder={t("Find a folder…")}
       />
       <div className="vault-color-list">
-        <ul aria-label="Folder colors hierarchy">{renderFolders("", 0)}</ul>
-        {!children.size && <p className="mds-hint">Create a folder to assign it a color.</p>}
-        {!!children.size && !visible.size && <p className="mds-hint">No matching folders.</p>}
+        <ul aria-label={t("Folder colors hierarchy")}>{renderFolders("", 0)}</ul>
+        {!children.size && <p className="mds-hint">{t("Create a folder to assign it a color.")}</p>}
+        {!!children.size && !visible.size && <p className="mds-hint">{t("No matching folders.")}</p>}
       </div>
     </SettingsGroup>
   );
@@ -446,37 +476,43 @@ function VaultFolderContents({ root }: { root: string | null }) {
   return (
     <>
       {vault && (
-        <div className="vault-settings-identity">
+        <div className="vault-settings-identity" data-user-content>
           <SettingRow label={vault.name} hint={vault.root}>
             <Button
               variant="secondary"
               disabled={actions.busy}
               onClick={() => void revealInFinder("").catch(actions.report)}
             >
-              Reveal in Finder
+              {t("Reveal in Finder")}
             </Button>
           </SettingRow>
         </div>
       )}
       <SettingRow
-        label="Another vault"
-        hint="Any folder works, including an existing Obsidian vault. Recent vaults are in the menu under the vault name."
+        label={t("Another vault")}
+        hint={t(
+          "Any folder works, including an existing Obsidian vault. Recent vaults are in the menu under the vault name.",
+        )}
       >
         <Button
           variant="secondary"
           disabled={actions.busy}
           onClick={() => void openVaultFolder().catch(actions.report)}
         >
-          Open folder…
+          {t("Open folder…")}
         </Button>
         <Button variant="secondary" disabled={actions.busy} onClick={() => void createVault().catch(actions.report)}>
-          Create new…
+          {t("Create new…")}
         </Button>
       </SettingRow>
-      <p className="mds-hint vault-settings-note">Mosaic keeps its search index and bookmarks outside the vault.</p>
       <p className="mds-hint vault-settings-note">
-        Vault-specific · {vault?.name ?? "Open a vault first"}. Changing defaults never moves, deletes, or rewrites
-        existing files. Folder creation is always explicit.
+        {t("Mosaic keeps its search index and bookmarks outside the vault.")}
+      </p>
+      <p className="mds-hint vault-settings-note">
+        {t(
+          "Vault-specific · {vault}. Changing defaults never moves, deletes, or rewrites existing files. Folder creation is always explicit.",
+          { vault: vault?.name ?? t("Open a vault first") },
+        )}
       </p>
       {actions.error && (
         <div id={actions.errorId} className="vault-setting-notice">
@@ -489,9 +525,11 @@ function VaultFolderContents({ root }: { root: string | null }) {
                 onClick={async (event) => {
                   const opener = event.currentTarget;
                   const accepted = await useUi.getState().ask({
-                    title: "Repair vault preferences?",
-                    body: "Reset known vault preferences to defaults. Unknown fields, all files, permissions and template assignments are preserved. Newer-version settings cannot be downgraded.",
-                    confirmLabel: "Reset known preferences",
+                    title: t("Repair vault preferences?"),
+                    body: t(
+                      "Reset known vault preferences to defaults. Unknown fields, all files, permissions and template assignments are preserved. Newer-version settings cannot be downgraded.",
+                    ),
+                    confirmLabel: t("Reset known preferences"),
                   });
                   if (accepted)
                     await actions.run(async () => {
@@ -504,7 +542,7 @@ function VaultFolderContents({ root }: { root: string | null }) {
                   actions.restoreFocus(opener);
                 }}
               >
-                Repair…
+                {t("Repair…")}
               </Button>
             )}
           </Notice>
@@ -512,29 +550,35 @@ function VaultFolderContents({ root }: { root: string | null }) {
       )}
       {actions.busy && (
         <p className="mds-hint vault-settings-note" role="status">
-          Updating vault settings…
+          {t("Updating vault settings…")}
         </p>
       )}
-      <SettingsGroup title="Agents" description="Vault-specific · Agent discovery">
+      <SettingsGroup title={t("Agents")} description={t("Vault-specific · Agent discovery")}>
         <FolderField
           actions={actions}
           name="agents_folder"
-          label="Agents folder"
-          hint="Agent discovery and new workflows use this folder. Existing agents remain in their old folder; generated .claude/skills is separate."
+          label={t("Agents folder")}
+          hint={t(
+            "Agent discovery and new workflows use this folder. Existing agents remain in their old folder; generated .claude/skills is separate.",
+          )}
         />
       </SettingsGroup>
       <SettingsGroup
-        title="Daily notes"
-        description="Vault-specific · Optional dated notes for journaling and reflection. Planning stays in Board and Calendar."
+        title={t("Daily notes")}
+        description={t(
+          "Vault-specific · Optional dated notes for journaling and reflection. Planning stays in Board and Calendar.",
+        )}
       >
         <SettingRow
-          label="Enable daily notes"
-          hint="Show daily-note shortcuts and creation options. Existing notes remain accessible in Files and Search."
+          label={t("Enable daily notes")}
+          hint={t(
+            "Show daily-note shortcuts and creation options. Existing notes remain accessible in Files and Search.",
+          )}
           controlId={`${id}-daily`}
         >
           <Switch
             id={`${id}-daily`}
-            label="Enable daily notes"
+            label={t("Enable daily notes")}
             checked={preferences.daily_notes_enabled}
             disabled={actions.disabled}
             onCheckedChange={(checked) => void actions.save({ daily_notes_enabled: checked })}
@@ -545,20 +589,22 @@ function VaultFolderContents({ root }: { root: string | null }) {
             <FolderField
               actions={actions}
               name="daily_folder"
-              label="Daily notes folder"
-              hint="New daily notes go here. Older daily notes remain discoverable."
+              label={t("Daily notes folder")}
+              hint={t("New daily notes go here. Older daily notes remain discoverable.")}
             />
             <FolderField
               actions={actions}
               name="daily_template"
-              label="Daily note template"
+              label={t("Daily note template")}
               note
-              hint="New daily notes fill {{date}}, {{title}}, {{weekday}} and {{time}}. Date and title remain ISO dates."
+              hint={t(
+                "New daily notes fill {{date}}, {{title}}, {{weekday}} and {{time}}. Date and title remain ISO dates.",
+              )}
             />
             <PlanningTemplateRow actions={actions} current={preferences.daily_template} />
             <SettingRow
-              label="Daily file name"
-              hint="Applies to new notes. Existing files keep their names."
+              label={t("Daily file name")}
+              hint={t("Applies to new notes. Existing files keep their names.")}
               controlId={`${id}-format`}
             >
               <select
@@ -575,7 +621,7 @@ function VaultFolderContents({ root }: { root: string | null }) {
                 ))}
               </select>
               <IconButton
-                label="Reset Daily file name"
+                label={t("Reset Daily file name")}
                 disabled={actions.disabled}
                 onClick={() => void actions.save({ daily_format: DEFAULT_VAULT_PREFS.daily_format })}
               >
@@ -583,51 +629,54 @@ function VaultFolderContents({ root }: { root: string | null }) {
               </IconButton>
             </SettingRow>
             <p className="mds-hint">
-              Preview:{" "}
-              <code>{dailyPath(preferences.daily_folder, new Date(2026, 9, 8), preferences.daily_format)}</code>
+              {tx(
+                "Preview: <code>{dailyPath}</code>",
+                { code: (text) => <code>{text}</code> },
+                { dailyPath: dailyPath(preferences.daily_folder, new Date(2026, 9, 8), preferences.daily_format) },
+              )}
             </p>
           </>
         )}
       </SettingsGroup>
-      <SettingsGroup title="New notes" description="Vault-specific · Default destination">
+      <SettingsGroup title={t("New notes")} description={t("Vault-specific · Default destination")}>
         <FolderField
           actions={actions}
           name="new_note_location"
-          label="New notes go in"
+          label={t("New notes go in")}
           options={["current", "root", "folder"]}
-          hint="Explicit tree and New note dialog destinations take precedence."
+          hint={t("Explicit tree and New note dialog destinations take precedence.")}
         />
         {preferences.new_note_location === "folder" && (
-          <FolderField actions={actions} name="new_note_folder" label="New notes folder" />
+          <FolderField actions={actions} name="new_note_folder" label={t("New notes folder")} />
         )}
       </SettingsGroup>
-      <SettingsGroup title="Attachments" description="Vault-specific · Destination and visibility">
+      <SettingsGroup title={t("Attachments")} description={t("Vault-specific · Destination and visibility")}>
         <FolderField
           actions={actions}
           name="attachment_location"
-          label="New attachments go in"
+          label={t("New attachments go in")}
           options={["next-to-note", "folder"]}
-          hint="Pasted or inserted attachments only; existing files and tree imports are unchanged."
+          hint={t("Pasted or inserted attachments only; existing files and tree imports are unchanged.")}
         />
         {preferences.attachment_location === "folder" && (
-          <FolderField actions={actions} name="attachment_folder" label="Attachments folder" />
+          <FolderField actions={actions} name="attachment_folder" label={t("Attachments folder")} />
         )}
         <SettingRow
-          label="Show attachments in file tree"
-          hint="Images and PDFs stay in the vault and remain available from Note details when hidden."
+          label={t("Show attachments in file tree")}
+          hint={t("Images and PDFs stay in the vault and remain available from Note details when hidden.")}
           controlId={id}
           hintId={`${id}-hint`}
         >
           <Switch
             id={id}
-            label="Show attachments in file tree"
+            label={t("Show attachments in file tree")}
             aria-describedby={`${id}-hint${actions.error ? ` ${actions.errorId}` : ""}`}
             checked={preferences.show_attachments_in_tree}
             disabled={actions.disabled}
             onCheckedChange={(checked) => void actions.save({ show_attachments_in_tree: checked })}
           />
           <IconButton
-            label="Reset Show attachments in file tree"
+            label={t("Reset Show attachments in file tree")}
             disabled={actions.disabled}
             onClick={() =>
               void actions.save({ show_attachments_in_tree: DEFAULT_VAULT_PREFS.show_attachments_in_tree })
@@ -637,23 +686,25 @@ function VaultFolderContents({ root }: { root: string | null }) {
           </IconButton>
         </SettingRow>
       </SettingsGroup>
-      <SettingsGroup title="Hidden files" description="Vault-specific · File tree visibility">
+      <SettingsGroup title={t("Hidden files")} description={t("Vault-specific · File tree visibility")}>
         <SettingRow
-          label="Show hidden files and folders"
-          hint="Shows names starting with a dot, such as .claude, view-only. .git and Mosaic's own .mosaic stay hidden; agents never see hidden files."
+          label={t("Show hidden files and folders")}
+          hint={t(
+            "Shows names starting with a dot, such as .claude, view-only. .git and Mosaic's own .mosaic stay hidden; agents never see hidden files.",
+          )}
           controlId={hiddenId}
           hintId={`${hiddenId}-hint`}
         >
           <Switch
             id={hiddenId}
-            label="Show hidden files and folders"
+            label={t("Show hidden files and folders")}
             aria-describedby={`${hiddenId}-hint${actions.error ? ` ${actions.errorId}` : ""}`}
             checked={!!preferences.show_hidden_files}
             disabled={actions.disabled}
             onCheckedChange={(checked) => void actions.save({ show_hidden_files: checked })}
           />
           <IconButton
-            label="Reset Show hidden files and folders"
+            label={t("Reset Show hidden files and folders")}
             disabled={actions.disabled}
             onClick={() => void actions.save({ show_hidden_files: DEFAULT_VAULT_PREFS.show_hidden_files })}
           >
@@ -670,16 +721,19 @@ function VaultFolderContents({ root }: { root: string | null }) {
         onClick={async (event) => {
           const opener = event.currentTarget;
           const accepted = await useUi.getState().ask({
-            title: "Reset vault folders?",
-            body: `Resets creation and discovery defaults for ${vault?.name}. Existing files, template assignments, permissions and history are kept.`,
-            confirmLabel: "Reset section",
+            title: t("Reset vault folders?"),
+            body: t(
+              "Resets creation and discovery defaults for {value}. Existing files, template assignments, permissions and history are kept.",
+              { value: vault?.name },
+            ),
+            confirmLabel: t("Reset section"),
           });
           if (accepted)
             await actions.save(Object.fromEntries(FOLDER_KEYS.map((key) => [key, DEFAULT_VAULT_PREFS[key]])));
           actions.restoreFocus(opener);
         }}
       >
-        Reset vault folders…
+        {t("Reset vault folders…")}
       </Button>
     </>
   );
@@ -688,7 +742,7 @@ function VaultFolderContents({ root }: { root: string | null }) {
 export function VaultFoldersSettings() {
   const root = useVaultPreferences((s) => s.root);
   return (
-    <DesignSystemScope className="vault-folders-settings" role="group" aria-label="Vault folder preferences">
+    <DesignSystemScope className="vault-folders-settings" role="group" aria-label={t("Vault folder preferences")}>
       <VaultFolderContents key={root} root={root} />
     </DesignSystemScope>
   );

@@ -1,10 +1,11 @@
 import type { QueryRow, TaskRow } from "../ipc/types";
+/** The workflow states a task's annotation can name (the Board's column titles are in planner/plannerModel.ts). */
 export const WORKFLOW_STATES = [
-  { id: "new", title: "New" },
-  { id: "blocked", title: "Blocked" },
-  { id: "in-progress", title: "In progress" },
-  { id: "in-qa", title: "In QA" },
-  { id: "done", title: "Done" },
+  { id: "new" },
+  { id: "blocked" },
+  { id: "in-progress" },
+  { id: "in-qa" },
+  { id: "done" },
 ] as const;
 export type WorkflowState = (typeof WORKFLOW_STATES)[number]["id"];
 export type BoardTask = QueryRow & { task: TaskRow };

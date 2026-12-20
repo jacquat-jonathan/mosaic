@@ -5,6 +5,7 @@ import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./statusMessage.css";
+import { t } from "../i18n";
 
 const CLOSE_MS = 8000;
 
@@ -72,7 +73,7 @@ export function StatusMessage() {
           </Button>
         )}
         {message && (
-          <IconButton label="Dismiss message" onClick={close}>
+          <IconButton label={t("Dismiss message")} onClick={close}>
             <X />
           </IconButton>
         )}

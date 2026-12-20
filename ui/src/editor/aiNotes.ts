@@ -14,6 +14,7 @@ import { type MenuItem, useUi } from "../state/ui";
 import { useWorkspace } from "../state/workspace";
 import { splitFrontmatter } from "../markdownSource";
 import { editorButton, editorScope } from "./designSystemDom";
+import { t } from "../i18n";
 
 let botSvg: string | null = null;
 const botIcon = () => (botSvg ??= renderToStaticMarkup(createElement(Bot, { size: 14, "aria-hidden": true })));
@@ -39,9 +40,9 @@ export async function editAiNoteAt(view: EditorView, from: number): Promise<void
   const before = noteLineAt(view, from);
   if (!before) return;
   const text = await useUi.getState().askText({
-    title: "Note for the AI",
+    title: t("Note for the AI"),
     value: before.text,
-    placeholder: "What should the AI change here? E.g. make this shorter",
+    placeholder: t("What should the AI change here? E.g. make this shorter"),
   });
   if (text === null || !view.dom.isConnected) return;
   // The note where it is now: the prompt is modal, but the file can change on disk meanwhile.
@@ -93,15 +94,15 @@ export class AiNoteWidget extends WidgetType {
   toDOM(view: EditorView) {
     const dom = editorScope(document.createElement("div"));
     dom.className += this.selected ? " cm-ai-note cm-ai-note-selected" : " cm-ai-note";
-    if (this.selected) dom.title = "Selected: press Backspace or Delete again to remove this note for the AI";
+    if (this.selected) dom.title = t("Selected: press Backspace or Delete again to remove this note for the AI");
     dom.setAttribute("role", "note");
-    dom.setAttribute("aria-label", `Note for the AI: ${this.text}`);
+    dom.setAttribute("aria-label", t("Note for the AI: {text}", { text: this.text }));
     const icon = document.createElement("span");
     icon.innerHTML = botIcon();
     icon.style.display = "contents";
     const label = document.createElement("span");
     label.className = "cm-ai-note-label";
-    label.textContent = "Note for the AI:";
+    label.textContent = t("Note for the AI:");
     const text = document.createElement("span");
     text.className = "cm-ai-note-text";
     text.textContent = this.text;
@@ -121,8 +122,8 @@ export class AiNoteWidget extends WidgetType {
       icon,
       label,
       text,
-      button("Edit", "Edit this note for the AI", (from) => void editAiNoteAt(view, from)),
-      button("Remove", "Remove this note for the AI", (from) => removeAiNoteAt(view, from)),
+      button(t("Edit"), t("Edit this note for the AI"), (from) => void editAiNoteAt(view, from)),
+      button(t("Remove"), t("Remove this note for the AI"), (from) => removeAiNoteAt(view, from)),
     );
     return dom;
   }
@@ -155,7 +156,7 @@ export function addAiNote(view: EditorView): boolean {
   const at = aiNoteTarget(view.state, view.state.selection.main.from);
   if (at === null) {
     useUi.getState().showMessage({
-      text: "Put the cursor in a paragraph, list or heading to leave a note for the AI about it.",
+      text: t("Put the cursor in a paragraph, list or heading to leave a note for the AI about it."),
       tone: "info",
     });
     return false;
@@ -164,9 +165,9 @@ export function addAiNote(view: EditorView): boolean {
   void useUi
     .getState()
     .askText({
-      title: "Note for the AI",
+      title: t("Note for the AI"),
       value: "",
-      placeholder: "What should the AI change here? E.g. make this shorter",
+      placeholder: t("What should the AI change here? E.g. make this shorter"),
     })
     .then((text) => {
       if (text === null || !view.dom.isConnected) return;
@@ -209,7 +210,7 @@ export function aiNotesMenu(view: EditorView, path: string): MenuItem[] {
   return [
     ...notes.map((n) => ({
       label: n.text.length > 60 ? `${n.text.slice(0, 59)}…` : n.text,
-      detail: n.about ? `Above “${n.about.slice(0, 48)}”` : `Line ${n.line}`,
+      detail: n.about ? t("Above “{slice}”", { slice: n.about.slice(0, 48) }) : t("Line {line}", { line: n.line }),
       action: () => showNote(view, n.from, n.to),
     })),
     { label: "", separator: true },
@@ -219,13 +220,13 @@ export function aiNotesMenu(view: EditorView, path: string): MenuItem[] {
       ? []
       : [
           {
-            label: "Ask AI to apply them…",
+            label: t("Ask AI to apply them…"),
             icon: createElement(Bot, { size: 14 }),
             action: () => void askAiToApplyNotes(path, view.state.doc.toString()),
           },
         ]),
     {
-      label: "Remove all notes for AI",
+      label: t("Remove all notes for AI"),
       danger: true,
       action: () => {
         const now = view.state.doc;

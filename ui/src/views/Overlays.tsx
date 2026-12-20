@@ -6,6 +6,7 @@ import { useVault } from "../state/vault";
 import { Button, Dialog, IconButton, Notice, TextField } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./errorToast.css";
+import { t } from "../i18n";
 
 export { ContextMenu } from "./ContextMenu";
 
@@ -14,6 +15,7 @@ export function ConfirmDialog() {
   // Close the modal before promise continuations restore their explicit opener (Safari).
   const answer = (value: boolean) => flushSync(() => useUi.getState().answer(value));
   const okRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   if (!c) return null;
   return (
     <DesignSystemScope>
@@ -21,11 +23,13 @@ export function ConfirmDialog() {
         open
         title={c.title}
         description={c.body}
-        initialFocusRef={okRef}
+        initialFocusRef={c.cancelByDefault ? cancelRef : okRef}
         onClose={() => answer(false)}
         actions={
           <>
-            <Button onClick={() => answer(false)}>Cancel</Button>
+            <Button ref={cancelRef} onClick={() => answer(false)}>
+              {c.cancelLabel ?? t("Cancel")}
+            </Button>
             <Button ref={okRef} variant={c.danger ? "danger" : "secondary"} onClick={() => answer(true)}>
               {c.confirmLabel}
             </Button>
@@ -73,7 +77,7 @@ export function ErrorToast() {
       <Notice tone="error" role="alert">
         <span>{error}</span>
         <IconButton
-          label="Dismiss error"
+          label={t("Dismiss error")}
           onClick={(event) => {
             event.stopPropagation();
             dismiss();
@@ -104,9 +108,9 @@ export function PromptDialog() {
         onClose={() => answer(null)}
         actions={
           <>
-            <Button onClick={() => answer(null)}>Cancel</Button>
+            <Button onClick={() => answer(null)}>{t("Cancel")}</Button>
             <Button variant="secondary" type="submit" form="mosaic-prompt-form">
-              OK
+              {t("OK")}
             </Button>
           </>
         }

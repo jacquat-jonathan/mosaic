@@ -7,6 +7,7 @@ import { api } from "../ipc/api";
 import { errorMessage } from "../ipc/types";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./captureWindow.css";
+import { t, tc } from "../i18n";
 
 /** How long "Added to …" shows before the window goes away. */
 export const CONFIRM_MS = 700;
@@ -74,8 +75,8 @@ export function CaptureWindow({ now = () => new Date() }: { now?: () => Date }) 
       <textarea
         ref={input}
         className="mds-input capture-text"
-        aria-label="Thought to capture"
-        placeholder={target === "task" ? "New task (first line is the title)" : "Capture a thought…"}
+        aria-label={t("Thought to capture")}
+        placeholder={target === "task" ? t("New task (first line is the title)") : t("Capture a thought…")}
         value={text}
         // Not `disabled`: that would take the focus, and the keys with it, away from the form.
         readOnly={saving}
@@ -85,9 +86,17 @@ export function CaptureWindow({ now = () => new Date() }: { now?: () => Date }) 
         }}
       />
       <div className="capture-footer">
-        <SegmentedControl label="Capture to" value={target} options={CAPTURE_TARGETS} onChange={pick} />
-        <span className="mds-hint capture-keys" title="↵ save · ⇧↵ new line · ⌘1–3 where it goes · esc close">
-          ↵ save · ⌘1–3 where · esc close
+        <SegmentedControl
+          label={t("Capture to")}
+          value={target}
+          options={CAPTURE_TARGETS.map((target) => ({ ...target, label: t(target.label) }))}
+          onChange={pick}
+        />
+        <span
+          className="mds-hint capture-keys"
+          title={tc("keyboard hint", "↵ save · ⇧↵ new line · ⌘1–3 where it goes · esc close")}
+        >
+          {tc("keyboard hint", "↵ save · ⌘1–3 where · esc close")}
         </span>
       </div>
       {notice && <Notice tone={notice.tone}>{notice.text}</Notice>}

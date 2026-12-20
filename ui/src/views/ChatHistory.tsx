@@ -2,26 +2,27 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { Ellipsis } from "lucide-react";
 import { Badge, Button, IconButton, Notice } from "../design-system/components";
 import { errorMessage } from "../ipc/types";
-import { useChat, chatGroup } from "../state/chat";
+import { useChat, chatGroup, CHAT_GROUPS, type ChatGroup } from "../state/chat";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { viewPath } from "./specialTabs";
 import "./chatHistory.css";
+import { msg, t, type MessageKey } from "../i18n";
 
 export function ChatHistoryPage() {
   const root = useChat((state) => state.root);
   const firstAction = useRef<HTMLButtonElement>(null);
   return (
-    <DesignSystemScope className="workspace-page chats-page" role="group" aria-label="Chats list">
+    <DesignSystemScope className="workspace-page chats-page" role="group" aria-label={t("Chats list")}>
       <header className="chats-heading">
         <div>
-          <h1>Chats</h1>
-          <p className="mds-hint">Your saved conversations, newest first.</p>
+          <h1>{t("Chats")}</h1>
+          <p className="mds-hint">{t("Your saved conversations, newest first.")}</p>
         </div>
         <Button ref={firstAction} variant="secondary" disabled={!root} onClick={() => useUi.getState().showChat()}>
-          New chat
+          {t("New chat")}
         </Button>
       </header>
       <ChatRows key={root} fallback={firstAction} />
@@ -38,16 +39,22 @@ export function ChatList({
   const root = useChat((state) => state.root);
   if (inheritScope)
     return (
-      <div className="chat-history-list" role="group" aria-label="Saved chats">
+      <div className="chat-history-list" role="group" aria-label={t("Saved chats")}>
         <ChatRows key={root} fallback={fallback} />
       </div>
     );
   return (
-    <DesignSystemScope className="chat-history-list" role="group" aria-label="Saved chats">
+    <DesignSystemScope className="chat-history-list" role="group" aria-label={t("Saved chats")}>
       <ChatRows key={root} fallback={fallback} />
     </DesignSystemScope>
   );
 }
+const GROUP_LABELS: Record<ChatGroup, MessageKey> = {
+  today: msg("Today"),
+  week: msg("Previous 7 days"),
+  older: msg("Older"),
+};
+
 function ChatRows({ fallback }: { fallback?: RefObject<HTMLButtonElement | null> }) {
   const root = useChat((state) => state.root);
   const chats = useChat((state) => state.chats);
@@ -88,22 +95,22 @@ function ChatRows({ fallback }: { fallback?: RefObject<HTMLButtonElement | null>
   return (
     <div className="chat-history-rows" ref={scope}>
       {(storageError || error) && <Notice tone="error">{error || storageError}</Notice>}
-      {!Object.keys(chats).length && <Notice>Your saved conversations appear here.</Notice>}
-      {["Today", "Previous 7 days", "Older"].map((group) => {
+      {!Object.keys(chats).length && <Notice>{t("Your saved conversations appear here.")}</Notice>}
+      {CHAT_GROUPS.map((group) => {
         const list = Object.values(chats)
           .filter((chat) => chatGroup(chat.updated) === group)
           .sort((a, b) => b.updated - a.updated);
         return list.length ? (
-          <details key={group} open={group !== "Older"}>
-            <summary>{group}</summary>
+          <details key={group} open={group !== "older"}>
+            <summary>{t(GROUP_LABELS[group])}</summary>
             {list.map((chat) => {
               const status =
                 chat.run !== null
-                  ? "Running"
+                  ? t("Running")
                   : chat.items.at(-1)?.kind === "error"
-                    ? "Failed"
+                    ? t("Failed")
                     : chat.noMosaic
-                      ? "Tools disconnected"
+                      ? t("Tools disconnected")
                       : null;
               return (
                 <div className="chat-history-row" key={chat.id}>
@@ -120,7 +127,7 @@ function ChatRows({ fallback }: { fallback?: RefObject<HTMLButtonElement | null>
                     {status && <Badge>{status}</Badge>}
                   </Button>
                   <IconButton
-                    label={`Actions for ${chat.title}`}
+                    label={t("Actions for {title}", { title: chat.title })}
                     disabled={busy || !root}
                     onClick={(event) => {
                       if (!current()) return;
@@ -131,25 +138,25 @@ function ChatRows({ fallback }: { fallback?: RefObject<HTMLButtonElement | null>
                         bounds.bottom,
                         [
                           {
-                            label: "Rename",
+                            label: t("Rename"),
                             action: () =>
                               void act(chat.id, async () => {
                                 const title = await useUi
                                   .getState()
-                                  .askText({ title: "Rename chat", value: chat.title });
+                                  .askText({ title: t("Rename chat"), value: chat.title });
                                 if (current() && useChat.getState().chats[chat.id] && title?.trim())
                                   useChat.getState().update(chat.id, { title: title.trim() });
                               }),
                           },
                           {
-                            label: "Delete chat",
+                            label: t("Delete chat"),
                             danger: true,
                             action: () =>
                               void act(chat.id, async () => {
                                 const accepted = await useUi.getState().ask({
-                                  title: "Delete chat?",
+                                  title: t("Delete chat?"),
                                   body: chat.title,
-                                  confirmLabel: "Delete",
+                                  confirmLabel: t("Delete"),
                                   danger: true,
                                 });
                                 if (!accepted || !current() || !useChat.getState().chats[chat.id]) return;

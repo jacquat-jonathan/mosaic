@@ -57,7 +57,7 @@ const TYPES = {
 };
 
 /** A static server for a built `dist` (unknown paths get index.html, like the app's own routing). */
-function serve(dir) {
+export function serve(dir) {
   const server = createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     let file = join(dir, path);

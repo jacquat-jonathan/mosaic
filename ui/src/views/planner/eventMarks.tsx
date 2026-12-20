@@ -1,6 +1,7 @@
 import { CloudOff } from "lucide-react";
 import { createContext } from "react";
 import type { EventOccurrence } from "../../ipc/types";
+import { t } from "../../i18n";
 
 /** What the grid marks on a synced event, from what calendar sync knows of it. */
 export interface EventMark {
@@ -21,7 +22,7 @@ export const EventMarks = createContext<(seriesId: string) => EventMark | null>(
 
 /** An item's spoken name with what its mark says. */
 export function markedLabel(label: string, mark: EventMark | null): string {
-  return mark?.unsent ? `${label}. Not sent: the calendar service can't take this change` : label;
+  return mark?.unsent ? t("{label}. Not sent: the calendar service can't take this change", { label }) : label;
 }
 
 /** A small mark on an event whose change the calendar service can't take. */

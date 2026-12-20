@@ -10,7 +10,8 @@ export class ErrorBoundary extends Component<
     children: ReactNode;
     fallback(error: Error, reset: () => void): ReactNode;
     resetKey?: unknown;
-    label?: string;
+    /** What failed, for the console (not shown). */
+    logName?: string;
   },
   { error: Error | null; key: unknown }
 > {
@@ -25,7 +26,7 @@ export class ErrorBoundary extends Component<
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
-    console.error(`Mosaic: ${this.props.label ?? "view"} failed to render`, error, info.componentStack);
+    console.error(`Mosaic: ${this.props.logName ?? "view"} failed to render`, error, info.componentStack);
   }
 
   reset = () => this.setState({ error: null });

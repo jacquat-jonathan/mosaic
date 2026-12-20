@@ -57,6 +57,8 @@ import {
   visibleDays,
   withResizes,
 } from "./calendarModel";
+import { t, tc, tn } from "../../i18n";
+import { date as formatDate } from "../../i18n/format";
 
 const emptyOverlay: CalendarOverlayRange = { subscriptions: [], occurrences: [] };
 type EditorState = {
@@ -253,8 +255,14 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
     if (info.times_only && (change === "delete" || occurrence.recurring)) return false;
     setActionError(
       info.times_only
-        ? `“${occurrence.title}” can't be moved here because ${info.read_only_explanation ?? "its times are fixed"}.`
-        : `“${occurrence.title}” can't be changed here because ${info.read_only_explanation ?? "it is read-only in Mosaic"}.`,
+        ? t("“{title}” can't be moved here because {value}.", {
+            title: occurrence.title,
+            value: info.read_only_explanation ?? tc("why an event can't be moved", "its times are fixed"),
+          })
+        : t("“{title}” can't be changed here because {value}.", {
+            title: occurrence.title,
+            value: info.read_only_explanation ?? tc("why an event can't be changed", "it is read-only in Mosaic"),
+          }),
     );
     return true;
   };
@@ -274,10 +282,13 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
   const showDay = (day: string) => setAnchor(atNoon(new Date(`${day}T12:00:00`)));
   const title =
     mode === "month"
-      ? anchor.toLocaleDateString(undefined, { month: "long", year: "numeric" })
+      ? formatDate(anchor, { month: "long", year: "numeric" })
       : mode === "day"
-        ? anchor.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })
-        : `${days[0].toLocaleDateString(undefined, { day: "numeric", month: "short" })} – ${days.at(-1)!.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`;
+        ? formatDate(anchor, { weekday: "long", day: "numeric", month: "long", year: "numeric" })
+        : tc("date range", "{from} – {to}", {
+            from: formatDate(days[0], { day: "numeric", month: "short" }),
+            to: formatDate(days.at(-1)!, { day: "numeric", month: "short", year: "numeric" }),
+          });
   /** The open event editor's unsaved edits, asked about before the editor is replaced or closed. */
   const editorDraft = useRef<EventDraft | null>(null);
   const leaveEditor = () => editorDraft.current?.leave() ?? Promise.resolve(true);
@@ -555,7 +566,9 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
         // It may be a read-only synced event: nothing is archived on a guess.
         if (current())
           setActionError(
-            `“${occurrence.title}” wasn't deleted: Mosaic couldn't read whether it can be changed here. Try again.`,
+            t("“{title}” wasn't deleted: Mosaic couldn't read whether it can be changed here. Try again.", {
+              title: occurrence.title,
+            }),
           );
         return false;
       }
@@ -576,7 +589,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
     const valid = () => current() && version === importGeneration.current;
     setPreviewing(true);
     try {
-      if (file.size > 10 * 1024 * 1024) throw new Error("iCalendar files must be 10 MB or smaller");
+      if (file.size > 10 * 1024 * 1024) throw new Error(t("iCalendar files must be 10 MB or smaller"));
       const content = await file.text();
       if (!valid()) return;
       const preview = await api.previewPlannerIcal(content, "ics-file", timezone);
@@ -600,7 +613,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
         const { save } = await import("@tauri-apps/plugin-dialog");
         if (!current()) return;
         const path = await save({
-          title: "Export Mosaic calendar",
+          title: t("Export Mosaic calendar"),
           defaultPath: "mosaic-calendar.ics",
           filters: [{ name: "iCalendar", extensions: ["ics"] }],
         });
@@ -671,7 +684,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
       <DesignSystemScope
         as="main"
         className="planner-calendar calendar-design"
-        aria-label="Calendar"
+        aria-label={t("Calendar")}
         onClickCapture={(event) => {
           const target = (event.target as HTMLElement).closest<HTMLElement>('button,[role="button"]');
           if (target) editorReturn.current = target;
@@ -687,13 +700,13 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
         }}
       >
         <Toolbar>
-          <Button className="icon" aria-label="Previous period" onClick={() => step(-1)}>
+          <Button className="icon" aria-label={t("Previous period")} onClick={() => step(-1)}>
             <ChevronLeft size={16} />
           </Button>
-          <Button className="icon" aria-label="Next period" onClick={() => step(1)}>
+          <Button className="icon" aria-label={t("Next period")} onClick={() => step(1)}>
             <ChevronRight size={16} />
           </Button>
-          <Button onClick={() => setAnchor(atNoon(new Date()))}>Today</Button>
+          <Button onClick={() => setAnchor(atNoon(new Date()))}>{t("Today")}</Button>
           <h2 className="calendar-title">{title}</h2>
           <span className="spacer" />
           {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
@@ -704,7 +717,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
             onToggle={(event) => setCalendarsOpen(event.currentTarget.open)}
             onKeyDown={calendarsOpen ? dismissOnEscape : undefined}
           >
-            <summary ref={calendarsSummary}>Calendars</summary>
+            <summary ref={calendarsSummary}>{t("Calendars")}</summary>
             <div>
               <label>
                 <input
@@ -712,7 +725,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                   checked={show.events}
                   onChange={(event) => setShow((value) => ({ ...value, events: event.target.checked }))}
                 />{" "}
-                Local events
+                {t("Local events")}
               </label>
               <label>
                 <input
@@ -720,7 +733,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                   checked={show.sessions}
                   onChange={(event) => setShow((value) => ({ ...value, sessions: event.target.checked }))}
                 />{" "}
-                Work sessions
+                {t("Work sessions")}
               </label>
               <label>
                 <input
@@ -728,7 +741,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                   checked={show.due}
                   onChange={(event) => setShow((value) => ({ ...value, due: event.target.checked }))}
                 />{" "}
-                Due dates
+                {t("Due dates")}
               </label>
               {overlay.subscriptions.map((item) => (
                 <label key={item.id}>
@@ -741,12 +754,12 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                 </label>
               ))}
               <Button onClick={(event) => openFromCalendars(event.currentTarget, setArchivesOpen)}>
-                Archived local events…
+                {t("Archived local events…")}
               </Button>
               <Button onClick={(event) => openFromCalendars(event.currentTarget, setSourcesOpen)}>
-                Manage subscriptions…
+                {t("Manage subscriptions…")}
               </Button>
-              <Button onClick={() => useUi.getState().openSettings("accounts")}>Calendar accounts…</Button>
+              <Button onClick={() => useUi.getState().openSettings("accounts")}>{t("Calendar accounts…")}</Button>
             </div>
           </details>
           <input
@@ -759,11 +772,15 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
               if (file) void chooseIcal(file);
             }}
           />
-          <Button disabled={previewing} aria-label="Import iCalendar file" onClick={() => importInput.current?.click()}>
-            <Upload size={14} /> {previewing ? "Reading…" : "Import"}
+          <Button
+            disabled={previewing}
+            aria-label={t("Import iCalendar file")}
+            onClick={() => importInput.current?.click()}
+          >
+            <Upload size={14} /> {previewing ? t("Reading…") : t("Import")}
           </Button>
-          <Button aria-label="Export iCalendar file" onClick={() => void exportIcal()}>
-            <Download size={14} /> Export
+          <Button aria-label={t("Export iCalendar file")} onClick={() => void exportIcal()}>
+            <Download size={14} /> {t("Export")}
           </Button>
           <Button
             onClick={() => {
@@ -771,23 +788,23 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
               void newEvent();
             }}
           >
-            New event
+            {t("New event")}
           </Button>
           <Button
             className="icon"
-            aria-label="Refresh calendar"
+            aria-label={t("Refresh calendar")}
             disabled={loading}
             onClick={() => void refreshSubscriptions(true)}
           >
             <RefreshCw size={15} />
           </Button>
           <SegmentedControl<CalendarMode>
-            label="Calendar view"
+            label={t("Calendar view")}
             value={mode}
             options={[
-              { value: "month", label: "Month" },
-              { value: "week", label: "Week" },
-              { value: "day", label: "Day" },
+              { value: "month", label: t("Month") },
+              { value: "week", label: t("Week") },
+              { value: "day", label: t("Day") },
             ]}
             onChange={setMode}
           />
@@ -802,26 +819,32 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                 void load();
               }}
             >
-              Retry calendar
+              {t("Retry calendar")}
             </Button>
           </Notice>
         )}
         {actionError && (
           <Notice tone="error">
             {actionError}
-            <Button onClick={() => setActionError(null)}>Dismiss</Button>
+            <Button onClick={() => setActionError(null)}>{t("Dismiss")}</Button>
           </Notice>
         )}
         {sync.attention.map((text) => (
           <Notice key={text} tone="warning">
             {text}
-            <Button onClick={() => useUi.getState().openSettings("accounts")}>Open Calendar accounts</Button>
+            <Button onClick={() => useUi.getState().openSettings("accounts")}>{t("Open Calendar accounts")}</Button>
           </Notice>
         ))}
         {!!loadedData.skipped?.length && (
           <Notice tone="warning">
-            {loadedData.skipped.length === 1 ? "1 event can't" : `${loadedData.skipped.length} events can't`} be shown
-            here: {loadedData.skipped.map((item) => `${item.title} (${item.reason})`).join("; ")}
+            {tn(
+              loadedData.skipped.length,
+              "1 event can't be shown here: {list}",
+              "{count} events can't be shown here: {list}",
+              {
+                list: loadedData.skipped.map((item) => `${item.title} (${item.reason})`).join("; "),
+              },
+            )}
           </Notice>
         )}
         {overlay.subscriptions
@@ -829,12 +852,12 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
           .map((item) => (
             <Notice key={item.id} tone="warning">
               {item.name}: {item.last_error}
-              <Button onClick={() => setSourcesOpen(true)}>Manage calendars</Button>
+              <Button onClick={() => setSourcesOpen(true)}>{t("Manage calendars")}</Button>
             </Notice>
           ))}
         {weekendDays.some((date) => itemsOnDay(selectedData, overlay.occurrences, show, isoDay(date))) && (
           <p className="calendar-weekend-items">
-            On the weekend:
+            {t("On the weekend:")}
             {weekendDays.map((date) => {
               const day = isoDay(date),
                 count = itemsOnDay(selectedData, overlay.occurrences, show, day);
@@ -847,8 +870,10 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                     setMode("day");
                   }}
                 >
-                  {date.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} ·{" "}
-                  {count === 1 ? "1 item" : `${count} items`}
+                  {tc("day and count", "{day} · {items}", {
+                    day: formatDate(date, { weekday: "short", day: "numeric", month: "short" }),
+                    items: tn(count, "1 item", "{count} items"),
+                  })}
                 </button>
               ) : null;
             })}
@@ -856,7 +881,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
         )}
         {loading && !data && (
           <p className="mds-hint calendar-loading" role="status">
-            Loading planner calendar…
+            {t("Loading planner calendar…")}
           </p>
         )}
         <EventMarks.Provider value={sync.mark}>
@@ -1058,7 +1083,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
             const info = sync.info(event.series_id ?? event.id);
             // Archiving, Trash and restoring are allowed where only the times are fixed.
             return info?.read_only && !info.times_only
-              ? (info.read_only_explanation ?? "it is read-only in Mosaic")
+              ? (info.read_only_explanation ?? tc("why an event can't be changed", "it is read-only in Mosaic"))
               : null;
           }}
           onClose={() => setArchivesOpen(false)}

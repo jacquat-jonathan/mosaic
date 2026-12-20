@@ -9,14 +9,20 @@ import { useUi } from "./ui";
 import { useWorkspace } from "./workspace";
 import { FLUSH_MS, unsavedPaths } from "./buffers";
 import { isNoteWindow, useNoteWindows } from "../noteWindow";
+import { msg, t, tn, type MessageKey } from "../i18n";
 
-/** Quitting the app, switching vaults, or closing a note's own window. */
-export type Leaving = "quit" | "switch" | "window";
+/** Quitting the app, switching vaults, closing a note's own window, or reloading for a new language. */
+export type Leaving = "quit" | "switch" | "window" | "language";
 
-const LEAVING: Record<Leaving, { lost: string; confirm: string }> = {
-  quit: { lost: "If you quit now,", confirm: "Quit anyway" },
-  switch: { lost: "If you switch vaults now,", confirm: "Switch anyway" },
-  window: { lost: "If you close this window now,", confirm: "Close anyway" },
+const LEAVING: Record<Leaving, { lost: MessageKey; confirm: MessageKey; keep?: MessageKey }> = {
+  quit: { lost: msg("If you quit now, they will be lost."), confirm: msg("Quit anyway") },
+  switch: { lost: msg("If you switch vaults now, they will be lost."), confirm: msg("Switch anyway") },
+  window: { lost: msg("If you close this window now, they will be lost."), confirm: msg("Close anyway") },
+  language: {
+    lost: msg("If you change the language now, they will be lost."),
+    confirm: msg("Change anyway"),
+    keep: msg("Keep editing"),
+  },
 };
 
 /** Saves what can be saved (waiting at most `FLUSH_MS`), then asks about the rest. False: stay. */
@@ -38,14 +44,24 @@ export async function leaveWorkspace(leaving: Leaving): Promise<boolean> {
   // The question is in this window: a note window behind the others comes forward with it.
   if (isNoteWindow()) void api.raiseWindow().catch(() => {});
   const names = unsaved.map((path) => `“${path.split("/").pop()}”`);
-  const listed = names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
+  const listed =
+    names.length > 3
+      ? tn(names.length - 3, "{list} and {count} more", "{list} and {count} more", {
+          list: names.slice(0, 3).join(", "),
+        })
+      : names.join(", ");
+  const { lost, confirm, keep } = LEAVING[leaving];
   const discard = await useUi.getState().ask({
-    title: unsaved.length === 1 ? "A note couldn't be saved" : `${unsaved.length} notes couldn't be saved`,
-    body: `${listed} ${unsaved.length === 1 ? "has" : "have"} changes that aren't saved (a conflict, an error or an unavailable vault). ${
-      LEAVING[leaving].lost
-    } they will be lost.`,
-    confirmLabel: LEAVING[leaving].confirm,
+    title: tn(unsaved.length, "A note couldn't be saved", "{count} notes couldn't be saved"),
+    body: `${tn(
+      unsaved.length,
+      "{list} has changes that aren't saved (a conflict, an error or an unavailable vault).",
+      "{list} have changes that aren't saved (a conflict, an error or an unavailable vault).",
+      { list: listed },
+    )} ${t(lost)}`,
+    confirmLabel: t(confirm),
     danger: true,
+    ...(keep && { cancelLabel: t(keep), cancelByDefault: true }),
   });
   // Knowingly dropped: not offered back the next time the vault opens.
   if (discard) forgetJournaled(unsaved);

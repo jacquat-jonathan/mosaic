@@ -64,6 +64,7 @@ import { undoLastTrash } from "../trashUndo";
 import { FOLDER_COLOR_OPTIONS, IconButton } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./fileTree.css";
+import { t, tn } from "../i18n";
 
 const DRAG_TYPE = "application/x-mosaic-path";
 
@@ -110,17 +111,17 @@ const OPEN_ON_HOVER_MS = 600;
 export function FileTreeToolbar() {
   const dailyNotes = useVaultPreferences((s) => s.value.daily_notes_enabled);
   return (
-    <DesignSystemScope className="tree-toolbar" role="toolbar" aria-label="Files actions">
+    <DesignSystemScope className="tree-toolbar" role="toolbar" aria-label={t("Files actions")}>
       <IconButton
-        label="New note"
-        title={`New note (${shortcutOf("new-note")})`}
+        label={t("New note")}
+        title={t("New note ({shortcut})", { shortcut: shortcutOf("new-note") })}
         onClick={() => void newNote(newNoteDir())}
       >
         <FilePlus aria-hidden="true" />
       </IconButton>
       <IconButton
-        label="New…"
-        title="New diagram, drawing, chart or graph"
+        label={t("New…")}
+        title={t("New diagram, drawing, chart or graph")}
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
           useUi.getState().showMenu(
@@ -134,16 +135,16 @@ export function FileTreeToolbar() {
         <Shapes aria-hidden="true" />
       </IconButton>
       <IconButton
-        label="New folder"
-        title={`New folder (${shortcutOf("new-folder")})`}
+        label={t("New folder")}
+        title={t("New folder ({shortcut})", { shortcut: shortcutOf("new-folder") })}
         onClick={() => void useVault.getState().newFolder("")}
       >
         <FolderPlus aria-hidden="true" />
       </IconButton>
       {dailyNotes && (
         <IconButton
-          label="Today's note"
-          title={`Open today's daily note (${shortcutOf("daily-note")})`}
+          label={t("Today's note")}
+          title={t("Open today's daily note ({shortcut})", { shortcut: shortcutOf("daily-note") })}
           onClick={() => void openDailyNote()}
         >
           <CalendarDays aria-hidden="true" />
@@ -151,8 +152,8 @@ export function FileTreeToolbar() {
       )}
       <span className="spacer" />
       <IconButton
-        label="Collapse all folders"
-        title="Collapse all folders"
+        label={t("Collapse all folders")}
+        title={t("Collapse all folders")}
         onClick={() => useVault.setState({ expanded: new Set() })}
       >
         <ChevronsDownUp aria-hidden="true" />
@@ -264,8 +265,8 @@ export function FileTree() {
       .showMenu(ev.clientX, ev.clientY, [
         ...newItems(""),
         { label: "", separator: true },
-        { label: "Collapse all", action: () => useVault.setState({ expanded: new Set() }) },
-        { label: "Reveal vault in Finder", action: () => void revealInFinder("") },
+        { label: t("Collapse all"), action: () => useVault.setState({ expanded: new Set() }) },
+        { label: t("Reveal vault in Finder"), action: () => void revealInFinder("") },
       ]);
   };
 
@@ -348,7 +349,7 @@ export function FileTree() {
         ref={treeRef}
         className={`tree ${dropTarget === "" ? "drop" : ""}`}
         role="tree"
-        aria-label="Files"
+        aria-label={t("Files")}
         aria-multiselectable="true"
         tabIndex={0}
         onKeyDown={onKeyDown}
@@ -390,7 +391,7 @@ export function FileTree() {
           />
         ))}
         {rows.length === 0 && (
-          <p className="tree-empty">This vault is empty. Use New note or right-click to create one.</p>
+          <p className="tree-empty">{t("This vault is empty. Use New note or right-click to create one.")}</p>
         )}
       </div>
     </DesignSystemScope>
@@ -400,9 +401,9 @@ export function FileTree() {
 /** "New note / canvas / … / folder" inside `dir`. */
 function newItems(dir: string): MenuItem[] {
   return [
-    { label: "New note", shortcut: shortcutOf("new-note"), action: () => void newNote(dir) },
+    { label: t("New note"), shortcut: shortcutOf("new-note"), action: () => void newNote(dir) },
     {
-      label: "New",
+      label: t("New"),
       children: [
         ...NEW_KINDS.filter((k) => k.ext !== "md").map((k) => ({
           label: k.label.replace(/^New /, ""),
@@ -410,25 +411,29 @@ function newItems(dir: string): MenuItem[] {
         })),
       ],
     },
-    { label: "New folder", shortcut: shortcutOf("new-folder"), action: () => void useVault.getState().newFolder(dir) },
+    {
+      label: t("New folder"),
+      shortcut: shortcutOf("new-folder"),
+      action: () => void useVault.getState().newFolder(dir),
+    },
   ];
 }
 
 function copyItems(entry: Entry): MenuItem {
   return {
-    label: "Copy",
+    label: t("Copy"),
     children: [
       ...(entry.is_dir
         ? []
         : [
             {
-              label: "Wikilink",
+              label: t("Wikilink"),
               detail: wikilinkFor(entry.path),
               action: () => void copyText(wikilinkFor(entry.path)),
             },
           ]),
-      { label: "Vault path", detail: entry.path, action: () => void copyText(entry.path) },
-      { label: "Absolute path", action: () => void api.absolutePath(entry.path).then(copyText) },
+      { label: t("Vault path"), detail: entry.path, action: () => void copyText(entry.path) },
+      { label: t("Absolute path"), action: () => void api.absolutePath(entry.path).then(copyText) },
     ],
   };
 }
@@ -438,31 +443,31 @@ async function folderTemplateMenu(folder: string): Promise<MenuItem> {
     const effective = (await api.templates(`${folder}/Untitled.md`)).default;
     const source =
       effective.rule_folder === null
-        ? "No assigned folder default"
+        ? t("No assigned folder default")
         : effective.rule_folder
-          ? `Default from ${effective.rule_folder}`
-          : "Default from vault root";
+          ? t("Default from {folder}", { folder: effective.rule_folder })
+          : t("Default from vault root");
     return {
-      label: "Default template",
-      detail: effective.template ?? "Blank",
+      label: t("Default template"),
+      detail: effective.template ?? t("Blank"),
       children: [
-        { label: effective.template ?? "Blank", detail: source, disabled: true },
+        { label: effective.template ?? t("Blank"), detail: source, disabled: true },
         ...(effective.template
           ? [
               {
-                label: "Edit template",
+                label: t("Edit template"),
                 detail: effective.template,
                 action: () => void useWorkspace.getState().open(effective.template!, { newTab: true }),
               },
             ]
           : []),
-        { label: "Change default…", action: () => useUi.getState().openSettings("templates") },
+        { label: t("Change default…"), action: () => useUi.getState().openSettings("templates") },
       ],
     };
   } catch {
     return {
-      label: "Default template…",
-      detail: "Open template settings",
+      label: t("Default template…"),
+      detail: t("Open template settings"),
       action: () => useUi.getState().openSettings("templates"),
     };
   }
@@ -476,19 +481,18 @@ async function setFolderColor(path: string, color: string) {
   try {
     await saveVaultPreferences({ folder_colors: next });
   } catch (e) {
-    useVault.getState().setError(`Couldn't save the folder color: ${errorMessage(e)}`);
+    useVault.getState().setError(t("Couldn't save the folder color: {error}", { error: errorMessage(e) }));
   }
 }
 
 function folderColorMenu(path: string): MenuItem {
   const current = useVaultPreferences.getState().value.folder_colors[path] ?? "";
-  const label = (value: string, fallback: string) => (value ? fallback : "No color");
   const shown = FOLDER_COLOR_OPTIONS.find((option) => option.value === current);
   return {
-    label: "Color",
-    detail: label(current, shown?.label ?? current),
+    label: t("Color"),
+    detail: !current ? t("No color") : shown ? t(shown.label) : current,
     children: FOLDER_COLOR_OPTIONS.map((option) => ({
-      label: label(option.value, option.label),
+      label: option.value ? t(option.label) : t("No color"),
       checked: option.value === current,
       action: () => void setFolderColor(path, option.value),
     })),
@@ -500,16 +504,16 @@ function hiddenMenu(entry: Entry): MenuItem[] {
   const ws = useWorkspace.getState();
   return entry.is_dir
     ? [
-        { label: "Expand all", action: () => setExpandedDeep(entry.path, true) },
-        { label: "Collapse all", action: () => setExpandedDeep(entry.path, false) },
+        { label: t("Expand all"), action: () => setExpandedDeep(entry.path, true) },
+        { label: t("Collapse all"), action: () => setExpandedDeep(entry.path, false) },
         { label: "", separator: true },
-        { label: "Copy vault path", detail: entry.path, action: () => void copyText(entry.path) },
+        { label: t("Copy vault path"), detail: entry.path, action: () => void copyText(entry.path) },
       ]
     : [
-        { label: "Open in new tab", shortcut: "⌥-click", action: () => void ws.open(entry.path, { newTab: true }) },
-        { label: "Open to the right", action: () => void openToTheRight(entry.path) },
+        { label: t("Open in new tab"), shortcut: "⌥-click", action: () => void ws.open(entry.path, { newTab: true }) },
+        { label: t("Open to the right"), action: () => void openToTheRight(entry.path) },
         { label: "", separator: true },
-        { label: "Copy vault path", detail: entry.path, action: () => void copyText(entry.path) },
+        { label: t("Copy vault path"), detail: entry.path, action: () => void copyText(entry.path) },
       ];
 }
 
@@ -527,35 +531,39 @@ async function singleMenu(entry: Entry): Promise<MenuItem[]> {
       ? [
           ...newItems(dir),
           { label: "", separator: true },
-          { label: "Expand all", action: () => setExpandedDeep(entry.path, true) },
-          { label: "Collapse all", action: () => setExpandedDeep(entry.path, false) },
+          { label: t("Expand all"), action: () => setExpandedDeep(entry.path, true) },
+          { label: t("Collapse all"), action: () => setExpandedDeep(entry.path, false) },
           template!,
           folderColorMenu(entry.path),
         ]
       : [
-          { label: "Open in new tab", shortcut: "⌥-click", action: () => void ws.open(entry.path, { newTab: true }) },
-          { label: "Open to the right", action: () => void openToTheRight(entry.path) },
-          { label: "Open in New Window", action: () => void moveToNewWindow(entry.path) },
-          { label: "Open in default app", action: () => void openInDefaultApp(entry.path) },
-          { label: "File history…", action: () => useUi.getState().openHistory(entry.path) },
+          {
+            label: t("Open in new tab"),
+            shortcut: "⌥-click",
+            action: () => void ws.open(entry.path, { newTab: true }),
+          },
+          { label: t("Open to the right"), action: () => void openToTheRight(entry.path) },
+          { label: t("Open in New Window"), action: () => void moveToNewWindow(entry.path) },
+          { label: t("Open in default app"), action: () => void openInDefaultApp(entry.path) },
+          { label: t("File history…"), action: () => useUi.getState().openHistory(entry.path) },
           ...(markdown
             ? [
                 {
-                  label: "Export",
+                  label: t("Export"),
                   children: [
                     {
-                      label: "As HTML file",
+                      label: t("As HTML file"),
                       action: () => void import("../export/note").then((m) => m.exportNoteHtml(entry.path)),
                     },
                     {
-                      label: "As PDF (print)…",
+                      label: t("As PDF (print)…"),
                       action: () => void import("../export/note").then((m) => m.printNote(entry.path)),
                     },
                     { label: "", separator: true },
                     // Not imported on demand: the clipboard write must start during the click.
-                    { label: "Copy for Confluence", action: () => void copyNoteForConfluence(entry.path) },
+                    { label: t("Copy for Confluence"), action: () => void copyNoteForConfluence(entry.path) },
                     {
-                      label: "As Confluence storage format",
+                      label: t("As Confluence storage format"),
                       action: () => void exportNoteForConfluence(entry.path),
                     },
                   ],
@@ -567,15 +575,20 @@ async function singleMenu(entry: Entry): Promise<MenuItem[]> {
           ...newItems(dir),
         ]),
     { label: "", separator: true },
-    { label: bookmarked ? "Remove bookmark" : "Bookmark", action: () => void vault.toggleBookmark(entry.path) },
+    { label: bookmarked ? t("Remove bookmark") : t("Bookmark"), action: () => void vault.toggleBookmark(entry.path) },
     copyItems(entry),
-    { label: "Reveal in Finder", action: () => void revealInFinder(entry.path) },
+    { label: t("Reveal in Finder"), action: () => void revealInFinder(entry.path) },
     { label: "", separator: true },
-    { label: "Rename", shortcut: "↵", action: () => vault.setRenaming(entry.path) },
-    ...(entry.is_dir ? [] : [{ label: "Duplicate", action: () => void duplicatePath(entry.path) }]),
-    { label: "Move to…", action: () => pickFolderAndMove([entry.path]) },
+    { label: t("Rename"), shortcut: "↵", action: () => vault.setRenaming(entry.path) },
+    ...(entry.is_dir ? [] : [{ label: t("Duplicate"), action: () => void duplicatePath(entry.path) }]),
+    { label: t("Move to…"), action: () => pickFolderAndMove([entry.path]) },
     { label: "", separator: true },
-    { label: "Move to Trash", shortcut: "⌘⌫", danger: true, action: () => void deletePath(entry.path, entry.is_dir) },
+    {
+      label: t("Move to Trash"),
+      shortcut: "⌘⌫",
+      danger: true,
+      action: () => void deletePath(entry.path, entry.is_dir),
+    },
   ];
 }
 
@@ -585,25 +598,36 @@ function multiMenu(paths: string[]): MenuItem[] {
   const files = paths.filter((p) => byPath.get(p) && !byPath.get(p)!.is_dir);
   const allBookmarked = paths.every((p) => vault.bookmarks.includes(p));
   return [
-    { label: `${paths.length} items selected`, disabled: true },
+    { label: tn(paths.length, "{count} item selected", "{count} items selected"), disabled: true },
     { label: "", separator: true },
     ...(files.length
       ? [
           {
-            label: `Open ${files.length === 1 ? "file" : `${files.length} files`} in new tabs`,
+            label:
+              files.length === 1
+                ? t("Open file in new tabs")
+                : tn(files.length, "Open {count} file in new tabs", "Open {count} files in new tabs"),
             action: () => void openAll(files),
           },
         ]
       : []),
-    { label: allBookmarked ? "Remove bookmarks" : "Bookmark all", action: () => void vault.toggleBookmarks(paths) },
-    ...(files.length
-      ? [{ label: "Copy note links", action: () => void copyText(files.map((path) => wikilinkFor(path)).join("\n")) }]
-      : []),
-    ...(files.length ? [{ label: "New canvas from selection", action: () => void canvasFromFiles(files) }] : []),
-    { label: "", separator: true },
-    { label: "Move to…", action: () => pickFolderAndMove(paths) },
     {
-      label: `Move ${paths.length} items to Trash`,
+      label: allBookmarked ? t("Remove bookmarks") : t("Bookmark all"),
+      action: () => void vault.toggleBookmarks(paths),
+    },
+    ...(files.length
+      ? [
+          {
+            label: t("Copy note links"),
+            action: () => void copyText(files.map((path) => wikilinkFor(path)).join("\n")),
+          },
+        ]
+      : []),
+    ...(files.length ? [{ label: t("New canvas from selection"), action: () => void canvasFromFiles(files) }] : []),
+    { label: "", separator: true },
+    { label: t("Move to…"), action: () => pickFolderAndMove(paths) },
+    {
+      label: tn(paths.length, "Move {count} items to Trash", "Move {count} items to Trash"),
       shortcut: "⌘⌫",
       danger: true,
       action: () => void deletePaths(paths),
@@ -663,6 +687,7 @@ function TreeRow({
     // biome-ignore lint/a11y/useFocusableInteractive: a11y baseline
     // biome-ignore lint/a11y/useKeyWithClickEvents: a11y baseline
     <div
+      data-user-content
       className={`tree-row ${active ? "active" : ""} ${selected ? "selected" : ""} ${dropping ? "drop" : ""} ${hidden ? "hidden-entry" : ""}`}
       role="treeitem"
       aria-selected={selected}
@@ -670,7 +695,7 @@ function TreeRow({
       aria-expanded={entry.is_dir ? open : undefined}
       data-path={entry.path}
       data-folder-color={folderColor}
-      aria-label={folderColor ? `${entry.name}, ${folderColor} folder` : undefined}
+      aria-label={folderColor ? t("{name}, {folderColor} folder", { name: entry.name, folderColor }) : undefined}
       style={{ paddingLeft: 8 + depth * 14 }}
       draggable={!renaming && !hidden}
       onDragStart={(ev) => {
@@ -703,7 +728,7 @@ function TreeRow({
       ) : (
         <span className="tree-name">{entry.is_dir ? entry.name : displayName(entry)}</span>
       )}
-      {bookmarked && !renaming && <Bookmark size={11} className="tree-mark" aria-label="Bookmarked" />}
+      {bookmarked && !renaming && <Bookmark size={11} className="tree-mark" aria-label={t("Bookmarked")} />}
     </div>
   );
 }
@@ -724,7 +749,7 @@ function RenameInput({ entry }: { entry: Entry }) {
     useVault.getState().setRenaming(null);
     if (!name || name === shown) return;
     if (name.includes("/")) {
-      useVault.getState().setError("Names can't contain “/”. Drag the item to move it.");
+      useVault.getState().setError(t("Names can't contain “/”. Drag the item to move it."));
       return;
     }
     const dir = parentOf(entry.path);
@@ -733,7 +758,7 @@ function RenameInput({ entry }: { entry: Entry }) {
 
   return (
     <input
-      aria-label="New name"
+      aria-label={t("New name")}
       ref={ref}
       className="mds-input tree-rename"
       defaultValue={shown}

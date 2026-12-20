@@ -56,6 +56,7 @@ import {
 import "./todoView.css";
 import { DRAG_TYPE, SECTION_DRAG_TYPE, useTodoDrag } from "./useTodoDrag";
 import { useTodoStorage } from "./useTodoStorage";
+import { t, tc, tn, tx } from "../../i18n";
 
 const UNSECTIONED_KEY = "__none__";
 
@@ -210,7 +211,7 @@ export function TodoView() {
   };
 
   const renameSection = async (section: PlannerTodoSection) => {
-    const title = await useUi.getState().askText({ title: "Rename section", value: section.title });
+    const title = await useUi.getState().askText({ title: t("Rename section"), value: section.title });
     if (!title?.trim() || title.trim() === section.title) return;
     await change(() => api.updatePlannerTodoSection(section.id, section.revision, title.trim()));
   };
@@ -219,7 +220,7 @@ export function TodoView() {
     change(() => api.deletePlannerTodoSection(section.id, section.revision));
 
   const rename = async (todo: PlannerTodo) => {
-    const title = await useUi.getState().askText({ title: "Rename to-do", value: todo.title });
+    const title = await useUi.getState().askText({ title: t("Rename to-do"), value: todo.title });
     if (!title?.trim() || title.trim() === todo.title) return;
     await change(() => api.updatePlannerTodo(todo.id, { expected_revision: todo.revision, title: title.trim() }));
   };
@@ -329,9 +330,9 @@ export function TodoView() {
           <button
             type="button"
             className="todo-handle"
-            aria-label={`Reorder ${shown.title}`}
-            aria-description="Drag anywhere on the row, or press the Up and Down arrow keys, to move it."
-            title="Drag to reorder or move between sections (or Alt+↑ / Alt+↓)"
+            aria-label={t("Reorder {title}", { title: shown.title })}
+            aria-description={t("Drag anywhere on the row, or press the Up and Down arrow keys, to move it.")}
+            title={t("Drag to reorder or move between sections (or Alt+↑ / Alt+↓)")}
             draggable
             onKeyDown={rowKeys}
             onDragStart={(event) => startTodoDrag(event, todo)}
@@ -344,7 +345,11 @@ export function TodoView() {
           type="checkbox"
           className="todo-check"
           checked={complete}
-          aria-label={`Mark ${shown.title} ${complete ? "not done" : "done"}`}
+          aria-label={
+            complete
+              ? t("Mark {title} not done", { title: shown.title })
+              : t("Mark {title} done", { title: shown.title })
+          }
           onChange={() =>
             void change(() => api.updatePlannerTodo(todo.id, { expected_revision: todo.revision, done: !complete }))
           }
@@ -363,14 +368,14 @@ export function TodoView() {
             <span className="todo-meta">
               {shown.task && (
                 <>
-                  <span className="todo-chip todo-chip--epic" title="Board task">
+                  <span className="todo-chip todo-chip--epic" title={t("Board task")}>
                     <KanbanSquare size={12} aria-hidden="true" />
                     <span
                       className="todo-epic-dot"
                       style={{ background: shown.epic?.color ?? "var(--mds-text-faint)" }}
                       aria-hidden="true"
                     />
-                    {shown.epic?.title ?? "Unassigned"}
+                    {shown.epic?.title ?? t("Unassigned")}
                   </span>
                   <span
                     className="todo-chip todo-chip--status"
@@ -395,7 +400,7 @@ export function TodoView() {
           {!complete && sections.length > 0 && (
             <select
               className="todo-move-select"
-              aria-label={`Move ${shown.title} to section`}
+              aria-label={t("Move {title} to section", { title: shown.title })}
               value={todo.section_id ?? UNSECTIONED_KEY}
               disabled={busy}
               onChange={(event) => {
@@ -403,7 +408,7 @@ export function TodoView() {
                 if (nextSection !== (todo.section_id ?? null)) void place(todo, null, nextSection);
               }}
             >
-              <option value={UNSECTIONED_KEY}>To do</option>
+              <option value={UNSECTIONED_KEY}>{t("To do")}</option>
               {sections.map((section) => (
                 <option key={section.id} value={section.id}>
                   {section.title}
@@ -420,17 +425,24 @@ export function TodoView() {
             />
           )}
           {shown.task && (
-            <IconButton label={`Open ${shown.title} on the Board`} onClick={() => openBoardTask(shown.task!.id)}>
+            <IconButton
+              label={t("Open {title} on the Board", { title: shown.title })}
+              onClick={() => openBoardTask(shown.task!.id)}
+            >
               <SquareArrowOutUpRight size={15} aria-hidden="true" />
             </IconButton>
           )}
           {!todo.task_id && (
-            <IconButton label={`Rename ${shown.title}`} disabled={busy} onClick={() => void rename(todo)}>
+            <IconButton
+              label={t("Rename {title}", { title: shown.title })}
+              disabled={busy}
+              onClick={() => void rename(todo)}
+            >
               <Pencil size={15} aria-hidden="true" />
             </IconButton>
           )}
           <IconButton
-            label={`Remove ${shown.title} from the to-do list`}
+            label={t("Remove {title} from the to-do list", { title: shown.title })}
             className="todo-remove"
             disabled={busy}
             onClick={() => void change(() => api.deletePlannerTodo(todo.id, todo.revision))}
@@ -445,7 +457,7 @@ export function TodoView() {
   const renderSectionGroup = (section: PlannerTodoSection | null) => {
     const sectionId = section?.id ?? null;
     const key = sectionId ?? UNSECTIONED_KEY;
-    const title = section?.title ?? "To do";
+    const title = section?.title ?? t("To do");
     const items = open.filter((todo) => (todo.section_id ?? null) === sectionId);
     const isCollapsed = collapsed.has(key);
     const isDropTarget = dropSection === sectionId;
@@ -479,8 +491,8 @@ export function TodoView() {
               <button
                 type="button"
                 className="todo-section-handle"
-                aria-label={`Reorder section ${title}`}
-                title="Drag to reorder section (or press ↑ / ↓)"
+                aria-label={t("Reorder section {title}", { title })}
+                title={t("Drag to reorder section (or press ↑ / ↓)")}
                 draggable
                 onKeyDown={(event) => {
                   if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
@@ -521,27 +533,31 @@ export function TodoView() {
                   setInlineSection(key);
                   setInlineDraft("");
                 }}
-                title={`Add a to-do in ${title}`}
+                title={t("Add a to-do in {title}", { title })}
               >
-                <Plus size={14} aria-hidden="true" /> Add
+                <Plus size={14} aria-hidden="true" /> {t("Add")}
               </Button>
-              <Button disabled={busy} onClick={() => setPicking({ sectionId })} title={`Add Board tasks to ${title}`}>
-                <KanbanSquare size={14} aria-hidden="true" /> Board…
+              <Button
+                disabled={busy}
+                onClick={() => setPicking({ sectionId })}
+                title={t("Add Board tasks to {title}", { title })}
+              >
+                <KanbanSquare size={14} aria-hidden="true" /> {t("Board…")}
               </Button>
               {section && (
                 <>
                   <IconButton
-                    label={`Rename section ${title}`}
+                    label={t("Rename section {title}", { title })}
                     disabled={busy}
                     onClick={() => void renameSection(section)}
                   >
                     <Pencil size={14} aria-hidden="true" />
                   </IconButton>
                   <IconButton
-                    label={`Delete section ${title}`}
+                    label={t("Delete section {title}", { title })}
                     className="todo-remove"
                     disabled={busy}
-                    title="Delete section (its to-dos return to To do)"
+                    title={t("Delete section (its to-dos return to To do)")}
                     onClick={() => void deleteSection(section)}
                   >
                     <Trash2 size={14} aria-hidden="true" />
@@ -559,12 +575,12 @@ export function TodoView() {
                 {items.map(row)}
               </ul>
             ) : !section && sections.length === 0 ? (
-              <p className="todo-all-done">Everything is done. Nice work.</p>
+              <p className="todo-all-done">{t("Everything is done. Nice work.")}</p>
             ) : (
               <p className="todo-empty-section" data-drop-target={isDropTarget || undefined}>
                 {isDropTarget
-                  ? `Drop to move into ${title}`
-                  : `Drop to-dos here, or click Add to create one in ${title}.`}
+                  ? t("Drop to move into {title}", { title })
+                  : t("Drop to-dos here, or click Add to create one in {title}.", { title })}
               </p>
             )}
 
@@ -573,8 +589,8 @@ export function TodoView() {
                 <input
                   ref={inlineInput}
                   className="todo-add-input"
-                  aria-label={`New to-do in ${title}`}
-                  placeholder={`Add a to-do in ${title}…`}
+                  aria-label={t("New to-do in {title}", { title })}
+                  placeholder={t("Add a to-do in {title}…", { title })}
                   value={inlineDraft}
                   disabled={busy}
                   onChange={(event) => setInlineDraft(event.target.value)}
@@ -586,7 +602,7 @@ export function TodoView() {
                   }}
                 />
                 <Button type="submit" variant="primary" disabled={busy || !inlineDraft.trim()}>
-                  Add
+                  {t("Add")}
                 </Button>
                 <Button
                   variant="secondary"
@@ -595,7 +611,7 @@ export function TodoView() {
                     setInlineDraft("");
                   }}
                 >
-                  Cancel
+                  {t("Cancel")}
                 </Button>
               </form>
             )}
@@ -606,30 +622,30 @@ export function TodoView() {
   };
 
   const counts = [
-    `${open.length} to do`,
-    ...(sections.length ? [`${sections.length} section${sections.length === 1 ? "" : "s"}`] : []),
-    ...(done.length ? [`${done.length} done`] : []),
-    ...(reminders ? [`${reminders} reminder${reminders === 1 ? "" : "s"}`] : []),
+    tc("to-do count", "{count} to do", { count: open.length }),
+    ...(sections.length ? [tn(sections.length, "{count} section", "{count} sections")] : []),
+    ...(done.length ? [tc("to-do count", "{count} done", { count: done.length })] : []),
+    ...(reminders ? [tn(reminders, "{count} reminder", "{count} reminders")] : []),
   ].join(" · ");
 
   const hasContent = todos.length > 0 || sections.length > 0;
 
   return (
     <div className="workspace-page todo-page" ref={viewRef}>
-      <DesignSystemScope as="main" className="todo-view" aria-label="To-do list" aria-busy={loading || busy}>
+      <DesignSystemScope as="main" className="todo-view" aria-label={t("To-do list")} aria-busy={loading || busy}>
         <header className="todo-header">
           <div>
-            <h1>To-do list</h1>
-            {!loading && <p className="todo-counts">{hasContent ? counts : "Your next steps, in your order"}</p>}
+            <h1>{t("To-do list")}</h1>
+            {!loading && <p className="todo-counts">{hasContent ? counts : t("Your next steps, in your order")}</p>}
           </div>
           <div className="todo-header-actions">
             <Button
               variant="secondary"
               disabled={busy}
               onClick={() => setCreatingSection((current) => !current)}
-              title="Create a new section to group your to-dos"
+              title={t("Create a new section to group your to-dos")}
             >
-              <FolderPlus size={15} aria-hidden="true" /> New section
+              <FolderPlus size={15} aria-hidden="true" /> {t("New section")}
             </Button>
           </div>
         </header>
@@ -639,8 +655,8 @@ export function TodoView() {
           <input
             ref={addInput}
             className="todo-add-input"
-            aria-label="New to-do"
-            placeholder="Add a to-do and press Enter"
+            aria-label={t("New to-do")}
+            placeholder={t("Add a to-do and press Enter")}
             value={draft}
             disabled={busy}
             onChange={(event) => setDraft(event.target.value)}
@@ -648,12 +664,12 @@ export function TodoView() {
           {sections.length > 0 && (
             <select
               className="todo-add-section"
-              aria-label="Section for new to-do"
+              aria-label={t("Section for new to-do")}
               value={draftSection ?? UNSECTIONED_KEY}
               disabled={busy}
               onChange={(event) => setDraftSection(event.target.value === UNSECTIONED_KEY ? null : event.target.value)}
             >
-              <option value={UNSECTIONED_KEY}>To do</option>
+              <option value={UNSECTIONED_KEY}>{t("To do")}</option>
               {sections.map((section) => (
                 <option key={section.id} value={section.id}>
                   {section.title}
@@ -665,12 +681,12 @@ export function TodoView() {
             ref={pickReturn}
             disabled={busy}
             onClick={() => setPicking({ sectionId: draftSection })}
-            title="Add tasks from the Board"
+            title={t("Add tasks from the Board")}
           >
-            <KanbanSquare size={15} aria-hidden="true" /> Add from Board…
+            <KanbanSquare size={15} aria-hidden="true" /> {t("Add from Board…")}
           </Button>
           <Button type="submit" variant="primary" disabled={busy || !draft.trim()}>
-            Add
+            {t("Add")}
           </Button>
         </form>
 
@@ -680,8 +696,8 @@ export function TodoView() {
             <input
               ref={newSectionInput}
               className="todo-add-input"
-              aria-label="New section name"
-              placeholder="Section name (e.g. Today, Release 1.0, Waiting on…)"
+              aria-label={t("New section name")}
+              placeholder={t("Section name (e.g. Today, Release 1.0, Waiting on…)")}
               value={newSectionTitle}
               disabled={busy}
               onChange={(event) => setNewSectionTitle(event.target.value)}
@@ -693,7 +709,7 @@ export function TodoView() {
               }}
             />
             <Button type="submit" variant="primary" disabled={busy || !newSectionTitle.trim()}>
-              Create section
+              {t("Create section")}
             </Button>
             <Button
               variant="secondary"
@@ -702,7 +718,7 @@ export function TodoView() {
                 setNewSectionTitle("");
               }}
             >
-              Cancel
+              {t("Cancel")}
             </Button>
           </form>
         )}
@@ -711,23 +727,24 @@ export function TodoView() {
           <Notice tone="error">
             {error}
             <Button variant="secondary" onClick={() => void load()}>
-              Retry
+              {t("Retry")}
             </Button>
           </Notice>
         )}
         {loading && !hasContent ? (
           <p className="mds-hint" role="status">
-            Loading to-do list…
+            {t("Loading to-do list…")}
           </p>
         ) : !hasContent ? (
           <div className="todo-empty">
             <span className="todo-empty-icon" aria-hidden="true">
               <ListTodo size={26} />
             </span>
-            <h2>Nothing to do yet</h2>
+            <h2>{t("Nothing to do yet")}</h2>
             <p>
-              Type a to-do above and press Enter, organize with New section, or bring in tasks from the Board with Add
-              from Board… or a column's Select… button.
+              {t(
+                "Type a to-do above and press Enter, organize with New section, or bring in tasks from the Board with Add from Board… or a column's Select… button.",
+              )}
             </p>
           </div>
         ) : (
@@ -735,7 +752,7 @@ export function TodoView() {
             {renderSectionGroup(null)}
             {sections.map((section) => renderSectionGroup(section))}
             {done.length > 0 && (
-              <section className="todo-section todo-done" aria-label="Done">
+              <section className="todo-section todo-done" aria-label={t("Done")}>
                 <header>
                   <h2 className="todo-section-title">
                     <button
@@ -746,11 +763,15 @@ export function TodoView() {
                       onClick={toggleDone}
                     >
                       <ChevronRight size={16} aria-hidden="true" data-open={doneOpen || undefined} />
-                      Done <span className="todo-count">{done.length}</span>
+                      {tx(
+                        "Done <span>{count}</span>",
+                        { span: (text) => <span className="todo-count">{text}</span> },
+                        { count: done.length },
+                      )}
                     </button>
                   </h2>
                   <Button disabled={busy} onClick={() => void change(() => api.clearCompletedPlannerTodos())}>
-                    Clear completed
+                    {t("Clear completed")}
                   </Button>
                 </header>
                 {doneOpen && (
@@ -856,8 +877,8 @@ function BoardTaskPicker({
       <Dialog
         open
         size="wide"
-        title="Add Board tasks to your to-do list"
-        description="Open tasks that aren't in the list yet, grouped by epic."
+        title={t("Add Board tasks to your to-do list")}
+        description={t("Open tasks that aren't in the list yet, grouped by epic.")}
         onClose={onClose}
         dismissible={!busy}
         returnFocusRef={returnFocusRef}
@@ -866,16 +887,16 @@ function BoardTaskPicker({
             <div className="todo-picker-footer-meta">
               {sections.length > 0 && (
                 <label className="todo-picker-target">
-                  <span>Add to</span>
+                  <span>{t("Add to")}</span>
                   <select
-                    aria-label="Target section"
+                    aria-label={t("Target section")}
                     value={targetSection ?? UNSECTIONED_KEY}
                     disabled={busy}
                     onChange={(event) =>
                       setTargetSection(event.target.value === UNSECTIONED_KEY ? null : event.target.value)
                     }
                   >
-                    <option value={UNSECTIONED_KEY}>To do</option>
+                    <option value={UNSECTIONED_KEY}>{t("To do")}</option>
                     {sections.map((section) => (
                       <option key={section.id} value={section.id}>
                         {section.title}
@@ -886,24 +907,28 @@ function BoardTaskPicker({
               )}
               {chosen.length > 0 && (
                 <span className="todo-picker-selection">
-                  <strong>{chosen.length}</strong> selected
+                  {tx(
+                    "<strong>{count}</strong> selected",
+                    { strong: (text) => <strong>{text}</strong> },
+                    { count: chosen.length },
+                  )}
                   <button
                     type="button"
                     className="todo-picker-clear"
                     disabled={busy}
                     onClick={() => setPicked(new Set())}
                   >
-                    Clear
+                    {t("Clear")}
                   </button>
                 </span>
               )}
             </div>
             <div className="todo-picker-footer-buttons">
               <Button variant="secondary" disabled={busy} onClick={onClose}>
-                Cancel
+                {t("Cancel")}
               </Button>
               <Button variant="primary" disabled={busy || !chosen.length} onClick={() => void add()}>
-                Add {chosen.length} task{chosen.length === 1 ? "" : "s"}
+                {tn(chosen.length, "Add {count} task", "Add {count} tasks")}
               </Button>
             </div>
           </div>
@@ -916,8 +941,8 @@ function BoardTaskPicker({
               <input
                 type="search"
                 className="mds-input todo-picker-search-input"
-                aria-label="Search tasks"
-                placeholder="Search by task title, epic, or status…"
+                aria-label={t("Search tasks")}
+                placeholder={t("Search by task title, epic, or status…")}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -925,11 +950,11 @@ function BoardTaskPicker({
             {epicOptions.length > 1 && (
               <select
                 className="todo-picker-epic-filter"
-                aria-label="Filter by epic"
+                aria-label={t("Filter by epic")}
                 value={epicFilter}
                 onChange={(event) => setEpicFilter(event.target.value)}
               >
-                <option value="all">All epics ({tasks.length})</option>
+                <option value="all">{t("All epics ({count})", { count: tasks.length })}</option>
                 {epicOptions.map((option) => (
                   <option key={option.id} value={option.id}>
                     {option.title} ({option.count})
@@ -939,14 +964,18 @@ function BoardTaskPicker({
             )}
           </div>
           {tasks.length > 0 && (
-            <div className="todo-picker-statuses" role="group" aria-label="Filter by status">
+            <div className="todo-picker-statuses" role="group" aria-label={t("Filter by status")}>
               <button
                 type="button"
                 className="todo-picker-status-chip"
                 aria-pressed={statusFilter === "all"}
                 onClick={() => setStatusFilter("all")}
               >
-                All open <span>{tasksInEpic.length}</span>
+                {tx(
+                  "All open <span>{count}</span>",
+                  { span: (text) => <span>{text}</span> },
+                  { count: tasksInEpic.length },
+                )}
               </button>
               {OPEN_STATUSES.map((status) => {
                 const count = tasksInEpic.filter((task) => task.status === status.id).length;
@@ -959,7 +988,7 @@ function BoardTaskPicker({
                     aria-pressed={statusFilter === status.id}
                     onClick={() => setStatusFilter(status.id)}
                   >
-                    {status.title} <span>{count}</span>
+                    {t(status.title)} <span>{count}</span>
                   </button>
                 );
               })}
@@ -989,7 +1018,7 @@ function BoardTaskPicker({
                       disabled={busy}
                       onClick={() => toggleGroup(group.items)}
                     >
-                      {allSelected ? "Clear group" : "Select all"}
+                      {allSelected ? t("Clear group") : t("Select all")}
                     </button>
                   </header>
                   <ul className="todo-picker-list">
@@ -1035,7 +1064,9 @@ function BoardTaskPicker({
           </div>
         ) : (
           <p className="mds-hint todo-picker-empty">
-            {tasks.length ? "No task matches your search or filters." : "Every open Board task is already listed."}
+            {tasks.length
+              ? t("No task matches your search or filters.")
+              : t("Every open Board task is already listed.")}
           </p>
         )}
       </Dialog>

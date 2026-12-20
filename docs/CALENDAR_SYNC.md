@@ -693,7 +693,8 @@ not match it word for word.**
    (`current-user-principal`), reads that principal's calendar home and addresses, stores the
    account (provider `google`) and its calendars, and puts the refresh token in the Keychain
    under `calsync-<account id>`. Nothing is imported; calendars start switched off. If
-   anything after the sign-in fails, the tokens are revoked and nothing is left behind.
+   anything after the sign-in fails, nothing is left behind, and the tokens are revoked
+   unless another stored account uses the same client (see "Signing in again").
 
 **Who the account is.** Mosaic asks for no permission to read the person's address (that
 would be a second scope and a request to another Google service), so the person types it.
@@ -723,8 +724,14 @@ is signed in **before anything is stored**, and compares with the stored princip
   read the stored principal's calendars, not that it is that account. Someone with delegated
   access to those calendars would pass. As soon as Google names the principal at a later
   sign-in, that decides, and the account is `reported` from then on.
-- The old refresh token is not revoked: at Google, revoking one token of a client may end the
-  new one too.
+- **A sign-in that fails for any other reason revokes nothing.** When Google could not be
+  asked who signed in (busy, unreachable, a refusal) or the Keychain refused the write, the new
+  tokens are dropped and the account and its stored sign-in are as they were. Revoking them
+  could end the stored refresh token as well: at Google, revoking one token of a client may
+  end every token the same person gave it.
+- For the same reason the old refresh token is not revoked after a sign-in that worked, and a
+  connection that fails revokes its new tokens only when no stored account signed in with the
+  same client (the person may be connecting an account a second time).
 
 `needs_credentials` is cleared only by `reauthorize` (or, for a password account, a new
 password). `needs_setup` clears itself: see below.

@@ -1347,6 +1347,9 @@ pub struct OAuthQuirks {
     pub expires_in: Option<u64>,
     /// Revoking answers this status instead of 200.
     pub revoke_status: Option<u16>,
+    /// Revoking one refresh token ends every refresh token, as a service does that keeps one
+    /// grant per person and client.
+    pub revoke_ends_grant: bool,
     /// Access tokens don't work from the moment they are given out.
     pub dead_on_arrival: bool,
 }
@@ -1501,7 +1504,10 @@ impl OAuthState {
                     return Self::refuse(status, "invalid_token");
                 }
                 let token = field("token");
-                if let Some(entry) = self.refresh.get_mut(&token) {
+                if self.refresh.contains_key(&token) && self.quirks.revoke_ends_grant {
+                    self.refresh.values_mut().for_each(|entry| entry.0 = false);
+                    self.access.values_mut().for_each(|valid| *valid = false);
+                } else if let Some(entry) = self.refresh.get_mut(&token) {
                     entry.0 = false;
                     // Revoking a refresh token ends the access tokens that came from it.
                     self.access.values_mut().for_each(|valid| *valid = false);

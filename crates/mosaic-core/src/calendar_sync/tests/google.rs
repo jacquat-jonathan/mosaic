@@ -804,6 +804,106 @@ fn signing_in_again_keeps_the_account_and_refuses_another_google_account() {
 }
 
 #[test]
+fn signing_in_again_that_fails_half_way_leaves_the_stored_sign_in_alone() {
+    // At a service where revoking one token ends them all, revoking the new tokens of a
+    // sign-in that merely couldn't be checked would end the account's working one.
+    let bench = events(3);
+    bench.sync();
+    let oauth = bench.server.google();
+    oauth.quirks(|quirks| quirks.revoke_ends_grant = true);
+    let stored = refresh_token(&bench);
+    let before = account(&bench);
+    for (fault, said) in [
+        (Fault::Status(503, None), "the calendar server is busy"),
+        (Fault::Status(500, None), "the calendar server"),
+        (Fault::Drop, ""),
+    ] {
+        let sign_in = agreed(&bench);
+        bench.server.fail_next(Some("PROPFIND"), fault);
+        let error = block_on(bench.google().reauthorize(
+            &bench.planner,
+            sign_in,
+            &bench.account.id,
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains(said), "{error}");
+        assert_eq!(refresh_token(&bench), stored);
+        assert_eq!(account(&bench), before);
+        assert!(
+            oauth.live_refresh_tokens().contains(&stored),
+            "the stored sign-in was ended"
+        );
+    }
+    assert!(
+        oauth
+            .requests()
+            .iter()
+            .all(|request| request.path != "/revoke"),
+        "tokens were revoked although nobody knew whose they were"
+    );
+    // The account still syncs with what it had.
+    oauth.expire_access_tokens();
+    bench.sync();
+
+    // Another account's tokens are revoked: that ends nothing of this account's.
+    bench
+        .server
+        .quirks(|quirks| quirks.principal_user = Some("someone.else@example.test".into()));
+    oauth.quirks(|quirks| quirks.revoke_ends_grant = false);
+    let error = block_on(bench.google().reauthorize(
+        &bench.planner,
+        agreed(&bench),
+        &bench.account.id,
+    ))
+    .unwrap_err();
+    assert_eq!(error.to_string(), DIFFERENT_ACCOUNT);
+    assert_eq!(
+        oauth
+            .requests()
+            .iter()
+            .filter(|request| request.path == "/revoke")
+            .count(),
+        1
+    );
+    assert_eq!(refresh_token(&bench), stored);
+    assert!(oauth.live_refresh_tokens().contains(&stored));
+}
+
+#[test]
+fn connecting_an_account_a_second_time_that_fails_does_not_end_the_first_ones_sign_in() {
+    let bench = events(3);
+    bench.sync();
+    let oauth = bench.server.google();
+    oauth.quirks(|quirks| quirks.revoke_ends_grant = true);
+    let stored = refresh_token(&bench);
+    let sign_in = agreed(&bench);
+    bench
+        .server
+        .fail_next(Some("PROPFIND"), Fault::Status(503, None));
+    let error = block_on(bench.google().connect(
+        &bench.planner,
+        sign_in,
+        ConnectRequest {
+            name: "Again".into(),
+            address: USER.into(),
+            default_timezone: "UTC".into(),
+        },
+    ))
+    .unwrap_err();
+    assert!(error.to_string().contains("busy"), "{error}");
+    assert_eq!(bench.planner.sync_accounts().unwrap().len(), 1);
+    assert!(
+        oauth
+            .requests()
+            .iter()
+            .all(|request| request.path != "/revoke")
+    );
+    assert!(oauth.live_refresh_tokens().contains(&stored));
+    oauth.expire_access_tokens();
+    bench.sync();
+}
+
+#[test]
 fn an_account_google_never_named_is_checked_by_what_the_new_sign_in_may_read() {
     // The server doesn't say who is signed in: the principal is made from what was typed.
     let bench =

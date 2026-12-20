@@ -419,11 +419,20 @@ impl<'a, S: SecretStore> Google<'a, S> {
             "UTC".to_string()
         };
         let client_id = sign_in.client().id.clone();
+        // Tokens of a connection that fails are revoked, so that nothing is left behind;
+        // unless an account that signed in with the same client is stored already. Revoking
+        // may end every token the same person gave the client, and the person may be
+        // connecting an account a second time.
+        let shared = planner.sync_accounts()?.iter().any(|account| {
+            GoogleConfig::of(account).is_ok_and(|config| config.client_id == client_id)
+        });
         let tokens = sign_in.finish(&self.network).await?;
         let found = match self.discover(&tokens, &typed).await {
             Ok(found) => found,
             Err(error) => {
-                self.discard(&tokens).await;
+                if !shared {
+                    self.discard(&tokens).await;
+                }
                 return Err(refused(error));
             }
         };
@@ -478,7 +487,7 @@ impl<'a, S: SecretStore> Google<'a, S> {
             }
         }
         .await;
-        if stored.is_err() {
+        if stored.is_err() && !shared {
             self.discard(&tokens).await;
         }
         stored
@@ -487,6 +496,7 @@ impl<'a, S: SecretStore> Google<'a, S> {
     /// Signs an account in again: the account, its calendars and its events stay as they are,
     /// the Keychain entry is replaced, and the account syncs again. Refused, with the new
     /// tokens revoked and nothing changed, when the sign-in is for another Google account.
+    /// When it fails for any other reason, the account and its stored sign-in are untouched.
     pub async fn reauthorize(
         &self,
         planner: &PlannerService,
@@ -500,13 +510,15 @@ impl<'a, S: SecretStore> Google<'a, S> {
         }
         let client_id = sign_in.client().id.clone();
         let tokens = sign_in.finish(&self.network).await?;
-        let found = match self.discover(&tokens, &config.address).await {
-            Ok(found) => found,
-            Err(error) => {
-                self.discard(&tokens).await;
-                return Err(refused(error));
-            }
-        };
+        // New tokens are revoked in one case only: they are known to be another account's.
+        // Revoking a token may end every token the same person gave this client, the
+        // account's stored one included; so when it isn't known who signed in (the server
+        // was busy or unreachable, or the Keychain refused the write), the new tokens are
+        // dropped unrevoked and the account is as it was.
+        let found = self
+            .discover(&tokens, &config.address)
+            .await
+            .map_err(refused)?;
         if !self
             .service
             .same_principal(&found.principal, &config.principal)
@@ -515,10 +527,7 @@ impl<'a, S: SecretStore> Google<'a, S> {
             return Err(Error::Invalid(DIFFERENT_ACCOUNT.into()));
         }
         let id = secret_id(account_id);
-        if let Err(error) = self.secrets.set(&id, tokens.refresh.expose()) {
-            self.discard(&tokens).await;
-            return Err(error);
-        }
+        self.secrets.set(&id, tokens.refresh.expose())?;
         self.cache.forget(&id);
         self.cache.keep(&id, &tokens);
         if found.principal_reported {

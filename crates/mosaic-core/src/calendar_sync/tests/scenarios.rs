@@ -555,3 +555,150 @@ fn an_event_imported_from_a_file_before_is_flagged_when_the_account_brings_it_to
     assert_eq!(bench.titles(), ["Alpha", "Alpha"]);
     assert!(bench.writes().is_empty());
 }
+
+#[test]
+fn the_first_pass_of_a_calendar_only_brings_its_events_in() {
+    let bench = Bench::with(|server| {
+        server.add_calendar("home", "Home");
+        server.put("work", "a.ics", &on_day("a", "Alpha", 2));
+        server.put("home", "b.ics", &on_day("b", "Beta", 3));
+    });
+    // Put into the calendar before Mosaic ever looked at it.
+    let input = |title: &str| {
+        timed(
+            title,
+            "2026-05-04T08:00:00Z",
+            "2026-05-04T09:00:00Z",
+            "Europe/Zurich",
+        )
+    };
+    bench.create_in("work", input("Mine"));
+    bench.server.take_requests();
+    assert_eq!(
+        actions(&bench.plan()),
+        [(SyncAction::PullCreate, "Alpha".to_string())]
+    );
+    assert_eq!(
+        actions(&bench.sync()),
+        [(SyncAction::PullCreate, "Alpha".to_string())]
+    );
+    assert!(bench.writes().is_empty());
+    // It waits, and the next pass sends it.
+    assert!(bench.planner.sync_has_outbound_work().unwrap());
+    assert_eq!(
+        actions(&bench.plan()),
+        [(SyncAction::PushCreate, "Mine".to_string())]
+    );
+    assert_eq!(
+        actions(&bench.sync()),
+        [(SyncAction::PushCreate, "Mine".to_string())]
+    );
+    assert_eq!(bench.remote_titles("work"), ["Alpha", "Mine"]);
+
+    // A calendar switched on later starts the same way, while the other one goes on as usual.
+    bench.enable("home");
+    bench.create_in("home", input("Mine at home"));
+    bench.create_in("work", input("Mine at work"));
+    bench.server.take_requests();
+    let mut first = actions(&bench.sync());
+    first.sort_by(|a, b| a.1.cmp(&b.1));
+    assert_eq!(
+        first,
+        [
+            (SyncAction::PullCreate, "Beta".to_string()),
+            (SyncAction::PushCreate, "Mine at work".to_string())
+        ]
+    );
+    assert_eq!(bench.remote_titles("home"), ["Beta"]);
+    assert_eq!(
+        actions(&bench.sync()),
+        [(SyncAction::PushCreate, "Mine at home".to_string())]
+    );
+    assert_eq!(bench.remote_titles("home"), ["Beta", "Mine at home"]);
+    assert_writes_conditional(&bench.writes());
+    assert!(!bench.planner.sync_has_outbound_work().unwrap());
+}
+
+#[test]
+fn a_first_pass_that_failed_is_still_a_first_pass_the_next_time() {
+    let bench = Bench::with(|server| {
+        server.put("work", "a.ics", &on_day("a", "Alpha", 2));
+    });
+    bench.create_in(
+        "work",
+        timed(
+            "Mine",
+            "2026-05-04T08:00:00Z",
+            "2026-05-04T09:00:00Z",
+            "Europe/Zurich",
+        ),
+    );
+    // The download of the calendar's events fails.
+    bench.server.fail_next(
+        Some("REPORT"),
+        crate::calendar_sync::testing::Fault::Status(500, None),
+    );
+    bench.server.take_requests();
+    bench.run(crate::calendar_sync::SyncMode::Apply);
+    assert!(bench.events().iter().all(|event| event.title == "Mine"));
+    bench.clock.advance(chrono::Duration::hours(7));
+    assert_eq!(
+        actions(&bench.sync()),
+        [(SyncAction::PullCreate, "Alpha".to_string())]
+    );
+    assert!(bench.writes().is_empty());
+    bench.sync();
+    assert_eq!(bench.remote_titles("work"), ["Alpha", "Mine"]);
+}
+
+#[test]
+fn a_calendar_can_be_looked_at_before_it_is_switched_on() {
+    let bench = Bench::with(|server| {
+        server.add_calendar("home", "Home");
+        server.put("work", "a.ics", &on_day("a", "Alpha", 2));
+        server.put("home", "b.ics", &on_day("b", "Beta", 3));
+        server.put("home", "c.ics", &on_day("c", "Gamma", 4));
+    });
+    let home = bench.calendar("home");
+    assert!(!home.enabled);
+    let provider = bench.provider();
+    let engine =
+        crate::calendar_sync::SyncEngine::new(&bench.planner, &provider).with_clock(&bench.clock);
+    bench.server.take_requests();
+    let preview =
+        super::block_on(engine.preview(&bench.account.id, std::slice::from_ref(&home.id))).unwrap();
+    assert!(preview.dry_run);
+    let shown = |name: &str| -> Vec<String> {
+        preview
+            .calendars
+            .iter()
+            .filter(|calendar| calendar.name == name)
+            .flat_map(|calendar| &calendar.changes)
+            .map(|change| {
+                assert_eq!(change.action, SyncAction::PullCreate);
+                change.title.clone()
+            })
+            .collect()
+    };
+    assert_eq!(shown("Home"), ["Beta", "Gamma"]);
+    assert_eq!(shown("Work"), ["Alpha"]);
+    // Looking changed nothing: no event, no log entry, the calendar still off, nothing sent.
+    assert!(bench.events().is_empty());
+    assert!(bench.planner.sync_log(None, 10).unwrap().is_empty());
+    let home = bench.calendar("home");
+    assert!(!home.enabled);
+    assert_eq!(home.last_sync_at, None);
+    assert!(bench.writes().is_empty());
+    // Without naming it, a dry run and a pass leave it alone.
+    assert_eq!(
+        actions(&bench.plan()),
+        [(SyncAction::PullCreate, "Alpha".to_string())]
+    );
+    bench.sync();
+    assert_eq!(bench.titles(), ["Alpha"]);
+    // A calendar of another account, or one that doesn't exist, is simply not shown.
+    let preview =
+        super::block_on(engine.preview(&bench.account.id, &["no-such-calendar".to_string()]))
+            .unwrap();
+    assert_eq!(preview.calendars.len(), 1);
+}

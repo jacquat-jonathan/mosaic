@@ -4611,3 +4611,85 @@ fn an_archived_or_trashed_task_and_the_tasks_under_it_cannot_be_changed_until_re
         .set_task_reminder(&child.id, child.revision, None)
         .unwrap();
 }
+
+#[test]
+fn removing_a_calendar_account_removes_its_rows_without_help_from_foreign_keys() {
+    let mut store = in_memory();
+    let at = "2026-03-01T09:00:00.000Z";
+    let account = store
+        .sync_add_account(
+            NewSyncAccount {
+                provider: "caldav".into(),
+                name: "Work".into(),
+                config: serde_json::json!({}),
+            },
+            at,
+        )
+        .unwrap();
+    store
+        .sync_store_calendars(
+            &account.id,
+            &[crate::calendar_sync::RemoteCalendar {
+                remote_id: "/dav/work/".into(),
+                name: "Work".into(),
+                color: None,
+                read_only: false,
+            }],
+        )
+        .unwrap();
+    let calendar = store.sync_calendars(Some(&account.id)).unwrap().remove(0);
+    store
+        .sync_set_calendar(&calendar.id, Some(true), None)
+        .unwrap();
+    let event = store
+        .sync_create_event_in_calendar(
+            CreateEvent {
+                title: "Planning".into(),
+                description: String::new(),
+                location: String::new(),
+                meeting_url: None,
+                participants: Vec::new(),
+                epic_id: None,
+                color: None,
+                all_day: true,
+                start_value: "2026-03-27".into(),
+                end_value: "2026-03-28".into(),
+                timezone: "Europe/Zurich".into(),
+                recurrence_rule: None,
+            },
+            &calendar.id,
+            at,
+        )
+        .unwrap();
+    let rows = |store: &PlannerStore, table: &str| -> i64 {
+        store
+            .conn
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    };
+    for table in [
+        "sync_accounts",
+        "sync_calendars",
+        "sync_links",
+        "sync_outbox",
+    ] {
+        assert_eq!(rows(&store, table), 1, "{table}");
+    }
+    // Every planner connection has foreign keys on; the removal must not depend on it.
+    store
+        .conn
+        .pragma_update(None, "foreign_keys", "OFF")
+        .unwrap();
+    store.sync_remove_account(&account.id, false, at).unwrap();
+    for table in [
+        "sync_accounts",
+        "sync_calendars",
+        "sync_links",
+        "sync_outbox",
+    ] {
+        assert_eq!(rows(&store, table), 0, "{table}");
+    }
+    assert_eq!(store.list_events(false, false).unwrap()[0].id, event.id);
+}

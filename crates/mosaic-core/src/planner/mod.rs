@@ -37,9 +37,10 @@ pub(crate) use ical::{
 };
 pub use service::{PlannerService, PlannerUnavailable};
 pub use sync_store::{
-    EventSyncInfo, NewSyncAccount, SYNC_LOG_LIMIT, SYNC_SCHEMA_VERSION, SyncAccount,
-    SyncAccountStatus, SyncAction, SyncCalendar, SyncChange, SyncConflict, SyncConflictKind,
-    SyncDirection, SyncGuardTrip, SyncLinkState, SyncLogEntry, VAULT_COPY,
+    EventSyncInfo, NewSyncAccount, SYNC_LOG_LIMIT, SYNC_RESOLVED_CONFLICT_LIMIT,
+    SYNC_SCHEMA_VERSION, SyncAccount, SyncAccountStatus, SyncAction, SyncCalendar, SyncChange,
+    SyncConflict, SyncConflictKind, SyncDirection, SyncGuardTrip, SyncLinkState, SyncLogEntry,
+    VAULT_COPY,
 };
 pub(crate) use sync_store::{Link, LogEntry, PushPlan, ReconcileMode};
 
@@ -627,6 +628,7 @@ impl ActivityEntry {
 impl PlannerStore {
     pub fn open(vault_root: &Path) -> Result<Self> {
         let (conn, path) = schema::open(vault_root)?;
+        sync_store::restore_triggers(&conn)?;
         Ok(Self {
             conn,
             path: Some(path),

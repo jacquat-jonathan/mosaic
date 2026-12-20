@@ -1184,3 +1184,260 @@ fn the_sync_log_keeps_the_newest_entries_and_drops_the_oldest() {
     assert_eq!(log[0].title, format!("entry {}", limit + 39));
     assert_eq!(log[limit - 1].title, "entry 40");
 }
+
+/// Runs `act` on the vault, as the person using Mosaic would, when the server gets the first
+/// request `when` picks; the pass that is running knows nothing of it.
+fn meanwhile(
+    bench: &Bench,
+    when: impl Fn(&crate::calendar_sync::testing::Recorded) -> bool + Send + 'static,
+    act: impl Fn(&crate::planner::PlannerService) + Send + 'static,
+) -> Arc<AtomicBool> {
+    let vault = bench.vault.as_ref().unwrap().path().to_path_buf();
+    let done = Arc::new(AtomicBool::new(false));
+    let once = done.clone();
+    bench.server.before(move |request, _| {
+        if when(request) && !once.swap(true, Ordering::SeqCst) {
+            act(&crate::planner::PlannerService::new(Some(vault.clone())));
+        }
+    });
+    done
+}
+
+fn retitled(planner: &crate::planner::PlannerService, id: &str, title: &str) {
+    let event = planner
+        .events(true, true)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.id == id)
+        .unwrap();
+    let mut update = update_of(&event);
+    update.title = title.to_string();
+    planner.update_event(id, update).unwrap();
+}
+
+fn one_event_on_disk() -> (Bench, String) {
+    let bench = Bench::on_disk();
+    bench.server.put("work", "a.ics", &on_day("a", "Alpha", 2));
+    bench.server.put("work", "b.ics", &on_day("b", "Beta", 3));
+    bench.sync();
+    let id = bench.event("Alpha").id;
+    (bench, id)
+}
+
+#[test]
+fn an_event_put_in_the_trash_while_its_change_is_being_sent_stays_there() {
+    let (bench, id) = one_event_on_disk();
+    bench.retitle(&id, "Alpha (mine)");
+    let trashed = id.clone();
+    let done = meanwhile(
+        &bench,
+        |request| request.method == "PUT",
+        move |planner| {
+            let revision = planner
+                .events(true, true)
+                .unwrap()
+                .into_iter()
+                .find(|event| event.id == trashed)
+                .unwrap()
+                .revision;
+            let event = planner.archive_event(&trashed, revision).unwrap();
+            planner.trash_event(&trashed, event.revision).unwrap();
+        },
+    );
+    bench.server.take_requests();
+    bench.sync();
+    assert!(done.load(Ordering::SeqCst));
+    bench.server.clear_before();
+    // The change went out as it was when it was sent; the deletion made meanwhile is neither
+    // undone nor a conflict, and goes out next.
+    assert_eq!(bench.remote_titles("work"), ["Alpha (mine)", "Beta"]);
+    assert!(bench.by_id(&id).trashed_at.is_some());
+    assert!(bench.planner.sync_conflicts(true).unwrap().is_empty());
+    assert!(bench.planner.sync_has_outbound_work().unwrap());
+    assert_eq!(
+        actions(&bench.sync()),
+        [(SyncAction::PushDelete, "Alpha (mine)".to_string())]
+    );
+    assert_eq!(bench.remote_titles("work"), ["Beta"]);
+    assert!(bench.by_id(&id).trashed_at.is_some());
+    assert!(bench.planner.sync_conflicts(true).unwrap().is_empty());
+    assert_writes_conditional(&bench.writes());
+    assert!(actions(&bench.sync()).is_empty());
+}
+
+#[test]
+fn what_is_changed_in_mosaic_while_a_pass_runs_is_sent_by_the_next_and_is_no_conflict() {
+    // Changed again while its own change is on the way to the server.
+    let (bench, id) = one_event_on_disk();
+    bench.retitle(&id, "Alpha (mine)");
+    let again = id.clone();
+    let done = meanwhile(
+        &bench,
+        |request| request.method == "PUT",
+        move |planner| retitled(planner, &again, "Alpha (mine again)"),
+    );
+    bench.sync();
+    assert!(done.load(Ordering::SeqCst));
+    bench.server.clear_before();
+    assert_eq!(bench.remote_titles("work"), ["Alpha (mine)", "Beta"]);
+    assert_eq!(bench.by_id(&id).title, "Alpha (mine again)");
+    assert!(bench.planner.sync_has_outbound_work().unwrap());
+    bench.sync();
+    assert_eq!(bench.remote_titles("work"), ["Alpha (mine again)", "Beta"]);
+    assert_eq!(bench.by_id(&id).title, "Alpha (mine again)");
+    assert!(bench.planner.sync_conflicts(true).unwrap().is_empty());
+    assert!(actions(&bench.sync()).is_empty());
+
+    // Changed while the pass is still asking the server what is new: another event, and the
+    // very event whose new version the pass is about to download.
+    for (changed_there, expected) in [(false, "Beta (mine)"), (true, "Beta (theirs)")] {
+        let (bench, _) = one_event_on_disk();
+        let beta = bench.event("Beta").id;
+        if changed_there {
+            bench
+                .server
+                .put("work", "b.ics", &on_day("b", "Beta (theirs)", 3));
+        }
+        let edited = beta.clone();
+        let done = meanwhile(
+            &bench,
+            |request| request.method == "REPORT",
+            move |planner| retitled(planner, &edited, "Beta (mine)"),
+        );
+        bench.sync();
+        assert!(done.load(Ordering::SeqCst));
+        bench.server.clear_before();
+        bench.sync();
+        // Both sides agree, and an edit that lost to the server's is kept to restore.
+        assert_eq!(bench.by_id(&beta).title, expected);
+        assert_eq!(bench.remote_titles("work"), ["Alpha", expected]);
+        let kept: Vec<String> = bench
+            .planner
+            .sync_conflicts(true)
+            .unwrap()
+            .into_iter()
+            .map(|conflict| conflict.local.master.title)
+            .collect();
+        if changed_there {
+            assert_eq!(kept, ["Beta (mine)"]);
+        } else {
+            assert!(kept.is_empty(), "{kept:?}");
+        }
+        assert!(!bench.planner.sync_has_outbound_work().unwrap());
+        assert_writes_conditional(&bench.writes());
+    }
+}
+
+/// A provider whose answer about what changed is always the same part.
+struct Stuck<'a> {
+    inner: &'a crate::calendar_sync::caldav::CalDavProvider,
+    part: Vec<crate::calendar_sync::RemoteItem>,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl crate::calendar_sync::SyncProvider for Stuck<'_> {
+    async fn calendars(
+        &self,
+    ) -> Result<Vec<crate::calendar_sync::RemoteCalendar>, crate::calendar_sync::ProviderError>
+    {
+        self.inner.calendars().await
+    }
+
+    async fn changes(
+        &self,
+        _: &str,
+        _: Option<&str>,
+        _: &[(String, String)],
+    ) -> Result<crate::calendar_sync::ChangeSet, crate::calendar_sync::ProviderError> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        Ok(crate::calendar_sync::ChangeSet::Partial {
+            changed: self.part.clone(),
+        })
+    }
+
+    async fn fetch(
+        &self,
+        calendar: &str,
+        remote_id: &str,
+    ) -> Result<Option<crate::calendar_sync::RemoteItem>, crate::calendar_sync::ProviderError> {
+        self.inner.fetch(calendar, remote_id).await
+    }
+
+    async fn create(
+        &self,
+        calendar: &str,
+        uid: &str,
+        payload: &str,
+    ) -> Result<String, crate::calendar_sync::ProviderError> {
+        self.inner.create(calendar, uid, payload).await
+    }
+
+    async fn update(
+        &self,
+        calendar: &str,
+        remote_id: &str,
+        version: &str,
+        payload: &str,
+    ) -> Result<(), crate::calendar_sync::ProviderError> {
+        self.inner
+            .update(calendar, remote_id, version, payload)
+            .await
+    }
+
+    async fn delete(
+        &self,
+        calendar: &str,
+        remote_id: &str,
+        version: &str,
+    ) -> Result<(), crate::calendar_sync::ProviderError> {
+        self.inner.delete(calendar, remote_id, version).await
+    }
+
+    fn decode(
+        &self,
+        payload: &str,
+        context: &crate::calendar_sync::DecodeContext,
+    ) -> Vec<crate::calendar_sync::RemoteSeries> {
+        self.inner.decode(payload, context)
+    }
+
+    fn encode(
+        &self,
+        request: &crate::calendar_sync::EncodeRequest<'_>,
+    ) -> Result<String, crate::calendar_sync::ProviderError> {
+        self.inner.encode(request)
+    }
+}
+
+#[test]
+fn a_provider_whose_parts_never_end_is_stopped_and_nothing_is_concluded() {
+    use crate::calendar_sync::{ChangeSet, SyncEngine, SyncProvider};
+    let bench = with_events(6);
+    bench.server.remove("work", "e03.ics");
+    let inner = bench.provider();
+    let calendar = bench.calendar("work");
+    let Ok(ChangeSet::Full { changed, .. }) =
+        super::block_on(inner.changes(&calendar.remote_id, None, &[]))
+    else {
+        panic!("a full answer was expected");
+    };
+    let stuck = Stuck {
+        inner: &inner,
+        part: changed.into_iter().take(2).collect(),
+        asked: std::sync::atomic::AtomicUsize::new(0),
+    };
+    let engine = SyncEngine::new(&bench.planner, &stuck).with_clock(&bench.clock);
+    let report = super::block_on(engine.sync_account(&bench.account.id, SyncMode::Apply)).unwrap();
+    // The second answer brought nothing new: asking stops there.
+    assert_eq!(stuck.asked.load(Ordering::SeqCst), 2);
+    assert!(
+        report.outcome != SyncOutcome::Completed
+            || report.calendars.iter().any(|entry| entry.error.is_some()),
+        "{report:?}"
+    );
+    assert_eq!(bench.events().len(), 6);
+    assert!(bench.writes().is_empty());
+    bench.clock.advance(Duration::hours(7));
+    bench.sync();
+    assert_eq!(bench.events().len(), 5);
+}

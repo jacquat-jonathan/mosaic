@@ -8,6 +8,7 @@ mod fixtures;
 mod property;
 mod safety;
 mod scenarios;
+mod storage;
 
 use super::caldav::{self as dav, CalDavProvider, ConnectRequest};
 use super::engine::{Clock, SyncEngine, SyncMode, SyncReport, SyncStep};

@@ -25,6 +25,8 @@ pub const VAULT_COPY: &str = "this vault is a copy of the one its calendar accou
 pub const SYNC_SCHEMA_VERSION: i64 = 1;
 /// Most entries the sync log keeps; older ones are dropped as new ones arrive.
 pub const SYNC_LOG_LIMIT: i64 = 5000;
+/// How many restored or dismissed conflict records are kept. Open ones are all kept.
+pub const SYNC_RESOLVED_CONFLICT_LIMIT: i64 = 200;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sync_meta (
@@ -133,6 +135,8 @@ fn trigger_sql() -> String {
          WHEN NEW.series_id IS NOT NULL BEGIN {new_series} END;
          CREATE TRIGGER IF NOT EXISTS sync_queue_event_update AFTER UPDATE ON events
          BEGIN {new_event} {old_event} END;
+         CREATE TRIGGER IF NOT EXISTS sync_queue_event_delete AFTER DELETE ON events
+         BEGIN {old_event} END;
          CREATE TRIGGER IF NOT EXISTS sync_queue_exception_insert AFTER INSERT ON event_exceptions
          BEGIN {new_exception} END;
          CREATE TRIGGER IF NOT EXISTS sync_queue_exception_update AFTER UPDATE ON event_exceptions
@@ -145,6 +149,42 @@ fn trigger_sql() -> String {
         new_exception = queue("NEW.series_id"),
         old_exception = queue("OLD.series_id"),
     )
+}
+
+const TRIGGERS: [&str; 6] = [
+    "sync_queue_event_insert",
+    "sync_queue_event_update",
+    "sync_queue_event_delete",
+    "sync_queue_exception_insert",
+    "sync_queue_exception_update",
+    "sync_queue_exception_delete",
+];
+
+/// Puts back any queue trigger that is missing. SQLite drops a table's triggers with the table,
+/// so a planner migration that rebuilds `events` would otherwise stop edits from being queued
+/// without anyone noticing. Called whenever the planner is opened and whenever sync is set up.
+pub(super) fn restore_triggers(conn: &Connection) -> Result<()> {
+    if !understood(conn)? {
+        return Ok(());
+    }
+    let names = TRIGGERS
+        .iter()
+        .map(|name| format!("'{name}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let found: i64 = conn
+        .query_row(
+            &format!(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ({names})"
+            ),
+            [],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    if usize::try_from(found).is_ok_and(|found| found == TRIGGERS.len()) {
+        return Ok(());
+    }
+    conn.execute_batch(&trigger_sql()).map_err(sql_error)
 }
 
 /// Whether this database has the sync tables.
@@ -180,7 +220,8 @@ fn check_version(conn: &Connection) -> Result<()> {
 
 fn ensure_schema(tx: &Transaction<'_>) -> Result<()> {
     if ready(tx)? {
-        return check_version(tx);
+        check_version(tx)?;
+        return restore_triggers(tx);
     }
     tx.execute_batch(SCHEMA).map_err(sql_error)?;
     tx.execute_batch(&trigger_sql()).map_err(sql_error)?;
@@ -720,6 +761,8 @@ pub(crate) struct ReconcileMode {
     pub after_push: bool,
     /// Reconcile even when the item's version is the one already stored.
     pub force: bool,
+    /// The item reads exactly as this pass wrote it: nothing in it is the server's change.
+    pub own_write: bool,
 }
 
 /// What the push step should do for one queued event.
@@ -811,6 +854,19 @@ fn update_link(conn: &Connection, id: i64, update: &LinkUpdate<'_>, at: &str) ->
     .map_err(sql_error)
 }
 
+/// Resolved conflict records beyond the [`SYNC_RESOLVED_CONFLICT_LIMIT`] resolved last are dropped.
+/// Open ones are a person's unsent edits and are only ever removed by that person.
+fn prune_conflicts(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "DELETE FROM sync_conflicts WHERE resolved_at IS NOT NULL AND id NOT IN (
+           SELECT id FROM sync_conflicts WHERE resolved_at IS NOT NULL
+           ORDER BY resolved_at DESC, id DESC LIMIT ?1)",
+        [SYNC_RESOLVED_CONFLICT_LIMIT],
+    )
+    .map(drop)
+    .map_err(sql_error)
+}
+
 fn record_conflict(
     conn: &Connection,
     calendar: &CalendarContext,
@@ -885,6 +941,27 @@ fn reconcile_series(
     // Nothing local to compare with: the remote series is simply shown (or not).
     let (Some(link), Some(event_id), Some(local)) = (link.as_ref(), local_event.as_deref(), local)
     else {
+        // The link's event has no row any more: it was deleted outright in Mosaic.
+        let removed = link
+            .as_ref()
+            .filter(|link| link.state == SyncLinkState::Synced)
+            .and_then(|link| link.event_id.clone());
+        let removed = removed.as_deref();
+        if let (Some(link), Some(old_id)) = (link.as_ref(), removed)
+            && !mode.force
+            && link.remote_id.as_deref() == Some(item.remote_id.as_str())
+            && link.version.as_deref() == Some(item.version.as_str())
+            && queued(tx, old_id)?
+        {
+            // The server still has the version that was deleted here: the deletion is waiting
+            // to be sent, and seeing the same item again must not bring the event back.
+            return Ok(change(
+                SyncAction::Unchanged,
+                &link.title,
+                Some(old_id),
+                None,
+            ));
+        }
         let mut read_only = series.read_only;
         let mut event_id = None;
         if let Some(content) = &series.content {
@@ -934,8 +1011,32 @@ fn reconcile_series(
         if let Some(id) = &event_id {
             unqueue(tx, id)?;
         }
+        if let Some(old_id) = removed {
+            unqueue(tx, old_id)?;
+        }
+        if let (Some(_), Some(id), Some(state)) = (removed, &event_id, &base) {
+            // Deleted here, changed (or not deletable) there: it comes back, and that is said.
+            write_log(
+                tx,
+                at,
+                &LogEntry {
+                    account_id: Some(&calendar.account_id),
+                    calendar_id: Some(&calendar.id),
+                    event_id: Some(id),
+                    title: &series.title,
+                    event_time: Some(&state.master.start),
+                    action: "pull_restore",
+                    result: "ok",
+                    detail: Some(
+                        "deleted for good in Mosaic but still wanted by the server; the event came back",
+                    ),
+                },
+            )?;
+        }
         let mut result = change(
-            if event_id.is_some() {
+            if event_id.is_some() && removed.is_some() {
+                SyncAction::PullRestore
+            } else if event_id.is_some() {
                 SyncAction::PullCreate
             } else {
                 SyncAction::Hidden
@@ -978,12 +1079,14 @@ fn reconcile_series(
         mode.after_push || (queued(tx, event_id)? && link.base.as_ref() != Some(&local));
     let writable = link.read_only.is_none() && calendar.read_only.is_none();
     let mut read_only = series.read_only;
-    if link.read_only == Some(ReadOnlyReason::Unreadable)
+    if let Some(reason @ (ReadOnlyReason::Unreadable | ReadOnlyReason::ConditionalWritesRefused)) =
+        link.read_only
         && link.version.as_deref() == Some(item.version.as_str())
     {
-        // What the server has now couldn't be read: the event stays read-only until the server
-        // has another version, whatever the older copy kept here says.
-        read_only = Some(ReadOnlyReason::Unreadable);
+        // What the server has now couldn't be read, or couldn't be written over: the event
+        // stays read-only until the server has another version, whatever the copy kept here
+        // says.
+        read_only = Some(reason);
     }
     let mut keep_local = false;
     let mut conflict = None;
@@ -1020,13 +1123,15 @@ fn reconcile_series(
                     let deleted_locally =
                         local.deleted && link.base.as_ref().is_some_and(|base| !base.deleted);
                     if local_changed
-                        && applied_state != local
                         && writable
-                        && !deleted_locally
-                        && link.base.as_ref() == Some(&applied_state)
+                        && (mode.own_write
+                            || (applied_state != local
+                                && !deleted_locally
+                                && link.base.as_ref() == Some(&applied_state)))
                     {
-                        // The server's change is nothing Mosaic shows: the edit made here stands
-                        // and is sent on top of the new remote version.
+                        // The server's change is nothing Mosaic shows (or the item is exactly
+                        // what this pass wrote, and the event was changed again meanwhile): the
+                        // edit made here stands and is sent on top of the new remote version.
                         undo(tx)?;
                         keep_local = true;
                     } else {
@@ -1473,7 +1578,16 @@ impl PlannerStore {
         };
         tx.execute("DELETE FROM sync_conflicts WHERE account_id = ?1", [id])
             .map_err(sql_error)?;
-        // Calendars and links go with the account (ON DELETE CASCADE).
+        // Calendars and links go with the account. The tables say so too (ON DELETE CASCADE),
+        // but that only acts on a connection with foreign keys switched on.
+        tx.execute(
+            "DELETE FROM sync_links WHERE calendar_id IN
+               (SELECT id FROM sync_calendars WHERE account_id = ?1)",
+            [id],
+        )
+        .map_err(sql_error)?;
+        tx.execute("DELETE FROM sync_calendars WHERE account_id = ?1", [id])
+            .map_err(sql_error)?;
         tx.execute("DELETE FROM sync_accounts WHERE id = ?1", [id])
             .map_err(sql_error)?;
         // With no account left, the next one connected decides which vault syncs.
@@ -1971,9 +2085,23 @@ impl PlannerStore {
                 unqueue(&tx, event_id)?;
                 return Ok(PushPlan::Nothing);
             };
-            let Some(local) = sync_apply::snapshot(&tx, event_id)? else {
-                unqueue(&tx, event_id)?;
-                return Ok(PushPlan::Nothing);
+            let local = match (sync_apply::snapshot(&tx, event_id)?, &link.base) {
+                (Some(local), _) => local,
+                // The event's row is gone for good (deleted outright instead of moved to
+                // Trash): that is a deletion of the event both sides had.
+                (None, Some(base)) if link.state == SyncLinkState::Synced && !base.deleted => {
+                    SeriesState {
+                        deleted: true,
+                        ..base.clone()
+                    }
+                }
+                // It never reached the server, or is gone there too: nothing is left of it.
+                (None, _) => {
+                    tx.execute("DELETE FROM sync_links WHERE id = ?1", [link.id])
+                        .map_err(sql_error)?;
+                    unqueue(&tx, event_id)?;
+                    return Ok(PushPlan::Nothing);
+                }
             };
             if link.base.as_ref() == Some(&local) {
                 unqueue(&tx, event_id)?;
@@ -2037,6 +2165,73 @@ impl PlannerStore {
             .map_err(sql_error)
     }
 
+    /// The server refused a conditional write of the event although its version is still
+    /// `version`, the one the condition named. Retrying can't succeed: the event becomes
+    /// read-only, so the change is put back and kept as a conflict instead of tried forever.
+    /// `false`: the version did change, an ordinary conflict.
+    pub(crate) fn sync_write_refused(
+        &mut self,
+        link_id: i64,
+        version: &str,
+        at: &str,
+    ) -> Result<bool> {
+        let tx = write_transaction(&mut self.conn)?;
+        let changed = tx
+            .execute(
+                "UPDATE sync_links SET read_only = ?3, updated_at = ?4
+                 WHERE id = ?1 AND version = ?2 AND state = 'synced' AND read_only IS NULL",
+                params![
+                    link_id,
+                    version,
+                    ReadOnlyReason::ConditionalWritesRefused.as_str(),
+                    at
+                ],
+            )
+            .map_err(sql_error)?;
+        tx.commit().map_err(sql_error)?;
+        Ok(changed > 0)
+    }
+
+    /// Creating the event was refused because the server already has an item for it, `remote_id`,
+    /// and that item belongs to another entry here (the same event brought in by the calendar
+    /// earlier, say). Creating it can never succeed: the event leaves the calendar and stays in
+    /// Mosaic, instead of being tried at every pass. `false`: nothing here holds that item, so
+    /// the create can be tried again.
+    pub(crate) fn sync_create_refused(
+        &mut self,
+        link_id: i64,
+        remote_id: &str,
+        at: &str,
+    ) -> Result<bool> {
+        let tx = write_transaction(&mut self.conn)?;
+        let Some(link) = links(&tx, "id = ?1", &[&link_id])?
+            .into_iter()
+            .next()
+            .filter(|link| link.state == SyncLinkState::PendingCreate && link.remote_id.is_none())
+        else {
+            return Ok(false);
+        };
+        let held: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sync_links
+                 WHERE calendar_id = ?1 AND remote_id = ?2 AND id <> ?3)",
+                params![link.calendar_id, remote_id, link_id],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        if !held {
+            return Ok(false);
+        }
+        tx.execute("DELETE FROM sync_links WHERE id = ?1", [link_id])
+            .map_err(sql_error)?;
+        if let Some(event_id) = &link.event_id {
+            unqueue(&tx, event_id)?;
+        }
+        bump_store_revision(&tx, at)?;
+        tx.commit().map_err(sql_error)?;
+        Ok(true)
+    }
+
     /// A remote delete succeeded (or the item was already gone).
     pub(crate) fn sync_record_deleted(&mut self, link_id: i64, at: &str) -> Result<()> {
         let tx = write_transaction(&mut self.conn)?;
@@ -2046,6 +2241,15 @@ impl PlannerStore {
                 Some(id) => sync_apply::snapshot(&tx, id)?,
                 None => None,
             };
+            if local.is_none() {
+                // The event has no row any more: nothing is left to remember it for.
+                tx.execute("DELETE FROM sync_links WHERE id = ?1", [link.id])
+                    .map_err(sql_error)?;
+                if let Some(id) = &link.event_id {
+                    unqueue(&tx, id)?;
+                }
+                return tx.commit().map_err(sql_error);
+            }
             let deleted = local.as_ref().is_some_and(|local| local.deleted);
             // Restored from Trash while the delete was on its way: it stays queued and is created
             // again from what the link remembers.
@@ -2340,6 +2544,7 @@ impl PlannerStore {
             params![conflict_id, at],
         )
         .map_err(sql_error)?;
+        prune_conflicts(&tx)?;
         let event = super::calendar::event_in(&tx, &conflict.event_id)?;
         tx.commit().map_err(sql_error)?;
         Ok(event)
@@ -2359,7 +2564,7 @@ impl PlannerStore {
         if changed == 0 {
             return Err(Error::NotFound(format!("open sync conflict/{conflict_id}")));
         }
-        Ok(())
+        prune_conflicts(&self.conn)
     }
 }
 
@@ -2491,6 +2696,14 @@ impl PlannerService {
     pub fn sync_add_account(&self, input: NewSyncAccount) -> Result<SyncAccount> {
         if !self.sync_in_home_vault()? {
             return Err(Error::Invalid(VAULT_COPY.into()));
+        }
+        // Sync data is tied to the vault's id. A vault that has none yet (never opened in the
+        // app) gets it now: otherwise a copy made before its first opening would sync as well.
+        if let Some(root) = self.root()
+            && self.vault_id()?.is_none()
+        {
+            let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+            crate::vault_id::identify_with(&root, None)?;
         }
         let account = self.write_store()?.sync_add_account(input, &super::now())?;
         self.sync_in_home_vault()?;

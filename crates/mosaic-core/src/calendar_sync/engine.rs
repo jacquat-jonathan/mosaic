@@ -31,6 +31,8 @@ const MAX_ACCOUNT_BACKOFF: Duration = Duration::hours(6);
 const MAX_RETRY_AFTER: Duration = Duration::hours(24);
 /// How often one queued event is looked at again within a pass (after a conflict was settled).
 const PUSH_ROUNDS: usize = 3;
+/// How many answers a provider may split one calendar's changes into.
+const MAX_PULL_ROUNDS: usize = 1000;
 
 /// The time a pass works with. Tests pass their own.
 pub trait Clock: Sync {
@@ -44,6 +46,15 @@ impl Clock for SystemClock {
     fn now(&self) -> DateTime<Utc> {
         Utc::now()
     }
+}
+
+/// How one round of pulling a calendar ended.
+enum PullRound {
+    /// The provider has more to give: ask again.
+    More,
+    /// The deletion guard holds the calendar back.
+    Held,
+    Done,
 }
 
 /// Whether a pass changes anything.
@@ -170,6 +181,10 @@ fn stamp(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
+fn endless() -> ProviderError {
+    ProviderError::Incomplete("the calendar's changes didn't come to an end".into())
+}
+
 /// Why a pass stops early.
 enum Stop {
     /// The account can't go on (sign-in refused, server busy or unreachable).
@@ -270,8 +285,18 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         self.sync_account(account_id, SyncMode::Plan).await
     }
 
+    /// [`SyncEngine::plan`], with the calendars in `calendar_ids` looked at as if they were
+    /// switched on: what switching them on would bring in, for the person to see first.
+    pub async fn preview(&self, account_id: &str, calendar_ids: &[String]) -> Result<SyncReport> {
+        self.run(account_id, SyncMode::Plan, calendar_ids).await
+    }
+
     /// One pass for the account: pull, reconcile, push the queue, record.
     pub async fn sync_account(&self, account_id: &str, mode: SyncMode) -> Result<SyncReport> {
+        self.run(account_id, mode, &[]).await
+    }
+
+    async fn run(&self, account_id: &str, mode: SyncMode, also: &[String]) -> Result<SyncReport> {
         let dry_run = mode == SyncMode::Plan;
         let account = self.planner.store()?.sync_account(account_id)?;
         let mut report = SyncReport {
@@ -305,7 +330,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             };
             return Ok(report);
         }
-        match self.pass(&account, dry_run, &mut report).await {
+        match self.pass(&account, dry_run, also, &mut report).await {
             Ok(()) => {
                 if !dry_run {
                     self.planner.write_store()?.sync_account_result(
@@ -390,6 +415,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         &self,
         account: &SyncAccount,
         dry_run: bool,
+        also: &[String],
         report: &mut SyncReport,
     ) -> std::result::Result<(), Stop> {
         let context = decode_context(account);
@@ -406,7 +432,8 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             .collect();
         let calendars = self.planner.store()?.sync_calendars(Some(&account.id))?;
         for calendar in calendars {
-            if !calendar.enabled || !listed.contains_key(calendar.remote_id.as_str()) {
+            let wanted = calendar.enabled || (dry_run && also.contains(&calendar.id));
+            if !wanted || !listed.contains_key(calendar.remote_id.as_str()) {
                 continue;
             }
             let mut entry = CalendarSyncReport {
@@ -467,6 +494,11 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             // about to change.
             return Ok(());
         }
+        if calendar.last_sync_at.is_none() {
+            // The first pass of a calendar only brings its events in. What was put into it in
+            // Mosaic meanwhile stays queued for the next pass.
+            return Ok(());
+        }
         self.push(calendar, context, dry_run, entry).await
     }
 
@@ -478,19 +510,39 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         dry_run: bool,
         entry: &mut CalendarSyncReport,
     ) -> std::result::Result<bool, Stop> {
-        let (cursor, known) = {
-            let store = self.planner.store()?;
-            (
-                store.sync_calendar_cursor(&calendar.id)?,
-                store.sync_known_items(&calendar.id)?,
-            )
-        };
+        let mut cursor = self.planner.store()?.sync_calendar_cursor(&calendar.id)?;
+        let mut seen = HashSet::new();
+        for _ in 0..MAX_PULL_ROUNDS {
+            match self
+                .pull_round(calendar, context, dry_run, &mut cursor, &mut seen, entry)
+                .await?
+            {
+                PullRound::More => {}
+                PullRound::Held => return Ok(false),
+                PullRound::Done => return Ok(true),
+            }
+        }
+        Err(Stop::Provider(endless()))
+    }
+
+    /// One answer of the provider about what changed, taken into the planner.
+    async fn pull_round(
+        &self,
+        calendar: &SyncCalendar,
+        context: &DecodeContext,
+        dry_run: bool,
+        cursor: &mut Option<String>,
+        seen: &mut HashSet<(String, String)>,
+        entry: &mut CalendarSyncReport,
+    ) -> std::result::Result<PullRound, Stop> {
+        let known = self.planner.store()?.sync_known_items(&calendar.id)?;
         let mut changes = self
             .provider
             .changes(&calendar.remote_id, cursor.as_deref(), &known)
             .await;
         if cursor.is_some() && changes == Err(ProviderError::CursorInvalid) {
             // The server forgot where the last pass stopped: compare everything instead.
+            *cursor = None;
             changes = self
                 .provider
                 .changes(&calendar.remote_id, None, &known)
@@ -505,12 +557,14 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             other => other.map_err(Stop::Provider)?,
         };
         self.checkpoint(SyncStep::ChangesFetched)?;
-        let (changed, mut removed, next_cursor) = match changes {
+        let (changed, mut removed, next_cursor, partial) = match changes {
+            // Not everything yet: what came is taken in, nothing is concluded from what didn't.
+            ChangeSet::Partial { changed } => (changed, Vec::new(), None, true),
             ChangeSet::Delta {
                 changed,
                 removed,
                 cursor,
-            } => (changed, removed, cursor),
+            } => (changed, removed, cursor, false),
             ChangeSet::Full {
                 present,
                 changed,
@@ -522,9 +576,31 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                     .filter(|(id, _)| !present.contains(id.as_str()))
                     .map(|(id, _)| id.clone())
                     .collect();
-                (changed, removed, cursor)
+                (changed, removed, cursor, false)
             }
         };
+        if partial {
+            // Each part must bring something new, or the parts would never come to an end.
+            let before = seen.len();
+            seen.extend(
+                changed
+                    .iter()
+                    .map(|item| (item.remote_id.clone(), item.version.clone())),
+            );
+            if seen.len() == before {
+                return Err(Stop::Provider(endless()));
+            }
+        }
+        // What earlier parts of this pass already moved to the Trash counts with what this one
+        // would: the check is about the pass, however many answers it takes.
+        let taken = u32::try_from(
+            entry
+                .changes
+                .iter()
+                .filter(|change| change.action == SyncAction::PullDelete)
+                .count(),
+        )
+        .unwrap_or(u32::MAX);
         let changed_ids: HashSet<&str> =
             changed.iter().map(|item| item.remote_id.as_str()).collect();
         removed.retain(|id| !changed_ids.contains(id.as_str()));
@@ -600,7 +676,10 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                     .map(|change| change.title),
             );
         }
-        let deletions = u32::try_from(titles.len()).unwrap_or(u32::MAX);
+        let deletions = u32::try_from(titles.len())
+            .unwrap_or(u32::MAX)
+            .saturating_add(taken);
+        let total = total.saturating_add(taken);
         let tripped = deletion_guard_trips(deletions, total);
         if tripped
             && !self.planner.store()?.sync_deletions_approved(
@@ -625,7 +704,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                 )?;
             }
             entry.needs_confirmation = Some(trip);
-            return Ok(false);
+            return Ok(PullRound::Held);
         }
         for (item, series) in changed.iter().zip(&decoded) {
             let at = self.at();
@@ -657,6 +736,15 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                 )?);
             self.checkpoint(SyncStep::RemovalReconciled)?;
         }
+        if partial {
+            // A dry run changed nothing, so asking again would bring the same part: what it
+            // shows of a very large calendar is the beginning.
+            return Ok(if dry_run {
+                PullRound::Done
+            } else {
+                PullRound::More
+            });
+        }
         if !dry_run {
             let at = self.at();
             let mut store = self.planner.write_store()?;
@@ -667,7 +755,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
             }
         }
         self.checkpoint(SyncStep::PullFinished)?;
-        Ok(true)
+        Ok(PullRound::Done)
     }
 
     async fn push(
@@ -836,6 +924,35 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
         Ok(())
     }
 
+    /// After a refused conditional write whose item turned out not to have changed: the server
+    /// doesn't take such writes for this event (it gives it only a weak version, say). The event
+    /// becomes read-only; the next look at it puts the change back and keeps it as a conflict.
+    fn refused_unchanged(
+        &self,
+        calendar: &SyncCalendar,
+        link: &Link,
+        version: &str,
+        local: (&str, &str),
+    ) -> Result<()> {
+        if !self
+            .planner
+            .write_store()?
+            .sync_write_refused(link.id, version, &self.at())?
+        {
+            return Ok(());
+        }
+        self.log_write(
+            calendar,
+            link.event_id.as_deref().unwrap_or_default(),
+            local,
+            "push_update",
+            "failed",
+            Some(
+                "the server refused the change although the event is unchanged there; the event is read-only in Mosaic from now on and the change was kept as a conflict",
+            ),
+        )
+    }
+
     /// A send failed for this event only: it stays queued and waits before the next try.
     fn event_failed(
         &self,
@@ -999,6 +1116,25 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                         )?;
                         self.settle(calendar, context, &remote_id, normal, entry)
                             .await?;
+                        if self.planner.write_store()?.sync_create_refused(
+                            link.id,
+                            &remote_id,
+                            &self.at(),
+                        )? {
+                            // The server's item is another event here already: asking again
+                            // would be refused again, at every pass.
+                            self.log_write(
+                                calendar,
+                                event_id,
+                                (title, time),
+                                "push_create",
+                                "failed",
+                                Some(
+                                    "the calendar already has this event as another entry; this one stays in Mosaic only",
+                                ),
+                            )?;
+                            return Ok(false);
+                        }
                         self.checkpoint(SyncStep::ReadBack)?;
                         Ok(true)
                     }
@@ -1088,6 +1224,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                         )?;
                         self.settle(calendar, context, remote_id, normal, entry)
                             .await?;
+                        self.refused_unchanged(calendar, &link, version, (title, time))?;
                         self.checkpoint(SyncStep::ReadBack)?;
                         Ok(true)
                     }
@@ -1155,6 +1292,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                         )?;
                         self.settle(calendar, context, remote_id, normal, entry)
                             .await?;
+                        self.refused_unchanged(calendar, &link, version, (title, time))?;
                         self.checkpoint(SyncStep::ReadBack)?;
                         Ok(true)
                     }
@@ -1204,6 +1342,7 @@ impl<'a, P: SyncProvider, C: Clock> SyncEngine<'a, P, C> {
                     &at,
                     ReconcileMode {
                         after_push: !as_sent,
+                        own_write: as_sent,
                         force: true,
                         ..ReconcileMode::default()
                     },

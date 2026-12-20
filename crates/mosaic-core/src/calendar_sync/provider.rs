@@ -45,6 +45,11 @@ pub enum ProviderError {
 /// What changed in one remote calendar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangeSet {
+    /// Some of the items that changed, when all of them at once would be too much to hold.
+    /// Nothing about deletions and no new cursor: the engine stores these items and asks again
+    /// with the same cursor and the grown list of known items, until another kind of answer
+    /// comes. Each answer must hold at least one item that isn't known yet.
+    Partial { changed: Vec<RemoteItem> },
     /// The changes since the cursor that was passed.
     Delta {
         changed: Vec<RemoteItem>,

@@ -615,6 +615,7 @@ fn a_server_that_stores_a_new_event_under_its_own_name_is_followed_there() {
                 quirks.announce_rename = announce;
             });
         });
+        bench.sync();
         let event = bench.create_in(
             "work",
             timed(

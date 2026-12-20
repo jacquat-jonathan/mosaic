@@ -70,6 +70,9 @@ pub enum ReadOnlyReason {
     Malformed,
     /// Mosaic couldn't read the remote item at all.
     Unreadable,
+    /// The server refused a change although the event hadn't changed there: it doesn't accept
+    /// changes that are conditional on the event's version, and Mosaic sends no others.
+    ConditionalWritesRefused,
 }
 
 impl ReadOnlyReason {
@@ -91,6 +94,7 @@ impl ReadOnlyReason {
             Self::Cancelled => "cancelled",
             Self::Malformed => "malformed",
             Self::Unreadable => "unreadable",
+            Self::ConditionalWritesRefused => "conditional_writes_refused",
         }
     }
 
@@ -118,6 +122,9 @@ impl ReadOnlyReason {
             }
             Self::Cancelled => "it is cancelled",
             Self::Malformed | Self::Unreadable => "Mosaic couldn't read it completely",
+            Self::ConditionalWritesRefused => {
+                "its calendar server doesn't accept the safe kind of change Mosaic makes"
+            }
         }
     }
 }

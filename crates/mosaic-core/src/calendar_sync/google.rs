@@ -119,6 +119,7 @@ impl Service {
                 ],
                 client_secret: ClientSecret::Required,
                 redirect_path: "/".into(),
+                scope_resource: None,
             },
             caldav_root: format!("{caldav}/caldav/v2/"),
             principal_template: "{root}{address}/user".into(),

@@ -41,6 +41,7 @@ fn config(oauth: &FakeOAuth) -> OAuthConfig {
         ],
         client_secret: ClientSecret::Required,
         redirect_path: "/".into(),
+        scope_resource: None,
     }
 }
 

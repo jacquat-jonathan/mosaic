@@ -158,13 +158,10 @@ impl PendingSignIn {
             TokenError::NotAllowed => SignInError::Misconfigured,
         })?;
         // An answer that names no scopes grants what was asked for (RFC 6749 section 5.1).
-        let missing_scope = granted.scopes.as_ref().is_some_and(|scopes| {
-            !self
-                .config
-                .required_scopes
-                .iter()
-                .all(|required| scopes.contains(required))
-        });
+        let missing_scope = granted
+            .scopes
+            .as_ref()
+            .is_some_and(|scopes| !self.config.grants_required(scopes));
         let problem = match (&granted.refresh, missing_scope) {
             (_, true) => Some(SignInError::ScopeNotGranted),
             (None, false) => Some(SignInError::NoRefreshToken),

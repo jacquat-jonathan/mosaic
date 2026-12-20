@@ -621,6 +621,7 @@ a provider; what differs between providers is an `OAuthConfig`:
 | `authorization_parameters` | Extra parameters of the provider (Google: `access_type=offline`, `prompt=consent`). |
 | `client_secret` | `Required`, `Optional` or `Never` (then none is sent). |
 | `redirect_path` | The path of the loopback redirect. |
+| `scope_resource` | Optional. The resource the scopes are named under. With it, a granted scope counts as a required one when the two are equal ignoring ASCII case once that prefix is taken off either (a service whose answer names `Calendars.ReadWrite` for `https://graph.microsoft.com/Calendars.ReadWrite`). Without it (Google) only the exact name counts. |
 
 **The client is the owner's own.** No client id ships with Mosaic. `OAuthClient { id, secret }`
 comes from what the owner enters, or from the JSON file the provider lets them download

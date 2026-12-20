@@ -107,6 +107,37 @@ pub struct OAuthConfig {
     pub client_secret: ClientSecret,
     /// The path of the loopback redirect address (`/`).
     pub redirect_path: String,
+    /// The resource the scopes are named under (`https://graph.microsoft.com/`), for a service
+    /// whose token answer may name a scope with or without it and in another case. `None`: a
+    /// granted scope must equal a required one exactly (Google).
+    pub scope_resource: Option<String>,
+}
+
+impl OAuthConfig {
+    /// Whether the scopes a token answer names include every required one.
+    pub(super) fn grants_required(&self, granted: &[String]) -> bool {
+        self.required_scopes.iter().all(|required| {
+            granted
+                .iter()
+                .any(|scope| self.same_scope(scope.as_str(), required.as_str()))
+        })
+    }
+
+    /// Two scope names mean the same scope: equal, or, with a resource set, equal ignoring
+    /// ASCII case once the resource prefix is taken off either.
+    fn same_scope(&self, a: &str, b: &str) -> bool {
+        let Some(resource) = self.scope_resource.as_deref() else {
+            return a == b;
+        };
+        let bare = |scope: &str| -> String {
+            let lower = scope.to_ascii_lowercase();
+            match lower.strip_prefix(&resource.to_ascii_lowercase()) {
+                Some(rest) if !rest.is_empty() => rest.to_string(),
+                _ => lower,
+            }
+        };
+        bare(a) == bare(b)
+    }
 }
 
 /// The app's registration at the service: the owner's own, entered in Settings.
@@ -283,6 +314,62 @@ mod tests {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
             );
+        }
+    }
+
+    #[test]
+    fn scopes_match_exactly_without_a_resource_and_by_name_with_one() {
+        let config = |resource: Option<&str>| OAuthConfig {
+            authorization_endpoint: "https://login.example.test/authorize".into(),
+            token_endpoint: "https://login.example.test/token".into(),
+            revoke_endpoint: None,
+            origins: Vec::new(),
+            scopes: Vec::new(),
+            required_scopes: vec![
+                "https://api.example.test/Calendars.ReadWrite".into(),
+                "https://api.example.test/User.Read".into(),
+            ],
+            authorization_parameters: Vec::new(),
+            client_secret: ClientSecret::Never,
+            redirect_path: "/".into(),
+            scope_resource: resource.map(str::to_string),
+        };
+        let granted = |scopes: &[&str]| scopes.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let exact = config(None);
+        assert!(exact.grants_required(&granted(&[
+            "https://api.example.test/User.Read",
+            "https://api.example.test/Calendars.ReadWrite",
+        ])));
+        // Without a resource nothing but the exact name counts.
+        for other in [
+            &["Calendars.ReadWrite", "User.Read"][..],
+            &[
+                "https://api.example.test/calendars.readwrite",
+                "https://api.example.test/User.Read",
+            ][..],
+            &["https://api.example.test/User.Read"][..],
+        ] {
+            assert!(!exact.grants_required(&granted(other)), "{other:?}");
+        }
+        let resource = config(Some("https://api.example.test/"));
+        for named in [
+            &["calendars.readwrite", "USER.READ", "offline_access"][..],
+            &["https://api.example.test/Calendars.ReadWrite", "User.Read"][..],
+            &["HTTPS://API.EXAMPLE.TEST/calendars.readwrite", "user.read"][..],
+        ] {
+            assert!(resource.grants_required(&granted(named)), "{named:?}");
+        }
+        for short in [
+            &["Calendars.Read", "User.Read"][..],
+            &["User.Read"][..],
+            // Another resource's scope of the same name is not this one.
+            &[
+                "https://other.example.test/Calendars.ReadWrite",
+                "User.Read",
+            ][..],
+            &["https://api.example.test/", "User.Read"][..],
+        ] {
+            assert!(!resource.grants_required(&granted(short)), "{short:?}");
         }
     }
 

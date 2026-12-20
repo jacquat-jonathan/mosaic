@@ -152,16 +152,6 @@ impl World {
                     update.end_value = format!("2026-04-{day:02}T11:00:00Z");
                 });
                 Self::replace(&mut self.local_edits, &uid);
-                // An earlier edit of theirs that the event still showed is written over by
-                // its author too, whatever passes ran in between (it can have sat in the
-                // Trash through them, with nothing to send).
-                for edit in self
-                    .local_edits
-                    .iter_mut()
-                    .filter(|edit| edit.uid == uid && edit.title == local.title)
-                {
-                    edit.replaced = true;
-                }
                 self.local_edits.push(Edit::new(uid, title));
             }
             Op::LocalTrash(event) => {
@@ -254,11 +244,25 @@ impl World {
                 .all(|calendar| calendar.needs_confirmation.is_none()),
             "{report:?}"
         );
-        for edit in self
+        // An edit whose event sat in the Trash through the pass has not had its chance: there
+        // was nothing to send (the event can be gone on both sides), and its author may still
+        // take the event out and write over it. An edit of an event that was in view is held
+        // to the rule from here on, so one that a pass left unsent and a later edit then
+        // replaced is still found missing.
+        let in_trash: BTreeSet<String> = self
             .local_edits
-            .iter_mut()
-            .chain(self.remote_edits.iter_mut())
-        {
+            .iter()
+            .filter(|edit| !edit.passed)
+            .map(|edit| edit.uid.clone())
+            .filter(|uid| {
+                self.local(uid)
+                    .is_some_and(|local| local.trashed_at.is_some())
+            })
+            .collect();
+        for edit in &mut self.local_edits {
+            edit.passed |= !in_trash.contains(&edit.uid);
+        }
+        for edit in &mut self.remote_edits {
             edit.passed = true;
         }
         self.shown.extend(

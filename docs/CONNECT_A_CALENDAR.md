@@ -187,8 +187,10 @@ entry comes back, from a restored Keychain say, the account syncs again by itsel
 - A **Google** account shows **Needs you to sign in again**. If the secret of your sign-in
   client is missing too, **Reconnect** first asks for the client's file again (the JSON file
   you downloaded; if you no longer have it, make a new **Desktop app** client in the same
-  Google Cloud project), then opens the browser to sign in. **Settings › Calendar accounts ›
-  Google sign-in client › Set up the client again…** does the first half on its own.
+  Google Cloud project), then opens the browser to sign in. On a Mac where the client was set
+  up before, **Settings › Calendar accounts › Google sign-in client › Set up the client
+  again…** also does the first half on its own; on a Mac that has never had the client, that
+  group is not shown and Reconnect is the way.
 
 Reconnecting keeps the account as it is: the same calendars are switched on, the events that
 were synced stay the same events, and nothing is imported a second time. A vault that was

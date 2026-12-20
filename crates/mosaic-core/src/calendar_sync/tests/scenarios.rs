@@ -993,3 +993,102 @@ pub(super) fn an_event_with_an_epic_a_colour_and_participants_leaves_the_queue_a
     assert!(bench.writes().is_empty());
     assert!(!info().pending);
 }
+
+/// The read-back keeps an event queued only when encoding what Mosaic holds over what the server
+/// returned would change it (`ReconcileMode::more_to_send`). For an all-day or a zoned event the
+/// payload Mosaic reads back differs from what it holds (an all-day date carries no zone), so this
+/// pins that such events, created and then updated, still leave the queue after one pass each.
+#[test]
+pub(super) fn all_day_and_zoned_events_leave_the_queue_after_one_pass_when_created_and_updated() {
+    let bench = Bench::new();
+    bench.sync();
+    let mut holiday = timed("Holiday", "2026-07-01", "2026-07-04", "Europe/Zurich");
+    holiday.all_day = true;
+    let mut birthday = timed("Birthday", "2026-02-28", "2026-03-01", "Europe/Zurich");
+    birthday.all_day = true;
+    birthday.recurrence_rule = Some("FREQ=YEARLY;COUNT=3".into());
+    let call = timed(
+        "Call with New York",
+        "2026-03-10T14:00:00Z",
+        "2026-03-10T15:00:00Z",
+        "America/New_York",
+    );
+    let mut weekly = timed(
+        "Weekly in Zurich",
+        "2026-03-16T08:00:00Z",
+        "2026-03-16T09:30:00Z",
+        "Europe/Zurich",
+    );
+    weekly.recurrence_rule = Some("FREQ=WEEKLY;COUNT=4".into());
+    let events: Vec<_> = [holiday, birthday, call, weekly]
+        .into_iter()
+        .map(|input| bench.create_in("work", input))
+        .collect();
+    let queued = |bench: &Bench| {
+        events
+            .iter()
+            .filter(|event| {
+                bench
+                    .planner
+                    .sync_event_info(&event.id)
+                    .unwrap()
+                    .unwrap()
+                    .pending
+            })
+            .map(|event| event.title.clone())
+            .collect::<Vec<_>>()
+    };
+    let mut created = actions(&bench.sync());
+    created.sort_by(|a, b| a.1.cmp(&b.1));
+    assert_eq!(
+        created,
+        [
+            "Birthday",
+            "Call with New York",
+            "Holiday",
+            "Weekly in Zurich"
+        ]
+        .map(|title| (SyncAction::PushCreate, title.to_string()))
+    );
+    assert_eq!(queued(&bench), Vec::<String>::new());
+    assert!(!bench.planner.sync_has_outbound_work().unwrap());
+
+    // Each changed, the all-day ones on other days, the zoned ones at other times.
+    bench.edit(&events[0].id, |update| {
+        update.title = "Holiday, longer".into();
+        update.end_value = "2026-07-06".into();
+    });
+    bench.edit(&events[1].id, |update| {
+        update.title = "Birthday, moved".into();
+        update.start_value = "2026-03-01".into();
+        update.end_value = "2026-03-02".into();
+    });
+    bench.edit(&events[2].id, |update| {
+        update.title = "Call with New York, later".into();
+        update.start_value = "2026-03-10T16:00:00Z".into();
+        update.end_value = "2026-03-10T17:00:00Z".into();
+    });
+    bench.edit(&events[3].id, |update| {
+        update.title = "Weekly in Zurich, earlier".into();
+        update.start_value = "2026-03-16T07:00:00Z".into();
+        update.end_value = "2026-03-16T08:30:00Z".into();
+    });
+    let mut updated = actions(&bench.sync());
+    updated.sort_by(|a, b| a.1.cmp(&b.1));
+    assert_eq!(
+        updated,
+        [
+            "Birthday, moved",
+            "Call with New York, later",
+            "Holiday, longer",
+            "Weekly in Zurich, earlier"
+        ]
+        .map(|title| (SyncAction::PushUpdate, title.to_string()))
+    );
+    assert_eq!(queued(&bench), Vec::<String>::new());
+    assert!(!bench.planner.sync_has_outbound_work().unwrap());
+    // And nothing is sent again.
+    bench.server.take_requests();
+    assert!(actions(&bench.sync()).is_empty());
+    assert!(bench.writes().is_empty());
+}

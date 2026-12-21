@@ -60,7 +60,64 @@
   ],
   "identical": {
     "fr": [],
-    "de": [],
+    "de": [
+      "Agent",
+      "App",
+      "Application (client) ID",
+      "Audio: {name}",
+      "Backup",
+      "Board",
+      "Board…",
+      "Canvas",
+      "Chat",
+      "Chats",
+      "Directory (tenant) ID",
+      "Epic",
+      "Epic: {title}",
+      "Graph",
+      "Graph · {note}",
+      "Kanban",
+      "Layout",
+      "Limit",
+      "Link",
+      "Mono",
+      "Name",
+      "Name in Mosaic (optional)",
+      "Normal",
+      "Orange",
+      "Palette",
+      "Passphrase",
+      "Revision {revision}",
+      "Rosé",
+      "Sand",
+      "Sepia",
+      "Shell",
+      "Status",
+      "Sticker",
+      "Stickers",
+      "Stylesheet",
+      "System",
+      "Text",
+      "To-do · {when}",
+      "Updates",
+      "Vault",
+      "Version",
+      "Video: {name}",
+      "Web",
+      "Wikilink",
+      "Workflow",
+      "Workflows",
+      "keyboard key\u0004esc",
+      "keyboard key\u0004tab",
+      "menu\u0004Board",
+      "query example\u0004tag:project status=active OR priority>2",
+      "theme builder step\u0004Start",
+      "{files} in <span>{path}</span>.",
+      "{next} px",
+      "{replacements} in {notes}",
+      "{size} KB",
+      "{value} px"
+    ],
     "it": []
   },
   "fixed": {
@@ -132,7 +189,11 @@
       "fr": { "word": "note", "use": "notes?", "forbid": ["mémos?"] },
       "de": { "word": "Notiz", "use": "*notiz*", "forbid": ["anmerkung*"] },
       "it": { "word": "nota", "use": "not[ae]", "forbid": ["appunt[oi]"] },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [],
+        "de": ["Add a numbered note at the end", "Note", "Note panel"],
+        "it": []
+      }
     },
     {
       "term": "vault",
@@ -237,7 +298,17 @@
       "fr": { "word": "tag", "use": "tags?", "forbid": ["étiquettes?", "mots?-clés?"] },
       "de": { "word": "Schlagwort", "use": "*schlagw(o|ö)rt*", "forbid": ["tags?", "labels?"] },
       "it": { "word": "tag", "use": "tag", "forbid": ["etichett[ae]"] },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [],
+        "de": [
+          "A regular expression; ^ and $ are line ends. tag:x and path:folder narrow it.",
+          "Finds this exact text, in any case. tag:x and path:folder narrow it.",
+          "Use tag:x, path:folder, or an “exact phrase”.",
+          "example query\u0004task:open tag:project",
+          "query example\u0004tag:project status=active OR priority>2"
+        ],
+        "it": []
+      }
     },
     {
       "term": "attachment",
@@ -343,7 +414,11 @@
       "fr": { "word": "tâche", "use": "*tâches?" },
       "de": { "word": "Aufgabe", "use": "*aufgabe*", "forbid": ["tasks?"] },
       "it": { "word": "attività", "use": "*attività", "forbid": ["compit[oi]"] },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [],
+        "de": ["example query\u0004task:open tag:project"],
+        "it": []
+      }
     },
     {
       "term": "subtask",
@@ -528,7 +603,14 @@
       "fr": { "word": "connecter, connexion", "use": ["*connect*", "*connex*"] },
       "de": { "word": "verbinden, Verbindung", "use": ["*verbind*", "*verbund*"] },
       "it": { "word": "connettere, connessione", "use": "*conne(ss|tt)*" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [],
+        "de": [
+          "Outlook calendars start read-only in Mosaic. Mosaic's Outlook support has not yet been checked against a real Microsoft account. Leave this on until the checks in Connect a calendar › Outlook › Before Mosaic changes an Outlook calendar have passed.",
+          "Setup needs the <code>mosaic</code> command inside the app, which this build doesn't include. Open Mosaic from your Applications folder, or follow “Connect AI” in the README with the path to an installed Mosaic.app."
+        ],
+        "it": []
+      }
     },
     {
       "term": "password",
@@ -573,7 +655,11 @@
       "fr": { "word": "occurrence", "use": "occurrences?" },
       "de": { "word": "Einzeltermin", "use": "*einzeltermin*", "forbid": ["*vorkommen*"] },
       "it": { "word": "occorrenza", "use": "occorrenz[ae]" },
-      "exempt": { "fr": [], "de": [], "it": [] },
+      "exempt": {
+        "fr": [],
+        "de": ["This occurrence"],
+        "it": []
+      },
       "verify": true
     },
     {
@@ -649,7 +735,13 @@
       "fr": { "word": "IA", "use": { "match": "IA", "case": true }, "forbid": [{ "match": "AI", "case": true }] },
       "de": { "word": "KI", "use": { "match": "KI", "case": true }, "forbid": [{ "match": "AI", "case": true }] },
       "it": { "word": "IA", "use": { "match": "IA", "case": true }, "forbid": [{ "match": "AI", "case": true }] },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [],
+        "de": [
+          "Setup needs the <code>mosaic</code> command inside the app, which this build doesn't include. Open Mosaic from your Applications folder, or follow “Connect AI” in the README with the path to an installed Mosaic.app."
+        ],
+        "it": []
+      }
     },
     {
       "term": "workflow",
@@ -669,7 +761,14 @@
         "forbid": ["lauf", "runs?"]
       },
       "it": { "word": "esecuzione, eseguire", "use": ["*esegu*", "*esecuzion*"] },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [],
+        "de": [
+          "Bars run from the first planned work session (or the day the task was created) to the due date.",
+          "Unknown \"run-on\" value: {values}. The rest of this workflow still works.\u0005Unknown \"run-on\" values: {values}. The rest of this workflow still works."
+        ],
+        "it": []
+      }
     },
     {
       "term": "agent",
@@ -702,7 +801,15 @@
       "fr": { "word": "vérification, vérifier", "use": "*vérifi*", "forbid": ["relectures?"] },
       "de": { "word": "Prüfung, prüfen", "use": "*prüf*" },
       "it": { "word": "revisione, rivedere", "use": ["*revision*", "*rived*", "*rivist*"] },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [],
+        "de": [
+          "Friday afternoons, writes Reviews/<year>-W<week>.md: done, still open, overdue, next week, questions.",
+          "Monday mornings, a report in Reviews/ of tasks stuck in progress, overdue, or blocked with no reason.",
+          "Weekly review"
+        ],
+        "it": []
+      }
     },
     {
       "term": "accept",
@@ -742,7 +849,13 @@
       "fr": { "word": "modification, modifier", "use": "*modifi*", "forbid": ["changements?"] },
       "de": { "word": "Änderung, ändern", "use": "*(ä|a)nder*" },
       "it": { "word": "modifica, modificare", "use": "*modific*" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [],
+        "de": [
+          "Outlook calendars start read-only in Mosaic. Mosaic's Outlook support has not yet been checked against a real Microsoft account. Leave this on until the checks in Connect a calendar › Outlook › Before Mosaic changes an Outlook calendar have passed."
+        ],
+        "it": []
+      }
     },
     {
       "term": "chat",
@@ -762,7 +875,11 @@
       "fr": { "word": "outil", "use": "outils?" },
       "de": { "word": "Tool", "use": "*tool*", "forbid": ["*werkzeug*"] },
       "it": { "word": "strumento", "use": "strument[oi]" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [],
+        "de": ["a sticker's name\u0004Tools"],
+        "it": []
+      }
     },
     {
       "term": "skill",
@@ -811,7 +928,13 @@
       "fr": { "word": "espace de travail", "use": "espaces? de travail" },
       "de": { "word": "Arbeitsbereich", "use": "*arbeitsbereich*" },
       "it": { "word": "area di lavoro", "use": "aree? di lavoro" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [],
+        "de": [
+          "If the page in your browser says that the app is blocked or not allowed (an administrator of a Google Workspace can do that), Google doesn't tell Mosaic. Press Cancel: the wait ends and nothing is connected."
+        ],
+        "it": []
+      }
     },
     {
       "term": "keyboard shortcut",
@@ -916,7 +1039,16 @@
       "fr": { "word": "Enregistrer", "use": "enregistr*", "forbid": ["sauvegard*"] },
       "de": { "word": "Sichern", "use": ["*sicher*", "*gesichert*"], "forbid": ["*speicher*"] },
       "it": { "word": "Salva", "use": "*salv*" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [],
+        "de": [
+          "Backup saved.",
+          "Choose where to save the backup.",
+          "Encrypted backup saved.",
+          "Saves the notes, attachments and planner outside the vault, optionally encrypted with a passphrase. Restoring makes a new vault: run “mosaic backup restore” in a terminal."
+        ],
+        "it": []
+      }
     },
     {
       "term": "Cancel",
@@ -924,7 +1056,18 @@
       "fr": { "word": "Annuler", "use": "annul*" },
       "de": { "word": "Abbrechen", "use": ["*abbrech*", "*abgebrochen*", "*brich*"], "forbid": ["stornier*"] },
       "it": { "word": "Annulla", "use": "annull*" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [],
+        "de": [
+          "Cancel future work sessions?",
+          "Cancel sessions",
+          "Cancelled a work session",
+          "Cancelled one occurrence",
+          "Cancelled one occurrence and every later one",
+          "{count} future session can be cancelled now.\u0005{count} future sessions can be cancelled now."
+        ],
+        "it": []
+      }
     },
     {
       "term": "Delete",
@@ -940,7 +1083,13 @@
       "fr": { "word": "Retirer (Remove account: Supprimer le compte)", "use": "retir*", "forbid": ["supprim*"] },
       "de": { "word": "Entfernen", "use": "*entfern*" },
       "it": { "word": "Rimuovi", "use": ["rimuov*", "rimoss*"] },
-      "exempt": { "fr": ["Remove account"], "de": [], "it": [] }
+      "exempt": {
+        "fr": ["Remove account"],
+        "de": [
+          "Under “Data access”, choose “Add or remove scopes” and add https://www.googleapis.com/auth/calendar. If the list doesn't offer it, paste it under “Manually add scopes”."
+        ],
+        "it": []
+      }
     },
     {
       "term": "Discard",
@@ -976,7 +1125,14 @@
         "forbid": ["*beweg*"]
       },
       "it": { "word": "Sposta", "use": "spost*" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [],
+        "de": [
+          "Move between days and hours (↑ from the first hour reaches the all-day row)",
+          "presentation controls\u0004· ← → to move, Esc to stop"
+        ],
+        "it": []
+      }
     },
     {
       "term": "Paste",
@@ -1016,7 +1172,11 @@
       "fr": { "word": "Ouvrir", "use": ["ouvr*", "ouvert*"] },
       "de": { "word": "Öffnen", "use": ["*öffn*", "*offen*"] },
       "it": { "word": "Apri", "use": ["apr(i|e|o|a)*", "apert*"] },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [],
+        "de": ["example query\u0004task:open tag:project"],
+        "it": []
+      }
     },
     {
       "term": "Close",

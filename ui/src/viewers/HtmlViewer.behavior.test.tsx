@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { useVault } from "../state/vault";
 import { DEFAULT_VAULT_PREFS, useVaultPreferences } from "../state/vaultPreferences";
 import type { Buffer } from "../state/buffers";
@@ -137,4 +137,28 @@ test("a page's script permission does not carry over to new content", async () =
   await waitFor(() => expect(publishedPolicy()).toContain("script-src 'none'"));
   view.rerender(<HtmlViewer buffer={{ ...buffer, path: "scripted.html", content: "<p>one</p>" }} />);
   await screen.findByRole("button", { name: "Scripts allowed for this page" });
+});
+
+test("the script toggle waits for the content hash, so an early click is not dropped", async () => {
+  let releaseHash = () => {};
+  const hashHeld = new Promise<void>((resolve) => {
+    releaseHash = resolve;
+  });
+  const digest = globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle);
+  const held = vi.spyOn(globalThis.crypto.subtle, "digest").mockImplementation(async (...args) => {
+    await hashHeld;
+    return digest(...args);
+  });
+  onTestFinished(() => held.mockRestore());
+  mocks.publish.mockResolvedValue("about:blank");
+  render(<HtmlViewer buffer={{ ...buffer, path: "slow-hash.html", content: "<p>slow</p>" }} />);
+  await waitFor(() => expect(held).toHaveBeenCalled());
+  expect(screen.getByRole("button", { name: "Zoom in" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Scripts / })).toBeNull();
+  await act(async () => releaseHash());
+  fireEvent.click(await screen.findByRole("button", { name: "Scripts blocked by vault setting" }));
+  expect(screen.getByRole("button", { name: "Scripts allowed for this page" }).getAttribute("aria-pressed")).toBe(
+    "true",
+  );
+  await waitFor(() => expect(publishedPolicy()).toContain("script-src 'unsafe-inline'"));
 });

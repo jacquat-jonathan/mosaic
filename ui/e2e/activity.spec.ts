@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { narrowTo } from "./viewport";
 async function openActivity(page: Page) {
   await page.goto("/");
   await page.getByRole("button", { name: "Open folder…", exact: true }).click();
@@ -58,7 +59,7 @@ test("activity rows follow themes and wrap in narrow panes", async ({ page }, te
   await page.getByRole("button", { name: /Activity & review/ }).click();
   await expect(ledger).toHaveAttribute("data-density", "compact");
   for (const width of [920, 720, 650, 480]) {
-    await page.setViewportSize({ width, height: 900 });
+    await narrowTo(page, width, 900);
     await expect
       .poll(() => ledger.evaluate((element) => element.scrollWidth - element.clientWidth))
       .toBeLessThanOrEqual(1);

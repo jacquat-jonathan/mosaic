@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { runTwiceOnTask } from "./mock-vault";
+import { narrowTo } from "./viewport";
 
 async function openWorkflows(page: Page) {
   await page.goto("/");
@@ -89,7 +90,7 @@ test("run history follows themes and adapts to pane width at maximum scale", asy
   // The window stays wide while the pane's own table switches to its compact layout.
   await expect(ledger.locator("time.mds-run-mobile").first()).toBeVisible();
   for (const width of [920, 720, 650, 480]) {
-    await page.setViewportSize({ width, height: 900 });
+    await narrowTo(page, width, 900);
     await expect
       .poll(() => history.evaluate((element) => element.scrollWidth - element.clientWidth))
       .toBeLessThanOrEqual(1);
@@ -116,7 +117,7 @@ test("a waiting run is cancelled from its row with the keyboard, without opening
   const cancel = page.getByRole("button", { name: /^Cancel .*: On task Fix login$/ });
   await expect(cancel).toHaveCount(1);
   await page.screenshot({ path: testInfo.outputPath("runs-ledger-waiting.png") });
-  await page.setViewportSize({ width: 480, height: 900 });
+  await narrowTo(page, 480, 900);
   await expect(cancel).toBeVisible();
   const history = page.getByRole("group", { name: "Runs ledger", exact: true });
   await expect

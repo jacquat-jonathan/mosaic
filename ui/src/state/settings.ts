@@ -10,6 +10,7 @@ import {
   type ColorTheme,
   type CustomTheme,
 } from "../colorThemes";
+import { applyCustomCss, fitsCustomCssCap } from "../customCss";
 import { inTauri } from "../ipc/api";
 import { DEFAULT_RAIL, sanitizeRail, type RailLayout } from "../rail";
 
@@ -33,6 +34,10 @@ export interface Prefs {
   /** Palettes the user made; `colorTheme` may name one of them. */
   customThemes: CustomTheme[];
   accent: Accent;
+  /** The user's own stylesheet (Settings › Appearance › Custom CSS), at most CUSTOM_CSS_MAX_BYTES. */
+  customCss: string;
+  /** Whether `customCss` is applied; off keeps the text. */
+  customCssEnabled: boolean;
   uiScale: number;
   density: "comfortable" | "compact";
   sourceLineNumbers: boolean;
@@ -49,6 +54,8 @@ export interface Prefs {
   /** How wide notes may get: a comfortable line length, or the full pane. */
   noteWidth: NoteWidth;
   spellcheck: boolean;
+  /** The spell checker's language (an NSSpellChecker identifier such as "en_GB"); "" = Automatic. */
+  spellcheckLanguage: string;
   /** Where ⌘N and the "New note" button put new notes. */
   newNoteLocation: "root" | "current";
   /** Ask before moving files to the Trash. */
@@ -96,6 +103,8 @@ export const DEFAULT_PREFS: Prefs = {
   colorTheme: "classic",
   customThemes: [],
   accent: "theme",
+  customCss: "",
+  customCssEnabled: true,
   uiScale: 1,
   density: "comfortable",
   sourceLineNumbers: false,
@@ -110,6 +119,7 @@ export const DEFAULT_PREFS: Prefs = {
   noteSize: 16,
   noteWidth: "medium",
   spellcheck: true,
+  spellcheckLanguage: "",
   newNoteLocation: "current",
   confirmTrash: true,
   canvasMinimap: true,
@@ -130,6 +140,10 @@ export const DEFAULT_PREFS: Prefs = {
 export const RECENT_COLORS_MAX = 6;
 const isCanvasColor = (v: unknown): v is string =>
   typeof v === "string" && /^(?:[1-6]|#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8}))$/i.test(v);
+
+/** "" (Automatic) or something shaped like a spell checker language identifier: "en", "de_CH", "zh_Hans". */
+export const isSpellcheckLanguage = (v: unknown): v is string =>
+  typeof v === "string" && (v === "" || /^[A-Za-z]{2,3}(?:[_-][A-Za-z0-9]{1,8}){0,3}$/.test(v));
 
 export const NOTE_SIZE_MIN = 13;
 export const NOTE_SIZE_MAX = 22;
@@ -153,6 +167,8 @@ export function sanitize(raw: unknown): Prefs {
     colorTheme: pick("colorTheme", (v) => isColorTheme(v, customThemes)),
     customThemes,
     accent: pick("accent", (v) => ["theme", "blue", "green", "violet", "amber"].includes(String(v))),
+    customCss: pick("customCss", (v) => typeof v === "string" && fitsCustomCssCap(v)),
+    customCssEnabled: pick("customCssEnabled", (v) => typeof v === "boolean"),
     uiScale: pick("uiScale", (v) => typeof v === "number" && v >= 0.85 && v <= 1.3),
     density: pick("density", (v) => v === "comfortable" || v === "compact"),
     sourceLineNumbers: pick("sourceLineNumbers", (v) => typeof v === "boolean"),
@@ -173,6 +189,7 @@ export function sanitize(raw: unknown): Prefs {
           ? "full"
           : DEFAULT_PREFS.noteWidth,
     spellcheck: pick("spellcheck", (v) => typeof v === "boolean"),
+    spellcheckLanguage: pick("spellcheckLanguage", isSpellcheckLanguage),
     newNoteLocation: pick("newNoteLocation", (v) => v === "root" || v === "current"),
     confirmTrash: pick("confirmTrash", (v) => typeof v === "boolean"),
     canvasMinimap: pick("canvasMinimap", (v) => typeof v === "boolean"),
@@ -264,6 +281,7 @@ export function applyPrefs(p: Prefs) {
   root.style.setProperty("--ui-scale", String(p.uiScale));
   root.dataset.density = p.density;
   root.dataset.accent = p.accent;
+  applyCustomCss(p.customCssEnabled ? p.customCss : "", document);
   if (inTauri) {
     void import("@tauri-apps/api/window").then(({ getCurrentWindow }) =>
       getCurrentWindow()
@@ -289,6 +307,33 @@ useSettings.subscribe((s, previous) => {
     // Storage unavailable: preferences last until the app quits.
   }
 });
+
+/**
+ * Preferences follow changes made in another window (Settings is in the main window; quick capture
+ * and notes in windows of their own share its storage): on the `storage` event, and when a window
+ * comes to the front in case the event didn't reach it. Storage that can't be read changes nothing.
+ */
+export function syncPrefsFromStorage() {
+  let stored: Prefs;
+  try {
+    const saved = localStorage.getItem(KEY);
+    if (saved === null) return;
+    stored = sanitize(JSON.parse(saved));
+  } catch {
+    return;
+  }
+  const live = useSettings.getState();
+  const changed = Object.entries(stored).filter(
+    ([key, value]) => JSON.stringify(live[key as keyof Prefs]) !== JSON.stringify(value),
+  );
+  if (changed.length) useSettings.setState(Object.fromEntries(changed) as Partial<Prefs>);
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key === KEY || event.key === null) syncPrefsFromStorage();
+  });
+  window.addEventListener("focus", syncPrefsFromStorage);
+}
 
 // Paired palettes follow macOS without requiring another preference change.
 if (typeof window !== "undefined") {

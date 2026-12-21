@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { narrowTo } from "./viewport";
 
 async function openAppearance(page: Page) {
   await page.goto("/");
@@ -109,7 +110,7 @@ test("appearance stays scoped and fits narrow windows", async ({ page }, testInf
     .getByRole("radio", { name: "Full", exact: true })
     .check();
   for (const width of [920, 720, 650]) {
-    await page.setViewportSize({ width, height: 900 });
+    await narrowTo(page, width, 900);
     await expect
       .poll(() => page.locator(".settings-scroll").evaluate((element) => element.scrollWidth - element.clientWidth))
       .toBeLessThanOrEqual(1);

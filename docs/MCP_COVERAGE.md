@@ -195,6 +195,12 @@ for an agent must do the same.
 - `tessera_approve`: allowing a workflow definition to run on its own on this Mac is the person's
   consent; an agent could otherwise approve a definition it wrote. Core refuses it for non-app
   sources.
+- `backup_create`, and anything else that would take a backup passphrase: secrets never pass
+  through AI tools. A passphrase handed to a tool would sit in the model's context, the client's
+  logs and the conversation history. No tool makes, opens or restores a backup bundle, encrypted or
+  not; `no_tool_makes_or_opens_a_backup_or_takes_a_passphrase` fails if one appears or if any tool
+  grows a passphrase, password or secret argument. Backups are the person's own action: Settings ›
+  Vault folders › Backup, or `mosaic backup` in a terminal (see [Command line](#command-line)).
 
 **Other exclusions**, by reason:
 
@@ -205,7 +211,8 @@ for an agent must do the same.
 - *Not undoable*: `planner_restore_backup` replaces the whole planner database.
 - *The person's review screen*: `proposal_content`, `proposal_base`.
 - *App or window plumbing*: printing, opening in another app, host paths, asset URLs, HTML preview,
-  updates, the CLI installer, setting up and testing AI clients (Connections).
+  updates, the CLI installer, setting up and testing AI clients (Connections), the spell checker's
+  language (a personal app preference, like the other app-wide settings in the UI's storage).
 - *Chat*: the in-app chat is itself an AI client; an agent talking to it over MCP has no use.
 - *Agent skill mirror*: `mirror_agents` rewrites the `.claude/skills` an agent is loaded with; the app
   runs it.
@@ -385,6 +392,8 @@ names in Notes are proposals for the slice, not commitments.
 | `planner_export` | `export_planner` | returns the JSON or CSV content, in pages with a cursor when large |
 | `planner_export_file` | excluded (writes a host file chosen in a save dialog; `export_planner` returns the content) | |
 | `planner_restore_backup` | excluded (replaces the whole planner database; not undoable) | |
+| `backup_choose_destination` | excluded (shows the save dialog on the main window and keeps the person's answer in the app; there is no dialog for an agent to answer, and the CLI takes the destination as an argument) | CLI `mosaic backup create <destination>` |
+| `backup_create` | excluded (hard: carries the backup passphrase, and secrets never pass through AI tools; a bundle is written outside the vault, only where the person chose in the app's own save dialog) | CLI `mosaic backup create`, terminal only |
 | `calendar_subscriptions` | `list_calendar_subscriptions` | no URL in any output |
 | `add_calendar_subscription` | `add_calendar_subscription` | scope `subscriptions:` |
 | `update_calendar_subscription` | `update_calendar_subscription` | partial update; scope `subscriptions:` |
@@ -421,7 +430,7 @@ names in Notes are proposals for the slice, not commitments.
 | `get_bookmarks` | `list_bookmarks` | |
 | `set_bookmarks` | `add_bookmark`, `remove_bookmark` | no reorder tool yet |
 | `toggle_bookmarks` | `add_bookmark`, `remove_bookmark` | |
-| `report_open_notes` | `get_open_notes` | the window reports the files in its tabs; an agent reads the report, without the notes in folders hidden from it, and only while the app is running |
+| `report_open_notes` | `get_open_notes` | the main window reports the files in its tabs, and the app adds the notes in windows of their own (`in_own_window`); an agent reads the report, without the notes in folders hidden from it, and only while the app is running |
 | `copy_path` | `copy_file` | |
 | `current_vault` | excluded (vault scope: the server is bound to one vault) | |
 | `last_vault` | excluded (vault scope: the server is bound to one vault) | |
@@ -496,6 +505,15 @@ names in Notes are proposals for the slice, not commitments.
 | `set_capture_shortcut` | excluded (window: the app's global shortcut) | |
 | `show_capture` | excluded (window: quick capture window) | |
 | `hide_capture` | excluded (window: quick capture window) | |
+| `open_note_window` | excluded (window: a note in a window of its own) | |
+| `note_window_path` | excluded (window: a note in a window of its own; also says whether the app is moving its file right now) | |
+| `show_note` | excluded (window: a note in a window of its own) | |
+| `run_in_main_window` | excluded (window: a note in a window of its own) | |
+| `close_note_window` | excluded (window: a note in a window of its own) | |
+| `close_note_windows` | excluded (window: a note in a window of its own) | |
+| `raise_window` | excluded (window: a note in a window of its own) | |
+| `spellcheck_languages` | excluded (app plumbing: the Mac's spell checker languages, a personal app preference) | |
+| `set_spellcheck_language` | excluded (app plumbing: the Mac's spell checker language, a personal app preference) | |
 | `import_file` | `import_file` | raw route in the app |
 | `smoke_context` | excluded (native-smoke test harness) | |
 | `smoke_external` | excluded (native-smoke test harness) | |
@@ -511,8 +529,9 @@ file):
 - `planner_task_history`: one task's activity; the app reads it through `planner_activity`.
 - `withdraw_proposal`: an agent takes back its own proposal.
 - `render`: a PNG of a canvas or SVG, so an agent can check what it drew.
-- `open_in_app`: asks the running app to show a note in a tab. The app opens its own tabs without a
-  command; it takes these requests in its poll, from a file in the vault's state folder.
+- `open_in_app`: asks the running app to show a note in a tab, or to bring the window the note has
+  to the front. The app opens its own tabs without a command; it takes these requests in its poll,
+  from a file in the vault's state folder.
 <!-- mcp-only:end -->
 
 ## Command line
@@ -661,6 +680,13 @@ doesn't take a partial run for a whole one. A dry run only reports and exits wit
 | `withdraw_proposal` | `mosaic withdraw` |
 <!-- cli:end -->
 
+`mosaic backup create` and `mosaic backup restore` have no MCP tool, so they are not in the table:
+they are **terminal only**. A recovery bundle is written outside the vault, restoring one makes a new
+vault, and an encrypted bundle needs its passphrase, which is typed on the terminal (not shown) or
+read from `--passphrase-file` or `--passphrase-stdin` (a pipe, never a terminal). It is never an
+argument, an environment variable or a `mosaic call` argument, and `mosaic backup` refuses to run
+for a restricted workflow (`--may-change`). See [RECOVERY.md](RECOVERY.md).
+
 Known differences between the surfaces: the app toggles bookmarks through the core like the CLI and
 MCP, but still saves the whole list to reorder it or follow a rename; the 20 MB import limit belongs
 to the MCP tool only, because it bounds one JSON-RPC message (the app imports larger attachments as
@@ -668,7 +694,7 @@ raw bytes). "No vault open" is `no_vault` on every surface.
 
 ## Open questions
 
-- **Themes.** Color themes and other app-wide appearance settings live only in the UI's
+- **Themes.** Color themes, custom CSS and other app-wide appearance settings live only in the UI's
   `localStorage` (`mosaic:settings`). No Tauri command or core code sees them, so MCP cannot reach
   them. Covering them means moving them into app settings first. Undecided whether that is worth it.
 - **Bookmark order.** `set_bookmarks` can reorder; MCP can only add and remove.

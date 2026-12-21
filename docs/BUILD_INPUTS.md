@@ -18,6 +18,8 @@ The pnpm lockfile also records pnpm’s own package-manager dependency and integ
 
 Use `pnpm install --frozen-lockfile`. Build/test/Clippy/coverage/benchmark Cargo commands use `--locked`; Tauri builds forward it to Cargo. Build/check entry points also fail if either lockfile changes, including when the underlying command fails. This detects accidental tool writes but does not restore or discard the change. Inspect it and perform dependency updates separately.
 
+The workspace `Cargo.toml` builds six cipher crates (`age`, `scrypt`, `salsa20`, `chacha20`, `poly1305`, `chacha20poly1305`) optimized in the `dev` profile too. Unoptimized, one key derivation for an encrypted backup takes over ten seconds, which would make the tests and a debug build of the CLI unusable for that feature. Release builds are not affected: they optimize everything already.
+
 `cargo update` in `scripts/release.sh` is an intentional exception: release preparation changes workspace versions and must refresh the lockfile. It retains its offline mode and existing authorization rules. Do not add `--locked` to an intentional dependency/version update.
 
 `node --test scripts/build-inputs.test.mjs` exercises real stale-lock rejection in a disposable Cargo project, lockfile mutation detection, and artifact metadata integrity. It needs Node and Cargo but downloads no dependencies.

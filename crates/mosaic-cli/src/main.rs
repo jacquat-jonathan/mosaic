@@ -1,6 +1,7 @@
 //! `mosaic`: command-line access to a Mosaic vault for people, scripts and AI agents, and
 //! `mosaic mcp` — the same operations as an MCP server over stdio.
 
+mod backup;
 mod doctor;
 mod mcp;
 mod png;
@@ -40,7 +41,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Create an unencrypted recovery bundle, preview, or restore into a NEW vault.
+    /// Create a recovery bundle (optionally encrypted with a passphrase), preview, or restore into a NEW vault.
     Backup {
         #[command(subcommand)]
         action: BackupCmd,
@@ -311,8 +312,8 @@ enum Cmd {
         #[command(subcommand)]
         action: tool_cli::LinksCmd,
     },
-    /// The notes open in the Mosaic app's tabs. `mosaic open Projects/Plan.md` shows that note
-    /// in the app instead.
+    /// The notes open in the Mosaic app's tabs and windows. `mosaic open Projects/Plan.md` shows
+    /// that note in the app instead.
     Open {
         /// A note to show in a tab of the app.
         path: Option<String>,
@@ -838,11 +839,26 @@ fn print<T: Serialize>(json: bool, value: &T, human: impl FnOnce(&T) -> String) 
 enum BackupCmd {
     /// Snapshot notes/planner. Private history, rules, workflows and settings are opt-in.
     Create {
+        /// A new folder; with --encrypt, a new file ending in .mosaic-backup.age.
         destination: PathBuf,
         #[arg(long)]
         include_private_state: bool,
+        /// Seal the bundle in one passphrase-encrypted age file. The passphrase is asked for twice
+        /// on the terminal; a script gives --passphrase-file or --passphrase-stdin. There is no
+        /// way to open the bundle without it.
+        #[arg(long)]
+        encrypt: bool,
+        /// Read the passphrase from this file, which only you may be able to read (chmod 600).
+        /// One trailing line break is dropped.
+        #[arg(long, value_name = "PATH", requires = "encrypt")]
+        passphrase_file: Option<PathBuf>,
+        /// Read the passphrase from standard input, which must be a pipe or a file (a terminal
+        /// would show it as you type). One trailing line break is dropped.
+        #[arg(long, requires = "encrypt", conflicts_with = "passphrase_file")]
+        passphrase_stdin: bool,
     },
-    /// Validate checksums and preview conflicts. Add --apply to create the NEW vault.
+    /// Validate checksums and preview conflicts. Add --apply to create the NEW vault. An
+    /// encrypted bundle is recognised by its content and its passphrase asked for.
     Restore {
         bundle: PathBuf,
         destination: PathBuf,
@@ -851,6 +867,14 @@ enum BackupCmd {
         /// Restore private state too; workflows remain paused until explicitly resumed.
         #[arg(long)]
         include_private_state: bool,
+        /// For an encrypted bundle: read the passphrase from this file, which only you may be
+        /// able to read (chmod 600). One trailing line break is dropped.
+        #[arg(long, value_name = "PATH")]
+        passphrase_file: Option<PathBuf>,
+        /// For an encrypted bundle: read the passphrase from standard input, which must be a
+        /// pipe or a file.
+        #[arg(long, conflicts_with = "passphrase_file")]
+        passphrase_stdin: bool,
     },
 }
 
@@ -913,63 +937,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         let support =
             mosaic_core::settings::app_support_dir().context("Application Support unavailable")?;
-        return match action {
-            BackupCmd::Create {
-                destination,
-                include_private_state,
-            } => {
-                let root = vault_path(cli.vault)?;
-                let result = mosaic_core::backup::create(
-                    &root,
-                    destination,
-                    &support,
-                    mosaic_core::backup::BackupOptions {
-                        include_private_state: *include_private_state,
-                    },
-                )?;
-                print(cli.json, &result, |m| {
-                    format!(
-                        "Created unencrypted backup: {} files.\n{}",
-                        m.files.len(),
-                        m.warnings.join("\n")
-                    )
-                })
-            }
-            BackupCmd::Restore {
-                bundle,
-                destination,
-                apply,
-                include_private_state,
-            } => {
-                if *apply {
-                    let result = mosaic_core::backup::restore(
-                        bundle,
-                        destination,
-                        &support,
-                        *include_private_state,
-                    )?;
-                    print(cli.json, &result, |r| {
-                        format!(
-                            "Restored new vault: {}\n{}",
-                            r.destination.display(),
-                            r.warnings.join("\n")
-                        )
-                    })
-                } else {
-                    let preview = mosaic_core::backup::preview(bundle, destination)?;
-                    print(cli.json, &preview, |p| {
-                        format!(
-                            "Dry run: {} files, {} bytes. Can restore: {}.\n{}\n{}\nUse --apply to create the new vault; private state requires --include-private-state.",
-                            p.files,
-                            p.bytes,
-                            p.can_restore,
-                            p.conflicts.join("\n"),
-                            p.warnings.join("\n")
-                        )
-                    })
-                }
-            }
-        };
+        return backup::run(action, cli.vault, &support, cli.json);
     }
     if let Cmd::SwapApps { staged, installed } = &cli.cmd {
         mosaic_core::app_install::swap_apps(staged, installed)?;

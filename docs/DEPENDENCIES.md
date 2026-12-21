@@ -37,3 +37,17 @@ The implementation scan of source `00c2220` used RustSec database commit `d9cb05
 The targeted remediation updates only the SQLite wrapper/bundled engine, MCP SDK/macros, and the two TLS packages. The 10 November 2026 resolution scan used RustSec commit `28d73fc95e5972af3403225a217def57dcaba3c4`: both scanners exited **0**, with zero Rust vulnerability records and zero pnpm advisories. The baseline JSON retains the original findings and records patched versions, scanner/database identity and the tested Cargo.lock SHA-256. No finding is accepted or suppressed.
 
 Cargo audit still reports informational maintenance/unsoundness/yanked warnings listed in the baseline; a zero exit is not a claim that those warnings are resolved or that all dependency risks are absent. Existing Check workflow coverage/behavior gates remain unchanged. Dependency upgrades are a separate remediation commit in this PR so their manifest/lockfile changes and validation remain reviewable.
+
+## Backup encryption (`age`, `tar`, `rpassword`)
+
+Optional passphrase encryption of backup bundles ([RECOVERY.md](RECOVERY.md)) uses the age file format through the `age` crate rather than cryptography written here, so a bundle can also be opened with the stock `age` tool. Review at the time it was added (20 December 2026):
+
+| Crate | Version | Licence | Used for |
+| --- | --- | --- | --- |
+| `age` | 0.13.0, `default-features = false` (no `ssh`, `plugin`, `armor`, `async`, `cli-common`) | MIT OR Apache-2.0 | The age format: scrypt passphrase recipient, streamed ChaCha20-Poly1305 payload. In `mosaic-core`. |
+| `tar` | 0.4.47, `default-features = false` (no `xattr`) | MIT OR Apache-2.0 | The bundle directory as one stream inside the age file, so `tar -x` unpacks what `age -d` decrypts. In `mosaic-core`. |
+| `rpassword` | 7.5.5 | Apache-2.0 | Reading the passphrase from the terminal without echo. In `mosaic-cli` only. |
+
+Together they add 79 packages to `Cargo.lock` (649 to 728): `age` 0.13 always builds its X25519, post-quantum (ML-KEM, X-Wing) and P-256 recipients and its translated messages (`i18n-embed`, `fluent`, `rust-embed`), although Mosaic uses the passphrase recipient only. Every added package is MIT, Apache-2.0 or both, except `x25519-dalek` (BSD-3-Clause, like `curve25519-dalek` already in the tree) and `self_cell` (Apache-2.0 OR GPL-2.0-only, taken under Apache-2.0). The debug `mosaic` binary grew from 157.8 MB to 165.9 MB (+5%).
+
+The 79 packages were checked by name and version against the RustSec advisory database at commit `c5d0516f42507460e57f18636b3dccc07e4344cb` (19 December 2026): each advisory that names one of them is fixed in an earlier version than the one locked (`age` RUSTSEC-2024-0433 fixed in 0.11.1; `tar` RUSTSEC-2026-0067 and -0068 fixed in 0.4.45), so there is no vulnerability record. One informational notice applies: `basic-toml` 0.1.10 is unmaintained (RUSTSEC-2026-0374); it only reads `i18n.toml` while `i18n-embed-fl`'s macro compiles `age`, and is not in the shipped binary's data path. That check stands in for `cargo audit` on the machine where the change was made; the **Dependency audit** workflow runs the pinned cargo-audit on the lockfile as for any dependency change.

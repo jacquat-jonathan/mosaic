@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { VaultPreferences } from "../src/state/vaultPreferences";
+import { narrowTo } from "./viewport";
 
 async function openVaultFolders(page: Page) {
   await page.goto("/");
@@ -158,7 +159,7 @@ test("vault settings match both themes and fit narrow panes at maximum scale", a
   await navigation.getByRole("button", { name: "Vault folders", exact: true }).click();
   await expect(vault).toHaveAttribute("data-density", "compact");
   for (const width of [920, 720, 650]) {
-    await page.setViewportSize({ width, height: 900 });
+    await narrowTo(page, width, 900);
     await expect
       .poll(() => page.locator(".settings-scroll").evaluate((element) => element.scrollWidth - element.clientWidth))
       .toBeLessThanOrEqual(1);

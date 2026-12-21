@@ -4,6 +4,7 @@
 import { isHiddenPath } from "../hidden";
 import { api } from "../ipc/api";
 import { type Agent, type AgentRule, errorMessage, type RunSubject, type SubjectKind } from "../ipc/types";
+import { isNoteWindow } from "../noteWindow";
 import { useAttention } from "./attention";
 import { watchRunOn } from "./runOnWatch";
 import { type MenuItem, useUi } from "./ui";
@@ -12,8 +13,11 @@ import { baseName } from "../paths";
 import { sessionGeneration, vaultOperation } from "./vaultSession";
 import { useWorkspace } from "./workspace";
 
-/** The workflows a person can run on this kind of item, by title. */
+/** The workflows a person can run on this kind of item, by title. None in a note's own window:
+ *  workflows are started, watched and reported on in the main window, and the host refuses a
+ *  start from any other (`tessera_run_on` in src-tauri/src/surface.rs). */
 export function workflowsFor(kind: SubjectKind): Agent[] {
+  if (isNoteWindow()) return [];
   return useAttention
     .getState()
     .agents.filter((agent) => agent.run_on.includes(kind))

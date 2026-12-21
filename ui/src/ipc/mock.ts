@@ -5,6 +5,7 @@
 import type { commands } from "./bindings";
 import { M } from "./mock/state";
 import { setCommands } from "./mock/registry";
+import { guarded } from "./mock/surface";
 import { seed } from "./mock/seed";
 import {
   indexCommands,
@@ -22,6 +23,7 @@ export { mockExternalDelete, mockExternalDirectory, mockHiddenFile } from "./moc
 export { mockInvoke } from "./mock/invoke";
 export { mockPropose, finishMockRun, mockAgentInvoke } from "./mock/workflows";
 export { resetMock } from "./mock/vault";
+export { forgetRequests, refusedRequests, requestedCommands } from "./mock/surface";
 
 M.echoing = false;
 seed();
@@ -29,7 +31,7 @@ M.echoing = true;
 
 /** The mock backend: one function per command in ./bindings.ts, so the compiler checks every
  * result against the Rust types and fails when a command is added, renamed or removed. */
-export const mockCommands: typeof commands = {
+const all: typeof commands = {
   ...indexCommands,
   ...plannerCommands,
   ...todosCommands,
@@ -40,4 +42,6 @@ export const mockCommands: typeof commands = {
   ...tagsCommands,
   ...replaceCommands,
 };
-setCommands(mockCommands);
+setCommands(all);
+/** The commands as a page calls them: each checked against the window the page is (./mock/surface.ts). */
+export const mockCommands: typeof commands = guarded(all);

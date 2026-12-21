@@ -1501,22 +1501,28 @@ fn the_notes_open_in_the_app_are_listed_and_one_is_shown_from_the_terminal() {
     );
     app.sync(|_, _| {}).unwrap();
     let store = VaultState::open_in(&vault, &vault.join(".test-settings")).unwrap();
-    open_notes::report(
+    open_notes::report_with_windows(
         &store,
         Some("Home.md".into()),
         vec!["Ideas.md".into(), "Home.md".into()],
+        vec!["Ideas.md".into()],
     )
     .unwrap();
 
     app.heartbeat();
     let listed = mosaic(&vault, &["open"], None);
     assert_eq!(listed.code, 0, "{}", listed.stderr);
-    // The note in front is marked.
-    assert_eq!(listed.stdout, "  Ideas.md\n* Home.md\n");
+    // The note in front is marked, and so is the one in a window of its own.
+    assert_eq!(listed.stdout, "  Ideas.md  (own window)\n* Home.md\n");
     app.heartbeat();
     assert_eq!(
         json(&vault, &["open"]),
-        serde_json::json!({ "app_running": true, "active": "Home.md", "open": ["Ideas.md", "Home.md"] })
+        serde_json::json!({
+            "app_running": true,
+            "active": "Home.md",
+            "open": ["Ideas.md", "Home.md"],
+            "in_own_window": ["Ideas.md"]
+        })
     );
 
     app.heartbeat();

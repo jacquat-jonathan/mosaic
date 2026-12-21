@@ -1,6 +1,7 @@
 //! Tauri front end: every command is a thin mapping onto `mosaic_core::Workspace`.
 
 mod assets;
+mod backup;
 mod calendar_subscriptions;
 mod capture;
 mod chat;
@@ -14,9 +15,12 @@ mod menu;
 #[cfg(feature = "native-smoke")]
 mod native_smoke;
 mod navigation;
+mod note_windows;
 mod open_notes;
 mod planner;
 mod quit;
+mod spellcheck;
+mod surface;
 mod tessera;
 mod update;
 mod window_state;
@@ -73,6 +77,13 @@ impl AppState {
             return Err(Error::StaleSession);
         }
         Ok(ws.clone())
+    }
+
+    /// The activation that is open now (`VaultSession::generation`).
+    pub(crate) fn generation(&self) -> CmdResult<String> {
+        let active = self.ws.read().expect("workspace lock poisoned");
+        let (_, session) = active.as_ref().ok_or_else(Error::no_vault)?;
+        Ok(session.generation.clone())
     }
 
     fn install(&self, ws: Arc<Workspace>) -> VaultSession {
@@ -203,7 +214,16 @@ fn create_vault(parent: String, name: String) -> CmdResult<VaultInfo> {
 fn activate(app: AppHandle, state: &AppState, ws: Workspace) -> CmdResult<VaultInfo> {
     let _activation = state.activation.lock().expect("activation lock poisoned");
     let ws = Arc::new(ws);
+    // Note windows of the vault that was open before are gone by now (the main window had them
+    // save and close first). One that is still open was never asked: the switch is refused
+    // rather than its note dropped. Those of this vault, reconnected, take the new activation.
+    note_windows::leave_for(&app, &ws.vault.root().display().to_string())?;
     let session = state.install(ws.clone());
+    // A place chosen in the backup's save dialog was chosen for the vault that was open then.
+    if let Some(destinations) = app.try_state::<backup::BackupDestinations>() {
+        destinations.forget();
+    }
+    note_windows::vault_activated(&app, &session.root);
     if let Err(e) = Settings::update(|settings| {
         settings.remember_vault(ws.vault.root().to_path_buf());
         true
@@ -257,6 +277,8 @@ fn activate(app: AppHandle, state: &AppState, ws: Workspace) -> CmdResult<VaultI
                 return;
             }
             tessera::vault_changed(&events, &event_ws, &changes.paths);
+            // Moves made by an agent or the CLI, and notes a window deleted that are there again.
+            note_windows::vault_changed(&events, event_ws.vault.root(), &changes);
             let _ = events.emit(
                 "vault-changed",
                 VaultChanges {
@@ -644,8 +666,14 @@ fn rename_path(
     generation: String,
 ) -> CmdResult<Renamed> {
     let ws = state.get_for(&generation)?;
+    // From here until its windows were told, the file is missing under its old name: a note
+    // window that notices first (the watcher is quick, rewriting links is not) must not take
+    // it for deleted. Named as the vault lists it, which is how windows know their files.
+    let was = ws.vault.spelled(&from).unwrap_or_else(|_| from.clone());
+    let moving = note_windows::moving(&app, &was);
     let renamed = ws.files.rename(&from, &to, true)?;
     tessera::follow_move(&app, &ws, &from, &renamed.path);
+    moving.done(&renamed.path);
     Ok(renamed)
 }
 
@@ -665,8 +693,16 @@ fn fix_links(state: State<AppState>, id: i64, generation: String) -> CmdResult<R
 /// Moves a file or folder to the Trash; `Trashed::operation` undoes it (`undo_operation`).
 #[tauri::command(async)]
 #[specta::specta]
-fn delete_path(state: State<AppState>, path: String, generation: String) -> CmdResult<Trashed> {
-    state.get_for(&generation)?.files.trash(&[path])
+fn delete_path<R: tauri::Runtime>(
+    window: tauri::WebviewWindow<R>,
+    state: State<AppState>,
+    path: String,
+    generation: String,
+) -> CmdResult<Trashed> {
+    let trashed = state.get_for(&generation)?.files.trash(&[path])?;
+    // A note window that deletes its note closes: the main window offers the Undo instead.
+    note_windows::trashed(window.app_handle(), window.label(), &trashed);
+    Ok(trashed)
 }
 
 /// Moves several files and folders to the Trash as one deletion, undone at once.
@@ -1026,12 +1062,16 @@ fn replace_in_files(
 /// Undoes every change of one operation (a tag rename, a replace, a move to the Trash) together.
 #[tauri::command(async)]
 #[specta::specta]
-fn undo_operation(
+fn undo_operation<R: tauri::Runtime>(
+    app: AppHandle<R>,
     state: State<AppState>,
     id: i64,
     generation: String,
 ) -> CmdResult<OperationUndone> {
-    state.get_for(&generation)?.files.undo_operation(id)
+    let undone = state.get_for(&generation)?.files.undo_operation(id)?;
+    // A note window that made this deletion and is still open has nothing left to report.
+    note_windows::deletion_undone(&app, id);
+    Ok(undone)
 }
 
 #[tauri::command(async)]
@@ -1301,6 +1341,8 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             planner::planner_export,
             planner::planner_export_file,
             planner::planner_restore_backup,
+            backup::backup_choose_destination,
+            backup::backup_create,
             calendar_subscriptions::calendar_subscriptions,
             calendar_subscriptions::add_calendar_subscription,
             calendar_subscriptions::update_calendar_subscription,
@@ -1357,7 +1399,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             append_file,
             make_dir,
             rename_path,
-            delete_path,
+            delete_path::<tauri::Wry>,
             delete_paths,
             file_history,
             unlinked_mentions,
@@ -1370,7 +1412,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             restore_version,
             ai_activity,
             undo_change,
-            undo_operation,
+            undo_operation::<tauri::Wry>,
             absolute_path,
             assets::asset_path,
             open_in_default_app,
@@ -1407,13 +1449,32 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             update::finish_update,
             update::dismiss_install_error,
             menu::sync_menu,
-            quit::hold_quit,
-            quit::finish_quit,
+            quit::hold_quit::<tauri::Wry>,
+            quit::finish_quit::<tauri::Wry>,
             capture::set_capture_shortcut,
             capture::show_capture,
             capture::hide_capture,
+            note_windows::open_note_window::<tauri::Wry>,
+            note_windows::note_window_path::<tauri::Wry>,
+            note_windows::show_note::<tauri::Wry>,
+            note_windows::run_in_main_window::<tauri::Wry>,
+            note_windows::close_note_window::<tauri::Wry>,
+            note_windows::close_note_windows::<tauri::Wry>,
+            note_windows::raise_window::<tauri::Wry>,
+            spellcheck::spellcheck_languages,
+            spellcheck::set_spellcheck_language,
         ])
         .constant("MENU_COMMANDS", menu::command_ids())
+        // Which window may call what (`surface.rs`): the mock backend follows the same tables.
+        .constant("MAIN_WINDOW_COMMANDS", surface::MAIN_ONLY)
+        .constant("OWN_NOTE_COMMANDS", surface::own_note_commands())
+        // What a note window hands to the main window (`note_windows::run_in_main_window`).
+        .constant("NOTE_WINDOW_MAIN_COMMANDS", note_windows::RUN_IN_MAIN)
+        .constant(
+            "NOTE_WINDOW_MAIN_FAMILIES",
+            note_windows::RUN_IN_MAIN_FAMILIES,
+        )
+        .constant("NOTE_WINDOW_MAIN_EXCEPT", note_windows::RUN_IN_MAIN_EXCEPT)
 }
 
 pub fn run() {
@@ -1443,15 +1504,38 @@ pub fn run() {
         .manage(tessera::TesseraState::default())
         .manage(menu::MenuState::default())
         .manage(quit::QuitState::default())
+        .manage(note_windows::NoteWindows::default())
+        .manage(backup::BackupDestinations::default())
         .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
         .on_window_event(|window, event| {
             capture::on_window_event(window, event);
-            // Quitting by closing the main window: its notes are saved (or knowingly discarded) first.
+            let label = window.label();
+            // Quitting by closing the main window: every window's notes are saved (or knowingly
+            // discarded) first.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
-                && window.label() == "main"
+                && label == "main"
                 && !quit::allow(window.app_handle(), quit::Kind::Close)
             {
                 api.prevent_close();
+            }
+            // A note in a window of its own: closing it saves the note first, and the window
+            // goes when it has answered (`note_windows::finish_close`).
+            if note_windows::is_label(label) || label == "main" {
+                match event {
+                    tauri::WindowEvent::CloseRequested { api, .. }
+                        if note_windows::is_label(label) =>
+                    {
+                        api.prevent_close();
+                        note_windows::request_close(window.app_handle(), label);
+                    }
+                    tauri::WindowEvent::Focused(true) => {
+                        note_windows::window_focused(window.app_handle(), label)
+                    }
+                    tauri::WindowEvent::Destroyed => {
+                        note_windows::window_destroyed(window.app_handle(), label)
+                    }
+                    _ => {}
+                }
             }
             // Only the main window's place is remembered: written once it settles, and on close.
             if window.label() == "main" {
@@ -1507,6 +1591,11 @@ pub fn run() {
                 if invoke.message.command().starts_with("smoke_") {
                     return smoke(invoke);
                 }
+                // Which window may call what: checked before any command runs.
+                if let Err(refused) = surface::check(&invoke.message) {
+                    invoke.resolver.reject(refused);
+                    return true;
+                }
                 if invoke.message.command() == "import_file" {
                     raw(invoke)
                 } else {
@@ -1523,6 +1612,9 @@ pub fn run() {
                 app.state::<AppState>().assets.clear();
                 update::clean_up_on_exit(&app.state::<update::UpdateState>());
                 window_state::flush();
+                // A backup still being made ends with the app: its unencrypted working copy
+                // must not stay behind in the temporary folder.
+                mosaic_core::backup::remove_staging();
             }
         });
 }

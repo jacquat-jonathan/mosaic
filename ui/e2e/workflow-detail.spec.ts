@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { narrowTo } from "./viewport";
 
 async function openDetail(page: Page) {
   await page.goto("/");
@@ -90,7 +91,7 @@ test("workflow detail and context follow themes and fit narrow panes", async ({ 
     .toBeLessThanOrEqual(1);
   await detail.locator("summary").click();
   for (const width of [920, 720, 650]) {
-    await page.setViewportSize({ width, height: 900 });
+    await narrowTo(page, width, 900);
     await expect
       .poll(() => page.locator(".workflow-list-page").evaluate((element) => element.scrollWidth - element.clientWidth))
       .toBeLessThanOrEqual(1);

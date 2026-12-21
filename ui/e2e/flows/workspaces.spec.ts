@@ -1,5 +1,6 @@
 import { expect, openVaultByButton, test } from "./fixtures";
 import { openMockPath } from "./helpers";
+import { narrowTo } from "../viewport";
 
 test("exercise the bundled file viewers and settings surfaces", async ({ page }) => {
   test.setTimeout(60_000);
@@ -117,7 +118,7 @@ test("manage workflows and inspect every AI workspace", async ({ vault: page }) 
   await expect(ledger.getByRole("columnheader")).toHaveText(["Workflow", "Status", "Started", "Duration"]);
   await expect(ledger.locator("tbody tr").first()).toContainText("Completed");
   const runTitle = await ledger.locator("tbody tr").first().getByRole("button").innerText();
-  await page.setViewportSize({ width: 480, height: 900 });
+  await narrowTo(page, 480, 900);
   await expect(ledger.locator("time.mds-run-mobile").first()).toBeVisible();
   expect(await ledger.evaluate((el) => el.scrollWidth <= el.parentElement!.clientWidth + 1)).toBe(true);
   await ledger.getByRole("button", { name: runTitle, exact: true }).first().click();
@@ -158,7 +159,7 @@ test("Ledger activity keeps reviews first and exposes history and undo beside ea
   await change.getByRole("button", { name: "File history" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Close" }).first().click();
-  await page.setViewportSize({ width: 700, height: 900 });
+  await narrowTo(page, 700, 900);
   expect(await applied.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await change.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(applied.getByRole("button", { name: "Undone", exact: true })).toBeDisabled();

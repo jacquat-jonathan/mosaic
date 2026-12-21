@@ -199,7 +199,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "What the person has open in the Mosaic app: `open` (the notes in its tabs) and `active` (the one in front; null when that tab isn't a note). Use it to tell which note \"this note\" or \"what I'm looking at\" means. `app_running` false: Mosaic isn't open on this vault and nothing is listed. Notes in folders hidden from agents are never listed.",
+        description = "What the person has open in the Mosaic app: `open` (the notes in its tabs and windows), `in_own_window` (those of `open` in a window of their own) and `active` (the one in front; null when that isn't a note). Use it to tell which note \"this note\" or \"what I'm looking at\" means. `app_running` false: Mosaic isn't open on this vault and nothing is listed. Notes in folders hidden from agents are never listed.",
         annotations(
             title = "Get open notes",
             read_only_hint = true,
@@ -222,7 +222,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Show a note to the person: opens `path` in a tab of the Mosaic app, or brings its tab to the front, within a few seconds. Use it when the person asks to see or open something, not after every edit. Changes no file. Refused (code unavailable) when Mosaic isn't open on this vault: give the path instead.",
+        description = "Show a note to the person: opens `path` in a tab of the Mosaic app, or brings its tab or window to the front, within a few seconds. Use it when the person asks to see or open something, not after every edit. Changes no file. Refused (code unavailable) when Mosaic isn't open on this vault: give the path instead.",
         annotations(
             title = "Open in app",
             read_only_hint = false,

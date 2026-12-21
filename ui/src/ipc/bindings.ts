@@ -91,6 +91,20 @@ export const commands = {
 	plannerExport: (format: string, generation: string) => __TAURI_INVOKE<string>("planner_export", { format, generation }),
 	plannerExportFile: (format: string, path: string, generation: string) => __TAURI_INVOKE<string>("planner_export_file", { format, path, generation }),
 	plannerRestoreBackup: (path: string, generation: string) => __TAURI_INVOKE<string>("planner_restore_backup", { path, generation }),
+	/**
+	 *  Shows the save dialog for a new backup on the window that asked, and remembers what the person
+	 *  chose. `None` when they cancelled. Nothing is written here.
+	 */
+	backupChooseDestination: (name: string, encrypted: boolean) => __TAURI_INVOKE<{
+	token: string,
+	path: string,
+} | null>("backup_choose_destination", { name, encrypted }),
+	/**
+	 *  Backs up the open vault to the place chosen under `token` in [`backup_choose_destination`],
+	 *  which must not exist yet. With a `passphrase` the bundle is one encrypted file; without, an
+	 *  unencrypted folder. The token is spent whether or not the backup is made.
+	 */
+	backupCreate: (token: string, includePrivateState: boolean, passphrase: string | null, generation: string) => __TAURI_INVOKE<BackupCreated>("backup_create", { token, includePrivateState, passphrase, generation }),
 	calendarSubscriptions: () => __TAURI_INVOKE<SubscriptionView[]>("calendar_subscriptions"),
 	addCalendarSubscription: (name: string, url: string, color: string, refreshMinutes: number) => __TAURI_INVOKE<SubscriptionView>("add_calendar_subscription", { name, url, color, refreshMinutes }),
 	updateCalendarSubscription: (id: string, name: string, color: string, visible: boolean, refreshMinutes: number, url: string | null) => __TAURI_INVOKE<SubscriptionView>("update_calendar_subscription", { id, name, color, visible, refreshMinutes, url }),
@@ -151,8 +165,9 @@ export const commands = {
 	getBookmarks: () => __TAURI_INVOKE<string[]>("get_bookmarks"),
 	setBookmarks: (paths: string[], generation: string) => __TAURI_INVOKE<null>("set_bookmarks", { paths, generation }),
 	/**
-	 *  The files open in the window's tabs changed: `active` is the one in front, when that tab
-	 *  holds a file. Stored for `get_open_notes`.
+	 *  The files open in the main window's tabs changed: `active` is the one in front, when that tab
+	 *  holds a file. Stored for `get_open_notes`, together with the notes in windows of their own
+	 *  (`note_windows.rs`), where the note in a note window in front is the active one.
 	 */
 	reportOpenNotes: (active: string | null, open: string[], generation: string) => __TAURI_INVOKE<null>("report_open_notes", { active, open, generation }),
 	/**
@@ -308,13 +323,13 @@ export const commands = {
 	/**  Hides the last failed install's message ("Dismiss" in Settings › About). */
 	dismissInstallError: () => __TAURI_INVOKE<null>("dismiss_install_error"),
 	/**
-	 *  Updates the menu's command items: their shortcuts (from Settings › Shortcuts) and whether they
-	 *  can run. Ids that aren't menu items are skipped; does nothing where there's no menu bar.
+	 *  The calling window's command items: their shortcuts (from Settings › Shortcuts) and whether
+	 *  they can run there. The menu bar shows them while that window is the one in front.
 	 */
 	syncMenu: (items: MenuItemSync[]) => __TAURI_INVOKE<void>("sync_menu", { items }),
-	/**  The main window heard a quit or close request and is saving its notes. */
+	/**  The calling window heard a quit or close request and is saving its notes. */
 	holdQuit: () => __TAURI_INVOKE<void>("hold_quit"),
-	/**  The main window's answer to a quit or close request: go ahead, or stay open. */
+	/**  The calling window's answer to a quit or close request: go ahead, or stay open. */
 	finishQuit: (proceed: boolean) => __TAURI_INVOKE<void>("finish_quit", { proceed }),
 	/**  Makes `accelerator` the global quick capture shortcut (none: no global shortcut). */
 	setCaptureShortcut: (accelerator: string | null) => __TAURI_INVOKE<null>("set_capture_shortcut", { accelerator }),
@@ -322,10 +337,68 @@ export const commands = {
 	showCapture: () => __TAURI_INVOKE<void>("show_capture"),
 	/**  Dismisses the quick capture window (Esc, or after saving). */
 	hideCapture: () => __TAURI_INVOKE<void>("hide_capture"),
+	/**
+	 *  Opens `path` in a window of its own, or brings the window it has to the front. Returns the
+	 *  files that have a window now.
+	 */
+	openNoteWindow: (path: string, generation: string) => __TAURI_INVOKE<string[]>("open_note_window", { path, generation }),
+	/**
+	 *  The file the calling note window shows, and whether the app is moving it right now. A note
+	 *  window asks when it opens, and again when its file is missing on disk, to tell a rename from
+	 *  a deletion.
+	 */
+	noteWindowPath: () => __TAURI_INVOKE<NoteWindowFile>("note_window_path"),
+	/**
+	 *  Shows `path` where it belongs when that isn't the calling window: in the window of its own if
+	 *  it has one, or, asked by a note window, in the main window (a note window shows one file).
+	 *  False: the caller shows it itself.
+	 */
+	showNote: (path: string, generation: string) => __TAURI_INVOKE<boolean>("show_note", { path, generation }),
+	/**
+	 *  Runs a command of the UI's registry in the main window and brings it to the front: what a note
+	 *  window does with the commands that need the whole workspace (`ui/src/noteWindowCommands.ts`).
+	 *  Only a note window asks, and only for those commands ([`RUN_IN_MAIN`]): the main window runs
+	 *  whatever id reaches it as a chosen menu item, so nothing else is passed on.
+	 */
+	runInMainWindow: (command: string) => __TAURI_INVOKE<null>("run_in_main_window", { command }),
+	/**
+	 *  Closes the calling note window, which has saved its note (⌘W, or its file was deleted: the
+	 *  main window then says so, since the window that could have is gone, and offers the Undo of a
+	 *  deletion the window made itself).
+	 */
+	closeNoteWindow: (deleted: boolean) => __TAURI_INVOKE<void>("close_note_window", { deleted }),
+	/**
+	 *  Asks every note window to save and close, before the main window switches vaults. Called with
+	 *  `start`, then again without until no window is open or one is kept (see
+	 *  [`Registry::close_all`]).
+	 */
+	closeNoteWindows: (start: boolean) => __TAURI_INVOKE<NoteWindowsClosing>("close_note_windows", { start }),
+	/**
+	 *  Brings the calling window to the front: it has a question about unsaved changes that the
+	 *  person must see before the app quits or the vault changes.
+	 */
+	raiseWindow: () => __TAURI_INVOKE<void>("raise_window"),
+	/**  The languages the spell checker offers, preferred ones first. Empty outside macOS. */
+	spellcheckLanguages: () => __TAURI_INVOKE<string[]>("spellcheck_languages"),
+	/**
+	 *  Makes the spell checker use `choice`. A language the Mac doesn't offer is refused and the spell
+	 *  checker goes back to Automatic.
+	 */
+	setSpellcheckLanguage: (choice: SpellcheckLanguage) => __TAURI_INVOKE<null>("set_spellcheck_language", { choice }),
 };
 
 /* Constants */
-export const MENU_COMMANDS = ["settings","check-updates","new-note","new-folder","daily-note","quick-capture","switcher","open-vault","create-vault","save","export-html","export-pdf","export-confluence","close-tab","search","destination-notes","destination-find","destination-ai","open-board","open-todo","calendar","graph","chat","palette","toggle-left","toggle-right","split-right","split-down","zoom-in","zoom-out","zoom-reset","feedback","shortcuts"] as const;
+export const MAIN_WINDOW_COMMANDS = ["open_vault","create_vault","forget_vault","open_note_window","close_note_windows","report_open_notes","rebuild_index","backup_choose_destination","backup_create","delete_paths","fix_links","link_mention","rename_tag","replace_in_files","undo_change","undo_operation","set_agent_rules","accept_proposal","reject_proposal","chat_send","chat_stop","tessera_run","tessera_run_on","tessera_cancel_waiting","tessera_stop","tessera_set_max_run_minutes","tessera_dismiss_notice","tessera_test_event","tessera_pause_all","tessera_pause_agent","tessera_set_max_chain_depth","set_vault_preferences","set_template_config","set_capture_shortcut","set_spellcheck_language","install_cli","write_claude_desktop_config","remove_claude_desktop_entry","test_mcp_connection","install_skill","remove_skill","check_updates","start_update","cancel_update","finish_update","dismiss_install_error","planner_restore_backup","planner_ical_import","planner_ical_export_file","planner_export_file","planner_set_column_limit","add_calendar_subscription","update_calendar_subscription","remove_calendar_subscription","refresh_calendar_subscriptions"] as const;
+
+export const MENU_COMMANDS = ["settings","check-updates","new-note","new-folder","daily-note","quick-capture","switcher","open-vault","create-vault","save","export-html","export-pdf","export-confluence","open-in-new-window","close-tab","search","destination-notes","destination-find","destination-ai","open-board","open-todo","calendar","graph","chat","palette","toggle-left","toggle-right","split-right","split-down","zoom-in","zoom-out","zoom-reset","turn-off-custom-css","feedback","shortcuts"] as const;
+
+export const NOTE_WINDOW_MAIN_COMMANDS = ["switcher","search","replace-in-vault","new-note","new-folder","calendar","graph","chat","daily-note","epic-canvas","create-workflow","workflow-gallery","show-files","show-bookmarks","show-tags","rename-tag","open-vault","create-vault","settings","feature-tour","feedback","check-updates","release-notes","shortcuts","connect-ai"] as const;
+
+export const NOTE_WINDOW_MAIN_EXCEPT = ["open-in-new-window"] as const;
+
+export const NOTE_WINDOW_MAIN_FAMILIES = ["new-","destination-","open-"] as const;
+
+export const OWN_NOTE_COMMANDS = {"delete_path":"path","rename_path":"from","restore_version":"path","tessera_approve":"items[].path","write_file":"path"} as const;
 
 /* Types */
 /**  What agents may do in a folder (and everything inside it). */
@@ -486,6 +559,22 @@ export type Backlink = {
 	/**  The source line containing the link. */
 	context: string,
 	embed: boolean,
+};
+
+/**  What the backup made, for the confirmation the person reads. */
+export type BackupCreated = {
+	/**  Where the bundle is: a folder, or one `.mosaic-backup.age` file when encrypted. */
+	path: string,
+	encrypted: boolean,
+	files: number,
+	private_state: boolean,
+	warnings: string[],
+};
+
+/**  What the save dialog returned: the token [`backup_create`] takes, and the path to show. */
+export type BackupDestination = {
+	token: string,
+	path: string,
 };
 
 /**  One Board column: how many cards it holds and its work-in-progress limit. */
@@ -936,6 +1025,25 @@ export type MoveTask = {
 };
 
 export type NewNoteLocation = "current" | "root" | "folder";
+
+/**  The file the calling note window shows (`note_window_path`). */
+export type NoteWindowFile = {
+	/**  None when the caller isn't a note window, or its file left the registry while it loaded. */
+	path: string | null,
+	/**
+	 *  The app is renaming or moving the file right now: it is missing under `path` and the
+	 *  window will be told where it went. A window never takes a moving file for deleted.
+	 */
+	moving: boolean,
+};
+
+/**  How far closing every note window got (`close_note_windows`). */
+export type NoteWindowsClosing = {
+	/**  Note windows still open. */
+	open: number,
+	/**  One of them stays open: the person kept its unsaved changes. */
+	kept: boolean,
+};
 
 /**
  *  How much of a recurring series a change to one of its occurrences covers: that `occurrence`
@@ -1475,6 +1583,12 @@ export type SkippedEvent = {
 	title: string,
 	reason: string,
 };
+
+/**
+ *  What the spell checker checks against: the language it guesses from the text (macOS's own
+ *  default), or one language the Mac's spell checker offers (`en`, `en_GB`, `de_CH`…).
+ */
+export type SpellcheckLanguage = { kind: "automatic" } | { kind: "language"; code: string };
 
 /**  What a person can start a workflow on: a note, text selected in one, or a Board task. */
 export type SubjectKind = "note" | "selection" | "task";

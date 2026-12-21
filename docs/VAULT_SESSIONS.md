@@ -30,6 +30,21 @@ failed open restores the last vault's layout. Reconnects preserve dirty buffers 
 invalidating old acknowledgements, then save them again. Quitting and closing the main
 window go through the same flush (`src-tauri/src/quit.rs`).
 
+A note in a window of its own (`src-tauri/src/note_windows.rs`) belongs to the activation it
+was opened in and never outlives it. Before the main window switches vaults it asks the host
+to close every note window (`close_note_windows`): each saves its note as it does when its own
+close button is pressed, and one that keeps unsaved changes (a conflict the person won't
+discard) cancels the switch. The main window asks the host every time, whatever its own list
+of note windows shows. Under that, the host refuses to activate another vault while a note
+window is still open (`note_windows::leave_for`): `open_vault` fails with a message that says
+to close it, the open vault and its tabs stay, and no window is ever destroyed without having
+been asked to save. So `stale_session` is not reachable from a note window by normal use, and
+a window can't be opened between the two activations. A reconnect of the
+same vault keeps the note windows: the host tells them (`vault-reactivated`), and each takes the
+new activation, compares its note with the disk and saves again, as the main window does for
+its tabs. Quitting asks the main window and every note window to save, and waits for all of
+them; closing the main window ends the app, note windows included, after the same flush.
+
 Commands that change a vault (or read state the UI keeps per vault) take the activation's
 `generation` and are refused with `stale_session` in any other activation
 (`AppState::get_for`): `write_file`, `create_file`, `append_file`, `make_dir`, `rename_path`,
@@ -37,7 +52,7 @@ Commands that change a vault (or read state the UI keeps per vault) take the act
 `set_agent_rules`, `set_vault_preferences`, `set_template_config`, `create_note`,
 `link_mention`, `set_task`, `set_task_workflow`, `carry_over`, `mirror_agents`, `fix_links`,
 `restore_version`, `undo_change`, `undo_operation`, `rename_tag`, `replace_in_files`, `accept_proposal`, `reject_proposal`, `index_health`,
-`rebuild_index`, every `planner_*` command (reads included) and every workflow command:
+`rebuild_index`, `open_note_window`, `show_note`, every `planner_*` command (reads included) and every workflow command:
 `tessera_status`, `tessera_transcript`, `tessera_pending_approvals`, `tessera_approve`,
 `tessera_run`, `tessera_run_on` (the activation the item was chosen in), `tessera_test_event`,
 `tessera_cancel_waiting`, `tessera_stop`, `tessera_pause_all`, `tessera_pause_agent`,

@@ -190,7 +190,7 @@ fn fixture() -> tempfile::TempDir {
 
 /// The most bytes the tool list may put in a model's context: every tool's name, description and
 /// input schema as compact JSON. A client loads all of it into each session before the first
-/// question, so this is a ratchet. Measured at 97,604 for 119 tools; the rest is headroom for
+/// question, so this is a ratchet. Measured at 97,773 for 119 tools; the rest is headroom for
 /// small wording changes. (Raised from 91,600 for `read_files`, `read_file`'s `heading` and `lines`,
 /// `search`'s `offset` and `vault_guide`'s `topic`: each saves a session far more than its schema
 /// costs, and `--tools` now lets a client list a third of this. Raised from 93,100 for
@@ -471,6 +471,62 @@ fn listed_tools(c: &mut Client) -> Vec<(String, usize)> {
             )
         })
         .collect()
+}
+
+/// A backup passphrase is the person's secret: it is typed in the app or the terminal and passes
+/// through no AI tool. No tool makes, opens or restores a backup bundle, and none has an argument
+/// a passphrase or password could travel in.
+#[test]
+fn no_tool_makes_or_opens_a_backup_or_takes_a_passphrase() {
+    fn secret_arguments(schema: &Value, found: &mut Vec<String>) {
+        match schema {
+            Value::Object(map) => {
+                if let Some(Value::Object(properties)) = map.get("properties") {
+                    let secret = |name: &&String| {
+                        let name = name.to_lowercase();
+                        ["passphrase", "password", "secret"]
+                            .iter()
+                            .any(|word| name.contains(word))
+                    };
+                    found.extend(properties.keys().filter(secret).cloned());
+                }
+                map.values()
+                    .for_each(|value| secret_arguments(value, found));
+            }
+            Value::Array(items) => items.iter().for_each(|item| secret_arguments(item, found)),
+            _ => {}
+        }
+    }
+    let dir = fixture();
+    let mut c = Client::start(dir.path());
+    let list = c.request("tools/list", json!({}));
+    let tools = list["result"]["tools"].as_array().unwrap();
+    assert!(tools.len() > 50, "the full tool list");
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        assert!(
+            !name.contains("backup") && !name.contains("encrypt") && !name.contains("decrypt"),
+            "{name}: backups are made and restored by the person, in the app or a terminal"
+        );
+        let mut found = Vec::new();
+        secret_arguments(&tool["inputSchema"], &mut found);
+        assert!(found.is_empty(), "{name} takes {found:?}");
+    }
+    // Asking for one anyway is refused, and writes nothing.
+    let out = dir.path().join("out.mosaic-backup.age");
+    for tool in ["backup_create", "create_backup", "backup_restore"] {
+        let res = c.request(
+            "tools/call",
+            json!({ "name": tool, "arguments": {
+                "destination": out, "passphrase": "correct horse battery staple"
+            }}),
+        );
+        assert!(
+            res["error"].is_object() || res["result"]["isError"] == true,
+            "{tool}: {res}"
+        );
+    }
+    assert!(!out.exists());
 }
 
 /// `--tools` leaves out whole groups: they are neither listed nor callable, and the server says so.
@@ -3133,7 +3189,10 @@ fn tauri_commands() -> Vec<String> {
             }
             plain.push_str(rest);
             for entry in plain.split(',').map(str::trim).filter(|e| !e.is_empty()) {
-                let name = entry.rsplit("::").next().unwrap();
+                // A command that is generic over the runtime (so its handler runs on Tauri's test
+                // runtime too) is registered for the app's own: `module::name::<tauri::Wry>`.
+                let path = entry.strip_suffix("::<tauri::Wry>").unwrap_or(entry);
+                let name = path.rsplit("::").next().unwrap();
                 assert!(
                     name.chars()
                         .all(|ch| ch.is_ascii_alphanumeric() || ch == '_'),
@@ -3156,11 +3215,12 @@ fn tauri_commands_are_covered_by_mcp() {
     const DOC: &str = "docs/MCP_COVERAGE.md";
     const SLICES: [&str; 6] = ["M2", "M3", "M4", "M5", "M6", "M7"];
     /// Never MCP tools, whatever later slices do (see the doc's Exclusions).
-    const HARD: [&str; 4] = [
+    const HARD: [&str; 5] = [
         "accept_proposal",
         "reject_proposal",
         "set_agent_rules",
         "tessera_set_max_chain_depth",
+        "backup_create",
     ];
     let doc = repo_file(DOC);
     let tools = tool_names();
@@ -5327,7 +5387,7 @@ fn an_agent_sees_what_is_open_in_the_app_and_can_show_a_note_there() {
     assert!(!err, "{view}");
     assert_eq!(
         view,
-        json!({ "app_running": false, "active": null, "open": [] })
+        json!({ "app_running": false, "active": null, "open": [], "in_own_window": [] })
     );
     let (err, refused) = c.call("open_in_app", json!({ "path": "Home.md" }));
     assert!(err, "{refused}");
@@ -5364,18 +5424,32 @@ fn an_agent_sees_what_is_open_in_the_app_and_can_show_a_note_there() {
     assert!(!err, "{view}");
     assert_eq!(
         view,
-        json!({ "app_running": true, "active": null, "open": ["Home.md", "Projects/Plan.md"] })
+        json!({ "app_running": true, "active": null, "open": ["Home.md", "Projects/Plan.md"], "in_own_window": [] })
     );
     assert!(!view.to_string().contains("Diary"));
-    open_notes::report(
+    // A note in a window of its own, in front; and a hidden one in another window.
+    open_notes::report_with_windows(
         &store,
         Some("Projects/Plan.md".into()),
-        vec!["Projects/Plan.md".into()],
+        vec![
+            "Home.md".into(),
+            "Projects/Plan.md".into(),
+            "Private/Diary.md".into(),
+        ],
+        vec!["Projects/Plan.md".into(), "Private/Diary.md".into()],
     )
     .unwrap();
     heartbeat();
     let (_, view) = c.call("get_open_notes", json!({}));
-    assert_eq!(view["active"], "Projects/Plan.md");
+    assert_eq!(
+        view,
+        json!({
+            "app_running": true,
+            "active": "Projects/Plan.md",
+            "open": ["Home.md", "Projects/Plan.md"],
+            "in_own_window": ["Projects/Plan.md"]
+        })
+    );
 
     // A note the agent may read is queued for the app, which takes it at its next poll.
     heartbeat();

@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
+import { narrowTo } from "./viewport";
 async function setup(page: Page) {
   await page.waitForFunction(() => "__mosaic" in window);
 }
@@ -74,7 +75,7 @@ test("canvas controls and palette share themes and fit scaled narrow panes", asy
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await openFile(page, "Board.canvas");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   const controls = page.getByRole("group", { name: "Canvas controls", exact: true });
   await expect.poll(() => controls.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   await controls.getByRole("button", { name: "Shape", exact: true }).click();
@@ -128,7 +129,7 @@ test("diagram controls share themes and fit scaled narrow panes", async ({ vault
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await openFile(page, "Graph.dot");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   const controls = page.getByRole("group", { name: "Graph controls", exact: true });
   await expect(controls.getByRole("radio", { name: "Source", exact: true })).toBeInViewport();
   await expect.poll(() => controls.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
@@ -189,7 +190,7 @@ test("drawing controls share themes and fit scaled narrow panes", async ({ vault
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await openFile(page, "Sketch.excalidraw");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   const controls = page.getByRole("group", { name: "Drawing controls", exact: true });
   await expect(controls.getByRole("radio", { name: "Source", exact: true })).toBeInViewport();
   await expect.poll(() => controls.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
@@ -238,7 +239,7 @@ test("chart controls share themes and fit scaled narrow panes", async ({ vault: 
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await openFile(page, "Charts/Sales.vl.json");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   const controls = page.getByRole("group", { name: "Chart controls", exact: true });
   await expect(controls.getByRole("radio", { name: "Source", exact: true })).toBeInViewport();
   await expect.poll(() => controls.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
@@ -287,7 +288,7 @@ test("table controls share themes and fit scaled narrow panes", async ({ vault: 
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await openFile(page, "Projects/Data.csv");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   const controls = page.getByRole("group", { name: "Table controls", exact: true });
   await expect(controls.getByRole("radio", { name: "Source", exact: true })).toBeInViewport();
   await expect(controls.getByRole("button", { name: "Column", exact: true })).toBeInViewport();
@@ -316,7 +317,7 @@ test("PDF preserves pages, retries invalid files, and resizes page rendering", a
   await expect(page.getByRole("group", { name: "PDF details", exact: true })).toHaveText("2 pages");
   const canvas = page.getByRole("img", { name: "Page 1", exact: true });
   await expect(canvas.locator("..")).not.toHaveAttribute("aria-busy", "true");
-  await page.setViewportSize({ width: 500, height: 900 });
+  await narrowTo(page, 500, 900);
   await expect
     .poll(() =>
       canvas.evaluate((el) => el.getBoundingClientRect().width - el.parentElement!.getBoundingClientRect().width),
@@ -344,7 +345,7 @@ test("PDF metadata and notices share themes and fit scaled narrow panes", async 
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await openFile(page, "Docs/sample.pdf");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await expect(page.getByRole("group", { name: "PDF details", exact: true })).toBeInViewport();
   const canvas = page.getByRole("img", { name: "Page 1", exact: true });
   await expect(canvas.locator("..")).not.toHaveAttribute("aria-busy", "true");
@@ -402,7 +403,7 @@ test("image notices share themes and fit scaled narrow panes", async ({ vault: p
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await openFile(page, "Docs/broken.svg");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await expect(page.getByRole("button", { name: "Retry image", exact: true })).toBeInViewport();
   const state = page.getByRole("alert").locator("..");
   await expect.poll(() => state.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
@@ -467,7 +468,7 @@ test("HTML controls share themes and fit scaled narrow panes", async ({ vault: p
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await openFile(page, "Docs/page.html");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   const controls = page.getByRole("group", { name: "HTML controls", exact: true });
   await expect(controls.getByRole("radio", { name: "Source", exact: true })).toBeInViewport();
   await expect(controls.getByRole("button", { name: /Scripts/ })).toBeInViewport();
@@ -540,7 +541,7 @@ test("source controls share themes and fit scaled narrow panes without changing 
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await openFile(page, "config.json");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   const editor = page.locator(".cm-content");
   await editor.click();
   await editor.press("ControlOrMeta+f");

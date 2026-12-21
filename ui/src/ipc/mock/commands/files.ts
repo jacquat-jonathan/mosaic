@@ -32,6 +32,7 @@ import { track, keepBefore, shownVersion, undoVersion } from "../history";
 import { mockDay } from "../days";
 import { vaultName } from "../vault";
 import { mockTrash } from "../trash";
+import { noteWindowTrashed } from "../noteWindows";
 
 /** Like core's `VaultPreferences::patched` and `validate`: the patch applied to what's stored (or
  *  the defaults) must still be valid preferences, or nothing is saved. */
@@ -80,7 +81,73 @@ function mockPatchedPreferences(
   return next;
 }
 
+/** The shortest passphrase a new encrypted backup takes (`MIN_PASSPHRASE_CHARS` in the core). */
+const MIN_PASSPHRASE_CHARS = 12;
+const ENCRYPTED_EXTENSION = ".mosaic-backup.age";
+let backupToken = 0;
+
+/** `suggested` in the host's backup.rs: one file name whatever was sent. */
+export function suggestedBackupName(name: string, encrypted: boolean): string {
+  const bare = name.endsWith(ENCRYPTED_EXTENSION) ? name.slice(0, -ENCRYPTED_EXTENSION.length) : name;
+  const stem =
+    [...bare]
+      .map((c) => (/[/\\:]/.test(c) ? "-" : /\p{Cc}/u.test(c) ? " " : c))
+      .slice(0, 120)
+      .join("")
+      .trim()
+      .replace(/^\.+/, "")
+      .trim() || "Mosaic backup";
+  return encrypted ? stem + ENCRYPTED_EXTENSION : stem;
+}
+
 export const filesCommands = {
+  // The host's save dialog, answered at once: the mock has no disk, so the bundle "goes" to a fixed
+  // folder under the name the host would open the dialog with. Like the host, it keeps the last
+  // answer only and hands out a token for it.
+  backupChooseDestination: async (name, encrypted) => {
+    const path = `/Backups/${suggestedBackupName(name, encrypted)}`;
+    backupToken += 1;
+    // For the vault that is open as the dialog is shown, like the host's `BackupDestinations`.
+    M.backupDestination = {
+      token: `backup-destination-${backupToken}`,
+      path,
+      generation: String(M.mockGeneration),
+    };
+    return { token: M.backupDestination.token, path };
+  },
+  // Like `backup::create` and `create_encrypted`, without writing or encrypting anything. It applies
+  // the host's and the core's refusals, in their order, and remembers the destination.
+  backupCreate: async (token, includePrivateState, passphrase, generation) => {
+    const chosen = M.backupDestination?.token === token ? M.backupDestination : null;
+    if (chosen) M.backupDestination = null;
+    if (!chosen) throw err("invalid", "choose where to save the backup with the save dialog");
+    const destination = chosen.path;
+    checkGeneration(generation);
+    // The right token, spent already, for a place chosen while another vault was open (the dialog
+    // was still up as the vault changed): no place for this one.
+    if (chosen.generation !== String(M.mockGeneration))
+      throw err("invalid", "choose where to save the backup with the save dialog");
+    if (passphrase !== null) {
+      if ([...passphrase].length < MIN_PASSPHRASE_CHARS)
+        throw err("invalid", `The passphrase is too short: use at least ${MIN_PASSPHRASE_CHARS} characters.`);
+      const name = destination.slice(destination.lastIndexOf("/") + 1);
+      if (!name.endsWith(".age") || name === ".age")
+        throw err("invalid", "an encrypted backup is one file: name it with the .mosaic-backup.age extension");
+    }
+    if (destination === M.mockRoot || destination.startsWith(`${M.mockRoot}/`))
+      throw err("invalid", "backup destination must be outside the source vault");
+    if (M.backups.has(destination)) throw err("invalid", "backup destination already exists");
+    const encrypted = passphrase !== null;
+    M.backups.set(destination, { encrypted });
+    const pause = "Pause writers for a common recovery point across notes and databases.";
+    return {
+      path: destination,
+      encrypted,
+      files: files.size,
+      private_state: includePrivateState,
+      warnings: [encrypted ? pause : `Unencrypted: protect this bundle like the original notes. ${pause}`],
+    };
+  },
   createVault: async (parent, name) => {
     const a: Record<string, unknown> = { parent, name };
     M.opened = true;
@@ -483,7 +550,10 @@ export const filesCommands = {
   },
   deletePath: async (path, generation) => {
     checkGeneration(generation);
-    return mockTrash([path]);
+    const trashed = mockTrash([path]);
+    // As the host's `delete_path`: a note window's deletion of its note is kept for the main window.
+    noteWindowTrashed(trashed);
+    return trashed;
   },
   deletePaths: async (paths, generation) => {
     checkGeneration(generation);

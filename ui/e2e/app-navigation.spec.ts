@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { openMockVault } from "./mock-vault";
+import { narrowTo } from "./viewport";
 
 test("switching files keeps the sidebar collapsed until explicitly revealed", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -77,7 +78,7 @@ test("window strip follows themes, retains native drag regions and fits narrow w
   }
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   for (const width of [720, 480, 320]) {
-    await page.setViewportSize({ width, height: 900 });
+    await narrowTo(page, width, 900);
     await expect
       .poll(() => strip.evaluate((element) => element.scrollWidth - element.clientWidth))
       .toBeLessThanOrEqual(1);
@@ -219,7 +220,7 @@ test("destination rail follows themes and remains reachable at maximum scale", a
   }
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   for (const width of [720, 480, 320]) {
-    await page.setViewportSize({ width, height: 900 });
+    await narrowTo(page, width, 900);
     await expect(nav.getByRole("tab", { name: "Files", exact: true })).toBeInViewport();
     await expect(nav.getByRole("button", { name: "Settings", exact: true })).toBeInViewport();
     await expect(nav.getByRole("button", { name: "Send feedback", exact: true })).toBeInViewport();
@@ -305,7 +306,7 @@ test("sidebar resizing respects scale, persists width and fits narrow windows", 
     .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("mosaic:ui") ?? "{}").sidebarWidth))
     .toBe(300);
   await expect(page.getByRole("tree")).toHaveCSS("font-size", "14px");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   await page.getByRole("tab", { name: "Files", exact: true }).click();
   await expect(header.getByRole("button", { name: "Hide sidebar", exact: true })).toBeInViewport();
   await expect

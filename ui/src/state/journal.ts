@@ -1,6 +1,12 @@
 // Unsaved edits are journaled to the app's own storage (never the vault) shortly after each change, so
 // a crash, a force-quit or a shutdown doesn't lose them. An entry goes when its note is saved or its
 // changes are discarded; the next time the vault opens, what is left is offered back.
+//
+// A note in a window of its own (../noteWindow.ts) keeps its entries under a key of its own, which no
+// other page writes: every window is a page of its own, and two pages reading, changing and writing
+// one shared key would drop each other's entries (a lost entry is unsaved text lost after a crash).
+// What note windows leave behind is moved to the main journal when a vault opens, and offered back
+// with the rest; the journal of a window that is still open is left alone.
 
 import { api } from "../ipc/api";
 import { isCoreError, type FileKind } from "../ipc/types";
@@ -8,6 +14,7 @@ import { useUi } from "./ui";
 import { useVault } from "./vault";
 import { vaultOperation } from "./vaultSession";
 import { useWorkspace } from "./workspace";
+import { isNoteWindow, useNoteWindows } from "../noteWindow";
 
 export interface JournalEntry {
   /** The vault's id, or its folder when it has no id: entries are only offered back in that vault. */
@@ -22,7 +29,19 @@ export interface JournalEntry {
   time: number;
 }
 
-const KEY = "mosaic:unsaved-journal";
+const MAIN_KEY = "mosaic:unsaved-journal";
+/** Every note window's journal key starts with this; the rest names one window, for its life. */
+export const NOTE_WINDOW_KEY_PREFIX = "mosaic:unsaved-journal:window:";
+let windowKey: string | null = null;
+/** This note window's own key: made once per page, so no two windows ever write the same key. */
+const ownWindowKey = () =>
+  (windowKey ??= `${NOTE_WINDOW_KEY_PREFIX}${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
+const journalKey = () => (isNoteWindow() ? ownWindowKey() : MAIN_KEY);
+
+/** Tests play another window: the next journal written from a note window gets a new key. */
+export function resetJournalWindowForTests() {
+  windowKey = null;
+}
 /** How long after a change the journal is written. */
 export const JOURNAL_DELAY_MS = 1000;
 /** Larger buffers aren't journaled (local storage is small). */
@@ -32,22 +51,59 @@ export const JOURNAL_MAX_TOTAL = 3_000_000;
 
 const entryKey = (e: Pick<JournalEntry, "vault" | "path">) => `${e.vault}\u0000${e.path}`;
 
-export function readJournal(): Record<string, JournalEntry> {
+/** This window's journal. */
+export function readJournal(key = journalKey()): Record<string, JournalEntry> {
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
     return saved && typeof saved === "object" ? saved : {};
   } catch {
     return {};
   }
 }
 
-function writeJournal(entries: Record<string, JournalEntry>) {
+function writeJournal(entries: Record<string, JournalEntry>, key = journalKey()) {
   try {
-    if (Object.keys(entries).length) localStorage.setItem(KEY, JSON.stringify(entries));
-    else localStorage.removeItem(KEY);
+    if (Object.keys(entries).length) localStorage.setItem(key, JSON.stringify(entries));
+    else localStorage.removeItem(key);
   } catch {
     // Storage full or unavailable: the edits are still in memory and saved as usual.
   }
+}
+
+/** The keys of the journals note windows wrote, the open ones' included. */
+function noteWindowKeys(): string[] {
+  const keys: string[] = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(NOTE_WINDOW_KEY_PREFIX)) keys.push(key);
+    }
+  } catch {
+    // Storage unavailable: nothing was journaled either.
+  }
+  return keys;
+}
+
+/**
+ * Main window: takes over what note windows left unsaved when they went without saving (the app
+ * closed or crashed; the newer entry wins when both journals hold a note). The journal of a window
+ * that is still open in `vault` is not touched: its note isn't lost, it is being edited, and its key
+ * is that page's to write.
+ */
+function adoptNoteWindowJournals(vault: string) {
+  const open = new Set(useNoteWindows.getState().paths);
+  const entries = readJournal(MAIN_KEY);
+  const adopted: string[] = [];
+  for (const key of noteWindowKeys()) {
+    const left = readJournal(key);
+    if (Object.values(left).some((e) => e.vault === vault && open.has(e.path))) continue;
+    for (const [k, e] of Object.entries(left)) if (!entries[k] || entries[k].time < e.time) entries[k] = e;
+    adopted.push(key);
+  }
+  if (!adopted.length) return;
+  // The main journal first: a crash between the two writes leaves an entry twice, never nowhere.
+  writeJournal(entries, MAIN_KEY);
+  for (const key of adopted) writeJournal({}, key);
 }
 
 /** The journal's name for the open vault. */
@@ -69,11 +125,12 @@ export function journalNow() {
   const entries = readJournal();
   const { buffers } = useWorkspace.getState();
   const now = Date.now();
-  if (offered.has(at.vault)) {
-    for (const [k, e] of Object.entries(entries)) {
-      const b = buffers[e.path];
-      if (e.vault === at.vault && !deferred.has(k) && !(b?.dirty && !b.readOnly)) delete entries[k];
-    }
+  // A note window's journal holds its own entries only (a rename leaves one behind under the old
+  // path); the main window's holds what it has offered back.
+  const mine = isNoteWindow() || offered.has(at.vault);
+  for (const [k, e] of Object.entries(entries)) {
+    const b = buffers[e.path];
+    if (mine && e.vault === at.vault && !deferred.has(k) && !(b?.dirty && !b.readOnly)) delete entries[k];
   }
   for (const b of Object.values(buffers)) {
     if (!b.dirty || b.readOnly || b.content === null) continue;
@@ -142,8 +199,9 @@ const fileName = (path: string) => path.split("/").pop() ?? path;
  */
 export async function recoverUnsavedEdits() {
   const at = vaultKey();
-  if (!at) return;
+  if (!at || isNoteWindow()) return;
   const current = vaultOperation();
+  adoptNoteWindowJournals(at.vault);
   const mine = Object.values(readJournal())
     .filter((e) => e.vault === at.vault)
     .sort((a, b) => a.time - b.time);

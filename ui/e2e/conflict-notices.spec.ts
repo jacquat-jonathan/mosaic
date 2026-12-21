@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openMockVault } from "./mock-vault";
+import { narrowTo } from "./viewport";
 
 async function conflict(page: Page) {
   await page.goto("/");
@@ -69,7 +70,7 @@ test("conflict notices and comparison share themes and fit scaled narrow windows
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
   await openIdeas(page);
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   const notice = page.getByText("This file changed on disk while you were editing it.", { exact: true }).locator("..");
   await expect.poll(() => notice.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   await page.getByRole("button", { name: "Compare", exact: true }).click();
@@ -122,7 +123,7 @@ test("workspace notices share themes and fit scaled narrow windows", async ({ pa
   }
   await page.getByLabel("Interface density", { exact: true }).selectOption("compact");
   await page.getByRole("slider", { name: "Interface scale", exact: true }).press("End");
-  await page.setViewportSize({ width: 320, height: 900 });
+  await narrowTo(page, 320, 900);
   const notices = page.getByRole("region", { name: "Workspace notices", exact: true });
   await expect.poll(() => notices.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   const fixLinks = notices.getByRole("button", { name: "Fix links", exact: true });

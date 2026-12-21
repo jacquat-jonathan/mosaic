@@ -11,6 +11,7 @@ import { FileView } from "../viewers/FileView";
 import { displayName, kindIcon } from "./FileTree";
 import { kindOf } from "../ipc/kinds";
 import { commands, shortcutOf } from "../commands";
+import { canOpenInNewWindow, moveToNewWindow } from "../actions";
 
 import { useChat } from "../state/chat";
 import { IconButton } from "../design-system/components";
@@ -227,6 +228,7 @@ function PaneView({ pane, topLeft, topRight }: { pane: Pane; topLeft: boolean; t
               "rename",
               "bookmark",
               "delete",
+              "open-in-new-window",
               "split-down",
               "split-right",
               "toggle-left",
@@ -357,6 +359,15 @@ function Tab({
                   .filter((t) => t !== path && !pane.pinned?.includes(t))
                   .forEach((t) => ws().closeTab(pane.id, t)),
             },
+            ...(canOpenInNewWindow(path)
+              ? [
+                  {
+                    label: "Open in New Window",
+                    shortcut: shortcutOf("open-in-new-window"),
+                    action: () => void moveToNewWindow(path),
+                  },
+                ]
+              : []),
             { label: "", separator: true },
             {
               label: "Split right",

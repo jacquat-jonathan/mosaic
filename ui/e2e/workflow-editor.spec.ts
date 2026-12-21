@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { narrowTo } from "./viewport";
 
 async function openEditor(page: Page) {
   await page.goto("/");
@@ -102,7 +103,7 @@ test("workflow editor follows themes and keeps expanded fields inside narrow pan
   await editor.getByLabel("Agent", { exact: true }).selectOption("weekly-review");
   await expect(editor).toHaveAttribute("data-density", "compact");
   for (const width of [920, 720, 650]) {
-    await page.setViewportSize({ width, height: 900 });
+    await narrowTo(page, width, 900);
     await expect
       .poll(() => editor.evaluate((element) => element.scrollWidth - element.clientWidth))
       .toBeLessThanOrEqual(1);

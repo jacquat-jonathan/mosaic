@@ -1,0 +1,24 @@
+.mosaic-ds .custom-css-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mds-space-4);
+  padding-block: var(--mds-space-6);
+}
+.mosaic-ds .custom-css-editor .mds-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mds-space-3);
+}
+.mosaic-ds.appearance-settings .custom-css-editor .custom-css-text {
+  width: 100%;
+  min-height: 180px;
+  resize: vertical;
+  font-family: var(--mds-font-mono);
+  font-size: var(--mds-text-small);
+  line-height: var(--mds-leading);
+  tab-size: 2;
+  white-space: pre;
+}
+.mosaic-ds .custom-css-editor p {
+  margin: 0;
+}

@@ -1,5 +1,6 @@
 import { expect, openVaultByButton, test } from "./fixtures";
 import { openMockPath, readMockFile } from "./helpers";
+import { narrowTo } from "../viewport";
 
 test("edit a table with visible row, column and alignment controls", async ({ vault: page }) => {
   await page.evaluate(async () => {
@@ -133,7 +134,7 @@ test("columns move onto adjacent handles; resizing stays within the page and is 
     .toMatch(/\n<!-- widths \d+ \d+ \d+ -->\n\| Qty\s*\| Name\s*\| Owner\s*\|/);
   await expect(page.locator(".cm-content")).not.toContainText("widths");
   // A narrower window reflows the table instead of overflowing.
-  await page.setViewportSize({ width: 700, height: 800 });
+  await narrowTo(page, 700, 800);
   await expect.poll(fits).toBeLessThanOrEqual(1);
   // A cell's context menu stays short; structural commands live one level down.
   await table.locator("td").last().click({ button: "right" });

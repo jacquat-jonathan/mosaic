@@ -19,6 +19,7 @@ import { DesignSystemScope } from "../views/DesignSystemScope";
 import "./documentStates.css";
 import { SpecialView } from "../views/SpecialView";
 import { ViewLoading } from "../views/ViewLoading";
+import { isNoteWindow } from "../noteWindow";
 
 // The canvas editor and its diagram libraries are fetched when the first canvas is opened.
 const CanvasEditor = lazy(() => import("./canvas/CanvasEditor").then((m) => ({ default: m.CanvasEditor })));
@@ -53,6 +54,9 @@ export function FileView({ path, paneId }: { path: string; paneId?: string }) {
   );
 }
 
+/** A note in a window of its own has no tab: closing it closes the window. */
+const closeLabel = () => (isNoteWindow() ? "Close window" : "Close tab");
+
 /** Closes `path`'s tab in `paneId`, or in the first pane showing it. */
 function closeTabOf(path: string, paneId?: string) {
   const ws = useWorkspace.getState();
@@ -69,7 +73,7 @@ function MissingFile({ path, paneId }: { path: string; paneId?: string }) {
       </Notice>
       <div className="document-state-actions">
         <Button variant="secondary" onClick={() => closeTabOf(path, paneId)}>
-          Close tab
+          {closeLabel()}
         </Button>
       </div>
     </DesignSystemScope>
@@ -101,7 +105,7 @@ function ViewerBoundary({ buffer, paneId }: { buffer: Buffer; paneId?: string })
               </Button>
             )}
             <Button variant="secondary" onClick={() => closeTabOf(buffer.path, paneId)}>
-              Close tab
+              {closeLabel()}
             </Button>
           </div>
         </DesignSystemScope>

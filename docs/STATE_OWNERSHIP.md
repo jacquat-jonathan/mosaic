@@ -29,7 +29,10 @@ overrides it, `settings::app_support_dir`); **Cache** is `~/Library/Caches/mosai
 | Update state | `AppSup/update-error.txt`, `~/Library/Logs/Mosaic/update.log`, downloads in the system temp folder | — | Updater and its install helper. | — | — | Per Mac. | Excluded. |
 | Claude setup | `~/Library/Application Support/Claude/claude_desktop_config.json` (+ `.bak`), `~/.local/bin/mosaic` link | — | App on request: read, merge, backup, temp + rename; no lock. | — | — | Per Mac. | Excluded. |
 | UI per vault | webview localStorage `mosaic:layout:<root>`, `mosaic:chats:<root>`, `mosaic:planning:<root>`, `mosaic:notifications:<root>`, `mosaic:native-notified:<root>`, `mosaic:reminders-fired:<root>`, `mosaic:seen-failed-runs:<root>`, `mosaic:board-views:<root>`, `mosaic:board-collapsed:<root>`, `mosaic:todo-done-open:<root>`, where `<root>` is `vault:<id>` once the vault has an id (`ui/src/state/vaultStorage.ts`) | vault **id** (the folder until the vault has one) | The app's window(s); last write wins. Copied once from the folder key the first time the id key is used. | Follows the id. A vault moved before it was first opened with id keys starts from empty UI state. | New id: starts empty. | Per Mac. | Excluded. |
-| UI global | localStorage `mosaic:settings`, `mosaic:ui`, `mosaic:tour`, `mosaic:planner-calendar-mode`, `mosaic.capture.target` | — | The app's window(s). | — | — | Per Mac. | Excluded. |
+| UI global | localStorage `mosaic:settings`, `mosaic:ui`, `mosaic:tour`, `mosaic:planner-calendar-mode`, `mosaic.capture.target` | — | The app's window(s). Every window applies `mosaic:settings` when another one changes it (`syncPrefsFromStorage`); only the main window writes `mosaic:ui`. | — | — | Per Mac. | Excluded. |
+| Unsaved-edit journal | localStorage `mosaic:unsaved-journal` (the main window's tabs) and one `mosaic:unsaved-journal:window:<id>` per note window (`<id>` is made by that window's page and lasts as long as it does); entries name the vault id | vault **id** and path | Each window writes its own key only, with the entries of its own dirty buffers (`ui/src/state/journal.ts`): no key is read, changed and written by two pages, so no window can drop another's entry. The main window moves what note windows left behind into its own journal when a vault opens, then offers it back; the key of a note whose window is still open is left to that window. | Follows the id. | New id: nothing offered. | Per Mac. | Excluded. |
+| Open buffers | memory of each window's page (`ui/src/state/workspace.ts`) | vault-relative path, per window | One buffer per file **per window**: the main window's tabs share one, and each note window has its own. Nothing is shared between windows or held by the host. Every save is `write_file` with the hash the buffer was read at, so two buffers of one file can't overwrite each other: the second gets a conflict. | — | — | — | — |
+| Note windows | memory of the host (`src-tauri/src/note_windows.rs`): which window shows which file | vault-relative path as the vault spells it (`Vault::spelled`), for one vault activation | The host only. Follows renames and moves made through Mosaic; an entry goes when its window closes. Never written to disk: note windows are not reopened at the next launch. | — | — | — | — |
 
 ## What follows from it
 
@@ -46,9 +49,59 @@ overrides it, `settings::app_support_dir`); **Cache** is `~/Library/Caches/mosai
     database without its journal, and two Macs writing between syncs can produce a conflicted copy
     (for example `planner 2.sqlite3`). No code detects such copies yet.
   - Open the planner on one Mac at a time, and let the sync finish before opening it elsewhere.
+- **Several windows, one vault.** A note moved to its own window (File › Open in New Window) is a
+  second web view on the same vault activation. It shares no memory with the main window: its
+  buffer is its own, and the vault folder is the only thing the windows have in common. A window
+  whose buffer has no unsaved changes reloads on `vault-changed`; one with unsaved changes shows
+  the Conflict bar. The host keeps one window per file, so two buffers of one file should not
+  arise; if they do (a tab opened while its note was moving to a window), the hash check is what
+  protects the file. A rename or move is never taken for a deletion: the host marks a file as
+  moving from before `rename_path` touches the disk until its window was told
+  (`note-window-moved`), and a note window that finds its file missing (the watcher's report, or
+  a save) asks the host (`note_window_path`) before it closes or flags anything, so the order in
+  which the two reach it doesn't matter. A note window that deletes its own note closes with
+  it, so the Undo is the main window's to offer: the host keeps what `delete_path` did for that
+  window and hands it to the main window with `note-window-closed` (the operation id comes from
+  the host's own record, never from the closing page), and `undo_operation` stays a main-window
+  command. A note window never outlives its activation: the main window has every note
+  window save and close before it switches vaults, and the host refuses to activate another
+  vault while one is still open, rather than close a note that was never asked to save
+  ([VAULT_SESSIONS.md](VAULT_SESSIONS.md)).
+- **Which window may call what.** Every window runs the same page, so the host decides by the
+  window a request comes from, before any command runs (`src-tauri/src/surface.rs`, applied in
+  the invoke handler). The main window may call everything. A note window reads what the main
+  window reads, makes new notes, appends, ticks tasks and edits planner items (a query, a canvas
+  or a PDF in it does), but it writes, moves, deletes and restores one file only, the note the
+  host's registry says it shows (`write_file`, `delete_path`, `rename_path`, `restore_version`,
+  and `tessera_approve` for the workflow file it saved), and it never calls what belongs to the
+  main window: opening, creating or forgetting a vault, opening or closing note windows,
+  `report_open_notes`, backups, the settings of the app and of the vault, agent rules, accepting
+  or rejecting proposals, undo, vault-wide replace and tag rename, deleting several files,
+  starting or stopping chat and workflows, planner backup, import and export files, calendar
+  sources. Quick capture is held to the same rules and shows no note. Every command is in
+  exactly one of the three tables (main only, own note, any window), and a test fails for one
+  that is in none, so a new command is not reachable from a note window until someone has
+  decided that it should be; an unlisted command is refused outside the main window. What a
+  note window hands to the main window (`run_in_main_window`) is limited to the commands
+  `ui/src/noteWindowCommands.ts` places there; a test holds the host's list and the UI's to
+  each other. The mock backend reads the same tables from the bindings and refuses the same
+  calls, so a page that makes one fails in the UI's tests. So that no feature of a note window
+  needs a command it is refused, `ui/src/noteWindowSurface.test.ts` reads the code a note
+  window runs and lists every command it calls, with what for: a call nobody listed, a listed
+  one the tables refuse, or a main-window command in a module the note window shares without
+  the guard that keeps it out of reach, fails that test; `ui/e2e/note-window.spec.ts` walks the
+  features in a browser and fails on anything the mock refused. What needs the main window is
+  handed to it or left out of a note window: workflows are not offered there (the selection's
+  Run, the palette's Run workflow), nor is "Ask AI to apply them…" for the notes left for the
+  AI (chats are the main window's); a link to a note that doesn't exist yet asks for its name
+  in the note window, and the new note opens in the main window. This is a second line behind the
+  Content Security Policy and the capabilities (`src-tauri/capabilities/note.toml`), not a
+  sandbox between notes: a note window can still read the vault.
 - **Backups.** The only automatic copy is the planner backup taken before a schema migration. A
   whole-vault backup is a user action ([RECOVERY.md](RECOVERY.md)); restoring it always creates a
-  new vault with a new id.
+  new vault with a new id. Such a bundle can be encrypted with a passphrase, which Mosaic stores
+  nowhere (no settings file, no Keychain item). The automatic planner copies are never encrypted:
+  they live inside the vault they copy.
 
 ## Known gaps
 

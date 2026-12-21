@@ -1063,9 +1063,23 @@ async fn open(server: &mut Local, path: Option<String>, out: &Out) -> Result<()>
                 if open.is_empty() {
                     return "No note is open in Mosaic.".into();
                 }
-                // The note in front is marked.
+                let own: Vec<&str> = v["in_own_window"]
+                    .as_array()
+                    .map(|list| list.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                // The note in front is marked, and so is a note in a window of its own.
                 open.iter()
-                    .map(|path| format!("{} {path}", if Some(*path) == active { "*" } else { " " }))
+                    .map(|path| {
+                        format!(
+                            "{} {path}{}",
+                            if Some(*path) == active { "*" } else { " " },
+                            if own.contains(path) {
+                                "  (own window)"
+                            } else {
+                                ""
+                            }
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join("\n")
             })

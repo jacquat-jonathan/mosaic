@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { narrowTo } from "./viewport";
 
 async function openWorkflows(page: Page) {
   await page.goto("/");
@@ -81,7 +82,7 @@ test("workflow cards match themes and wrap at maximum scale", async ({ page }, t
   await expect(catalog).toHaveAttribute("data-density", "compact");
   await catalog.getByRole("article").first().locator("summary").click();
   for (const width of [920, 720, 650]) {
-    await page.setViewportSize({ width, height: 900 });
+    await narrowTo(page, width, 900);
     await expect
       .poll(() => page.locator(".workflow-list-page").evaluate((element) => element.scrollWidth - element.clientWidth))
       .toBeLessThanOrEqual(1);

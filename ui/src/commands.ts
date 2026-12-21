@@ -41,7 +41,7 @@ import { requestTagRename } from "./state/tagRename";
 import { showReplace } from "./state/replace";
 import { isNoteWindow } from "./noteWindow";
 import { forNoteWindow } from "./noteWindowCommands";
-import { msg, t, tc, type MessageKey } from "./i18n";
+import { msg, msgc, t, tc, type MessageKey } from "./i18n";
 
 /** Turns custom CSS off without deleting it; runs from the menu even on the Welcome screen or under a dialog. */
 export const TURN_OFF_CUSTOM_CSS = "turn-off-custom-css";
@@ -425,7 +425,7 @@ const buildCommands = (): Command[] => [
       ["connections", msg("Open connections")],
       ["board", msg("Open task board")],
       ["todo", msg("Open to-do list")],
-      ["tasks", msg("Open tasks")],
+      ["tasks", msgc("command that opens the Tasks view", "Open tasks")],
       ["today", msg("Open today")],
       ["week", msg("Open week")],
       ["overdue", msg("Open overdue")],

@@ -1,0 +1,4 @@
+/* French layout fixes, loaded with fr.ts. Only `:lang(fr)` selectors, design tokens, no colours.
+ * None needed yet: the overflow report of i18n-languages.spec.ts found no fixed-width control whose
+ * French text overflows (Chromium and WebKit). Shorten the French first; add a rule here only where
+ * a fixed-width element still overflows. */

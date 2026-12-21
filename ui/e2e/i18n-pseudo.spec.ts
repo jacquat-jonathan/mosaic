@@ -159,3 +159,68 @@ test("in the pseudo-locale, the main views show no text that bypasses t()", asyn
   await page.keyboard.press("Meta+p");
   await expectNoPlainEnglish(page, "the command palette", page.getByRole("dialog"));
 });
+
+// Core sentences (planner history summaries, calendar sync's status and errors) stay English, but in
+// another language each shows under a translated line of its own, marked `data-untranslated`.
+test("in the pseudo-locale, planner history and calendar sync states are translated, the core's English apart", async ({
+  page,
+}) => {
+  await openInPseudo(page);
+  await page.evaluate(async () => {
+    const m = window.__mosaic;
+    await m.mockInvoke("planner_create_epic", {
+      // A title with no plain English word: epic titles on the Board aren't all marked as the
+      // person's own text yet.
+      input: { title: "Été 2027", description: "", color: "#5b8def" },
+    });
+    const account = (await m.mockInvoke("calendar_sync_connect_caldav", {
+      name: "iCloud",
+      server: "https://caldav.icloud.com",
+      username: "ada@example.com",
+      password: "app-password-1",
+      timezone: "UTC",
+    })) as { calendars: { id: string; name: string }[] };
+    const personal = account.calendars.find((calendar) => calendar.name === "Personal");
+    await m.mockInvoke("calendar_sync_set_calendar", {
+      calendarId: personal?.id,
+      enabled: true,
+      readOnly: null,
+    });
+    await m.mockInvoke("mock_calendar_sync", {
+      op: "account",
+      set: { status: "needs_credentials", status_detail: "the sign-in has ended" },
+    });
+    await m.mockInvoke("mock_calendar_sync", {
+      op: "calendar",
+      calendar: "Personal",
+      set: { last_error: "the server refused the report" },
+    });
+  });
+
+  await open(page, "mosaic:board");
+  await page
+    .locator(".mds-epic-lane", { hasText: "Été 2027" })
+    .getByRole("button", { name: /^⟦Ĥíšţőŕý·+⟧$/ })
+    .click();
+  const history = page.getByRole("dialog").locator(".planner-activity li");
+  await expect(history).toHaveCount(1);
+  await expectNoPlainEnglish(page, "an epic's history", history);
+  await expect(history).toContainText("⟦Ćŕéàţéđ éƥíć····⟧");
+  await page.keyboard.press("Escape");
+
+  await open(page, "mosaic:settings");
+  await page
+    .locator(".settings-nav button")
+    .filter({ hasText: /^⟦Ćàĺéńđàŕ àććőűńţš·+⟧$/ })
+    .click();
+  // The account's and its calendars' names come from the person and the server, so only the
+  // sentences are read: each is the pseudo-locale's, with no plain letter left.
+  const card = page.locator(".calendar-account");
+  const pseudo = /^⟦[^A-Za-z]+⟧$/;
+  await expect(card.locator(".calendar-account-status:not([lang])")).toHaveText([pseudo]);
+  await expect(card.locator(".calendar-account-calendar .mds-hint:not([lang])").first()).toHaveText(pseudo);
+  await expect(card.locator('[data-untranslated][lang="en"]')).toHaveText([
+    "The sign-in has ended.",
+    "The server refused the report.",
+  ]);
+});

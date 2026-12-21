@@ -8,7 +8,7 @@ import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
 import { newNotePath, templateRequest } from "../templates";
-import { t } from "../i18n";
+import { t, tc } from "../i18n";
 
 export function NewNoteDialog() {
   const spec = useUi((s) => s.newNote);
@@ -224,7 +224,7 @@ function Dialog({
             {t("Template")}
             <select className="mds-input" value={choice} disabled={busy} onChange={(e) => setChoice(e.target.value)}>
               <option value="default">{t("Use folder default")}</option>
-              <option value="blank">{t("Blank")}</option>
+              <option value="blank">{tc("blank note template", "Blank")}</option>
               {templates.map((t) => (
                 <option key={t.path} value={t.path}>
                   {t.path}

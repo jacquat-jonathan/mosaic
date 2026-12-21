@@ -19,6 +19,8 @@ mod tasks;
 mod todos;
 
 #[cfg(test)]
+mod activity_golden;
+#[cfg(test)]
 mod split_tests;
 #[cfg(test)]
 mod tests;

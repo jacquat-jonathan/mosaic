@@ -272,7 +272,7 @@ export const onNodeContextMenu = (a: CanvasMenuActions, e: ReactMouseEvent, n: F
       children: [
         ...[
           [t("Small"), "small"],
-          [t("Medium"), "medium"],
+          [tc("canvas card size", "Medium"), "medium"],
           [t("Large"), "large"],
           [t("Extra large"), "x-large"],
         ].map(([label, name]) => ({

@@ -111,7 +111,7 @@ export function TagsPanel() {
         <>
           <p ref={summary} tabIndex={-1} className="mds-hint" role="status">
             {shown.length
-              ? `${shown.length} ${shown.length === 1 ? "tag" : "tags"}`
+              ? tn(shown.length, "{count} tag", "{count} tags")
               : t("No tags yet. Add #tags to your notes.")}
           </p>
           <div ref={list} className="tags-list" role="list" aria-label={t("Note tags")}>

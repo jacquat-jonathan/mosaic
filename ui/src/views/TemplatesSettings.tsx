@@ -323,7 +323,7 @@ function Editor({ root }: { root: string }) {
                 })
               }
             >
-              <option value="">{t("Blank")}</option>
+              <option value="">{tc("blank note template", "Blank")}</option>
               {paths.map((path) => (
                 <option key={path} value={path}>
                   {path}

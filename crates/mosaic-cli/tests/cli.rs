@@ -1,6 +1,9 @@
 //! Runs the `mosaic` command line against a copy of the fixture vault, like a script or a shell
 //! agent would: subcommands, exit codes and JSON output.
 
+#[path = "support/activity.rs"]
+mod activity;
+
 use serde_json::Value;
 use std::io::Write;
 use std::path::Path;
@@ -1567,5 +1570,43 @@ fn a_move_to_the_trash_says_how_to_undo_it() {
     assert_eq!(
         std::fs::read_to_string(v.join("Gone.md")).unwrap(),
         "keep me\n"
+    );
+}
+
+#[test]
+fn activity_golden_planner_history_prints_byte_for_byte_as_it_did() {
+    let dir = fixture();
+    let v = dir.path();
+    let task = activity::script(&mut |tool, args| json(v, &["call", tool, &args.to_string()]));
+    let feed_args = r#"{"limit":100,"include_snapshots":true}"#;
+    let history_args = format!(r#"{{"id":"{task}"}}"#);
+    let mut printed = String::new();
+    let mut entries = Vec::new();
+    for (tool, args) in [
+        ("list_planner_activity", feed_args),
+        ("planner_task_history", history_args.as_str()),
+    ] {
+        let human = mosaic(v, &["call", tool, args], None);
+        let as_json = mosaic(v, &["--json", "call", tool, args], None);
+        assert_eq!(human.code, 0, "{}", human.stderr);
+        assert_eq!(
+            human.stdout, as_json.stdout,
+            "{tool}: the same JSON either way"
+        );
+        let value: Value = serde_json::from_str(&human.stdout).unwrap();
+        entries.extend(
+            value
+                .get("entries")
+                .unwrap_or(&value)
+                .as_array()
+                .unwrap()
+                .iter()
+                .cloned(),
+        );
+        printed.push_str(&format!("$ mosaic call {tool}\n{}", human.stdout));
+    }
+    activity::assert_golden(
+        "planner-activity-cli.txt",
+        &activity::normalized(&printed, &entries),
     );
 }

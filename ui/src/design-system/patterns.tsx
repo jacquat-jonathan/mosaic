@@ -34,16 +34,16 @@ export type RunState =
   | "interrupted";
 const states = {
   ready: { label: msg("Ready"), icon: Circle },
-  queued: { label: msg("Waiting"), icon: Clock3 },
+  queued: { label: msgc("workflow run status", "Waiting"), icon: Clock3 },
   running: { label: msgc("workflow run status", "Running"), icon: LoaderCircle },
   paused: { label: msgc("workflow run status", "Paused"), icon: Pause },
   completed: { label: msgc("workflow run status", "Completed"), icon: CheckCircle2 },
   "needs-review": { label: msg("Needs review"), icon: Eye },
   failed: { label: msgc("workflow run status", "Failed"), icon: CircleAlert },
-  skipped: { label: msg("Skipped"), icon: SkipForward },
-  cancelled: { label: msg("Cancelled"), icon: Ban },
-  stopped: { label: msg("Stopped"), icon: Square },
-  interrupted: { label: msg("Interrupted"), icon: CircleAlert },
+  skipped: { label: msgc("workflow run status", "Skipped"), icon: SkipForward },
+  cancelled: { label: msgc("workflow run status", "Cancelled"), icon: Ban },
+  stopped: { label: msgc("workflow run status", "Stopped"), icon: Square },
+  interrupted: { label: msgc("workflow run status", "Interrupted"), icon: CircleAlert },
 };
 
 export function StatusLabel({ state }: { state: RunState }) {

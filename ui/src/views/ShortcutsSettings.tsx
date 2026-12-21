@@ -4,7 +4,7 @@ import { commands, formatKeys, keysFor, rebind, reservedBy, type Keys } from "..
 import { useSettings } from "../state/settings";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./shortcutsSettings.css";
-import { CONTEXT, type MessageKey, msg, msgc, t } from "../i18n";
+import { CONTEXT, type MessageKey, msg, msgc, t, tc } from "../i18n";
 
 /** A command's label as shown (nothing for no command). */
 const shownLabel = (label: MessageKey | undefined) => (label ? t(label) : undefined);
@@ -163,7 +163,13 @@ export function ShortcutsSettings() {
                       setRecording(recording === command.id ? null : command.id);
                     }}
                   >
-                    {recording === command.id ? t("Press keys…") : keys ? <kbd>{formatKeys(keys)}</kbd> : t("None")}
+                    {recording === command.id ? (
+                      t("Press keys…")
+                    ) : keys ? (
+                      <kbd>{formatKeys(keys)}</kbd>
+                    ) : (
+                      tc("no keyboard shortcut", "None")
+                    )}
                   </Button>
                   {changed && <Badge>{t("Custom")}</Badge>}
                 </td>

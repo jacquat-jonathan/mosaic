@@ -4,7 +4,7 @@ import type { EditorView } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { splitFrontmatter } from "../markdownSource";
 import { TASK_BOX } from "../taskMarks";
-import { msg, t, type MessageKey } from "../i18n";
+import { msg, msgc, t, type MessageKey } from "../i18n";
 
 export interface Insertion {
   /** English (msg); shown through `t`, and matched in English too. */
@@ -299,8 +299,8 @@ export function dateInsertions(now = new Date()): Insertion[] {
 const GROUPS = {
   Basic: msg("Basic"),
   "Date & time": msg("Date & time"),
-  Panels: msg("Panels"),
-  Blocks: msg("Blocks"),
+  Panels: msgc("slash menu group", "Panels"),
+  Blocks: msgc("slash menu group", "Blocks"),
   "Links & media": msg("Links & media"),
 } as const;
 export type SlashGroup = keyof typeof GROUPS;

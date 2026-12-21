@@ -9,7 +9,7 @@ import c4Container from "./templates/C4 container.canvas?raw";
 import kanban from "./templates/Kanban.canvas?raw";
 import mindMap from "./templates/Mind map.canvas?raw";
 import retrospective from "./templates/Retrospective.canvas?raw";
-import { msg, type MessageKey } from "../i18n";
+import { msg, msgc, type MessageKey } from "../i18n";
 
 export interface DiagramTemplate {
   id: string;
@@ -22,7 +22,13 @@ export interface DiagramTemplate {
 }
 
 export const DIAGRAM_TEMPLATES: DiagramTemplate[] = [
-  { id: "blank", label: msg("Blank"), detail: msg("An empty diagram"), stem: "Diagram", content: blank },
+  {
+    id: "blank",
+    label: msgc("blank diagram template", "Blank"),
+    detail: msg("An empty diagram"),
+    stem: "Diagram",
+    content: blank,
+  },
   {
     id: "flowchart",
     label: msg("Flowchart"),

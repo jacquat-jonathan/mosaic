@@ -4,6 +4,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { install } from "../../i18n";
 import { api } from "../../ipc/api";
 import { calendarSync } from "../../ipc/calendarSync";
 import { mockCommands, mockInvoke, resetMock } from "../../ipc/mock";
@@ -1017,6 +1018,34 @@ describe("the account list", () => {
     await screen.findByText(/has refused several times to say what changed in “Personal”/);
     await user.click(screen.getByRole("button", { name: "List everything again" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "List everything again" })).toBeNull());
+  });
+
+  test("in another language the core's sentences are lines of their own, in English", async () => {
+    const user = userEvent.setup();
+    await connectAndSync();
+    await hook("account", { set: { status: "needs_credentials", status_detail: "the sign-in has ended" } });
+    await hook("calendar", { calendar: "Personal", set: { last_error: "the server refused the report" } });
+    install({ language: "fr", translate: () => undefined });
+    try {
+      await show();
+      const card = account("iCloud");
+      expect(
+        within(card).getByText("The calendar server refused the sign-in. Nothing is sent until you reconnect."),
+      ).toBeTruthy();
+      expect(within(card).getByText("The last sync failed.")).toBeTruthy();
+      const english = [...card.querySelectorAll("[data-untranslated]")];
+      expect(english.map((line) => [line.getAttribute("lang"), line.textContent])).toEqual([
+        ["en", "The sign-in has ended."],
+        ["en", "The server refused the report."],
+      ]);
+      // The password dialog gives the reason for the kind, not the core's English one.
+      await user.click(within(card).getByRole("button", { name: "Reconnect" }));
+      const dialog = await screen.findByRole("dialog", { name: "Password for iCloud" });
+      expect(dialog.textContent).toContain("The calendar server refused the sign-in. The app password you enter");
+      expect(dialog.textContent).not.toContain("The sign-in has ended.");
+    } finally {
+      install({ language: "en" });
+    }
   });
 
   test("pausing, resuming and syncing everything", async () => {

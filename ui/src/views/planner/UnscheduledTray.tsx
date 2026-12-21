@@ -114,7 +114,7 @@ export function UnscheduledTray({
         >
           {designSystem ? collapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} /> : collapsed ? "▸" : "▾"}
         </button>
-        <h3>{t("Open tasks")}</h3>
+        <h3>{tc("heading of the tasks not done yet", "Open tasks")}</h3>
         <span className="panel-meta">{shownCount}</span>
       </header>
       {!collapsed && (

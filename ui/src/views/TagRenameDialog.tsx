@@ -6,7 +6,7 @@ import { api } from "../ipc/api";
 import { errorMessage, type TagCount, type TagRenamePreview } from "../ipc/types";
 import { applyTagRename, previewText, useTagRename } from "../state/tagRename";
 import { useVault } from "../state/vault";
-import { t } from "../i18n";
+import { t, tn } from "../i18n";
 
 /** How long the name must stay as typed before the vault is asked what the rename would do. */
 const PREVIEW_MS = 150;
@@ -171,10 +171,11 @@ function Dialog({ tag, opener }: { tag: string | null; opener: HTMLElement | nul
               >
                 <option value="">{tags ? t("Choose a tag…") : t("Loading tags…")}</option>
                 {/* A tag given by the list is offered before the vault's tags arrive. */}
-                {(tags ?? (tag === null ? [] : [{ tag, count: null }])).map((t) => (
-                  <option key={t.tag} value={t.tag}>
-                    #{t.tag}
-                    {t.count === null ? "" : ` · ${t.count} ${t.count === 1 ? "note" : "notes"}`}
+                {(tags ?? (tag === null ? [] : [{ tag, count: null }])).map((item) => (
+                  <option key={item.tag} value={item.tag}>
+                    {item.count === null
+                      ? `#${item.tag}`
+                      : tn(item.count, "#{tag} · {count} note", "#{tag} · {count} notes", { tag: item.tag })}
                   </option>
                 ))}
               </Select>

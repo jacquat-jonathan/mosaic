@@ -50,9 +50,12 @@ const MARKERS = 18;
 /**
  * Every `data-untranslated` element in ui/src: English by decision, so the pseudo-locale run skips
  * it (the calendar account fields' examples, an event's participants example, the custom CSS sample,
- * the install path, the release notes). Change it in the same diff as one added or removed.
+ * the install path, the release notes, and the core's English sentences in other languages: a
+ * planner history entry's summary, alone or under its translated line, and the sync sentence of a
+ * calendar account and of a calendar).
+ * Change it in the same diff as one added or removed.
  */
-const UNTRANSLATED = 6;
+const UNTRANSLATED = 10;
 
 /**
  * Every `data-user-label` element in ui/src: its tooltip is the person's (a path), so the

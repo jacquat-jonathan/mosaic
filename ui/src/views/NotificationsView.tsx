@@ -10,7 +10,7 @@ import { useUi } from "../state/ui";
 import { ago } from "../time";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./notificationsView.css";
-import { msg, t } from "../i18n";
+import { msg, t, tc } from "../i18n";
 
 const icons = { info: CircleCheck, warning: AlertTriangle, error: CircleAlert };
 const SNOOZES = [
@@ -82,7 +82,13 @@ export function NotificationsView() {
                 <Icon size={18} aria-hidden="true" className="notification-icon" />
                 <button type="button" className="notification-body" onClick={() => open(n)}>
                   <span className="notification-title">
-                    {isUnread && <span className="notification-dot" role="img" aria-label={t("Unread")} />}
+                    {isUnread && (
+                      <span
+                        className="notification-dot"
+                        role="img"
+                        aria-label={tc("an unread notification", "Unread")}
+                      />
+                    )}
                     {n.title}
                   </span>
                   {n.detail && <span className="notification-detail">{n.detail}</span>}

@@ -30,6 +30,7 @@ import {
   unsendableCount,
   additions,
   calendarStatus,
+  calendarStatusCore,
   conflictReason,
   eventTime,
   guardAction,
@@ -38,7 +39,7 @@ import {
   when,
 } from "./words";
 import "./calendarAccounts.css";
-import { type MessageKey, msg, t, tc, tn, tx } from "../../i18n";
+import { activeLanguage, type MessageKey, msg, t, tc, tn, tx } from "../../i18n";
 
 /** How long after the numbers in the deletion dialog changed a click on its Delete button is ignored. */
 const GUARD_SETTLE_MS = 1000;
@@ -301,6 +302,11 @@ export default function CalendarAccounts() {
                   {status.detail}
                 </p>
               )}
+              {status.core && (
+                <p className="calendar-account-status" data-tone={status.tone} lang="en" data-untranslated>
+                  {status.core}
+                </p>
+              )}
               {unsendable && (
                 <p className="calendar-account-status" data-tone="warning">
                   {unsendable}
@@ -362,6 +368,11 @@ export default function CalendarAccounts() {
                         <strong>{calendar.name}</strong>
                         {calendar.server_read_only && <Badge>{t("Read-only")}</Badge>}
                         <p className="mds-hint">{calendarStatus(calendar)}</p>
+                        {calendarStatusCore(calendar) && (
+                          <p className="mds-hint" lang="en" data-untranslated>
+                            {calendarStatusCore(calendar)}
+                          </p>
+                        )}
                       </div>
                       <Switch
                         label={t("Sync {name}", { name: calendar.name })}
@@ -747,8 +758,9 @@ export default function CalendarAccounts() {
           description={t(
             "{sentence} The app password you enter goes to your macOS Keychain; the account's calendars and events stay as they are.",
             {
+              // The core's reason is English; another language gives the reason for the kind.
               sentence: sentence(
-                asking.account.status_detail ??
+                (activeLanguage() === "en" ? asking.account.status_detail : null) ??
                   tc("why a calendar account needs its password", "the calendar server refused the sign-in"),
               ),
             },

@@ -1,0 +1,1345 @@
+{
+  "$comment": [
+    "Machine-readable glossary for the catalogue checks (catalogueChecks.ts, run by catalogues.test.ts).",
+    "docs/TRANSLATION.md is the human-readable glossary and explains every field; keep the two in step.",
+    "Patterns are regular expressions (Unicode, case-insensitive unless written as {\"match\": …, \"case\": true}),",
+    "matched as whole words: a leading * lets the pattern start inside a word, a trailing * lets it end inside one",
+    "(\"restaur*\" matches restaurer and restauré, \"*notiz*\" matches Tagesnotiz). Placeholders and tags are removed",
+    "from both texts before matching. Exemptions name whole keys, context included (\"menu\\u0004File\")."
+  ],
+  "languages": {
+    "fr": { "name": "Français (aperçu)", "address": "vous" },
+    "de": { "name": "Deutsch (Vorschau)", "address": "du" },
+    "it": { "name": "Italiano (anteprima)", "address": "tu" }
+  },
+  "unchanged": [
+    "Mosaic",
+    "Claude",
+    "Claude Code",
+    "Claude Desktop",
+    "MCP",
+    "CLI",
+    "iCloud",
+    "Google",
+    "Microsoft",
+    "Outlook",
+    "CalDAV",
+    "Fastmail",
+    "Nextcloud",
+    "Confluence",
+    "GitHub",
+    "Obsidian",
+    "Opus",
+    "Sonnet",
+    "Haiku",
+    "Entra",
+    "Excalidraw",
+    "Mermaid",
+    "Markdown",
+    "macOS",
+    "Finder",
+    "Time Machine",
+    "JSON",
+    "CSV",
+    "HTML",
+    "PDF",
+    "CSS",
+    "SVG",
+    "PNG",
+    "ICS",
+    "iCalendar",
+    "URL",
+    "OK",
+    "Info",
+    "QA",
+    "npm",
+    "npx",
+    "pnpm",
+    "Esc"
+  ],
+  "identical": {
+    "fr": [
+      "#{tag} · {count} note\u0005#{tag} · {count} notes",
+      "10 minutes",
+      "15 minutes",
+      "30 minutes",
+      "5 minutes",
+      "Actions",
+      "Agent",
+      "Agents",
+      "App",
+      "Assistant",
+      "Canvas",
+      "Centres",
+      "Date",
+      "Description",
+      "Destinations",
+      "Epic",
+      "Instructions",
+      "Interface",
+      "Kanban",
+      "Message",
+      "Notes",
+      "Notifications",
+      "Orange",
+      "Page",
+      "Page {number}",
+      "Palette",
+      "Participants",
+      "Service",
+      "Session",
+      "Shell",
+      "Source",
+      "Tag",
+      "Tags",
+      "Type",
+      "Version",
+      "Violet",
+      "Web",
+      "Workflow",
+      "Workflows",
+      "a sticker's name\u0004Date",
+      "a sticker's name\u0004Important",
+      "count in a replace message\u0004{count} note\u0005{count} notes",
+      "query table column\u0004Note",
+      "who made a planner change\u0004agent",
+      "who made a planner change\u0004app",
+      "{count} minutes\u0005{count} minutes",
+      "{count} note\u0005{count} notes",
+      "{count} page\u0005{count} pages",
+      "{count} section\u0005{count} sections",
+      "{count} tag\u0005{count} tags",
+      "{estimate_minutes} min",
+      "{file}, page {shown}",
+      "{next} px",
+      "{path}, page {page}",
+      "{pdf}, page {page}",
+      "{value} pixels",
+      "{value} px"
+    ],
+    "de": [
+      "Agent",
+      "App",
+      "Application (client) ID",
+      "Audio: {name}",
+      "Backup",
+      "Board",
+      "Board…",
+      "Canvas",
+      "Chat",
+      "Chats",
+      "Directory (tenant) ID",
+      "Epic",
+      "Epic: {title}",
+      "Graph",
+      "Graph · {note}",
+      "Kanban",
+      "Layout",
+      "Limit",
+      "Link",
+      "Mono",
+      "Name",
+      "Name in Mosaic (optional)",
+      "Normal",
+      "Orange",
+      "Palette",
+      "Passphrase",
+      "Revision {revision}",
+      "Rosé",
+      "Sand",
+      "Sepia",
+      "Shell",
+      "Status",
+      "Sticker",
+      "Stylesheet",
+      "System",
+      "Text",
+      "To-do · {when}",
+      "Updates",
+      "Vault",
+      "Version",
+      "Video: {name}",
+      "Web",
+      "Wikilink",
+      "Workflow",
+      "Workflows",
+      "keyboard key\u0004esc",
+      "keyboard key\u0004tab",
+      "menu\u0004Board",
+      "query example\u0004tag:project status=active OR priority>2",
+      "theme builder step\u0004Start",
+      "{files} in <span>{path}</span>.",
+      "{next} px",
+      "{replacements} in {notes}",
+      "{size} KB",
+      "{value} px"
+    ],
+    "it": [
+      "1 file\u0005{count} files",
+      "10 min",
+      "Account",
+      "App",
+      "Aurora",
+      "Backup",
+      "Canvas",
+      "Card",
+      "Chat",
+      "Epic",
+      "Epic: {title}",
+      "File",
+      "Idea",
+      "Kanban",
+      "Link",
+      "Palette",
+      "Passphrase",
+      "Query",
+      "Shell",
+      "Tag",
+      "Trigger",
+      "Vault",
+      "Web",
+      "Wikilink",
+      "Workflow",
+      "a sticker's name\u0004Bug",
+      "a sticker's name\u0004Idea",
+      "a sticker's name\u0004No",
+      "keyboard key\u0004esc",
+      "who made a planner change\u0004app",
+      "{count} byte\u0005{count} bytes",
+      "{estimate_minutes} min",
+      "{files} in <span>{path}</span>.",
+      "{next} px",
+      "{replacements} in {notes}",
+      "{size} KB",
+      "{value} px"
+    ]
+  },
+  "fixed": {
+    "menu\u0004File": { "fr": "Fichier", "de": "Ablage", "it": "File" },
+    "menu\u0004View": { "fr": "Présentation", "de": "Darstellung", "it": "Vista" },
+    "menu\u0004Window": { "fr": "Fenêtre", "de": "Fenster", "it": "Finestra" },
+    "menu\u0004Help": { "fr": "Aide", "de": "Hilfe", "it": "Aiuto" },
+    "menu\u0004Quit Mosaic": { "fr": "Quitter Mosaic", "de": "Mosaic beenden", "it": "Esci da Mosaic" },
+    "menu\u0004Services": { "fr": "Services", "de": "Dienste", "it": "Servizi" },
+    "menu\u0004Cut": { "fr": "Couper", "de": "Ausschneiden", "it": "Taglia" },
+    "menu\u0004Copy": { "fr": "Copier", "de": "Kopieren", "it": "Copia" },
+    "menu\u0004Paste": { "fr": "Coller", "de": "Einsetzen", "it": "Incolla" },
+    "menu\u0004Select All": { "fr": "Tout sélectionner", "de": "Alles auswählen", "it": "Seleziona tutto" },
+    "menu\u0004Bring All to Front": {
+      "fr": "Tout ramener au premier plan",
+      "de": "Alle nach vorne bringen",
+      "it": "Porta tutto in primo piano"
+    },
+    "button that closes the dialog\u0004Done": { "fr": "OK", "de": "Fertig", "it": "Fine" },
+    "task status\u0004New": { "fr": "Nouvelle", "de": "Neu", "it": "Nuova" },
+    "task status\u0004In progress": { "fr": "En cours", "de": "In Arbeit", "it": "In corso" },
+    "task status\u0004In QA": { "fr": "En QA", "de": "In QA", "it": "In QA" },
+    "task status\u0004Blocked": { "fr": "Bloquée", "de": "Blockiert", "it": "Bloccata" },
+    "task status\u0004Done": { "fr": "Terminée", "de": "Erledigt", "it": "Completata" },
+    "workflow run status\u0004Running": { "fr": "En cours", "de": "Läuft", "it": "In corso" },
+    "workflow run status\u0004Waiting": { "fr": "En attente", "de": "Wartet", "it": "In attesa" },
+    "workflow run status\u0004Completed": { "fr": "Terminée", "de": "Abgeschlossen", "it": "Completata" },
+    "workflow run status\u0004Failed": { "fr": "Échec", "de": "Fehlgeschlagen", "it": "Non riuscita" },
+    "workflow run status\u0004Cancelled": { "fr": "Annulée", "de": "Abgebrochen", "it": "Annullata" },
+    "workflow run status\u0004Stopped": { "fr": "Arrêtée", "de": "Gestoppt", "it": "Fermata" },
+    "workflow run status\u0004Skipped": { "fr": "Ignorée", "de": "Übersprungen", "it": "Saltata" },
+    "workflow run status\u0004Interrupted": { "fr": "Interrompue", "de": "Unterbrochen", "it": "Interrotta" },
+    "workflow run status\u0004Paused": { "fr": "En pause", "de": "Pausiert", "it": "In pausa" },
+    "calendar account status\u0004Paused": { "fr": "En pause", "de": "Pausiert", "it": "In pausa" }
+  },
+  "address": {
+    "fr": {
+      "form": "vous",
+      "forbid": ["tu", "te", "toi", "ton", "ta", "tes", "t['’]*"]
+    },
+    "de": {
+      "form": "du",
+      "midSentence": true,
+      "forbid": [
+        { "match": "Sie", "case": true },
+        { "match": "Ihr(e|en|em|er|es)?", "case": true },
+        { "match": "Ihnen", "case": true }
+      ]
+    },
+    "it": {
+      "form": "tu",
+      "midSentence": true,
+      "forbid": [
+        { "match": "Lei", "case": true },
+        { "match": "Su(o|a|oi|e)", "case": true },
+        { "match": "La preghiamo", "case": true, "evenAtStart": true }
+      ]
+    }
+  },
+  "exempt": {
+    "address": { "fr": [], "de": [], "it": [] },
+    "spacing": {
+      "fr": [
+        "A regular expression; ^ and $ are line ends. tag:x and path:folder narrow it.",
+        "Finds this exact text, in any case. tag:x and path:folder narrow it.",
+        "Use tag:x, path:folder, or an “exact phrase”.",
+        "Ignored: <code>@import</code> and <code2>url()</code2> other than <code3>data:</code3> URLs, so nothing is loaded from the internet. Rely on the design tokens listed in the README; class names may change between versions. If a stylesheet makes Mosaic hard to use, choose View › Turn Off Custom CSS.",
+        "example query\u0004task:open tag:project",
+        "query example\u0004tag:project status=active OR priority>2"
+      ]
+    },
+    "ellipsis": { "fr": [], "de": [], "it": [] }
+  },
+  "terms": [
+    {
+      "term": "note",
+      "en": "(?<!release )notes?",
+      "fr": { "word": "note", "use": "notes?", "forbid": ["mémos?"] },
+      "de": { "word": "Notiz", "use": "*notiz*", "forbid": ["anmerkung*"] },
+      "it": { "word": "nota", "use": "not[ae]", "forbid": ["appunt[oi]"] },
+      "exempt": {
+        "fr": ["Note", "Note panel"],
+        "de": ["Add a numbered note at the end", "Note", "Note panel"],
+        "it": []
+      }
+    },
+    {
+      "term": "vault",
+      "en": "vaults?",
+      "fr": { "word": "coffre", "use": "coffres?", "forbid": ["coffres?-forts?", "archives?"] },
+      "de": { "word": "Vault", "use": "*vault*", "forbid": ["*tresor*", "archiv"] },
+      "it": { "word": "vault", "use": "vault", "forbid": ["archivi[oa]", "cassaforte"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Board",
+      "en": { "match": "Boards?", "case": true },
+      "fr": { "word": "Tableau", "use": { "match": "Tableaux?", "case": true }, "forbid": ["boards?", "planches?"] },
+      "de": { "word": "Board", "use": { "match": "*Board*", "case": true }, "forbid": ["*tafel*"] },
+      "it": { "word": "Bacheca", "use": { "match": "Bachec(a|he)", "case": true }, "forbid": ["board"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "canvas",
+      "en": "canvas(es)?",
+      "fr": { "word": "canvas", "use": "canvas", "forbid": ["canevas", "toiles?"] },
+      "de": { "word": "Canvas", "use": "*canvas*", "forbid": ["*leinwand*"] },
+      "it": { "word": "canvas", "use": "canvas", "forbid": ["tel[ae]"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "folder",
+      "en": "folders?",
+      "fr": { "word": "dossier", "use": "dossiers?" },
+      "de": { "word": "Ordner", "use": "*ordner*", "forbid": ["*verzeichnis*"] },
+      "it": { "word": "cartella", "use": "cartell[ae]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "file",
+      "en": "files?",
+      "fr": { "word": "fichier", "use": "fichiers?" },
+      "de": { "word": "Datei", "use": "*datei*" },
+      "it": { "word": "file", "use": "file", "forbid": ["document[oi]"] },
+      "exempt": { "fr": [], "de": ["menu\u0004File"], "it": [] }
+    },
+    {
+      "term": "template",
+      "en": "templates?",
+      "fr": { "word": "modèle", "use": "modèles?", "forbid": ["gabarits?", "templates?"] },
+      "de": { "word": "Vorlage", "use": "*vorlage*", "forbid": ["*template*"] },
+      "it": { "word": "modello", "use": "modell[oi]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Trash",
+      "en": { "match": "Trash", "case": true },
+      "fr": { "word": "Corbeille", "use": "corbeille", "forbid": ["poubelles?"] },
+      "de": { "word": "Papierkorb", "use": "*papierkorb*" },
+      "it": { "word": "Cestino", "use": "cestino", "forbid": ["spazzatura"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Move to Trash",
+      "en": "mov(e|es|ed|ing) (\\S+ )?to (the |Mosaic['’]s )?Trash",
+      "fr": { "word": "Placer dans la Corbeille", "forbid": ["déplac\\p{L}* vers la corbeille"] },
+      "de": { "word": "In den Papierkorb legen", "forbid": ["papierkorb verschieb*"] },
+      "it": { "word": "Sposta nel Cestino" },
+      "exempt": { "fr": [], "de": [], "it": [] },
+      "verify": true
+    },
+    {
+      "term": "app",
+      "en": "apps?",
+      "fr": { "word": "app", "use": "apps?", "forbid": ["applis?"] },
+      "de": { "word": "App", "use": "*app*" },
+      "it": { "word": "app", "use": "app" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "link",
+      "en": "links?",
+      "fr": { "word": "lien", "use": "liens?" },
+      "de": { "word": "Link", "use": "*link*", "forbid": ["*verknüpfung*"] },
+      "it": { "word": "link", "use": "link", "forbid": ["collegament[oi]"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "backlink",
+      "en": "backlinks?",
+      "fr": { "word": "lien entrant", "use": "liens? entrants?", "forbid": ["rétroliens?"] },
+      "de": { "word": "Rückverweis", "use": "*rückverweis*", "forbid": ["backlinks?"] },
+      "it": { "word": "link in entrata", "use": "link in entrata" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "daily note",
+      "en": "daily notes?",
+      "fr": { "word": "note du jour", "use": "notes? du jour", "forbid": ["notes? journalières?"] },
+      "de": { "word": "Tagesnotiz", "use": "*tagesnotiz*" },
+      "it": { "word": "nota del giorno", "use": "not[ae] del giorno", "forbid": ["not[ae] giornalier[ae]"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "tag",
+      "en": "tags?",
+      "fr": { "word": "tag", "use": "tags?", "forbid": ["étiquettes?", "mots?-clés?"] },
+      "de": { "word": "Schlagwort", "use": "*schlagw(o|ö)rt*", "forbid": ["tags?", "labels?"] },
+      "it": { "word": "tag", "use": "tag", "forbid": ["etichett[ae]"] },
+      "exempt": {
+        "fr": [],
+        "de": [
+          "A regular expression; ^ and $ are line ends. tag:x and path:folder narrow it.",
+          "Finds this exact text, in any case. tag:x and path:folder narrow it.",
+          "Use tag:x, path:folder, or an “exact phrase”.",
+          "example query\u0004task:open tag:project",
+          "query example\u0004tag:project status=active OR priority>2"
+        ],
+        "it": []
+      }
+    },
+    {
+      "term": "attachment",
+      "en": "attachments?",
+      "fr": { "word": "pièce jointe", "use": "pièces? jointes?" },
+      "de": { "word": "Anhang", "use": "*anh(a|ä)ng*" },
+      "it": { "word": "allegato", "use": "allegat[oi]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "history",
+      "en": "history",
+      "fr": { "word": "historique", "use": "historiques?" },
+      "de": { "word": "Verlauf", "use": "*verlauf*", "forbid": ["*historie*", "*geschichte*"] },
+      "it": { "word": "cronologia", "use": "cronologi[ae]", "forbid": ["stori(a|co|ci)"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "restore",
+      "en": "restor(e|es|ed|ing)",
+      "fr": { "word": "restaurer", "use": "restaur*" },
+      "de": { "word": "wiederherstellen", "use": "*wiederher*" },
+      "it": { "word": "ripristinare", "use": "ripristin*", "forbid": ["ristabil*"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "properties",
+      "en": "propert(y|ies)",
+      "fr": { "word": "propriétés", "use": "propriétés?" },
+      "de": { "word": "Eigenschaften", "use": "*eigenschaft*", "forbid": ["attribut*"] },
+      "it": { "word": "proprietà", "use": "proprietà" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "heading",
+      "en": "headings?",
+      "fr": { "word": "titre", "use": "titres?" },
+      "de": { "word": "Überschrift", "use": "*überschrift*" },
+      "it": { "word": "intestazione", "use": "intestazion[ei]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "bookmark",
+      "en": "bookmarks?",
+      "fr": { "word": "signet", "use": "signets?", "forbid": ["favoris?"] },
+      "de": { "word": "Lesezeichen", "use": "*lesezeichen*" },
+      "it": { "word": "segnalibro", "use": "segnalibr[oi]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "graph view",
+      "en": "graph view",
+      "fr": { "word": "vue graphique", "use": "vue graphique" },
+      "de": { "word": "Graphansicht", "use": "*graphansicht*" },
+      "it": { "word": "vista grafo", "use": "vista grafo" },
+      "exempt": { "fr": [], "de": [], "it": [] },
+      "verify": true
+    },
+    {
+      "term": "quick capture",
+      "en": "quick capture",
+      "fr": { "word": "capture rapide", "use": "capture rapide" },
+      "de": { "word": "Schnellerfassung", "use": "*schnellerfassung*" },
+      "it": { "word": "acquisizione rapida", "use": "acquisizione rapida" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "command palette",
+      "en": "command palette",
+      "fr": { "word": "palette de commandes", "use": "palette de commandes" },
+      "de": { "word": "Befehlspalette", "use": "*befehlspalette*" },
+      "it": { "word": "palette dei comandi", "use": "palette dei comandi" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Keychain",
+      "en": "keychain",
+      "fr": { "word": "trousseau", "use": "trousseau*", "forbid": ["porte-clés"] },
+      "de": { "word": "Schlüsselbund", "use": "*schlüsselbund*" },
+      "it": { "word": "Portachiavi", "use": "portachiavi", "forbid": ["keychain"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Reveal in Finder",
+      "en": "reveal in Finder",
+      "fr": { "word": "Afficher dans le Finder", "use": "afficher dans le Finder" },
+      "de": { "word": "Im Finder zeigen", "use": "im Finder zeigen" },
+      "it": { "word": "Mostra nel Finder", "use": "mostra nel Finder" },
+      "exempt": { "fr": [], "de": [], "it": [] },
+      "verify": true
+    },
+    {
+      "term": "planner",
+      "en": "planner",
+      "fr": { "word": "planificateur", "use": "planificateurs?" },
+      "de": { "word": "Planer", "use": "*planer*" },
+      "it": { "word": "pianificatore", "use": "pianificator[ei]" },
+      "exempt": { "fr": [], "de": [], "it": ["Planner lifecycle view"] }
+    },
+    {
+      "term": "task",
+      "en": "(sub-?)?tasks?",
+      "fr": { "word": "tâche", "use": "*tâches?" },
+      "de": { "word": "Aufgabe", "use": "*aufgabe*", "forbid": ["tasks?"] },
+      "it": { "word": "attività", "use": "*attività", "forbid": ["compit[oi]"] },
+      "exempt": {
+        "fr": ["example query\u0004task:open tag:project"],
+        "de": ["example query\u0004task:open tag:project"],
+        "it": ["example query\u0004task:open tag:project"]
+      }
+    },
+    {
+      "term": "subtask",
+      "en": "sub-?tasks?",
+      "fr": { "word": "sous-tâche", "use": "sous-tâches?" },
+      "de": { "word": "Unteraufgabe", "use": "*unteraufgabe*" },
+      "it": { "word": "sottoattività", "use": "sottoattività" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "epic",
+      "en": "epics?",
+      "fr": { "word": "epic", "use": "epics?", "forbid": ["épopées?"] },
+      "de": { "word": "Epic", "use": "*epic*" },
+      "it": { "word": "epic", "use": "epic" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "to-do list",
+      "en": "to-do lists?",
+      "fr": { "word": "liste de tâches", "use": "listes? de tâches" },
+      "de": {
+        "word": "To-do-Liste",
+        "use": "*to-do-liste*",
+        "forbid": ["*todo-liste*", { "match": "ToDo", "case": true }]
+      },
+      "it": { "word": "elenco attività", "use": "elench?[io] attività" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "card",
+      "en": "cards?",
+      "fr": { "word": "carte", "use": "cartes?" },
+      "de": { "word": "Karte", "use": "*karte*" },
+      "it": { "word": "card", "use": "card", "forbid": ["sched[ae]", "cart[ae]"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "column",
+      "en": "columns?",
+      "fr": { "word": "colonne", "use": "colonnes?" },
+      "de": { "word": "Spalte", "use": "*spalte*" },
+      "it": { "word": "colonna", "use": "colonn[ae]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "lane",
+      "en": "lanes?",
+      "fr": { "word": "couloir", "use": "couloirs?" },
+      "de": { "word": "Bahn", "use": "*bahn*", "forbid": ["*swimlane*"] },
+      "it": { "word": "corsia", "use": "corsi[ae]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "status",
+      "en": "status(es)?",
+      "fr": { "word": "statut", "use": "statuts?" },
+      "de": { "word": "Status", "use": "*status*" },
+      "it": { "word": "stato", "use": "stat[oi]" },
+      "exempt": {
+        "fr": ["query example\u0004tag:project status=active OR priority>2"],
+        "de": [],
+        "it": ["query example\u0004tag:project status=active OR priority>2"]
+      }
+    },
+    {
+      "term": "due date",
+      "en": "due dates?",
+      "fr": { "word": "échéance", "use": "échéances?" },
+      "de": { "word": "Fälligkeitsdatum", "use": "*fällig*" },
+      "it": { "word": "scadenza", "use": "scadenz[ae]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "overdue",
+      "en": "overdue",
+      "fr": { "word": "en retard", "use": "en retard" },
+      "de": { "word": "überfällig", "use": "*überfällig*" },
+      "it": { "word": "in ritardo", "use": "in ritardo", "forbid": ["scadut[oaie]"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "estimate",
+      "en": "estimates?",
+      "fr": { "word": "estimation", "use": "estimations?" },
+      "de": { "word": "Schätzung", "use": "*schätz*" },
+      "it": { "word": "stima", "use": "stim[ae]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "archive",
+      "en": "archiv(e|es|ed|ing)",
+      "fr": { "word": "archiver", "use": "archiv*" },
+      "de": { "word": "archivieren", "use": "*archiv*" },
+      "it": { "word": "archiviare", "use": "archivi*" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "work session",
+      "en": "work sessions?",
+      "fr": { "word": "session de travail", "use": "sessions? de travail" },
+      "de": { "word": "Arbeitsblock", "use": "*arbeitsbl(o|ö)ck*", "forbid": ["*arbeitssitzung*"] },
+      "it": { "word": "sessione di lavoro", "use": "session[ei] di lavoro" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "section",
+      "en": "sections?",
+      "fr": { "word": "section", "use": "sections?" },
+      "de": { "word": "Abschnitt", "use": "*abschnitt*" },
+      "it": { "word": "sezione", "use": "sezion[ei]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "filter",
+      "en": "filters?",
+      "fr": { "word": "filtre", "use": "filtr*" },
+      "de": { "word": "Filter", "use": "*filter*" },
+      "it": { "word": "filtro", "use": "filtr*" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "timeline",
+      "en": "timelines?",
+      "fr": { "word": "chronologie", "use": "chronologies?" },
+      "de": { "word": "Zeitleiste", "use": ["*zeitleiste*", "*timeline*"] },
+      "it": { "word": "sequenza temporale", "use": "sequenz[ae] temporal[ei]" },
+      "exempt": { "fr": [], "de": [], "it": [] },
+      "verify": true
+    },
+    {
+      "term": "calendar",
+      "en": "(?<!Google )calendars?",
+      "fr": { "word": "calendrier", "use": "calendriers?", "forbid": ["(?<!Google )agendas?"] },
+      "de": { "word": "Kalender", "use": "*kalender*" },
+      "it": { "word": "calendario", "use": "calendar(io|i)" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "event",
+      "en": "events?",
+      "fr": { "word": "événement", "use": "événements?" },
+      "de": {
+        "word": "Termin (Ereignis for workflow trigger events)",
+        "use": ["*termin*", "*ereignis*"],
+        "forbid": ["events?", "*veranstaltung*"]
+      },
+      "it": { "word": "evento", "use": "event[oi]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "account",
+      "en": "accounts?",
+      "fr": { "word": "compte", "use": "comptes?" },
+      "de": { "word": "Konto", "use": ["*konto*", "*konten*"], "forbid": ["accounts?"] },
+      "it": { "word": "account", "use": "account", "forbid": ["cont[oi]"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "sync",
+      "en": "(sync(s|ed|ing)?|synchroni[sz]\\w*)",
+      "fr": { "word": "synchroniser, synchronisation", "use": "*synchronis*", "forbid": ["synchros?"] },
+      "de": {
+        "word": "synchronisieren, Synchronisierung",
+        "use": "*synchronisier*",
+        "forbid": ["sync", "*abgleich*", "*synchronisation*"]
+      },
+      "it": { "word": "sincronizzare, sincronizzazione", "use": "*sincronizz*", "forbid": ["sync"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "sign in",
+      "en": "(sign(s|ed|ing)?|log(s|ged|ging)?)[ -]in",
+      "fr": {
+        "word": "se connecter, connexion",
+        "use": ["*connect*", "connexions?"],
+        "forbid": ["s['’]identifier", "login"]
+      },
+      "de": { "word": "anmelden, Anmeldung", "use": "*meld*", "forbid": ["*einlogg*", "*login*"] },
+      "it": { "word": "accedere, accesso", "use": ["acced*", "access*"], "forbid": ["logg*", "login"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "connect",
+      "en": "(re)?connect(s|ed|ing|ions?)?",
+      "fr": { "word": "connecter, connexion", "use": ["*connect*", "*connex*"] },
+      "de": { "word": "verbinden, Verbindung", "use": ["*verbind*", "*verbund*"] },
+      "it": { "word": "connettere, connessione", "use": "*conne(ss|tt)*" },
+      "exempt": {
+        "fr": [],
+        "de": [
+          "Outlook calendars start read-only in Mosaic. Mosaic's Outlook support has not yet been checked against a real Microsoft account. Leave this on until the checks in Connect a calendar › Outlook › Before Mosaic changes an Outlook calendar have passed.",
+          "Setup needs the <code>mosaic</code> command inside the app, which this build doesn't include. Open Mosaic from your Applications folder, or follow “Connect AI” in the README with the path to an installed Mosaic.app."
+        ],
+        "it": []
+      }
+    },
+    {
+      "term": "password",
+      "en": "passwords?",
+      "fr": { "word": "mot de passe", "use": "mots? de passe" },
+      "de": { "word": "Passwort", "use": "*passw(o|ö)rt*", "forbid": ["*kennw(o|ö)rt*"] },
+      "it": { "word": "password", "use": "password" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "app password",
+      "en": "app passwords?",
+      "fr": {
+        "word": "mot de passe pour app",
+        "use": "mots? de passe pour app",
+        "forbid": ["mots? de passe d['’]application"]
+      },
+      "de": { "word": "App-spezifisches Passwort", "use": "*app-spezifisch*" },
+      "it": { "word": "password specifica per l’app", "use": "password specific(a|he) per l['’]app" },
+      "exempt": { "fr": [], "de": [], "it": [] },
+      "verify": true
+    },
+    {
+      "term": "passphrase",
+      "en": "passphrases?",
+      "fr": { "word": "phrase secrète", "use": "phrases? secrètes?", "forbid": ["mots? de passe"] },
+      "de": { "word": "Passphrase", "use": "*passphrase*" },
+      "it": { "word": "passphrase", "use": "passphrase" },
+      "exempt": {
+        "fr": [
+          "<strong>There is no way to recover this backup if you lose the passphrase.</strong> Mosaic doesn’t keep it and can’t reset it. Store it somewhere safe, such as a password manager.",
+          "settings search words\u0004agents daily notes enable disable file name format folder template new notes attachments folder colors creation discovery current root fixed missing create folder hidden files dotfiles dot .claude .github backup back up export recovery copy encrypt encrypted passphrase password"
+        ],
+        "de": [],
+        "it": []
+      }
+    },
+    {
+      "term": "conflict",
+      "en": "conflicts?",
+      "fr": { "word": "conflit", "use": "conflits?" },
+      "de": { "word": "Konflikt", "use": "*konflikt*" },
+      "it": { "word": "conflitto", "use": "conflitt[oi]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "occurrence",
+      "en": "occurrences?",
+      "fr": { "word": "occurrence", "use": "occurrences?" },
+      "de": { "word": "Einzeltermin", "use": "*einzeltermin*", "forbid": ["*vorkommen*"] },
+      "it": { "word": "occorrenza", "use": "occorrenz[ae]" },
+      "exempt": { "fr": [], "de": ["This occurrence"], "it": [] },
+      "verify": true
+    },
+    {
+      "term": "series",
+      "en": "series",
+      "fr": { "word": "série", "use": "séries?" },
+      "de": { "word": "Serie", "use": "*serie*" },
+      "it": { "word": "serie", "use": "serie" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "all-day",
+      "en": "all-day",
+      "fr": { "word": "toute la journée", "use": "toute la journée", "forbid": ["journée entière"] },
+      "de": { "word": "ganztägig", "use": "*ganztägig*" },
+      "it": { "word": "tutto il giorno", "use": "tutto il giorno" },
+      "exempt": { "fr": [], "de": [], "it": [] },
+      "verify": true
+    },
+    {
+      "term": "read-only",
+      "en": "read-only",
+      "fr": { "word": "en lecture seule", "use": "lecture seule" },
+      "de": { "word": "schreibgeschützt", "use": "*schreibgeschützt*", "forbid": ["nur lesbar"] },
+      "it": { "word": "sola lettura", "use": "sola lettura" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "subscription",
+      "en": "subscri(be|bes|bed|bing|ption|ptions)",
+      "fr": { "word": "abonnement, s’abonner", "use": "*abonn*" },
+      "de": { "word": "Abonnement, abonnieren", "use": "*abonn*" },
+      "it": { "word": "iscrizione, iscriversi", "use": "*iscri*", "forbid": ["abbonament[oi]"] },
+      "exempt": { "fr": [], "de": [], "it": [] },
+      "verify": true
+    },
+    {
+      "term": "reminder",
+      "en": "reminders?",
+      "fr": { "word": "rappel", "use": "rappels?" },
+      "de": { "word": "Erinnerung", "use": "*erinnerung*" },
+      "it": { "word": "promemoria", "use": "promemoria" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Notification Center",
+      "en": "notification cent(er|re)",
+      "fr": { "word": "Centre de notifications", "use": "centre de notifications" },
+      "de": { "word": "Mitteilungszentrale", "use": "*mitteilungszentrale*" },
+      "it": { "word": "Centro Notifiche", "use": "centro notifiche" },
+      "exempt": { "fr": [], "de": [], "it": [] },
+      "verify": true
+    },
+    {
+      "term": "time zone",
+      "en": "time ?zones?",
+      "fr": { "word": "fuseau horaire", "use": "fuseaux? horaires?" },
+      "de": { "word": "Zeitzone", "use": "*zeitzone*" },
+      "it": { "word": "fuso orario", "use": "fus[oi] orar(io|i)" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "participants",
+      "en": "participants?",
+      "fr": { "word": "participants", "use": "participant*" },
+      "de": { "word": "Teilnehmende", "use": "*teilnehmend*", "forbid": ["teilnehmer(n|in|innen)?"] },
+      "it": { "word": "partecipanti", "use": "partecipant[ei]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "AI",
+      "en": { "match": "AI", "case": true },
+      "fr": { "word": "IA", "use": { "match": "IA", "case": true }, "forbid": [{ "match": "AI", "case": true }] },
+      "de": { "word": "KI", "use": { "match": "KI", "case": true }, "forbid": [{ "match": "AI", "case": true }] },
+      "it": { "word": "IA", "use": { "match": "IA", "case": true }, "forbid": [{ "match": "AI", "case": true }] },
+      "exempt": {
+        "fr": [],
+        "de": [
+          "Setup needs the <code>mosaic</code> command inside the app, which this build doesn't include. Open Mosaic from your Applications folder, or follow “Connect AI” in the README with the path to an installed Mosaic.app."
+        ],
+        "it": []
+      }
+    },
+    {
+      "term": "workflow",
+      "en": "workflows?",
+      "fr": { "word": "workflow", "use": "workflows?", "forbid": ["flux de travail"] },
+      "de": { "word": "Workflow", "use": "*workflow*" },
+      "it": { "word": "workflow", "use": "workflow", "forbid": ["fluss[oi] di lavoro"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "run",
+      "en": "runs?",
+      "fr": { "word": "exécution, exécuter", "use": "*exécut*" },
+      "de": {
+        "word": "Ausführung, ausführen",
+        "use": ["*ausf(ü|u)hr*", "*ausgef(ü|u)hrt*"],
+        "forbid": ["lauf", "runs?"]
+      },
+      "it": { "word": "esecuzione, eseguire", "use": ["*esegu*", "*esecuzion*"] },
+      "exempt": {
+        "fr": ["Bars run from the first planned work session (or the day the task was created) to the due date."],
+        "de": [
+          "Bars run from the first planned work session (or the day the task was created) to the due date.",
+          "Unknown \"run-on\" value: {values}. The rest of this workflow still works.\u0005Unknown \"run-on\" values: {values}. The rest of this workflow still works."
+        ],
+        "it": ["Bars run from the first planned work session (or the day the task was created) to the due date."]
+      }
+    },
+    {
+      "term": "agent",
+      "en": "agents?",
+      "fr": { "word": "agent", "use": "agents?" },
+      "de": { "word": "Agent", "use": "*agent*" },
+      "it": { "word": "agente", "use": "agent[ei]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "trigger",
+      "en": "triggers?",
+      "fr": { "word": "déclencheur", "use": "*déclench*" },
+      "de": { "word": "Auslöser", "use": "*auslös*", "forbid": ["triggers?"] },
+      "it": { "word": "trigger", "use": "trigger" },
+      "exempt": { "fr": [], "de": [], "it": [] },
+      "verify": true
+    },
+    {
+      "term": "schedule",
+      "en": "schedul(e|es|ed|ing)",
+      "fr": { "word": "planification, planifier", "use": "*planifi*" },
+      "de": { "word": "Zeitplan, einplanen", "use": ["*zeitpl(a|ä)n*", "*einplan*", "*eingeplant*"] },
+      "it": { "word": "pianificazione, pianificare", "use": "*pianific*" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "review",
+      "en": "review(s|ed|ing)?",
+      "fr": { "word": "vérification, vérifier", "use": "*vérifi*", "forbid": ["relectures?"] },
+      "de": { "word": "Prüfung, prüfen", "use": "*prüf*" },
+      "it": { "word": "revisione, rivedere", "use": ["*revision*", "*rived*", "*rivist*"] },
+      "exempt": {
+        "fr": [
+          "Weekly review",
+          "Friday afternoons, writes Reviews/<year>-W<week>.md: done, still open, overdue, next week, questions.",
+          "Monday mornings, a report in Reviews/ of tasks stuck in progress, overdue, or blocked with no reason."
+        ],
+        "de": [
+          "Friday afternoons, writes Reviews/<year>-W<week>.md: done, still open, overdue, next week, questions.",
+          "Monday mornings, a report in Reviews/ of tasks stuck in progress, overdue, or blocked with no reason.",
+          "Weekly review"
+        ],
+        "it": []
+      }
+    },
+    {
+      "term": "accept",
+      "en": "accept(s|ed|ing)?",
+      "fr": { "word": "accepter", "use": "accept*" },
+      "de": { "word": "annehmen", "use": ["*annehm*", "*angenommen*", "*nimm*"], "forbid": ["akzeptier*"] },
+      "it": { "word": "accettare", "use": "accett*" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "reject",
+      "en": "reject(s|ed|ing)?",
+      "fr": { "word": "refuser", "use": "refus*", "forbid": ["rejet*"] },
+      "de": { "word": "ablehnen", "use": ["*ablehn*", "*abgelehnt*", "*lehn*"] },
+      "it": { "word": "rifiutare", "use": "rifiut*" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "approve",
+      "en": "approv(e|es|ed|al)",
+      "fr": { "word": "approuver, approbation", "use": ["approu*", "approbation"] },
+      "de": { "word": "freigeben, Freigabe", "use": "*freig*" },
+      "it": { "word": "approvare, approvazione", "use": "approv*" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "permission",
+      "en": "permissions?",
+      "fr": { "word": "autorisation", "use": "autorisations?", "forbid": ["permissions?"] },
+      "de": { "word": "Berechtigung", "use": "*berechtigung*" },
+      "it": { "word": "autorizzazione", "use": "autorizzazion[ei]" },
+      "exempt": {
+        "fr": [
+          "Under API permissions, add Microsoft Graph's delegated permissions Calendars.ReadWrite, User.Read and offline_access. At work, if you can't agree to them yourself, an administrator grants admin consent there."
+        ],
+        "de": [],
+        "it": []
+      }
+    },
+    {
+      "term": "change",
+      "en": "chang(e|es|ed|ing)",
+      "fr": { "word": "modification, modifier", "use": "*modifi*", "forbid": ["changements?"] },
+      "de": { "word": "Änderung, ändern", "use": "*(ä|a)nder*" },
+      "it": { "word": "modifica, modificare", "use": "*modific*" },
+      "exempt": {
+        "fr": [],
+        "de": [
+          "Outlook calendars start read-only in Mosaic. Mosaic's Outlook support has not yet been checked against a real Microsoft account. Leave this on until the checks in Connect a calendar › Outlook › Before Mosaic changes an Outlook calendar have passed."
+        ],
+        "it": ["Change anyway"]
+      }
+    },
+    {
+      "term": "chat",
+      "en": "chats?",
+      "fr": {
+        "word": "conversation (Discuter avec Claude)",
+        "use": ["conversations?", "discut*"],
+        "forbid": ["chats?", "tchats?"]
+      },
+      "de": { "word": "Chat", "use": "*chat*" },
+      "it": { "word": "chat", "use": "chat*" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "tool",
+      "en": "tools?",
+      "fr": { "word": "outil", "use": "outils?" },
+      "de": { "word": "Tool", "use": "*tool*", "forbid": ["*werkzeug*"] },
+      "it": { "word": "strumento", "use": "strument[oi]" },
+      "exempt": { "fr": [], "de": ["a sticker's name\u0004Tools"], "it": [] }
+    },
+    {
+      "term": "skill",
+      "en": "skills?",
+      "fr": { "word": "skill", "use": "skills?", "forbid": ["compétences?"] },
+      "de": { "word": "Skill", "use": "*skill*" },
+      "it": { "word": "skill", "use": "skill" },
+      "exempt": { "fr": [], "de": [], "it": [] },
+      "verify": true
+    },
+    {
+      "term": "model",
+      "en": "models?",
+      "fr": { "word": "modèle", "use": "modèles?" },
+      "de": { "word": "Modell", "use": "*modell*" },
+      "it": { "word": "modello", "use": "modell[oi]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "hidden",
+      "en": "hidden",
+      "fr": { "word": "masqué", "use": "masqu*" },
+      "de": { "word": "ausgeblendet", "use": "*blend*" },
+      "it": { "word": "nascosto", "use": "nascost*" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Settings",
+      "en": { "match": "Settings", "case": true },
+      "fr": { "word": "Réglages", "use": "réglages", "forbid": ["paramètres", "préférences"] },
+      "de": { "word": "Einstellungen", "use": "*einstellungen*", "forbid": ["optionen"] },
+      "it": { "word": "Impostazioni", "use": "impostazioni", "forbid": ["preferenze"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Appearance",
+      "en": { "match": "Appearance", "case": true },
+      "fr": { "word": "Apparence", "use": "apparence" },
+      "de": { "word": "Erscheinungsbild", "use": "*erscheinungsbild*" },
+      "it": { "word": "Aspetto", "use": "aspetto" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "workspace",
+      "en": "workspaces?",
+      "fr": { "word": "espace de travail", "use": "espaces? de travail" },
+      "de": { "word": "Arbeitsbereich", "use": "*arbeitsbereich*" },
+      "it": { "word": "area di lavoro", "use": "are[ae] di lavoro" },
+      "exempt": {
+        "fr": [
+          "If the page in your browser says that the app is blocked or not allowed (an administrator of a Google Workspace can do that), Google doesn't tell Mosaic. Press Cancel: the wait ends and nothing is connected."
+        ],
+        "de": [
+          "If the page in your browser says that the app is blocked or not allowed (an administrator of a Google Workspace can do that), Google doesn't tell Mosaic. Press Cancel: the wait ends and nothing is connected."
+        ],
+        "it": [
+          "If the page in your browser says that the app is blocked or not allowed (an administrator of a Google Workspace can do that), Google doesn't tell Mosaic. Press Cancel: the wait ends and nothing is connected."
+        ]
+      }
+    },
+    {
+      "term": "keyboard shortcut",
+      "en": "shortcuts?",
+      "fr": { "word": "raccourci clavier", "use": "raccourcis?" },
+      "de": { "word": "Tastaturkurzbefehl", "use": "*kurzbefehl*", "forbid": ["shortcuts?", "*tastenkürzel*"] },
+      "it": { "word": "abbreviazione da tastiera", "use": "abbreviazion[ei]", "forbid": ["scorciatoi[ae]"] },
+      "exempt": { "fr": [], "de": [], "it": [] },
+      "verify": true
+    },
+    {
+      "term": "release notes",
+      "en": "release notes",
+      "fr": { "word": "notes de version", "use": "notes de version" },
+      "de": { "word": "Versionshinweise", "use": "*versionshinweis*" },
+      "it": { "word": "note di rilascio", "use": "note di rilascio" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "update",
+      "en": "updates?",
+      "fr": { "word": "mise à jour" },
+      "de": { "word": "Update", "forbid": ["*aktualisierung*"] },
+      "it": { "word": "aggiornamento" },
+      "exempt": { "fr": [], "de": [], "it": [] },
+      "verify": true
+    },
+    {
+      "term": "theme",
+      "en": "themes?",
+      "fr": { "word": "thème", "use": "thèmes?" },
+      "de": { "word": "Farbschema", "use": "*farbschema*", "forbid": ["themes?"] },
+      "it": { "word": "tema", "use": "tem[ai]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "accent color",
+      "en": "accent colou?rs?",
+      "fr": { "word": "couleur d’accentuation", "use": "couleurs? d['’]accentuation" },
+      "de": { "word": "Akzentfarbe", "use": "*akzentfarbe*" },
+      "it": { "word": "colore di accento", "use": "color[ei] di accento" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "backup",
+      "en": "back(ups?| up)",
+      "fr": { "word": "sauvegarde, sauvegarder", "use": "*sauvegard*" },
+      "de": { "word": "Backup, Backup erstellen", "use": "*backup*", "forbid": ["*sicher(n|t|ung|ungen)"] },
+      "it": { "word": "backup", "use": "backup" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "sidebar",
+      "en": "sidebars?",
+      "fr": { "word": "barre latérale", "use": "barres? latérales?" },
+      "de": { "word": "Seitenleiste", "use": "*seitenleiste*", "forbid": ["*sidebar*"] },
+      "it": { "word": "barra laterale", "use": "barr[ae] lateral[ei]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "context panel",
+      "en": "context panels?",
+      "fr": { "word": "panneau contextuel", "use": "panneaux? contextuels?" },
+      "de": { "word": "Kontextbereich", "use": "*kontextbereich*" },
+      "it": { "word": "pannello contestuale", "use": "pannell[oi] contestual[ei]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "tab",
+      "en": { "match": "tabs?", "case": true },
+      "fr": { "word": "onglet", "use": "onglets?" },
+      "de": { "word": "Tab", "use": "*tab*" },
+      "it": { "word": "scheda", "use": "sched[ae]", "forbid": ["pannell[oi]", "tabs?"] },
+      "exempt": {
+        "fr": ["delimiter\u0004tab", "keyboard key\u0004tab"],
+        "de": ["delimiter\u0004tab", "keyboard key\u0004tab"],
+        "it": ["delimiter\u0004tab", "keyboard key\u0004tab"]
+      }
+    },
+    {
+      "term": "window",
+      "en": "windows?",
+      "fr": { "word": "fenêtre", "use": "fenêtres?" },
+      "de": { "word": "Fenster", "use": "*fenster*" },
+      "it": { "word": "finestra", "use": "finestr[ae]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "notification",
+      "en": "notifications?",
+      "fr": { "word": "notification", "use": "notifications?" },
+      "de": { "word": "Mitteilung", "use": "*mitteilung*", "forbid": ["*benachrichtigung*"] },
+      "it": { "word": "notifica", "use": "notific[ah]e?" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "feature tour",
+      "en": "feature tour",
+      "fr": { "word": "visite guidée", "use": "visite guidée" },
+      "de": { "word": "Rundgang", "use": "*rundgang*" },
+      "it": { "word": "tour guidato", "use": "tour guidato" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "language",
+      "en": "languages?",
+      "fr": { "word": "langue", "use": "langues?" },
+      "de": { "word": "Sprache", "use": "*sprache*" },
+      "it": { "word": "lingua", "use": "lingu[ae]" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Save",
+      "en": "sav(e|es|ed|ing)",
+      "fr": { "word": "Enregistrer", "use": "enregistr*", "forbid": ["sauvegard*"] },
+      "de": { "word": "Sichern", "use": ["*sicher*", "*gesichert*"], "forbid": ["*speicher*"] },
+      "it": { "word": "Salva", "use": "*salv*" },
+      "exempt": {
+        "fr": [
+          "Backup saved.",
+          "Encrypted backup saved.",
+          "Choose where to save the backup.",
+          "Saves the notes, attachments and planner outside the vault, optionally encrypted with a passphrase. Restoring makes a new vault: run “mosaic backup restore” in a terminal."
+        ],
+        "de": [
+          "Backup saved.",
+          "Choose where to save the backup.",
+          "Encrypted backup saved.",
+          "Saves the notes, attachments and planner outside the vault, optionally encrypted with a passphrase. Restoring makes a new vault: run “mosaic backup restore” in a terminal."
+        ],
+        "it": []
+      }
+    },
+    {
+      "term": "Cancel",
+      "en": "cancel(s|led|ling)?",
+      "fr": { "word": "Annuler", "use": "annul*" },
+      "de": { "word": "Abbrechen", "use": ["*abbrech*", "*abgebrochen*", "*brich*"], "forbid": ["stornier*"] },
+      "it": { "word": "Annulla", "use": "annull*" },
+      "exempt": {
+        "fr": [],
+        "de": [
+          "Cancel future work sessions?",
+          "Cancel sessions",
+          "Cancelled a work session",
+          "Cancelled one occurrence",
+          "Cancelled one occurrence and every later one",
+          "{count} future session can be cancelled now.\u0005{count} future sessions can be cancelled now."
+        ],
+        "it": []
+      }
+    },
+    {
+      "term": "Undo",
+      "en": { "match": "Undo", "case": true },
+      "fr": { "word": "Annuler", "use": "annul*" },
+      "de": { "word": "Widerrufen", "use": "*widerruf*", "forbid": ["rückgängig"] },
+      "it": { "word": "Annulla", "use": "annull*" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Delete",
+      "en": "delet(e|es|ed|ing|ion|ions)",
+      "fr": { "word": "Supprimer", "use": ["supprim*", "suppression*"] },
+      "de": { "word": "Löschen", "use": "*lösch*" },
+      "it": { "word": "Elimina", "use": "*elimin*", "forbid": ["cancell*"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Remove",
+      "en": "remov(e|es|ed|ing|al)",
+      "fr": { "word": "Retirer (Remove account: Supprimer le compte)", "use": "retir*", "forbid": ["supprim*"] },
+      "de": { "word": "Entfernen", "use": "*entfern*" },
+      "it": { "word": "Rimuovi", "use": ["rimuov*", "rimoss*"] },
+      "exempt": {
+        "fr": [
+          "Remove account",
+          "Remove account…",
+          "Remove {name}?",
+          "Removing…",
+          "Under “Data access”, choose “Add or remove scopes” and add https://www.googleapis.com/auth/calendar. If the list doesn't offer it, paste it under “Manually add scopes”."
+        ],
+        "de": [
+          "Under “Data access”, choose “Add or remove scopes” and add https://www.googleapis.com/auth/calendar. If the list doesn't offer it, paste it under “Manually add scopes”."
+        ],
+        "it": [
+          "Removing…",
+          "Under “Data access”, choose “Add or remove scopes” and add https://www.googleapis.com/auth/calendar. If the list doesn't offer it, paste it under “Manually add scopes”."
+        ]
+      }
+    },
+    {
+      "term": "Discard",
+      "en": "discard(s|ed|ing)?",
+      "fr": { "word": "Abandonner", "use": "abandon*" },
+      "de": { "word": "Verwerfen", "use": ["*verwerf*", "*verworfen*", "*verwirf*"] },
+      "it": { "word": "Scarta", "use": "scart*" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Retry",
+      "en": "retry",
+      "fr": { "word": "Réessayer", "use": "réessa*" },
+      "de": { "word": "Erneut versuchen", "use": "erneut versuch*" },
+      "it": { "word": "Riprova", "use": "riprov*" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Rename",
+      "en": "renam(e|es|ed|ing)",
+      "fr": { "word": "Renommer", "use": "renomm*" },
+      "de": { "word": "Umbenennen", "use": ["*umbenenn*", "*umbenannt*"] },
+      "it": { "word": "Rinomina", "use": "rinomin*" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Move",
+      "en": "mov(e|es|ed|ing)",
+      "fr": { "word": "Déplacer (Placer dans la Corbeille)", "use": ["déplac*", "placer", "placé*"] },
+      "de": {
+        "word": "Verschieben (In den Papierkorb legen)",
+        "use": ["*verschieb*", "*verschoben*", "leg(en|t)", "gelegt"],
+        "forbid": ["*beweg*"]
+      },
+      "it": { "word": "Sposta", "use": "spost*" },
+      "exempt": {
+        "fr": [],
+        "de": [
+          "Move between days and hours (↑ from the first hour reaches the all-day row)",
+          "presentation controls\u0004· ← → to move, Esc to stop"
+        ],
+        "it": []
+      }
+    },
+    {
+      "term": "Paste",
+      "en": "past(e|es|ed|ing)",
+      "fr": { "word": "Coller", "use": "coll(e|er|é|ez)*" },
+      "de": { "word": "Einsetzen", "use": ["*einsetz*", "*eingesetzt*"], "forbid": ["*einfüg*"] },
+      "it": { "word": "Incolla", "use": "incoll*" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Edit",
+      "en": "edit(s|ed|ing)?",
+      "fr": { "word": "Modifier", "use": "*modifi*" },
+      "de": { "word": "Bearbeiten", "use": "*bearbeit*" },
+      "it": { "word": "Modifica", "use": "*modific*" },
+      "exempt": { "fr": ["menu\u0004Edit"], "de": [], "it": ["menu\u0004Edit"] }
+    },
+    {
+      "term": "Hide",
+      "en": "hid(e|es|ing)",
+      "fr": { "word": "Masquer", "use": "masqu*", "forbid": ["cach(e|er|é|ez)*"] },
+      "de": { "word": "Ausblenden", "use": "*blend*" },
+      "it": { "word": "Nascondi", "use": ["nascond*", "nascost*"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Show",
+      "en": "show(s|n|ing)?",
+      "fr": { "word": "Afficher", "use": "affich*" },
+      "de": { "word": "Einblenden, zeigen", "use": ["*blend*", "*zeig*"] },
+      "it": { "word": "Mostra", "use": "mostr*" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Open",
+      "en": "open(s|ed|ing)?",
+      "fr": { "word": "Ouvrir", "use": ["ouvr*", "ouvert*"] },
+      "de": { "word": "Öffnen", "use": ["*öffn*", "*offen*"] },
+      "it": { "word": "Apri", "use": ["apr(i|e|o|a)*", "apert*"] },
+      "exempt": {
+        "fr": ["example query\u0004task:open tag:project"],
+        "de": ["example query\u0004task:open tag:project"],
+        "it": ["example query\u0004task:open tag:project"]
+      }
+    },
+    {
+      "term": "Close",
+      "en": "clos(e|es|ed|ing)",
+      "fr": { "word": "Fermer", "use": "ferm*" },
+      "de": { "word": "Schließen", "use": ["*schließ*", "*geschlossen*"] },
+      "it": { "word": "Chiudi", "use": ["chiud*", "chius*"] },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    }
+  ]
+}

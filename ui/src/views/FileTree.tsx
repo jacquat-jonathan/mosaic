@@ -64,7 +64,7 @@ import { undoLastTrash } from "../trashUndo";
 import { FOLDER_COLOR_OPTIONS, IconButton } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./fileTree.css";
-import { t, tn } from "../i18n";
+import { t, tc, tn } from "../i18n";
 
 const DRAG_TYPE = "application/x-mosaic-path";
 
@@ -449,9 +449,9 @@ async function folderTemplateMenu(folder: string): Promise<MenuItem> {
           : t("Default from vault root");
     return {
       label: t("Default template"),
-      detail: effective.template ?? t("Blank"),
+      detail: effective.template ?? tc("blank note template", "Blank"),
       children: [
-        { label: effective.template ?? t("Blank"), detail: source, disabled: true },
+        { label: effective.template ?? tc("blank note template", "Blank"), detail: source, disabled: true },
         ...(effective.template
           ? [
               {

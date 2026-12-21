@@ -892,12 +892,14 @@ function CanvasFlow({
                   label: t("Insert template"),
                   // Boards first (the ones made for a whiteboard), then the diagrams.
                   children: [
-                    ...DIAGRAM_TEMPLATES.filter((t) => BOARD_TEMPLATES.includes(t.id)),
-                    ...DIAGRAM_TEMPLATES.filter((t) => t.id !== "blank" && !BOARD_TEMPLATES.includes(t.id)),
-                  ].map((t) => ({
-                    label: t.label,
-                    detail: t.detail,
-                    action: () => insertTemplate(t.content),
+                    ...DIAGRAM_TEMPLATES.filter((template) => BOARD_TEMPLATES.includes(template.id)),
+                    ...DIAGRAM_TEMPLATES.filter(
+                      (template) => template.id !== "blank" && !BOARD_TEMPLATES.includes(template.id),
+                    ),
+                  ].map((template) => ({
+                    label: t(template.label),
+                    detail: t(template.detail),
+                    action: () => insertTemplate(template.content),
                   })),
                 },
                 { label: "", separator: true },
@@ -929,7 +931,11 @@ function CanvasFlow({
                       {
                         label: t("Show flow"),
                         children: [
-                          { label: t("None"), checked: !pickedFlow, action: () => setPickedFlow(null) },
+                          {
+                            label: tc("no flow shown", "None"),
+                            checked: !pickedFlow,
+                            action: () => setPickedFlow(null),
+                          },
                           ...flowNames.map((name) => ({
                             label: name,
                             checked: pickedFlow === name,

@@ -9,7 +9,7 @@ import type {
   SyncGuardTrip,
   SyncSignIn,
 } from "../../ipc/calendarSync";
-import { msg, t, tc, tn } from "../../i18n";
+import { activeLanguage, msg, t, tc, tn } from "../../i18n";
 import { date as formatDate, dateTime } from "../../i18n/format";
 
 /** How an account signs in, from its kind in the host's list: in the browser or with a password.
@@ -87,11 +87,24 @@ function retry(account: SyncAccountView, which: "sync" | "try"): string {
   return t("Mosaic tries again by itself at {time}; {button} tries at once.", { time, button });
 }
 
-/** An account's state in a few words, the sentence that goes with it, and how loud to say it. */
+/**
+ * The core's own sentence and the one shown for its kind. English shows the core's sentence (or the
+ * kind's when the core has none). Another language shows the kind's sentence, and the core's as
+ * `core`, a line in English under it: the core's words are shared with the CLI and agents.
+ */
+function byKind(core: string, kind: string): { detail: string; core?: string } {
+  if (activeLanguage() === "en") return { detail: core || kind };
+  return core ? { detail: kind, core } : { detail: kind };
+}
+
+/**
+ * An account's state in a few words, the sentence that goes with it, and how loud to say it. In a
+ * language other than English, `core` is the core's sentence, shown in English under `detail`.
+ */
 export function accountStatus(
   account: SyncAccountView,
   signIn: SyncSignIn,
-): { label: string; detail: string; tone: Tone } {
+): { label: string; detail: string; tone: Tone; core?: string } {
   if (account.running) return { label: t("Syncing…"), detail: "", tone: "neutral" };
   const detail = sentence(account.status_detail ?? "");
   switch (account.status) {
@@ -104,22 +117,32 @@ export function accountStatus(
     case "needs_credentials":
       return {
         label: signIn === "browser" ? t("Needs you to sign in again") : t("Needs your password"),
-        detail: detail || t("The calendar server refused the sign-in. Nothing is sent until you reconnect."),
+        ...byKind(detail, t("The calendar server refused the sign-in. Nothing is sent until you reconnect.")),
         tone: "warning",
       };
-    case "needs_setup":
+    case "needs_setup": {
+      const again = retry(account, "try") || t("Mosaic tries again by itself.");
+      const { detail: lead, core } = detail
+        ? byKind(detail, t("Something outside Mosaic has to be set up before this account can sync."))
+        : { detail: "", core: undefined };
       return {
         label: t("Waiting for setup"),
-        detail: `${detail} ${retry(account, "try") || t("Mosaic tries again by itself.")}`.trim(),
+        detail: `${lead} ${again}`.trim(),
         tone: "warning",
+        ...(core ? { core } : {}),
       };
+    }
     default:
-      if (account.last_error)
+      if (account.last_error) {
+        const error = sentence(account.last_error);
         return {
           label: t("Last sync failed"),
-          detail: `${sentence(account.last_error)} ${retry(account, "sync")}`.trim(),
+          ...(activeLanguage() === "en"
+            ? { detail: `${error} ${retry(account, "sync")}`.trim() }
+            : { detail: retry(account, "sync"), core: error }),
           tone: "error",
         };
+      }
       // The account works, but one of its calendars is stopped until the person decides: the
       // badge must not say "Up to date" above that calendar's question.
       if (account.calendars.some((calendar) => calendar.enabled && !calendar.missing && needsThePerson(calendar)))
@@ -148,9 +171,21 @@ export function calendarStatus(calendar: SyncCalendarView): string {
   if (!calendar.enabled) return t("Not synced.");
   if (calendar.needs_confirmation) return t("Waiting for you: deletions are held back.");
   if (calendar.cannot_read_changes) return t("The server won't say what changed in this calendar.");
-  if (calendar.last_error) return t("Last sync failed: {error}", { error: sentence(calendar.last_error) });
+  if (calendar.last_error)
+    return activeLanguage() === "en"
+      ? t("Last sync failed: {error}", { error: sentence(calendar.last_error) })
+      : t("The last sync failed.");
   if (!calendar.last_sync_at) return t("Waiting for its first sync.");
   return t("{events} · synced {time}.", { events: events(calendar.events), time: when(calendar.last_sync_at) });
+}
+
+/**
+ * The core's sentence that goes with `calendarStatus`, shown in English under it in a language
+ * other than English (English puts it in the status itself); "" when there is none.
+ */
+export function calendarStatusCore(calendar: SyncCalendarView): string {
+  const shown = calendar.enabled && !calendar.missing && !calendar.needs_confirmation && !calendar.cannot_read_changes;
+  return shown && calendar.last_error && activeLanguage() !== "en" ? sentence(calendar.last_error) : "";
 }
 
 /** What a pass held back, for the confirmation: how many, from which calendar, in which direction. */

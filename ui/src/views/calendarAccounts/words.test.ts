@@ -1,9 +1,11 @@
-import { expect, test } from "vitest";
+import { afterEach, expect, test } from "vitest";
+import { install } from "../../i18n";
 import type { SyncAccountKind, SyncAccountView, SyncCalendarView, SyncConflictView } from "../../ipc/calendarSync";
 import {
   accountStatus,
   additions,
   calendarStatus,
+  calendarStatusCore,
   conflictReason,
   eventTime,
   guardAction,
@@ -114,6 +116,60 @@ test("an account's state is said in a few words with what to expect", () => {
   );
   expect(status(account({ last_sync_at: "2026-11-02T09:00:00Z" })).label).toBe("Up to date");
   expect(status(account())).toMatchObject({ label: "Not synced yet" });
+});
+
+afterEach(() => install({ language: "en" }));
+
+/** Another language, here with no translations: English text, but the core's sentences apart. */
+const otherLanguage = () => install({ language: "fr", translate: () => undefined });
+
+test("in another language the core's sentence is kept apart, in English, under the sentence for its kind", () => {
+  for (const view of [account({ status: "needs_credentials", status_detail: "the sign-in has ended" }), account()])
+    expect(status(view).core).toBeUndefined();
+  otherLanguage();
+  expect(status(account({ status: "needs_credentials", status_detail: "the sign-in has ended" }))).toEqual({
+    label: "Needs your password",
+    detail: "The calendar server refused the sign-in. Nothing is sent until you reconnect.",
+    core: "The sign-in has ended.",
+    tone: "warning",
+  });
+  expect(status(account({ status: "needs_credentials" }))).toEqual({
+    label: "Needs your password",
+    detail: "The calendar server refused the sign-in. Nothing is sent until you reconnect.",
+    tone: "warning",
+  });
+  expect(status(account({ status: "needs_setup", status_detail: "enable the CalDAV API" }))).toEqual({
+    label: "Waiting for setup",
+    detail: "Something outside Mosaic has to be set up before this account can sync. Mosaic tries again by itself.",
+    core: "Enable the CalDAV API.",
+    tone: "warning",
+  });
+  expect(status(account({ status: "needs_setup", status_detail: null }))).toEqual({
+    label: "Waiting for setup",
+    detail: "Mosaic tries again by itself.",
+    tone: "warning",
+  });
+  expect(status(account({ last_error: "no answer" }))).toEqual({
+    label: "Last sync failed",
+    detail: "",
+    core: "No answer.",
+    tone: "error",
+  });
+  expect(status(account({ last_error: "no answer", retry_at: "2026-11-02T09:00:00Z" })).detail).toMatch(
+    /^Mosaic tries again by itself at .*; Sync now tries at once\.$/,
+  );
+});
+
+test("a calendar's failed sync keeps the core's words in English apart, in another language only", () => {
+  const failed = calendar({ last_error: "no answer" });
+  expect(calendarStatusCore(failed)).toBe("");
+  otherLanguage();
+  expect([calendarStatus(failed), calendarStatusCore(failed)]).toEqual(["The last sync failed.", "No answer."]);
+  // Only where the failure is what the status says.
+  for (const over of [{ enabled: false }, { missing: true }, { cannot_read_changes: true }, { last_error: null }])
+    expect(calendarStatusCore(calendar({ last_error: "no answer", ...over }))).toBe("");
+  const trip = { direction: "pull" as const, deletions: 1, total: 3, at: "", titles: [] };
+  expect(calendarStatusCore(calendar({ last_error: "no answer", needs_confirmation: trip }))).toBe("");
 });
 
 test("how an account signs in comes from its kind in the host's list", () => {

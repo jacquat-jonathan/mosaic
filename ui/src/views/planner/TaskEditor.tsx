@@ -959,8 +959,8 @@ export function TaskEditor({
         </section>
       )}
       {tasksWaitingOn(task.id, tasks).length > 0 && (
-        <section className="task-editor-dependencies" aria-label={t("Blocks")}>
-          <h3>{t("Blocks")}</h3>
+        <section className="task-editor-dependencies" aria-label={tc("tasks that wait on this one", "Blocks")}>
+          <h3>{tc("tasks that wait on this one", "Blocks")}</h3>
           <ul className="task-editor-chips">
             {tasksWaitingOn(task.id, tasks).map((item) => (
               <li key={item.id} className="task-editor-chip">

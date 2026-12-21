@@ -3079,7 +3079,7 @@ const catalogue = {
   "The frontmatter isn't a list of properties.": "Le frontmatter n’est pas une liste de propriétés.",
   "The image couldn't be encoded as PNG.": "L’image n’a pas pu être encodée en PNG.",
   "The language of Mosaic's windows and menus. Open and save panels and other parts drawn by macOS follow macOS. Changing it saves your notes and reloads every window.":
-    "La langue des fenêtres et des menus de Mosaic. Les zones d’ouverture et d’enregistrement et les autres éléments dessinés par macOS suivent macOS. La modifier enregistre vos notes et recharge toutes les fenêtres.",
+    "La langue des fenêtres et des menus de Mosaic. Les zones de dialogue d’ouverture et d’enregistrement et les autres éléments dessinés par macOS suivent macOS. La modifier enregistre vos notes et recharge toutes les fenêtres.",
   "The last day can't be before the first.": "Le dernier jour ne peut pas être avant le premier.",
   "The last sync failed.": "La dernière synchronisation a échoué.",
   "The last update was downloaded but not installed: {last_install_error}":
@@ -3558,7 +3558,7 @@ const catalogue = {
   "Workflow runs": "Exécutions de workflows",
   "Workflow runs preview": "Aperçu des exécutions du workflow",
   "Workflow settings": "Réglages du workflow",
-  "Workflow time limit": "Durée maximale d’un workflow",
+  "Workflow time limit": "Durée maximale des workflows",
   "Workflow unavailable": "Workflow indisponible",
   "Workflow unavailable.": "Workflow indisponible.",
   Workflows: "Workflows",

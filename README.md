@@ -531,8 +531,14 @@ confirmation), Vault folders (with **Backup**, see [recovery](#planner-data-and-
 setting's name. Each field can return to its default; section resets ask first and explain their scope.
 
 Spelling is checked in the language macOS detects in each text (**Automatic**). If it guesses wrong, for
-example because you write in several languages, Settings › Editor & files › **Language** picks one of the
-languages your Mac's spell checker offers; it applies in every window, quick capture included.
+example because you write in several languages, Settings › Editor & files › **Spelling language** picks one
+of the languages your Mac's spell checker offers; it applies in every window, quick capture included.
+
+Settings › Workspace › **Language** shows Mosaic's windows and menus in English (the default), Deutsch,
+Français or Italiano. The three translations are previews, labelled so in the list, until a native speaker
+has read them. Changing it saves your notes and reloads every window. Parts macOS draws (open and save
+panels) follow the Mac's language, and your notes, error details from Mosaic's core, the command line, the
+AI tools and these docs stay in English. Translating: [docs/TRANSLATION.md](docs/TRANSLATION.md).
 
 App-wide preferences include appearance, week start, link opening, startup and sidebar defaults.
 Vault-specific preferences include agents/daily/template folders, new-note and attachment destinations,

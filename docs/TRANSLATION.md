@@ -192,7 +192,10 @@ Placeholders and tags are removed before matching, so `{vault}` is not the word 
 `catalogues.test.ts` also checks the data itself: every pattern compiles and has no `*` after a
 letter in its middle, every exemption and fixed text names a key that exists, every fixed text
 passes the glossary, address and spacing checks, and every forbidden word of the glossary tables
-below is refused by a pattern.
+below is refused by a pattern. The macOS menu bar table has no "forbidden alternatives" column: a
+word it forbids ("de *Datei* forbidden") belongs to an item the glossary fixes word for word (`fixed`),
+and the test checks that every such item has a fixed text in that language that isn't the forbidden
+word, so any other text, the forbidden one included, fails.
 
 ## Glossary
 
@@ -541,6 +544,58 @@ catalogue (the English is unchanged):
 | Unread | an unread notification · an unread run result |
 | Full, Medium | note width (Appearance) · a Board column at its limit · canvas card size |
 | Page | theme color (the PDF page keeps the plain key) |
+| Open tasks | command that opens the Tasks view (command palette) · heading of the tasks not done yet (the Calendar's tray). Split after the first catalogues, where one key had served both |
 
 Single words whose remaining uses share one meaning keep the plain key: Archive (a verb on every
 button), Daily, New, Review, Run, Schedule, Started. The translator's brief lists the rest.
+
+## Native-speaker read
+
+Before a language loses "(preview)", a native speaker reads it in the app, together with the
+**verify** words above (on a Mac set to that language). The translators left these points for that
+read; each is a choice they made and were unsure of, not a known error.
+
+**French**
+- *Avis de l’espace de travail* for the workspace notices region.
+- *Tout récupérer à nouveau* for "List everything again".
+- Short labels: *Par défaut / Comme l’epic* for "Use default / Use epic", and *Action requise* for
+  the "Waiting for you" badge.
+- *de {placeholder}* before names that may start with a vowel ("Historique de {title}"): acceptable
+  in interface French, but worth a look.
+- *Toutes les ouvertes* for "All open <span>{count}</span>".
+- The docs path "Connect a calendar › Outlook › Before Mosaic changes…" is translated, although the
+  docs are in English.
+- The "Today" section name stays English inside the workflow descriptions (« Today »), because it is
+  written into the vault.
+- *Les zones de dialogue d’ouverture et d’enregistrement* for macOS's "open and save panels".
+
+**German**
+- The planning template's section names stay English („Today“, „Notes“, „End of day“), as vault
+  content.
+- Gallery names: *Wochenrückblick*, *Eingang sortieren*, *Liegengebliebene Aufgaben*. The gallery's
+  group of shipped workflows is *Mitgeliefert*, while a "ready-made workflow" is a *fertiger
+  Workflow* elsewhere: the workflows under *Deine* are ready-made too, so the group says where they
+  come from.
+- *Bezug* for "Subject" (the note a run was about).
+- *beim Notizereignis „{event}“*, where `{event}` is the raw English value (created).
+- *„{title}“ trägt bereits den Namen {slug}…* and *Vorhandene Version von {name} behalten*.
+- *eingesetzte oder hinzugefügte* Anhänge: the Paste term refuses *eingefügt*.
+- *Planer-Lebenszyklus* (shortened to fit the Board's filter row) and *Tastenbelegung der Befehle.*
+  (the Shortcuts page subtitle).
+- "Clear" is *Aufheben*, *Gruppe abwählen* and *Erledigte entfernen* by place.
+- "…: ausgeführt wird <code>{list}</code>." (the run term needs *ausführ-*).
+- Sentences with separable verbs were reworded so the glossary patterns match ("Du kannst …
+  einsetzen", "Nach dem Entfernen … wiederhergestellt"). A reader may prefer the plain separable form,
+  which the patterns would then have to allow.
+- Google Cloud and Microsoft Entra console labels are quoted in English (D12).
+
+**Italian**
+- The Bold, Italic and Strikethrough letter icons are *G*, *C* and *B*.
+- *Vista ciclo di vita* for "Planner lifecycle view" (shortened to fit the Board's filter row).
+- *Ogni N ore* (Every few hours), *Testo tenue* (Faint text), *Comoda / Compatta* (density),
+  *Ardesia / Brace / Prato* (theme names) and *Rosa* for Rosé.
+- *notarizzato da Apple*, *Privacy e sicurezza*, *Centro Notifiche*, *Impostazioni di Sistema*:
+  check on a Mac.
+- *Problema* for "Feedback › Bug", and *Cambia comunque* for "Change anyway".
+- The Board's *Completata* column title wraps its header's *Altro* menu under the title (the header
+  wraps on purpose).

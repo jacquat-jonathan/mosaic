@@ -132,12 +132,12 @@
   border: 1px solid var(--border);
   border-radius: 5px;
 }
-.table-toolbar button[aria-label="Bold"] {
+.table-toolbar button[data-format="bold"] {
   font-weight: 700;
 }
-.table-toolbar button[aria-label="Italic"] {
+.table-toolbar button[data-format="italic"] {
   font-style: italic;
 }
-.table-toolbar button[aria-label="Strikethrough"] {
+.table-toolbar button[data-format="strikeThrough"] {
   text-decoration: line-through;
 }

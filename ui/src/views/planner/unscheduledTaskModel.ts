@@ -1,5 +1,6 @@
 import type { PlannerEpic, PlannerTask } from "../../ipc/types";
 import { PLANNER_STATUSES, taskChildren } from "./plannerModel";
+import { t } from "../../i18n";
 
 export type OpenTaskNode = { task: PlannerTask; children: OpenTaskNode[] };
 
@@ -25,7 +26,7 @@ export function openTaskGroups(tasks: PlannerTask[], epics: PlannerEpic[], searc
     })
     .flatMap(([id, items]) => {
       const epic = epicById.get(id ?? ""),
-        title = epic?.title ?? "Unassigned";
+        title = epic?.title ?? t("Unassigned");
       const ids = new Set(items.map((task) => task.id)),
         children = taskChildren(items),
         visited = new Set<string>();
@@ -49,7 +50,7 @@ export function openTaskGroups(tasks: PlannerTask[], epics: PlannerEpic[], searc
       const count = (node: OpenTaskNode): number => 1 + node.children.reduce((sum, child) => sum + count(child), 0);
       const sections = PLANNER_STATUSES.flatMap((status) => {
         const nodes = visible.filter((node) => node.task.status === status.id);
-        return nodes.length ? [{ ...status, nodes }] : [];
+        return nodes.length ? [{ id: status.id, title: t(status.title), nodes }] : [];
       });
       return visible.length
         ? [

@@ -28,6 +28,8 @@ import { what, who } from "./history";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "../design-system/patterns.css";
 import "./activityPanel.css";
+import { msgc, t, tn, tx, type MessageKey } from "../i18n";
+import { dateTime } from "../i18n/format";
 
 /**
  * How an operation's row looks and reads, from the summary the core gave it ("Renamed #a to #b",
@@ -39,13 +41,33 @@ import "./activityPanel.css";
 function operationLook(summary: string) {
   const did = summary.replace(/^(Undid|Redid): /, "");
   if (/^Moved .* to the Trash$/.test(did))
-    return { Icon: Trash2, one: "file", many: "files", undo: "Undo it for every file it moved" };
+    return {
+      Icon: Trash2,
+      count: (n: number) => tn(n, "{count} file", "{count} files"),
+      undo: t("Undo it for every file it moved"),
+    };
   if (/^(Replaced|Removed) /.test(did))
-    return { Icon: Replace, one: "file", many: "files", undo: "Undo it in every file it changed" };
+    return {
+      Icon: Replace,
+      count: (n: number) => tn(n, "{count} file", "{count} files"),
+      undo: t("Undo it in every file it changed"),
+    };
   if (/^(Renamed|Merged) #/.test(did))
-    return { Icon: Tags, one: "note", many: "notes", undo: "Undo it in every note it changed" };
-  return { Icon: Layers, one: "change", many: "changes", undo: "Undo all of it" };
+    return {
+      Icon: Tags,
+      count: (n: number) => tn(n, "{count} note", "{count} notes"),
+      undo: t("Undo it in every note it changed"),
+    };
+  return { Icon: Layers, count: (n: number) => tn(n, "{count} change", "{count} changes"), undo: t("Undo all of it") };
 }
+
+/** What a proposal does, as its row's heading. */
+const PROPOSAL_ACTIONS: Record<string, MessageKey> = {
+  created: msgc("proposal", "Created"),
+  edited: msgc("proposal", "Edited"),
+  deleted: msgc("proposal", "Deleted"),
+  renamed: msgc("proposal", "Renamed"),
+};
 
 const noteName = (path: string) => path.split("/").pop()!.replace(/\.md$/, "");
 const folder = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
@@ -53,7 +75,7 @@ const actionLabel = (action: string) => action.charAt(0).toUpperCase() + action.
 const changeIcon = (action: string) =>
   action === "created" ? FilePlus2 : action === "deleted" ? FileX2 : action === "renamed" ? FolderInput : FilePenLine;
 const stamp = (time: number) => (
-  <time dateTime={new Date(time).toISOString()} title={new Date(time).toLocaleString()}>
+  <time dateTime={new Date(time).toISOString()} title={dateTime(new Date(time))}>
     {ago(time)}
   </time>
 );
@@ -89,17 +111,17 @@ function Ledger({ root }: { root?: string }) {
   }, [history]);
   return (
     <>
-      <DesignSystemScope className="workspace-page activity-ledger" role="group" aria-label="Activity and review">
+      <DesignSystemScope className="workspace-page activity-ledger" role="group" aria-label={t("Activity and review")}>
         <header className="activity-heading">
           <h1 ref={title} tabIndex={-1}>
-            Activity &amp; review
+            {t("Activity & review")}
           </h1>
-          <p className="mds-hint">Decide on proposed changes, then browse file history.</p>
+          <p className="mds-hint">{t("Decide on proposed changes, then browse file history.")}</p>
         </header>
         {pending.length ? (
-          <section className="activity-review-inbox" aria-label="Waiting for your review">
+          <section className="activity-review-inbox" aria-label={t("Waiting for your review")}>
             <h2>
-              <Inbox size={17} aria-hidden="true" /> Waiting for your review · {pending.length}
+              <Inbox size={17} aria-hidden="true" /> {t("Waiting for your review · {count}", { count: pending.length })}
             </h2>
             <div role="list">
               {[...pending]
@@ -110,7 +132,11 @@ function Ledger({ root }: { root?: string }) {
                     name={noteName(proposal.path)}
                     path={folder(proposal.path)}
                     actor={proposalWho(proposal)}
-                    action={actionLabel(proposal.action)}
+                    action={
+                      PROPOSAL_ACTIONS[proposal.action]
+                        ? t(PROPOSAL_ACTIONS[proposal.action])
+                        : actionLabel(proposal.action)
+                    }
                     time={stamp(proposal.updated)}
                     stale={proposal.stale}
                     icon={<Inbox size={16} aria-hidden="true" />}
@@ -126,17 +152,17 @@ function Ledger({ root }: { root?: string }) {
                       }}
                     >
                       <Eye aria-hidden="true" />
-                      Review
+                      {t("Review")}
                     </Button>
                   </ChangeRow>
                 ))}
             </div>
           </section>
         ) : (
-          <Notice>{initialized ? "No changes waiting for review." : "Loading reviews…"}</Notice>
+          <Notice>{initialized ? t("No changes waiting for review.") : t("Loading reviews…")}</Notice>
         )}
-        <section aria-label="Applied changes">
-          <h2>Applied changes</h2>
+        <section aria-label={t("Applied changes")}>
+          <h2>{t("Applied changes")}</h2>
           <Activity
             root={root}
             onHistory={(version, button) => {
@@ -203,7 +229,7 @@ function Activity({ root, onHistory }: { root?: string; onHistory(version: Versi
         const target = (undoOpener.current as HTMLButtonElement).disabled
           ? (undoOpener.current
               .closest(".mds-change-row")
-              ?.querySelector<HTMLButtonElement>('button[aria-label="File history"]') ??
+              ?.querySelector<HTMLButtonElement>('button[data-focus-target="file-history"]') ??
             undoOpener.current.closest('[role="list"]')?.querySelector<HTMLButtonElement>("button:not(:disabled)"))
           : undoOpener.current;
         target?.focus({ preventScroll: true });
@@ -236,9 +262,9 @@ function Activity({ root, onHistory }: { root?: string; onHistory(version: Versi
         id: version.id,
         message:
           code === "conflict"
-            ? "The file changed again since. Open its history to pick a version."
+            ? t("The file changed again since. Open its history to pick a version.")
             : code === "already_exists"
-              ? "A file with that name exists again, so it wasn't brought back."
+              ? t("A file with that name exists again, so it wasn't brought back.")
               : errorMessage(cause),
       });
     } finally {
@@ -250,18 +276,20 @@ function Activity({ root, onHistory }: { root?: string; onHistory(version: Versi
     <Notice tone="error">
       {problem.message}
       <Button variant="secondary" onClick={() => void load()}>
-        Retry activity
+        {t("Retry activity")}
       </Button>
     </Notice>
   );
-  if (!items) return problemNotice || <Notice>Loading…</Notice>;
+  if (!items) return problemNotice || <Notice>{t("Loading…")}</Notice>;
   return (
     <>
       {problemNotice}
       {!items.length ? (
         <Notice>
-          No changes by AI agents yet. When an agent (or the <code>mosaic</code> command) creates, edits, moves or
-          deletes a file, it shows up here, with one-click undo. So does a tag you rename across the vault.
+          {tx(
+            "No changes by AI agents yet. When an agent (or the <code>mosaic</code> command) creates, edits, moves or deletes a file, it shows up here, with one-click undo. So does a tag you rename across the vault.",
+            { code: (text) => <code>{text}</code> },
+          )}
         </Notice>
       ) : (
         <div role="list">
@@ -279,18 +307,18 @@ function Activity({ root, onHistory }: { root?: string; onHistory(version: Versi
                   name={operation.summary}
                   path=""
                   actor={who(version)}
-                  action={`${operation.changes} ${operation.changes === 1 ? look.one : look.many}`}
+                  action={look.count(operation.changes)}
                   time={stamp(version.time)}
                   notice={problem?.id === version.id && <Notice tone="error">{problem.message}</Notice>}
                 >
                   <Button
                     variant="secondary"
                     disabled={busy !== null || undone.has(version.id)}
-                    title={undone.has(version.id) ? "Undone" : look.undo}
+                    title={undone.has(version.id) ? t("Undone") : look.undo}
                     onClick={(event) => void undo(version, event.currentTarget)}
                   >
                     <Undo2 aria-hidden="true" />
-                    {busy === version.id ? "Undoing…" : undone.has(version.id) ? "Undone" : "Undo"}
+                    {busy === version.id ? t("Undoing…") : undone.has(version.id) ? t("Undone") : t("Undo")}
                   </Button>
                 </ChangeRow>
               );
@@ -325,23 +353,24 @@ function Activity({ root, onHistory }: { root?: string; onHistory(version: Versi
                 notice={problem?.id === version.id && <Notice tone="error">{problem.message}</Notice>}
               >
                 <Button
-                  aria-label="File history"
-                  title="Versions of this file"
+                  aria-label={t("File history")}
+                  data-focus-target="file-history"
+                  title={t("Versions of this file")}
                   onClick={(event) => {
                     if (current()) onHistory(version, event.currentTarget);
                   }}
                 >
                   <HistoryIcon aria-hidden="true" />
-                  History
+                  {t("History")}
                 </Button>
                 <Button
                   variant="secondary"
                   disabled={busy !== null || undone.has(version.id)}
-                  title={undone.has(version.id) ? "Undone" : "Undo this change"}
+                  title={undone.has(version.id) ? t("Undone") : t("Undo this change")}
                   onClick={(event) => void undo(version, event.currentTarget)}
                 >
                   <Undo2 aria-hidden="true" />
-                  {busy === version.id ? "Undoing…" : undone.has(version.id) ? "Undone" : "Undo"}
+                  {busy === version.id ? t("Undoing…") : undone.has(version.id) ? t("Undone") : t("Undo")}
                 </Button>
               </ChangeRow>
             );

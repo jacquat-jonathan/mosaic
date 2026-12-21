@@ -9,64 +9,66 @@ import c4Container from "./templates/C4 container.canvas?raw";
 import kanban from "./templates/Kanban.canvas?raw";
 import mindMap from "./templates/Mind map.canvas?raw";
 import retrospective from "./templates/Retrospective.canvas?raw";
+import { msg, type MessageKey } from "../i18n";
 
 export interface DiagramTemplate {
   id: string;
-  label: string;
-  detail: string;
+  /** Shown in the template pickers, through t(). */
+  label: MessageKey;
+  detail: MessageKey;
   /** Default file name, without `.canvas`. */
   stem: string;
   content: string;
 }
 
 export const DIAGRAM_TEMPLATES: DiagramTemplate[] = [
-  { id: "blank", label: "Blank", detail: "An empty diagram", stem: "Diagram", content: blank },
+  { id: "blank", label: msg("Blank"), detail: msg("An empty diagram"), stem: "Diagram", content: blank },
   {
     id: "flowchart",
-    label: "Flowchart",
-    detail: "Start, steps, a decision with yes/no branches",
+    label: msg("Flowchart"),
+    detail: msg("Start, steps, a decision with yes/no branches"),
     stem: "Flowchart",
     content: flowchart,
   },
   {
     id: "4+1",
-    label: "4+1 architecture views",
-    detail: "Logical, process, development and physical views, tied by scenarios",
+    label: msg("4+1 architecture views"),
+    detail: msg("Logical, process, development and physical views, tied by scenarios"),
     stem: "Architecture views",
     content: fourPlusOne,
   },
   {
     id: "c4-context",
-    label: "C4 system context",
-    detail: "A person, your system and the systems around it",
+    label: msg("C4 system context"),
+    detail: msg("A person, your system and the systems around it"),
     stem: "System context",
     content: c4Context,
   },
   {
     id: "c4-container",
-    label: "C4 containers",
-    detail: "The apps and data stores inside your system",
+    label: msg("C4 containers"),
+    detail: msg("The apps and data stores inside your system"),
     stem: "Containers",
     content: c4Container,
   },
   {
     id: "mind-map",
-    label: "Mind map",
-    detail: "A central topic with ideas around it (Tab adds a child, Enter a sibling)",
+    label: msg("Mind map"),
+    detail: msg("A central topic with ideas around it (Tab adds a child, Enter a sibling)"),
     stem: "Mind map",
     content: mindMap,
   },
   {
     id: "retrospective",
-    label: "Retrospective",
-    detail: "Went well, to improve and actions, with sticky notes",
+    label: msg("Retrospective"),
+    detail: msg("Went well, to improve and actions, with sticky notes"),
     stem: "Retrospective",
     content: retrospective,
   },
   {
     id: "kanban",
-    label: "Kanban",
-    detail: "To do, in progress and done columns",
+    label: msg("Kanban"),
+    detail: msg("To do, in progress and done columns"),
     stem: "Kanban",
     content: kanban,
   },
@@ -80,26 +82,27 @@ function umlTemplates(): DiagramTemplate[] {
     import: "default",
     eager: true,
   }) as Record<string, string>;
-  const types: [name: string, kind: string, view: string][] = [
-    ["Class", "Structural", "logical view"],
-    ["Object", "Structural", "logical view"],
-    ["Component", "Structural", "development view"],
-    ["Deployment", "Structural", "physical view"],
-    ["Package", "Structural", "development view"],
-    ["Composite structure", "Structural", "logical view"],
-    ["Profile", "Structural", "extends UML itself"],
-    ["Use case", "Behavioural", "scenarios (+1)"],
-    ["Activity", "Behavioural", "process view"],
-    ["State machine", "Behavioural", "logical view"],
-    ["Sequence", "Behavioural", "process view, scenarios"],
-    ["Communication", "Behavioural", "process view"],
-    ["Interaction overview", "Behavioural", "process view"],
-    ["Timing", "Behavioural", "process view"],
+  // The file stem (vault content) stays English; the label and detail are shown through t().
+  const types: [name: string, label: MessageKey, detail: MessageKey][] = [
+    ["Class", msg("UML class diagram"), msg("Structural · logical view")],
+    ["Object", msg("UML object diagram"), msg("Structural · logical view")],
+    ["Component", msg("UML component diagram"), msg("Structural · development view")],
+    ["Deployment", msg("UML deployment diagram"), msg("Structural · physical view")],
+    ["Package", msg("UML package diagram"), msg("Structural · development view")],
+    ["Composite structure", msg("UML composite structure diagram"), msg("Structural · logical view")],
+    ["Profile", msg("UML profile diagram"), msg("Structural · extends UML itself")],
+    ["Use case", msg("UML use case diagram"), msg("Behavioural · scenarios (+1)")],
+    ["Activity", msg("UML activity diagram"), msg("Behavioural · process view")],
+    ["State machine", msg("UML state machine diagram"), msg("Behavioural · logical view")],
+    ["Sequence", msg("UML sequence diagram"), msg("Behavioural · process view, scenarios")],
+    ["Communication", msg("UML communication diagram"), msg("Behavioural · process view")],
+    ["Interaction overview", msg("UML interaction overview diagram"), msg("Behavioural · process view")],
+    ["Timing", msg("UML timing diagram"), msg("Behavioural · process view")],
   ];
-  return types.map(([name, kind, view]) => ({
+  return types.map(([name, label, detail]) => ({
     id: `uml-${name.toLowerCase().replace(/ /g, "-")}`,
-    label: `UML ${name.toLowerCase()} diagram`,
-    detail: `${kind} · ${view}`,
+    label,
+    detail,
     stem: `${name} diagram`,
     content: files[`./templates/uml/${name}.canvas`],
   }));

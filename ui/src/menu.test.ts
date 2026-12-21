@@ -3,8 +3,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { commands, rebind, zoom } from "./commands";
 import { useFeedback } from "./feedback/store";
-import { MENU_COMMANDS, type MenuItemSync } from "./ipc/bindings";
+import { MENU_COMMANDS, MENU_TEXTS, type MenuItemSync } from "./ipc/bindings";
+import { englishOf } from "./i18n";
 import { menuAccelerator, menuItems, runMenuCommand, startMenu } from "./menu";
+import { MENU_TEXT_KEYS, menuTexts, sendMenuTexts } from "./menuTexts";
 import { DEFAULT_PREFS, prefs, useSettings } from "./state/settings";
 import { useVault } from "./state/vault";
 
@@ -138,5 +140,23 @@ describe("startMenu", () => {
     useVault.setState({ vault: null });
     expect(send).toHaveBeenCalledTimes(2);
     useSettings.getState().set("noteSize", DEFAULT_PREFS.noteSize);
+  });
+});
+
+describe("menu texts", () => {
+  it("name every text of the host's menu bar, with its English text, and nothing else", () => {
+    expect(Object.keys(MENU_TEXT_KEYS)).toEqual(MENU_TEXTS.map(([id]) => id));
+    for (const [id, english] of MENU_TEXTS) expect(englishOf(MENU_TEXT_KEYS[id]), id).toBe(english);
+  });
+
+  it("go to the host in the interface language, English here, with the app's name left to it", async () => {
+    const send = vi.fn(async (_texts: Record<string, string>) => null);
+    expect(await sendMenuTexts(send)).toBe(true);
+    expect(send).toHaveBeenCalledWith(Object.fromEntries(MENU_TEXTS));
+    expect(menuTexts()["native-about"]).toBe("About {name}");
+  });
+
+  it("leave the menu as it is when the host refuses them", async () => {
+    expect(await sendMenuTexts(async () => Promise.reject(new Error("no")))).toBe(false);
   });
 });

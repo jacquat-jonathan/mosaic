@@ -7,7 +7,7 @@ import type { Proposal } from "../ipc/types";
 import { useVault } from "../state/vault";
 import { useReview } from "../state/review";
 import { useWorkspace } from "../state/workspace";
-import { proposalWhat, proposalWho, ReviewModal } from "./ReviewModal";
+import { proposalSentence, proposalWho, ReviewModal } from "./ReviewModal";
 
 const proposal = (overrides: Partial<Proposal> = {}): Proposal => ({
   id: 7,
@@ -58,11 +58,13 @@ test("describes every proposal source and action", () => {
   expect(proposalWho(proposal())).toBe("Claude");
   expect(proposalWho(proposal({ actor: null, source: "cli" }))).toBe("mosaic command");
   expect(proposalWho(proposal({ actor: null, source: "mcp" }))).toBe("an agent");
-  expect(["created", "deleted", "renamed", "edited"].map((action) => proposalWhat(proposal({ action })))).toEqual([
-    "wants to create",
-    "wants to delete",
-    "wants to rename",
-    "wants to change",
+  expect(
+    ["created", "deleted", "renamed", "edited"].map((action) => proposalSentence(proposal({ action }), "a.md")),
+  ).toEqual([
+    "Claude wants to create “a.md”.",
+    "Claude wants to delete “a.md”.",
+    "Claude wants to rename “a.md”.",
+    "Claude wants to change “a.md”.",
   ]);
 });
 

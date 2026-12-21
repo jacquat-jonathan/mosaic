@@ -11,7 +11,10 @@ import {
   moveToSection,
   renameSection,
   sanitizeRail,
+  sectionTitle,
   setHidden,
+  SIDEBAR_ITEMS,
+  VIEW_ITEMS,
 } from "./rail";
 
 test("a saved legacy bar migrates into sections, drops unknown items and adds new ones at their default place", () => {
@@ -94,4 +97,18 @@ test("sections can be created, renamed, reordered, populated and safely deleted"
   const oneLeft = deleteSection(layout, "views");
   expect(oneLeft.sections).toHaveLength(1);
   expect(deleteSection(oneLeft, oneLeft.sections[0].id)).toBe(oneLeft);
+});
+
+test("default sections show their default title, a renamed one its own, and stored prefs stay byte-identical", () => {
+  const stored = JSON.stringify({
+    sections: [
+      { id: "sidebars", title: "Sidebars", items: [...SIDEBAR_ITEMS] },
+      { id: "views", title: "My views", items: [...VIEW_ITEMS] },
+      { id: "mine", title: "Views", items: [] },
+    ],
+    hidden: [],
+  });
+  const layout = sanitizeRail(JSON.parse(stored));
+  expect(layout.sections.map(sectionTitle)).toEqual(["Sidebars", "My views", "Views"]);
+  expect(JSON.stringify(sanitizeRail(JSON.parse(JSON.stringify(layout))))).toBe(stored);
 });

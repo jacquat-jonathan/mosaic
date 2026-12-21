@@ -6,9 +6,11 @@ import { NodeResizer } from "@xyflow/react";
 import { KanbanSquare, Lock } from "lucide-react";
 import { useVault } from "../../state/vault";
 import { openBoardTask } from "../../state/boardTask";
-import { PLANNER_STATUSES } from "../../views/planner/plannerModel";
+import { statusTitle } from "../../views/planner/plannerModel";
 import { useBoardTasks, taskView, watchBoardTasks } from "./taskCards";
 import type { CanvasNode } from "./jsonCanvas";
+import { t, tn } from "../../i18n";
+import { date as formatDate } from "../../i18n/format";
 
 /** Shows the tasks of the open vault while mounted (see `watchBoardTasks`). */
 export function useWatchBoardTasks() {
@@ -18,7 +20,7 @@ export function useWatchBoardTasks() {
 
 const dueLabel = (due: string) => {
   const date = new Date(`${due}T00:00:00`);
-  return Number.isNaN(date.getTime()) ? due : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return Number.isNaN(date.getTime()) ? due : formatDate(date, { month: "short", day: "numeric" });
 };
 
 export function TaskCard({
@@ -39,16 +41,16 @@ export function TaskCard({
   const board = useBoardTasks();
   const view = taskView(board, id);
   const stored = (node.text ?? "").trim();
-  const title = view.kind === "task" ? view.task.title : stored || "Board task";
+  const title = view.kind === "task" ? view.task.title : stored || t("Board task");
   const note =
     view.kind === "missing"
-      ? "Task not found"
+      ? t("Task not found")
       : view.kind === "unavailable"
-        ? "Board unavailable"
+        ? t("Board unavailable")
         : view.kind === "task" && view.lifecycle !== "active"
           ? view.lifecycle === "trash"
-            ? "Deleted"
-            : "Archived"
+            ? t("Deleted")
+            : t("Archived")
           : null;
   return (
     <>
@@ -57,15 +59,15 @@ export function TaskCard({
       <div
         className={`canvas-card canvas-task-card ${selected ? "selected" : ""} ${note ? "task-card-gone" : ""}`}
         style={color ? { borderColor: color, ["--card-tint" as string]: color } : undefined}
-        title="Double-click to open on the Board"
+        title={t("Double-click to open on the Board")}
         onDoubleClick={(e) => {
           e.stopPropagation();
           openBoardTask(id);
         }}
       >
         {locked && (
-          <span className="canvas-lock" title="Locked: unlock it from its menu to move, resize or delete it">
-            <Lock size={12} aria-label="Locked" />
+          <span className="canvas-lock" title={t("Locked: unlock it from its menu to move, resize or delete it")}>
+            <Lock size={12} aria-label={t("Locked")} />
           </span>
         )}
         <div className="task-card-head">
@@ -75,7 +77,7 @@ export function TaskCard({
               {view.epic.title}
             </span>
           ) : (
-            <span className="task-card-epic">Board task</span>
+            <span className="task-card-epic">{t("Board task")}</span>
           )}
         </div>
         <div className="task-card-title">{title}</div>
@@ -85,12 +87,16 @@ export function TaskCard({
           ) : view.kind === "task" ? (
             <>
               <span className="task-card-status" data-status={view.task.status}>
-                {PLANNER_STATUSES.find((s) => s.id === view.task.status)?.title ?? view.task.status}
+                {statusTitle(view.task.status)}
               </span>
-              {view.task.due_date && <span className="task-card-due">Due {dueLabel(view.task.due_date)}</span>}
+              {view.task.due_date && (
+                <span className="task-card-due">{t("Due {dueLabel}", { dueLabel: dueLabel(view.task.due_date) })}</span>
+              )}
               {view.subtasks.total > 0 && (
                 <span className="task-card-subtasks">
-                  {view.subtasks.done}/{view.subtasks.total} subtasks
+                  {tn(view.subtasks.total, "{done}/{count} subtasks", "{done}/{count} subtasks", {
+                    done: view.subtasks.done,
+                  })}
                 </span>
               )}
             </>

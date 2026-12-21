@@ -105,6 +105,32 @@ test("previews the rename as the name is typed, renames with the preview's files
   expect(undo).toHaveBeenCalledWith(5);
   await waitFor(() => expect(useUi.getState().message?.text).toBe("Undid: Renamed #draft to #idea (2 notes)."));
   expect(useUi.getState().message?.action?.label).toBe("Redo");
+
+  // Redo and Undo again alternate, naming the original operation, whatever the core called each step.
+  undo.mockResolvedValueOnce({
+    summary: "Undid: Renamed #draft to #idea",
+    restored: ["A.md", "B.md"],
+    skipped: [],
+    proposed: [],
+    bookmarks: 0,
+    operation: 7,
+  });
+  await act(async () => useUi.getState().message!.action!.run());
+  expect(undo).toHaveBeenLastCalledWith(6);
+  await waitFor(() => expect(useUi.getState().message?.text).toBe("Redid: Renamed #draft to #idea (2 notes)."));
+  expect(useUi.getState().message?.action?.label).toBe("Undo");
+  undo.mockResolvedValueOnce({
+    summary: "Redid: Renamed #draft to #idea",
+    restored: ["A.md"],
+    skipped: [],
+    proposed: [],
+    bookmarks: 0,
+    operation: 8,
+  });
+  await act(async () => useUi.getState().message!.action!.run());
+  expect(undo).toHaveBeenLastCalledWith(7);
+  await waitFor(() => expect(useUi.getState().message?.text).toBe("Undid: Renamed #draft to #idea (1 note)."));
+  expect(useUi.getState().message?.action?.label).toBe("Redo");
 });
 
 test("says when it is a merge, what follows, and what will be left alone", async () => {

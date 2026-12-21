@@ -3,13 +3,14 @@
 
 import { ensureDailyNote } from "./daily";
 import { api } from "./ipc/api";
+import { type MessageKey, msg, t } from "./i18n";
 
 export type CaptureTarget = "daily" | "inbox" | "task";
 
-export const CAPTURE_TARGETS: readonly { value: CaptureTarget; label: string }[] = [
-  { value: "daily", label: "Daily note" },
-  { value: "inbox", label: "Inbox" },
-  { value: "task", label: "Board task" },
+export const CAPTURE_TARGETS: readonly { value: CaptureTarget; label: MessageKey }[] = [
+  { value: "daily", label: msg("Daily note") },
+  { value: "inbox", label: msg("Inbox") },
+  { value: "task", label: msg("Board task") },
 ];
 
 /** The inbox note, at the top of the vault. */
@@ -61,20 +62,20 @@ export async function capture(
   now = new Date(),
   warn: (message: string) => void = () => {},
 ): Promise<string> {
-  if (!text.trim()) throw new Error("Type something to capture.");
-  if (!(await api.currentVault())) throw new Error("Open a vault in Mosaic first.");
+  if (!text.trim()) throw new Error(t("Type something to capture."));
+  if (!(await api.currentVault())) throw new Error(t("Open a vault in Mosaic first."));
   if (target === "task") {
     const task = await api.createPlannerTask({ ...taskOf(text), status: "new" });
-    return `Added “${task.title}” to the Board.`;
+    return t("Added “{title}” to the Board.", { title: task.title });
   }
   if (target === "inbox") {
     await api.append(INBOX_PATH, captureItem(text));
-    return `Added to ${INBOX_PATH}.`;
+    return t("Added to {path}.", { path: INBOX_PATH });
   }
   const prefs = await api.vaultPreferences();
-  if (!prefs.daily_notes_enabled) throw new Error("Daily notes are turned off in Settings.");
+  if (!prefs.daily_notes_enabled) throw new Error(t("Daily notes are turned off in Settings."));
   const entries = await api.list("", true);
   const path = await ensureDailyNote(now, { prefs, entries, warn });
   await api.append(path, captureItem(text, now));
-  return `Added to ${path}.`;
+  return t("Added to {path}.", { path });
 }

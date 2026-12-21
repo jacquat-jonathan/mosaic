@@ -5,12 +5,19 @@ import { Notice, SettingRow, SettingsGroup, Switch, TextArea } from "../design-s
 import { CUSTOM_CSS_MAX_BYTES, cssBytes, useCustomCssStatus } from "../customCss";
 import { useSettings } from "../state/settings";
 import "./customCssSettings.css";
+import { t, tn, tx } from "../i18n";
+import { number } from "../i18n/format";
 
 /** How long typing pauses before the stylesheet is saved and applied. */
 export const CUSTOM_CSS_DEBOUNCE_MS = 300;
 
-const kb = (bytes: number) => `${Math.ceil(bytes / 1024)} KB`;
-const used = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : `${(bytes / 1024).toFixed(1)} KB`);
+// One decimal, written as the language writes numbers (English as before: no grouping).
+const kilobytes = (bytes: number) =>
+  number(bytes / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false }, "en-US");
+// Units are words of the sentence's language (French writes “Ko” and “octets”).
+const kb = (bytes: number) => t("{size} KB", { size: Math.ceil(bytes / 1024) });
+const used = (bytes: number) =>
+  bytes < 1024 ? tn(bytes, "{count} byte", "{count} bytes") : t("{size} KB", { size: kilobytes(bytes) });
 
 /** Saves (and so applies) the stylesheet; text over the cap stays in the editor only. */
 function save(text: string) {
@@ -56,16 +63,16 @@ export function CustomCssSettings() {
   };
 
   return (
-    <SettingsGroup title="Custom CSS" description="App-wide · Your own stylesheet, in every Mosaic window">
+    <SettingsGroup title={t("Custom CSS")} description={t("App-wide · Your own stylesheet, in every Mosaic window")}>
       <SettingRow
-        label="Use custom CSS"
+        label={t("Use custom CSS")}
         controlId={`${id}-switch`}
         hintId={`${id}-switch-hint`}
-        hint="Off keeps the text."
+        hint={t("Off keeps the text.")}
       >
         <Switch
           id={`${id}-switch`}
-          label="Use custom CSS"
+          label={t("Use custom CSS")}
           aria-describedby={`${id}-switch-hint`}
           checked={enabled}
           onCheckedChange={(on) => useSettings.getState().set("customCssEnabled", on)}
@@ -73,28 +80,39 @@ export function CustomCssSettings() {
       </SettingRow>
       <div className="custom-css-editor">
         <TextArea
-          label="Stylesheet"
+          label={t("Stylesheet")}
           className="custom-css-text"
           rows={12}
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
+          data-untranslated
+          // i18n-ignore: a sample of CSS, not words
           placeholder={":root {\n  --note-size: 17px !important;\n}"}
           value={draft}
           onChange={(event) => edit(event.target.value)}
-          hint={`${used(bytes)} of ${kb(CUSTOM_CSS_MAX_BYTES)}`}
-          error={tooLong ? `Longer than ${kb(CUSTOM_CSS_MAX_BYTES)}: shorten it to save and apply it.` : undefined}
+          hint={t("{used} of {kb}", { used: used(bytes), kb: kb(CUSTOM_CSS_MAX_BYTES) })}
+          error={
+            tooLong
+              ? t("Longer than {kb}: shorten it to save and apply it.", { kb: kb(CUSTOM_CSS_MAX_BYTES) })
+              : undefined
+          }
         />
         <p className="mds-hint">
-          Ignored: <code>@import</code> and <code>url()</code> other than <code>data:</code> URLs, so nothing is loaded
-          from the internet. Rely on the design tokens listed in the README; class names may change between versions. If
-          a stylesheet makes Mosaic hard to use, choose View › Turn Off Custom CSS.
+          {tx(
+            "Ignored: <code>@import</code> and <code2>url()</code2> other than <code3>data:</code3> URLs, so nothing is loaded from the internet. Rely on the design tokens listed in the README; class names may change between versions. If a stylesheet makes Mosaic hard to use, choose View › Turn Off Custom CSS.",
+            {
+              code: (text) => <code>{text}</code>,
+              code2: (text) => <code>{text}</code>,
+              code3: (text) => <code>{text}</code>,
+            },
+          )}
         </p>
         {enabled && removed > 0 && (
           <Notice tone="warning">
             {removed === 1
-              ? "1 declaration that would load a file was removed."
-              : `${removed} declarations or rules that would load a file were removed.`}
+              ? t("1 declaration that would load a file was removed.")
+              : t("{removed} declarations or rules that would load a file were removed.", { removed })}
           </Notice>
         )}
         {enabled && error && <Notice tone="error">{error}</Notice>}

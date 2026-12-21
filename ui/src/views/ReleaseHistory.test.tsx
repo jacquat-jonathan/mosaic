@@ -48,6 +48,9 @@ test("About & updates opens the history of every version, marking the installed 
     .getAllByRole("heading", { level: 3 })
     .map((heading) => heading.textContent);
   expect(headings).toEqual(["0.3.0 2026-10-03Installed", "0.2.0 2026-10-02"]);
+  // The notes stay English by decision; the badge beside the version is interface text.
+  expect(within(list).getByText("Installed").closest("[data-untranslated]")).toBeNull();
+  expect(list.querySelector(".about-release li")?.closest("[data-untranslated]")).not.toBeNull();
   await user.click(screen.getByRole("button", { name: "Done" }));
   expect(useReleaseHistory.getState().open).toBe(false);
 });

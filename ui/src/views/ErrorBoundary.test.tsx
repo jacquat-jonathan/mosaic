@@ -21,7 +21,7 @@ afterEach(() => {
 test("shows the fallback with the error, logs it, and renders the children again on reset", () => {
   render(
     <ErrorBoundary
-      label="test view"
+      logName="test view"
       fallback={(error, reset) => (
         <button type="button" onClick={reset}>
           {error.message}

@@ -7,6 +7,7 @@ import { editorScope } from "./designSystemDom";
 import { useVault } from "../state/vault";
 import "./queryControls.css";
 import { errorMessage, type QueryResult, type QueryRow } from "../ipc/types";
+import { t } from "../i18n";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -45,12 +46,14 @@ const noteLink = (row: QueryRow) =>
   `<button type="button" class="mds-button mds-button--quiet cm-wikilink md-wikilink query-note-link" data-target="${esc(row.path.replace(/\.md$/i, ""))}" title="${esc(row.path)}">${esc(row.title)}</button>`;
 
 function taskCell(row: QueryRow): string {
-  const t = row.task!;
+  const task = row.task!;
   // Moved and cancelled tasks are closed on purpose: shown, not tickable from here.
-  const tickable = t.status === "open" || t.status === "done";
-  const box = `<input type="checkbox" class="query-task-box"${t.status === "done" ? " checked" : ""}${tickable ? "" : " disabled"} data-path="${esc(row.path)}" data-line="${t.line}" data-text="${esc(t.text)}" aria-label="${t.status === "done" ? "Done" : "Not done"}: ${esc(t.text)}">`;
-  const mark = t.status === "moved" ? `<span class="query-task-mark" title="Moved">→</span>` : "";
-  return `<td class="query-task status-${t.status}" style="padding-left:${t.depth * 18}px">${box}${mark}<span class="query-task-text">${esc(t.text) || "&nbsp;"}</span></td>`;
+  const tickable = task.status === "open" || task.status === "done";
+  const label =
+    task.status === "done" ? t("Done: {task}", { task: task.text }) : t("Not done: {task}", { task: task.text });
+  const box = `<input type="checkbox" class="query-task-box"${task.status === "done" ? " checked" : ""}${tickable ? "" : " disabled"} data-path="${esc(row.path)}" data-line="${task.line}" data-text="${esc(task.text)}" aria-label="${esc(label)}">`;
+  const mark = task.status === "moved" ? `<span class="query-task-mark" title="${esc(t("Moved"))}">→</span>` : "";
+  return `<td class="query-task status-${task.status}" style="padding-left:${task.depth * 18}px">${box}${mark}<span class="query-task-text">${esc(task.text) || "&nbsp;"}</span></td>`;
 }
 
 export interface QuerySort {
@@ -93,8 +96,12 @@ export function sortQuery(source: string, column: string): string {
 const sortHead = (label: string, column: string, sort: QuerySort | null) => {
   const active = sort?.column === column;
   const arrow = active ? (sort.descending ? " ↓" : " ↑") : "";
-  const next = !active ? "ascending" : sort.descending ? "source order" : "descending";
-  return `<th><button type="button" class="mds-button mds-button--quiet query-sort${active ? " active" : ""}" data-query-sort="${esc(column)}" aria-label="Sort by ${esc(label)}, ${next}">${esc(label)}${arrow}</button></th>`;
+  const name = !active
+    ? t("Sort by {column}, ascending", { column: label })
+    : sort.descending
+      ? t("Sort by {column}, source order", { column: label })
+      : t("Sort by {column}, descending", { column: label });
+  return `<th><button type="button" class="mds-button mds-button--quiet query-sort${active ? " active" : ""}" data-query-sort="${esc(column)}" aria-label="${esc(name)}">${esc(label)}${arrow}</button></th>`;
 };
 
 export function queryTable(
@@ -103,10 +110,10 @@ export function queryTable(
   sort: QuerySort | null = null,
 ): string {
   if (!r.rows.length)
-    return `<div class="query-empty" role="status">${tasks ? "No matching tasks." : "No matching notes."}</div>`;
+    return `<div class="query-empty" role="status">${esc(tasks ? t("No matching tasks.") : t("No matching notes."))}</div>`;
   const head = tasks
-    ? `<tr>${sortHead("Task", "text", sort)}${sortHead("Note", "title", sort)}${r.columns.map((c) => sortHead(c, c, sort)).join("")}</tr>`
-    : `<tr>${sortHead("Note", "title", sort)}${r.columns.map((c) => sortHead(c, c, sort)).join("")}</tr>`;
+    ? `<tr>${sortHead(t("Task"), "text", sort)}${sortHead(t("Note"), "title", sort)}${r.columns.map((c) => sortHead(c, c, sort)).join("")}</tr>`
+    : `<tr>${sortHead(t("Note"), "title", sort)}${r.columns.map((c) => sortHead(c, c, sort)).join("")}</tr>`;
   const body = r.rows
     .map((row) => {
       const cols = r.columns.map((c) => `<td>${esc(cell(row, c))}</td>`).join("");
@@ -115,9 +122,15 @@ export function queryTable(
         : `<tr><td>${noteLink(row)}</td>${cols}</tr>`;
     })
     .join("");
+  // The query syntax to type, the same in every language.
+  const limit = `<code>limit:${Math.min(r.total, 1000)}</code>`;
   const more =
     r.total > r.rows.length
-      ? `<div class="query-more">${r.rows.length} of ${r.total} shown — add <code>limit:${Math.min(r.total, 1000)}</code> for all</div>`
+      ? `<div class="query-more">${t("{shown} of {total} shown — add {limit} for all", {
+          shown: r.rows.length,
+          total: r.total,
+          limit,
+        })}</div>`
       : "";
   return `<table class="query-table"><thead>${head}</thead><tbody>${body}</tbody></table>${more}`;
 }
@@ -166,15 +179,15 @@ export async function renderQuery(
       node.textContent = text;
       feedback.append(node);
     };
-    if (reading) notice("Loading query results…");
-    if (saving.size) notice("Updating task…");
-    if (readError) notice(`Couldn't load query results: ${readError}`, true);
+    if (reading) notice(t("Loading query results…"));
+    if (saving.size) notice(t("Updating task…"));
+    if (readError) notice(t("Couldn't load query results: {error}", { error: readError }), true);
     if (writeError) notice(writeError, true);
     if (readError || writeError) {
       const retry = document.createElement("button");
       retry.type = "button";
       retry.className = "mds-button mds-button--secondary";
-      retry.textContent = "Reload results";
+      retry.textContent = t("Reload results");
       retry.disabled = reading;
       retry.addEventListener("click", () => {
         writeError = null;
@@ -266,9 +279,9 @@ export async function renderQuery(
         box.checked = !wanted;
         box.title =
           (cause as { code?: string }).code === "conflict"
-            ? "The note changed: this task isn't on that line any more. Reload the results."
+            ? t("The note changed: this task isn't on that line any more. Reload the results.")
             : errorMessage(cause);
-        writeError = `Couldn't update this task: ${box.title}`;
+        writeError = t("Couldn't update this task: {error}", { error: box.title });
         await refresh();
       }
     } finally {

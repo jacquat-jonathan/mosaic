@@ -6,6 +6,7 @@ import { errorMessage } from "../ipc/types";
 import { useVault } from "../state/vault";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./welcome.css";
+import { t } from "../i18n";
 
 export function Welcome({ loading = false }: { loading?: boolean }) {
   const [busy, setBusy] = useState<"open" | "create" | null>(null);
@@ -48,10 +49,12 @@ export function Welcome({ loading = false }: { loading?: boolean }) {
     }
   };
   return (
-    <DesignSystemScope as="main" className="welcome-page" aria-label="Welcome" data-tauri-drag-region>
+    <DesignSystemScope as="main" className="welcome-page" aria-label={t("Welcome")} data-tauri-drag-region>
       <img src="/icon.png" alt="" width={96} height={96} />
-      <h1>Mosaic</h1>
-      <p className="mds-hint">Open a folder to use it as your vault. Existing Obsidian vaults work as they are.</p>
+      <h1>{t("Mosaic")}</h1>
+      <p className="mds-hint">
+        {t("Open a folder to use it as your vault. Existing Obsidian vaults work as they are.")}
+      </p>
       <div className="welcome-actions">
         <Button
           variant="secondary"
@@ -59,7 +62,7 @@ export function Welcome({ loading = false }: { loading?: boolean }) {
           onClick={(event) => void act("open", event.currentTarget)}
         >
           <FolderOpen aria-hidden="true" />
-          Open folder…
+          {t("Open folder…")}
         </Button>
         <Button
           variant="secondary"
@@ -67,11 +70,13 @@ export function Welcome({ loading = false }: { loading?: boolean }) {
           onClick={(event) => void act("create", event.currentTarget)}
         >
           <FolderPlus aria-hidden="true" />
-          Create new vault…
+          {t("Create new vault…")}
         </Button>
       </div>
       {(loading || busy) && (
-        <Notice>{loading ? "Opening Mosaic…" : busy === "open" ? "Opening folder…" : "Creating vault…"}</Notice>
+        <Notice>
+          {loading ? t("Opening Mosaic…") : busy === "open" ? t("Opening folder…") : t("Creating vault…")}
+        </Notice>
       )}
       {(error ?? storeError) && <Notice tone="error">{error ?? storeError}</Notice>}
     </DesignSystemScope>

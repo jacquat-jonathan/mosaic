@@ -13,6 +13,7 @@ import { useVault } from "./vault";
 import { baseName, joinPath, parentOf } from "../paths";
 import { vaultOperation } from "./vaultSession";
 import { useWorkspace } from "./workspace";
+import { t } from "../i18n";
 
 export interface EpicCanvasRequest {
   epicTitle: string;
@@ -62,9 +63,10 @@ export async function openEpicAsCanvas(epic: { id: string; title: string }): Pro
   const current = vaultOperation();
   const fail = (e: unknown) => {
     if (current())
-      useUi
-        .getState()
-        .showMessage({ text: `Couldn't open “${epic.title}” as a canvas: ${errorMessage(e)}`, tone: "error" });
+      useUi.getState().showMessage({
+        text: t("Couldn't open “{title}” as a canvas: {error}", { title: epic.title, error: errorMessage(e) }),
+        tone: "error",
+      });
     return null;
   };
   let tasks: PlannerTask[];
@@ -99,19 +101,22 @@ export async function pickEpicForCanvas() {
   try {
     epics = await api.plannerEpics(false, false);
   } catch (e) {
-    if (current()) useUi.getState().showMessage({ text: `Couldn't read the Board: ${errorMessage(e)}`, tone: "error" });
+    if (current())
+      useUi
+        .getState()
+        .showMessage({ text: t("Couldn't read the Board: {error}", { error: errorMessage(e) }), tone: "error" });
     return;
   }
   if (!current()) return;
   if (!epics.length) {
-    useUi.getState().showMessage({ text: "There are no epics on the Board yet.", tone: "info" });
+    useUi.getState().showMessage({ text: t("There are no epics on the Board yet."), tone: "info" });
     return;
   }
   useUi.getState().openPicker({
-    title: "Open epic as canvas",
-    placeholder: "Search epics…",
+    title: t("Open epic as canvas"),
+    placeholder: t("Search epics…"),
     items: epics.map((epic) => ({ id: epic.id, label: epic.title })),
-    hint: "Opens or adds to “<epic>.canvas”, with a live card for each task and an arrow for each dependency.",
+    hint: t("Opens or adds to “<epic>.canvas”, with a live card for each task and an arrow for each dependency."),
     onPick: (item) => {
       const epic = epics.find((other) => other.id === item.id);
       if (epic && current()) void openEpicAsCanvas(epic);

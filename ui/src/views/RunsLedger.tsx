@@ -1,12 +1,13 @@
 import { RunsTable, type RunSummary } from "../design-system/patterns";
 import type { AgentRun, Proposal } from "../ipc/types";
 import { useUi } from "../state/ui";
-import { dayLabel } from "../time";
+import { dayAndTime } from "../time";
 import { CancelRun } from "./CancelRun";
 import { StopRun } from "./StopRun";
 import { pendingForRun, workflowRunState, runDuration } from "./workflowPresentation";
 import "../design-system/patterns.css";
 import "./workflowStatus.css";
+import { t, tc, tn } from "../i18n";
 
 export function RunsLedger({
   runs,
@@ -24,24 +25,19 @@ export function RunsLedger({
       // Counted by the backend: the status carries no transcripts.
       const warnings = run.warnings ?? 0;
       const started = new Date(run.started * 1000);
-      const day = dayLabel(started.getTime());
-      const date =
-        day === "Today" || day === "Yesterday"
-          ? day
-          : started.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
       return {
         id: String(run.id),
         title: run.title,
         newFailure: run.status === "failed" && newFailures?.has(run.id),
         state: workflowRunState(run, reviews > 0),
-        trigger: run.trigger || "Manual",
-        model: run.model || "Default model",
-        started: `${date}, ${started.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+        trigger: run.trigger || tc("run trigger", "Manual"),
+        model: run.model || t("Default model"),
+        started: dayAndTime(started.getTime()),
         dateTime: started.toISOString(),
         duration: runDuration(run),
         note: [
-          reviews ? `${reviews} pending ${reviews === 1 ? "change" : "changes"}` : "",
-          warnings ? `${warnings} tool ${warnings === 1 ? "warning" : "warnings"}` : "",
+          reviews ? tn(reviews, "{count} pending change", "{count} pending changes") : "",
+          warnings ? tn(warnings, "{count} tool warning", "{count} tool warnings") : "",
           run.error,
         ]
           .filter(Boolean)
@@ -57,5 +53,5 @@ export function RunsLedger({
           ),
       };
     });
-  return <RunsTable label="Workflow runs" runs={rows} onOpenRun={(id) => useUi.getState().openView("run", id)} />;
+  return <RunsTable label={t("Workflow runs")} runs={rows} onOpenRun={(id) => useUi.getState().openView("run", id)} />;
 }

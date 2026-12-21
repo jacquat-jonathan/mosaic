@@ -12,18 +12,19 @@ import { DesignSystemScope } from "../views/DesignSystemScope";
 import { keepMediaKeys, playOneAtATime, releaseMedia } from "./mediaPlayback";
 import "./documentStates.css";
 import "./MediaViewer.css";
+import { t, tx } from "../i18n";
 
 /** Why WebKit stopped, in words, from a MediaError code. */
 function mediaProblem(element: HTMLMediaElement | null): string {
   switch (element?.error?.code) {
     case 1:
-      return "Loading was stopped.";
+      return t("Loading was stopped.");
     case 2:
-      return "The file couldn't be read.";
+      return t("The file couldn't be read.");
     case 3:
-      return "Its contents couldn't be decoded.";
+      return t("Its contents couldn't be decoded.");
     default:
-      return "macOS can't play this format or codec.";
+      return t("macOS can't play this format or codec.");
   }
 }
 
@@ -51,7 +52,7 @@ export function MediaViewer({ path, kind }: { path: string; kind: "audio" | "vid
     const type = mediaType(path);
     // A type WebKit says outright it can't play isn't fetched at all.
     if (type && document.createElement(kind).canPlayType(type) === "") {
-      setFailure("macOS can't play this format.");
+      setFailure(t("macOS can't play this format."));
       return;
     }
     void fileUrl(path).then(
@@ -82,37 +83,41 @@ export function MediaViewer({ path, kind }: { path: string; kind: "audio" | "vid
     setRefused(null);
     void run(path).catch((cause) => setRefused(errorMessage(cause)));
   };
-  const label = `${kind === "audio" ? "Audio" : "Video"}: ${name}`;
+  const label = kind === "audio" ? t("Audio: {name}", { name }) : t("Video: {name}", { name });
   return (
     <DesignSystemScope
       className={`media-viewer media-viewer--${kind}`}
       role="region"
-      aria-label={`Media file: ${name}`}
+      aria-label={t("Media file: {name}", { name })}
     >
       <div className="media-viewer-stage" ref={box}>
         <h2 className="media-viewer-name">{name}</h2>
         {failure ? (
           <>
             <Notice tone="error">
-              <strong>Mosaic can't play “{name}”.</strong> {failure}
+              {tx(
+                "<strong>Mosaic can't play “{name}”.</strong> {failure}",
+                { strong: (text) => <strong>{text}</strong> },
+                { name, failure },
+              )}
             </Notice>
             <div className="document-state-actions">
               <Button variant="secondary" onClick={() => act(openInDefaultApp)}>
                 <ExternalLink size={14} />
-                Open in default app
+                {t("Open in default app")}
               </Button>
               <Button variant="secondary" onClick={() => act(revealInFinder)}>
                 <FolderOpen size={14} />
-                Show in Finder
+                {t("Show in Finder")}
               </Button>
               <Button variant="quiet" onClick={() => setRetry((n) => n + 1)}>
-                Try again
+                {t("Try again")}
               </Button>
             </div>
             {refused && <Notice tone="error">{refused}</Notice>}
           </>
         ) : !url ? (
-          <Notice>Loading…</Notice>
+          <Notice>{t("Loading…")}</Notice>
         ) : kind === "audio" ? (
           // biome-ignore lint/a11y/useMediaCaption: a11y permanent: the person's own media file; there is no caption track to attach.
           <audio

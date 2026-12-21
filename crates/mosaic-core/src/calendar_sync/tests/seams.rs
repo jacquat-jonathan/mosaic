@@ -28,6 +28,9 @@ struct Refusing<'a> {
     fix_times: bool,
     /// When the stub sends the event without its new skipped and edited occurrences.
     short: &'a Short,
+    /// Runs after each update is sent and before the pass reads it back: a change made in
+    /// Mosaic while the send was under way.
+    after_update: Option<&'a (dyn Fn() + Sync)>,
 }
 
 /// When [`Refusing`] leaves the new skipped and edited occurrences out of what it sends.
@@ -80,7 +83,11 @@ impl SyncProvider for Refusing<'_> {
         version: &str,
         body: &str,
     ) -> Result<(), ProviderError> {
-        self.inner.update(calendar, id, version, body).await
+        self.inner.update(calendar, id, version, body).await?;
+        if let Some(after) = self.after_update {
+            after();
+        }
+        Ok(())
     }
     async fn delete(&self, calendar: &str, id: &str, version: &str) -> Result<(), ProviderError> {
         self.inner.delete(calendar, id, version).await
@@ -139,6 +146,7 @@ fn pass_as(bench: &Bench, asked: AskedBy, refused: &AtomicUsize) -> crate::Resul
         refused,
         fix_times: false,
         short: &Short::Never,
+        after_update: None,
     };
     let engine = SyncEngine::new(&bench.planner, &provider).with_clock(&bench.clock);
     block_on(engine.sync_account_for(&bench.account.id, SyncMode::Apply, asked))
@@ -497,6 +505,7 @@ fn pass_with(bench: &Bench, fix_times: bool, short: &Short) -> SyncReport {
         refused: &refused,
         fix_times,
         short,
+        after_update: None,
     };
     let engine = SyncEngine::new(&bench.planner, &provider).with_clock(&bench.clock);
     block_on(engine.sync_account(&bench.account.id, SyncMode::Apply)).unwrap()
@@ -874,4 +883,46 @@ fn a_send_that_adds_nothing_to_what_an_earlier_one_left_is_marked_not_tried_fore
     pass_with(&bench, false, &calls);
     assert!(bench.writes().is_empty());
     assert!(!bench.planner.sync_has_outbound_work().unwrap());
+}
+
+#[test]
+fn an_event_queued_again_by_an_edit_made_during_its_send_is_sent_again_not_marked() {
+    let bench = bench();
+    let refused = AtomicUsize::new(0);
+    let id = synced_event(&bench, "Planning", &refused);
+    bench.retitle(&id, "Planning 2");
+    // While the update is under way, the person edits the event again: after the read-back it
+    // is still queued, for that edit and not because the service took part of the change.
+    let once = std::sync::atomic::AtomicBool::new(false);
+    let meanwhile = || {
+        if !once.swap(true, Ordering::SeqCst) {
+            bench.retitle(&id, "Planning 3");
+        }
+    };
+    let provider = Refusing {
+        inner: bench.provider(),
+        refused: &refused,
+        fix_times: false,
+        short: &Short::Never,
+        after_update: Some(&meanwhile),
+    };
+    let engine = SyncEngine::new(&bench.planner, &provider).with_clock(&bench.clock);
+    block_on(engine.sync_account(&bench.account.id, SyncMode::Apply)).unwrap();
+    assert!(once.load(Ordering::SeqCst));
+    assert_eq!(bench.remote_titles("work"), ["Planning 2"]);
+    let queued = info(&bench, &id);
+    assert_eq!((queued.pending, queued.unsendable), (true, None));
+    assert!(bench.planner.sync_conflicts(false).unwrap().is_empty());
+    assert!(!log_of(&bench, &id).iter().any(|line| {
+        line.detail.as_deref() == Some(crate::calendar_sync::engine::SENT_IN_PART)
+    }));
+    // The next pass (the stub edits nothing more) sends the edit, and the event leaves the
+    // queue unmarked.
+    block_on(engine.sync_account(&bench.account.id, SyncMode::Apply)).unwrap();
+    assert_eq!(bench.remote_titles("work"), ["Planning 3"]);
+    let sent = info(&bench, &id);
+    assert_eq!((sent.pending, sent.unsendable), (false, None));
+    bench.server.take_requests();
+    block_on(engine.sync_account(&bench.account.id, SyncMode::Apply)).unwrap();
+    assert!(bench.writes().is_empty());
 }

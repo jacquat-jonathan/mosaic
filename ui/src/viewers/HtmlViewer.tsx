@@ -15,6 +15,7 @@ import { DocumentToolbar } from "./Toolbar";
 import { useVaultPreferences } from "../state/vaultPreferences";
 import { renderMermaid } from "../editor/render";
 import { sanitizeMermaidSvg } from "../sanitizeSvg";
+import { t, tx } from "../i18n";
 
 /** Per-page overrides for this session, keyed by vault, page and a hash of its exact current content,
  * so a rewrite of the page needs a new decision. Vault preferences provide the persistent default. */
@@ -129,8 +130,12 @@ export function htmlScriptPermission(vaultDefault: boolean, pageOverride?: boole
     source,
     label:
       source === "page"
-        ? `Scripts ${allowed ? "allowed" : "blocked"} for this page`
-        : `Scripts ${allowed ? "allowed" : "blocked"} by vault setting`,
+        ? allowed
+          ? t("Scripts allowed for this page")
+          : t("Scripts blocked for this page")
+        : allowed
+          ? t("Scripts allowed by vault setting")
+          : t("Scripts blocked by vault setting"),
   };
 }
 
@@ -352,35 +357,35 @@ export function HtmlViewer({ buffer }: { buffer: Buffer }) {
 
   return (
     <div className="viewer">
-      <DocumentToolbar label="HTML controls">
+      <DocumentToolbar label={t("HTML controls")}>
         <SegmentedControl<"preview" | "source">
-          label="HTML view"
+          label={t("HTML view")}
           value={mode}
           onChange={setMode}
           options={[
-            { value: "preview", label: "Preview" },
-            { value: "source", label: "Source" },
+            { value: "preview", label: t("Preview") },
+            { value: "source", label: t("Source") },
           ]}
         />
         <span className="spacer" />
         {mode === "preview" && (
           <>
-            <div className="html-zoom" role="group" aria-label="HTML preview zoom">
+            <div className="html-zoom" role="group" aria-label={t("HTML preview zoom")}>
               <IconButton
-                label="Zoom out"
-                title="Zoom out"
+                label={t("Zoom out")}
+                title={t("Zoom out")}
                 disabled={zoom <= HTML_ZOOM_MIN}
                 onClick={() => setZoom((value) => clampHtmlZoom(value - HTML_ZOOM_STEP))}
               >
                 <Minus size={14} />
               </IconButton>
-              <Button aria-label="Reset zoom" title="Reset zoom" onClick={() => setZoom(1)}>
+              <Button aria-label={t("Reset zoom")} title={t("Reset zoom")} onClick={() => setZoom(1)}>
                 <RotateCcw size={13} />
                 <span>{Math.round(zoom * 100)}%</span>
               </Button>
               <IconButton
-                label="Zoom in"
-                title="Zoom in"
+                label={t("Zoom in")}
+                title={t("Zoom in")}
                 disabled={zoom >= HTML_ZOOM_MAX}
                 onClick={() => setZoom((value) => clampHtmlZoom(value + HTML_ZOOM_STEP))}
               >
@@ -394,7 +399,9 @@ export function HtmlViewer({ buffer }: { buffer: Buffer }) {
                 className={scripts ? "warn-toggle on" : "warn-toggle"}
                 onClick={toggleScripts}
                 aria-pressed={scripts}
-                title="Override the vault setting for this page's current content until Mosaic quits. If the page changes, it asks again. Internet access is controlled separately."
+                title={t(
+                  "Override the vault setting for this page's current content until Mosaic quits. If the page changes, it asks again. Internet access is controlled separately.",
+                )}
               >
                 {scripts ? <ShieldAlert size={14} /> : <ShieldCheck size={14} />}
                 {permission.label}
@@ -405,14 +412,22 @@ export function HtmlViewer({ buffer }: { buffer: Buffer }) {
                 className={internetAllowed ? "warn-toggle on" : "warn-toggle"}
                 onClick={() => chooseInternet(!internetAllowed)}
                 aria-pressed={internetAllowed}
-                title={`${internetAllowed ? "Block" : "Allow"} the listed internet origins for this page content until Mosaic quits: ${requestedOrigins.join(", ")}`}
+                title={
+                  internetAllowed
+                    ? t("Block the listed internet origins for this page content until Mosaic quits: {list}", {
+                        list: requestedOrigins.join(", "),
+                      })
+                    : t("Allow the listed internet origins for this page content until Mosaic quits: {list}", {
+                        list: requestedOrigins.join(", "),
+                      })
+                }
               >
                 {internetAllowed ? <Globe2 size={14} /> : <WifiOff size={14} />}
                 {networkChoice === undefined
-                  ? "Internet allowed by vault setting"
+                  ? t("Internet allowed by vault setting")
                   : internetAllowed
-                    ? "Internet allowed for this page"
-                    : "Internet blocked for this page"}
+                    ? t("Internet allowed for this page")
+                    : t("Internet blocked for this page")}
               </Button>
             )}
           </>
@@ -427,35 +442,36 @@ export function HtmlViewer({ buffer }: { buffer: Buffer }) {
             <div
               className="mds-notice mds-notice--warning html-network-prompt"
               role="alert"
-              aria-label="External resource permission"
+              aria-label={t("External resource permission")}
             >
               <div className="html-permission-details">
                 <Globe2 size={16} aria-hidden="true" />
                 <span>
-                  <strong>Allow this page to access the internet?</strong> Requested origins:{" "}
-                  <code>{requestedOrigins.join(", ")}</code>. Only these origins are granted for this exact page
-                  content; scripts remain controlled separately. Scripts you allow can also read the files in this
-                  page's folder and the files it links to, and could send them to these origins.
+                  {tx(
+                    "<strong>Allow this page to access the internet?</strong> Requested origins: <code>{list}</code>. Only these origins are granted for this exact page content; scripts remain controlled separately. Scripts you allow can also read the files in this page's folder and the files it links to, and could send them to these origins.",
+                    { strong: (text) => <strong>{text}</strong>, code: (text) => <code>{text}</code> },
+                    { list: requestedOrigins.join(", ") },
+                  )}
                 </span>
               </div>
               <div className="button-row">
-                <Button onClick={() => chooseInternet(false)}>Keep blocked</Button>
-                <Button onClick={() => chooseInternet(true)}>Allow for this session</Button>
+                <Button onClick={() => chooseInternet(false)}>{t("Keep blocked")}</Button>
+                <Button onClick={() => chooseInternet(true)}>{t("Allow for this session")}</Button>
               </div>
             </div>
           </DesignSystemScope>
         )}
       {mode === "preview" && loading && (
         <DesignSystemScope className="document-state">
-          <Notice>Loading HTML preview…</Notice>
+          <Notice>{t("Loading HTML preview…")}</Notice>
         </DesignSystemScope>
       )}
       {mode === "preview" && previewError && (
         <DesignSystemScope className="document-state">
-          <Notice tone="error">Couldn't open this HTML preview: {previewError}</Notice>
+          <Notice tone="error">{t("Couldn't open this HTML preview: {previewError}", { previewError })}</Notice>
           <div>
             <Button variant="secondary" onClick={() => setRetry((n) => n + 1)}>
-              Retry preview
+              {t("Retry preview")}
             </Button>
           </div>
         </DesignSystemScope>

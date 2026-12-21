@@ -20,6 +20,7 @@ import {
 import { useUi, type MenuItem } from "../../state/ui";
 import { Button, IconButton } from "../../design-system/components";
 import { ShapePalette, type PaletteItem, type PaletteKind } from "./ShapePalette";
+import { t } from "../../i18n";
 
 export function CanvasTools({
   canUndo,
@@ -65,39 +66,39 @@ export function CanvasTools({
     setPalette(palette?.kind === kind ? null : { anchor: button.getBoundingClientRect(), kind });
   return createPortal(
     <span className="canvas-tools">
-      <IconButton label="Undo" title="Undo (⌘Z)" disabled={!canUndo} onClick={onUndo}>
+      <IconButton label={t("Undo")} title={t("Undo (⌘Z)")} disabled={!canUndo} onClick={onUndo}>
         <Undo2 size={14} />
       </IconButton>
-      <IconButton label="Redo" title="Redo (⇧⌘Z)" disabled={!canRedo} onClick={onRedo}>
+      <IconButton label={t("Redo")} title={t("Redo (⇧⌘Z)")} disabled={!canRedo} onClick={onRedo}>
         <Redo2 size={14} />
       </IconButton>
-      <Button aria-label="Card" onClick={onCard} title="Add a text card (or double-click the canvas)">
+      <Button aria-label={t("Card")} onClick={onCard} title={t("Add a text card (or double-click the canvas)")}>
         <Plus size={14} />
-        <span className="canvas-tool-label">Card</span>
+        <span className="canvas-tool-label">{t("Card")}</span>
       </Button>
-      <Button aria-label="Task" onClick={onTask} title="Add a Board task as a card that follows the task">
+      <Button aria-label={t("Task")} onClick={onTask} title={t("Add a Board task as a card that follows the task")}>
         <KanbanSquare size={14} />
-        <span className="canvas-tool-label">Task</span>
+        <span className="canvas-tool-label">{t("Task")}</span>
       </Button>
       <Button
         ref={shapeButton}
-        aria-label="Shape"
-        title="Add a shape: click one, or drag it onto the canvas"
+        aria-label={t("Shape")}
+        title={t("Add a shape: click one, or drag it onto the canvas")}
         aria-expanded={palette?.kind === "shapes"}
         onClick={(e) => toggle("shapes", e.currentTarget)}
       >
         <Shapes size={14} />
-        <span className="canvas-tool-label">Shape</span>
+        <span className="canvas-tool-label">{t("Shape")}</span>
       </Button>
       <Button
         ref={stickerButton}
-        aria-label="Sticker"
-        title="Add a sticker: click one, or drag it onto the canvas"
+        aria-label={t("Sticker")}
+        title={t("Add a sticker: click one, or drag it onto the canvas")}
         aria-expanded={palette?.kind === "stickers"}
         onClick={(e) => toggle("stickers", e.currentTarget)}
       >
         <Smile size={14} />
-        <span className="canvas-tool-label">Sticker</span>
+        <span className="canvas-tool-label">{t("Sticker")}</span>
       </Button>
       {palette && (
         <ShapePalette
@@ -111,17 +112,17 @@ export function CanvasTools({
           }}
         />
       )}
-      <Button aria-label="File" onClick={onFile} title="Add a note or file (or drag one from the sidebar)">
+      <Button aria-label={t("File")} onClick={onFile} title={t("Add a note or file (or drag one from the sidebar)")}>
         <FileText size={14} />
-        <span className="canvas-tool-label">File</span>
+        <span className="canvas-tool-label">{t("File")}</span>
       </Button>
-      <Button aria-label="Group" title="Add a group (a frame to put cards in)" onClick={onGroup}>
+      <Button aria-label={t("Group")} title={t("Add a group (a frame to put cards in)")} onClick={onGroup}>
         <SquareDashed size={14} />
-        <span className="canvas-tool-label">Group</span>
+        <span className="canvas-tool-label">{t("Group")}</span>
       </Button>
       <Button
-        aria-label="Layout"
-        title="Arrange the selected cards (or all) along their connections, or align and distribute them"
+        aria-label={t("Layout")}
+        title={t("Arrange the selected cards (or all) along their connections, or align and distribute them")}
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
           useUi
@@ -130,8 +131,8 @@ export function CanvasTools({
               r.left,
               r.bottom + 4,
               [
-                { label: "Top to bottom", action: () => onLayout("TB") },
-                { label: "Left to right", action: () => onLayout("LR") },
+                { label: t("Top to bottom"), action: () => onLayout("TB") },
+                { label: t("Left to right"), action: () => onLayout("LR") },
                 { label: "", separator: true },
                 ...arrange(),
               ],
@@ -140,22 +141,26 @@ export function CanvasTools({
         }}
       >
         <Network size={14} />
-        <span className="canvas-tool-label">Layout</span>
+        <span className="canvas-tool-label">{t("Layout")}</span>
       </Button>
       {aiNotes > 0 && (
         <Button
-          aria-label={`Notes for the AI: ${aiNotes}`}
-          title="Notes left for the AI on this canvas: go to one, or ask the AI to apply them"
+          aria-label={t("Notes for the AI: {aiNotes}", { aiNotes })}
+          title={t("Notes left for the AI on this canvas: go to one, or ask the AI to apply them")}
           onClick={(e) => onAiNotes(e.currentTarget)}
         >
           <Bot size={14} />
-          <span className="canvas-tool-label">AI notes · {aiNotes}</span>
+          <span className="canvas-tool-label">{t("AI notes · {aiNotes}", { aiNotes })}</span>
         </Button>
       )}
-      <IconButton label="Fit to view" onClick={onFit}>
+      <IconButton label={t("Fit to view")} onClick={onFit}>
         <Maximize size={14} />
       </IconButton>
-      <IconButton label="More" onClick={(e) => onMore(e.currentTarget)} title="More: copy as Mermaid, export, present">
+      <IconButton
+        label={t("More")}
+        onClick={(e) => onMore(e.currentTarget)}
+        title={t("More: copy as Mermaid, export, present")}
+      >
         <Ellipsis size={14} />
       </IconButton>
     </span>,

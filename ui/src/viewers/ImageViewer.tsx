@@ -5,6 +5,7 @@ import { useVault } from "../state/vault";
 import { Button, Notice } from "../design-system/components";
 import { DesignSystemScope } from "../views/DesignSystemScope";
 import "./documentStates.css";
+import { t } from "../i18n";
 
 export function ImageViewer({ path }: { path: string }) {
   const root = useVault((s) => s.vault?.root);
@@ -37,10 +38,10 @@ export function ImageViewer({ path }: { path: string }) {
   if (error)
     return (
       <DesignSystemScope className="document-state">
-        <Notice tone="error">Couldn't open this image: {error}</Notice>
+        <Notice tone="error">{t("Couldn't open this image: {error}", { error })}</Notice>
         <div>
           <Button variant="secondary" onClick={() => setRetry((n) => n + 1)}>
-            Retry image
+            {t("Retry image")}
           </Button>
         </div>
       </DesignSystemScope>
@@ -49,14 +50,14 @@ export function ImageViewer({ path }: { path: string }) {
     <div className="image-preview">
       {!loaded && (
         <DesignSystemScope className="document-state">
-          <Notice>Loading image…</Notice>
+          <Notice>{t("Loading image…")}</Notice>
         </DesignSystemScope>
       )}
       {url && (
         <div
           className="image-viewer"
           role="region"
-          aria-label={`Image preview: ${path}`}
+          aria-label={t("Image preview: {path}", { path })}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline
           tabIndex={0}
           style={loaded ? undefined : { display: "none" }}

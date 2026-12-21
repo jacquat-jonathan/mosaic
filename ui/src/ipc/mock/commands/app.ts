@@ -3,6 +3,7 @@
 import type { commands } from "../../bindings";
 import { M } from "../state";
 import { err, notInMock } from "../files";
+import { emit } from "../events";
 import { updateStatus, fakeUpdate, cancelFakeUpdate } from "../updater";
 import { noteWindowCommands, noteWindowQuitCommands } from "../noteWindows";
 
@@ -15,6 +16,7 @@ export const appCommands = {
   printWindow: async () => notInMock("print_window"),
   // The browser has no native menu bar.
   syncMenu: async () => {},
+  setMenuTexts: async () => null,
   // The browser has no app to quit. The one request a page answers is a note window's, asked to
   // save and close before the main page switches vaults (../noteWindows.ts).
   ...noteWindowQuitCommands,
@@ -29,6 +31,12 @@ export const appCommands = {
   setSpellcheckLanguage: async (choice) => {
     if (choice.kind === "language" && !MOCK_SPELLCHECK_LANGUAGES.includes(choice.code))
       throw err("invalid", `This Mac's spell checker doesn't offer “${choice.code}”.`);
+    return null;
+  },
+  // One window in the browser: the event comes back to this page, which reloads into the language.
+  setInterfaceLanguage: async (language) => {
+    if (!/^[a-z]{2,16}$/.test(language)) throw err("invalid", `“${language}” is not an interface language`);
+    emit("interface-language-changed", { language });
     return null;
   },
   cliInfo: async () => {

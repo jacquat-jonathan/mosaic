@@ -5,6 +5,7 @@ import type { EditorContext } from "./context";
 import { editorButton, editorScope } from "./designSystemDom";
 import { keepMediaKeys, PLAYER_ATTR, playOneAtATime, releaseMedia } from "../viewers/mediaPlayback";
 import "./mediaEmbed.css";
+import { t } from "../i18n";
 
 export interface MediaEmbed {
   path: string;
@@ -27,7 +28,7 @@ export function mountMediaEmbed(el: HTMLElement, { path, name, kind, width, ctx 
   player.tabIndex = 0;
   player.preload = "metadata";
   player.setAttribute(PLAYER_ATTR, "");
-  player.setAttribute("aria-label", `${kind === "audio" ? "Audio" : "Video"}: ${name}`);
+  player.setAttribute("aria-label", kind === "audio" ? t("Audio: {name}", { name }) : t("Video: {name}", { name }));
   player.className = "cm-embed-media-player";
   if (player instanceof HTMLVideoElement) player.playsInline = true;
   if (width) el.style.width = `${width}px`;
@@ -42,11 +43,11 @@ export function mountMediaEmbed(el: HTMLElement, { path, name, kind, width, ctx 
     el.textContent = "";
     el.classList.add("cm-embed-media--failed");
     const message = document.createElement("span");
-    message.textContent = `Mosaic can't play “${name}”: macOS can't play this format or codec.`;
+    message.textContent = t("Mosaic can't play “{name}”: macOS can't play this format or codec.", { name });
     el.append(message);
     if (ctx.openFile) {
       const open = editorButton(document.createElement("button"));
-      open.textContent = "Open file";
+      open.textContent = t("Open file");
       open.addEventListener("click", () => ctx.openFile?.(path));
       el.append(open);
     }

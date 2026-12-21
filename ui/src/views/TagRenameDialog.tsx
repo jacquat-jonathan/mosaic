@@ -6,6 +6,7 @@ import { api } from "../ipc/api";
 import { errorMessage, type TagCount, type TagRenamePreview } from "../ipc/types";
 import { applyTagRename, previewText, useTagRename } from "../state/tagRename";
 import { useVault } from "../state/vault";
+import { t } from "../i18n";
 
 /** How long the name must stay as typed before the vault is asked what the rename would do. */
 const PREVIEW_MS = 150;
@@ -118,18 +119,18 @@ function Dialog({ tag, opener }: { tag: string | null; opener: HTMLElement | nul
     }
   };
   const line = !from
-    ? "Choose the tag to rename."
+    ? t("Choose the tag to rename.")
     : !name
-      ? "Type the new name. A name already in use merges the two tags."
+      ? t("Type the new name. A name already in use merges the two tags.")
       : !current
-        ? "Checking…"
+        ? t("Checking…")
         : (current.problem ?? (preview ? previewText(preview) : ""));
   return (
     <DesignSystemScope className="tag-rename-scope">
       <SharedDialog
         open
-        title="Rename tag"
-        description="Every note that carries the tag gets the new name, in its properties and in its text."
+        title={t("Rename tag")}
+        description={t("Every note that carries the tag gets the new name, in its properties and in its text.")}
         initialFocusRef={tag === null ? select : input}
         returnFocusRef={returnFocus}
         dismissible={!busy}
@@ -137,10 +138,10 @@ function Dialog({ tag, opener }: { tag: string | null; opener: HTMLElement | nul
         actions={
           <>
             <Button disabled={busy} onClick={close}>
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button variant="primary" type="submit" form={formId} disabled={!ready || busy}>
-              {busy ? "Renaming…" : preview?.merge ? "Merge" : "Rename"}
+              {busy ? t("Renaming…") : preview?.merge ? t("Merge") : t("Rename")}
             </Button>
           </>
         }
@@ -154,12 +155,12 @@ function Dialog({ tag, opener }: { tag: string | null; opener: HTMLElement | nul
           }}
         >
           {tags?.length === 0 ? (
-            <Notice>No tags yet. Add #tags to your notes.</Notice>
+            <Notice>{t("No tags yet. Add #tags to your notes.")}</Notice>
           ) : (
             <>
               <Select
                 ref={select}
-                label="Tag"
+                label={t("Tag")}
                 value={from}
                 disabled={busy}
                 onChange={(event) => {
@@ -168,7 +169,7 @@ function Dialog({ tag, opener }: { tag: string | null; opener: HTMLElement | nul
                   if (!name || name === from) setTo(event.target.value);
                 }}
               >
-                <option value="">{tags ? "Choose a tag…" : "Loading tags…"}</option>
+                <option value="">{tags ? t("Choose a tag…") : t("Loading tags…")}</option>
                 {/* A tag given by the list is offered before the vault's tags arrive. */}
                 {(tags ?? (tag === null ? [] : [{ tag, count: null }])).map((t) => (
                   <option key={t.tag} value={t.tag}>
@@ -179,7 +180,7 @@ function Dialog({ tag, opener }: { tag: string | null; opener: HTMLElement | nul
               </Select>
               <TextField
                 ref={input}
-                label="New name"
+                label={t("New name")}
                 value={to}
                 disabled={busy}
                 autoComplete="off"

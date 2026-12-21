@@ -6,6 +6,7 @@ import { useWorkspace } from "../state/workspace";
 import { parentOf } from "../paths";
 import type { CanvasDoc } from "../viewers/canvas/jsonCanvas";
 import { canvasToSvg } from "./canvasToSvg";
+import { t } from "../i18n";
 
 /** Draws an SVG into a PNG at `scale` (2 = sharp on Retina screens). */
 async function svgToPng(svg: string, scale = 2): Promise<Uint8Array> {
@@ -14,7 +15,7 @@ async function svgToPng(svg: string, scale = 2): Promise<Uint8Array> {
     const img = new Image();
     await new Promise<void>((resolve, reject) => {
       img.onload = () => resolve();
-      img.onerror = () => reject(new Error("The diagram couldn't be drawn as an image."));
+      img.onerror = () => reject(new Error(t("The diagram couldn't be drawn as an image.")));
       img.src = url;
     });
     const canvas = document.createElement("canvas");
@@ -24,7 +25,7 @@ async function svgToPng(svg: string, scale = 2): Promise<Uint8Array> {
     g.scale(scale, scale);
     g.drawImage(img, 0, 0);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-    if (!blob) throw new Error("The image couldn't be encoded as PNG.");
+    if (!blob) throw new Error(t("The image couldn't be encoded as PNG."));
     return new Uint8Array(await blob.arrayBuffer());
   } finally {
     URL.revokeObjectURL(url);

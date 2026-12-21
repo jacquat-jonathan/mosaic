@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { clampPanel, PANEL_MIN, PANEL_MAX } from "../state/ui";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./resizer.css";
+import { t, tn } from "../i18n";
 
 export function Resizer({
   side,
@@ -27,9 +28,9 @@ export function Resizer({
       aria-valuenow={width}
       aria-valuemin={PANEL_MIN}
       aria-valuemax={PANEL_MAX}
-      aria-valuetext={`Preferred width ${Math.round(width)} pixels`}
+      aria-valuetext={tn(Math.round(width), "Preferred width {count} pixel", "Preferred width {count} pixels")}
       tabIndex={0}
-      title="Drag or use arrow keys to resize · Enter or double-click to reset"
+      title={t("Drag or use arrow keys to resize · Enter or double-click to reset")}
       onDoubleClick={onReset}
       onKeyDown={(event) => {
         if (!["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(event.key)) return;

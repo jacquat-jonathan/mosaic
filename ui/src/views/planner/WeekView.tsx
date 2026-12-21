@@ -18,6 +18,7 @@ import type {
   EventOccurrence,
   PlannerCalendarRange,
   PlannerWorkSession,
+  PlannerTaskStatus,
 } from "../../ipc/types";
 import {
   CALENDAR_END_HOUR,
@@ -57,6 +58,17 @@ import { announce, usePlannerAnnouncer } from "./plannerAnnouncer";
 import { viewerZone } from "./zonedTime";
 import { EventMarks, markedLabel, timesFixed, UnsentMark } from "./eventMarks";
 import "./calendarKeyboard.css";
+import { type MessageKey, msgc, t, tc } from "../../i18n";
+import { date as formatDate, time as formatTime } from "../../i18n/format";
+
+/** A work session's line in the week grid, whole for each task status: “25 min · in progress”. */
+const SESSION_LINE: Record<PlannerTaskStatus, MessageKey> = {
+  new: msgc("a work session's length and its task's status", "{count} min · new"),
+  blocked: msgc("a work session's length and its task's status", "{count} min · blocked"),
+  "in-progress": msgc("a work session's length and its task's status", "{count} min · in progress"),
+  "in-qa": msgc("a work session's length and its task's status", "{count} min · in qa"),
+  done: msgc("a work session's length and its task's status", "{count} min · done"),
+};
 
 const MIN_HOUR_HEIGHT = 40;
 const MIN_MULTILINE_TITLE_HEIGHT = 34;
@@ -64,7 +76,7 @@ const HOURS = visibleCalendarHours();
 const hourLabel = (hour: number) => {
   const whole = Math.floor(hour),
     minutes = Math.round((hour - whole) * 60);
-  return new Date(2020, 0, 1, whole, minutes).toLocaleTimeString(undefined, {
+  return formatTime(new Date(2020, 0, 1, whole, minutes), {
     hour: "numeric",
     minute: minutes ? "2-digit" : undefined,
   });
@@ -273,7 +285,7 @@ export function WeekView({
     setDropPreview((current) => ({
       ...(taskPreview
         ? { label: taskPreview.label, color: taskPreview.color, durationHours: taskPreview.durationHours }
-        : (current ?? { label: "New work session", color: "var(--accent)", durationHours: 1 })),
+        : (current ?? { label: t("New work session"), color: "var(--accent)", durationHours: 1 })),
       targetDay: day,
       targetHour: hour,
     }));
@@ -306,7 +318,7 @@ export function WeekView({
       currentHour >= CALENDAR_START_HOUR &&
       currentHour < CALENDAR_END_HOUR,
     nowTop = (currentHour - CALENDAR_START_HOUR) * hourHeight,
-    currentTime = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    currentTime = formatTime(now, { hour: "numeric", minute: "2-digit" });
   const gridStyle = {
     "--planner-hour-height": `${hourHeight}px`,
     "--planner-grid-height": `${HOURS.length * hourHeight}px`,
@@ -360,7 +372,7 @@ export function WeekView({
       event.preventDefault();
       event.stopPropagation();
       setExtendFrom(null);
-      return announce("Selection cleared.");
+      return announce(t("Selection cleared."));
     }
     if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(key)) return;
     // Handled even at an edge, so the page doesn't scroll instead.
@@ -373,7 +385,11 @@ export function WeekView({
     if (at.hour === null || target.hour === null) return;
     const from = extendFrom ?? at.hour;
     focusCell(target, from);
-    announce(`Selected ${spokenSlot(at.day, Math.min(from, target.hour), Math.max(from, target.hour) + 1)}.`);
+    announce(
+      t("Selected {spokenSlot}.", {
+        spokenSlot: spokenSlot(at.day, Math.min(from, target.hour), Math.max(from, target.hour) + 1),
+      }),
+    );
   };
   const itemKeys = useCalendarItemKeys({
     root: wrapRef,
@@ -424,21 +440,23 @@ export function WeekView({
     void Promise.resolve(written).then((ok) => {
       if (ok !== false)
         announce(
-          `${from.title} deleted.${target.kind === "event" && target.event.recurring ? " Only this occurrence was deleted." : ""}`,
+          target.kind === "event" && target.event.recurring
+            ? t("{title} deleted. Only this occurrence was deleted.", { title: from.title })
+            : t("{title} deleted.", { title: from.title }),
         );
     });
   };
   const gridLabel =
     dayIds.length > 1
-      ? `Calendar, ${spokenDay(dayIds[0])} to ${spokenDate(dayIds.at(-1)!)}`
-      : `Calendar, ${spokenDate(dayIds[0] ?? currentDay)}`;
+      ? t("Calendar, {from} to {to}", { from: spokenDay(dayIds[0]), to: spokenDate(dayIds.at(-1)!) })
+      : t("Calendar, {day}", { day: spokenDate(dayIds[0] ?? currentDay) });
   return (
     <>
       <div className="planner-week-wrap" ref={wrapRef} style={gridStyle} role="grid" aria-label={gridLabel}>
         {/** biome-ignore lint/a11y/useFocusableInteractive: a11y baseline */}
         <div className="planner-week-head" ref={headRef} role="row">
           {/** biome-ignore lint/a11y/useFocusableInteractive: a11y baseline */}
-          <div role="columnheader" aria-label="Time" />
+          <div role="columnheader" aria-label={t("Time")} />
           {days.map((date) => {
             const day = isoDay(date);
             return (
@@ -447,9 +465,11 @@ export function WeekView({
                 className={day === currentDay ? "today" : ""}
                 key={day}
                 role="columnheader"
-                aria-label={day === currentDay ? `Today, ${spokenDate(day)}` : spokenDate(day)}
+                aria-label={
+                  day === currentDay ? t("Today, {spokenDate}", { spokenDate: spokenDate(day) }) : spokenDate(day)
+                }
               >
-                <strong>{date.toLocaleDateString(undefined, { weekday: "short" })}</strong>
+                <strong>{formatDate(date, { weekday: "short" })}</strong>
                 <span>{date.getDate()}</span>
               </div>
             );
@@ -459,7 +479,7 @@ export function WeekView({
         <div className="planner-all-day" ref={allDayRef} role="row">
           {/** biome-ignore lint/a11y/useFocusableInteractive: a11y baseline */}
           <div className="planner-time-label" role="rowheader">
-            All day
+            {t("All day")}
           </div>
           {days.map((date) => {
             const day = isoDay(date),
@@ -478,7 +498,7 @@ export function WeekView({
                 className="planner-all-day-cell"
                 key={day}
                 role="gridcell"
-                aria-label={`All day, ${spokenDate(day)}`}
+                aria-label={t("All day, {spokenDate}", { spokenDate: spokenDate(day) })}
                 aria-selected={day === activeDay && focused.hour === null}
                 data-cell={cellName({ day, hour: null })}
                 tabIndex={day === activeDay && focused.hour === null ? 0 : -1}
@@ -551,7 +571,10 @@ export function WeekView({
                   <button
                     type="button"
                     className="planner-event-chip read-only"
-                    title={`${item.title} · ${item.source_name}`}
+                    title={tc("a subscribed event and its calendar", "{title} · {source}", {
+                      title: item.title,
+                      source: item.source_name,
+                    })}
                     style={{ borderColor: item.color ?? "var(--muted)" }}
                     key={`${item.source_id}:${item.uid}:${item.occurrence_key}`}
                     aria-label={calendarItemLabel({ kind: "overlay", overlay: item })}
@@ -605,13 +628,13 @@ export function WeekView({
         <div className="planner-time-scroll" role="row">
           {showNow && <div className="planner-now-line" aria-hidden="true" style={{ top: nowTop }} />}
           {/** biome-ignore lint/a11y/useFocusableInteractive: a11y baseline */}
-          <div className="planner-hours" role="rowheader" aria-label="Hours">
+          <div className="planner-hours" role="rowheader" aria-label={t("Hours")}>
             {showNow && (
               <time
                 className="planner-now-label"
                 dateTime={now.toISOString()}
                 role="img"
-                aria-label={`Current time ${currentTime}`}
+                aria-label={t("Current time {currentTime}", { currentTime })}
                 style={{ top: nowTop }}
               >
                 {currentTime}
@@ -659,7 +682,10 @@ export function WeekView({
                       // A click made with Enter or Space: the pointer selects by pressing and releasing.
                       if (event.detail === 0) createAt({ day, hour });
                     }}
-                    aria-label={`Create event ${spokenDate(day)} ${hourLabel(hour)}`}
+                    aria-label={t("Create event {spokenDate} {hourLabel}", {
+                      spokenDate: spokenDate(day),
+                      hourLabel: hourLabel(hour),
+                    })}
                     data-cell={cellName({ day, hour })}
                     tabIndex={day === activeDay && focused.hour === hour ? 0 : -1}
                     onKeyDown={(event) => onCellKey(event, { day, hour })}
@@ -714,7 +740,10 @@ export function WeekView({
                           type="button"
                           key={item.id}
                           tabIndex={day === activeDay ? 0 : -1}
-                          aria-label={`${offHoursTitle(item)} at ${hourLabel(item.start)}, outside the visible hours`}
+                          aria-label={t("{offHoursTitle} at {hourLabel}, outside the visible hours", {
+                            offHoursTitle: offHoursTitle(item),
+                            hourLabel: hourLabel(item.start),
+                          })}
                           onClick={() => openOffHours(item)}
                         >
                           {edge === "earlier" ? "↑" : "↓"} {hourLabel(item.start)} {offHoursTitle(item)}
@@ -762,7 +791,9 @@ export function WeekView({
           ref={contextMenu}
           className="planner-session-menu"
           role="menu"
-          aria-label={contextTarget.keyboard ? `Delete ${contextTarget.keyboard.title}?` : "Actions"}
+          aria-label={
+            contextTarget.keyboard ? t("Delete {title}?", { title: contextTarget.keyboard.title }) : t("Actions")
+          }
           style={{ left: contextTarget.x, top: contextTarget.y }}
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => {
@@ -776,7 +807,7 @@ export function WeekView({
           }}
         >
           <button type="button" role="menuitem" onClick={() => confirmDelete(contextTarget)}>
-            Delete
+            {t("Delete")}
           </button>
         </div>
       )}
@@ -903,7 +934,11 @@ function TimedItem({
     else if (delta && item.session) onSessionResize(item.session.session, delta, edge);
     return delta;
   };
-  const title = item.event?.title ?? item.session?.task_title ?? item.overlay?.title ?? "calendar item",
+  const title =
+      item.event?.title ??
+      item.session?.task_title ??
+      item.overlay?.title ??
+      tc("a calendar item without a title", "calendar item"),
     tabIndex = tabbable ? 0 : -1;
   /** The keys every calendar item shares; Shift+Alt+Up and Down move the end, like its lower handle. */
   const sharedKeys = (event: KeyboardEvent<HTMLElement>, target: CalendarItem) =>
@@ -935,7 +970,11 @@ function TimedItem({
               role="button"
               tabIndex={tabIndex}
               draggable={false}
-              aria-label={`Resize ${title} ${edge} in 15 minute steps`}
+              aria-label={
+                edge === "start"
+                  ? t("Resize {title} start in 15 minute steps", { title })
+                  : t("Resize {title} end in 15 minute steps", { title })
+              }
               onPointerDown={(event: PointerEvent<HTMLSpanElement>) => {
                 if (event.button !== 0) return;
                 event.preventDefault();
@@ -979,9 +1018,13 @@ function TimedItem({
                   edge,
                 );
                 announce(
-                  applied
-                    ? `${title} now ${edge}s at ${spokenTime((edge === "start" ? item.start : item.end) + applied / 60)}.`
-                    : `Can't move the ${edge} of ${title} any further.`,
+                  !applied
+                    ? edge === "start"
+                      ? t("Can't move the start of {title} any further.", { title })
+                      : t("Can't move the end of {title} any further.", { title })
+                    : edge === "start"
+                      ? t("{title} now starts at {time}.", { title, time: spokenTime(item.start + applied / 60) })
+                      : t("{title} now ends at {time}.", { title, time: spokenTime(item.end + applied / 60) }),
                 );
               }}
             />
@@ -1048,7 +1091,10 @@ function TimedItem({
       <button
         type="button"
         className={`planner-timed-item overlay${height >= (designSystem ? 40 : MIN_MULTILINE_TITLE_HEIGHT) ? " multiline-title" : ""}`}
-        title={`${overlay.title} · ${overlay.source_name}`}
+        title={tc("a subscribed event and its calendar", "{title} · {source}", {
+          title: overlay.title,
+          source: overlay.source_name,
+        })}
         style={style}
         tabIndex={tabIndex}
         aria-label={calendarItemLabel({ kind: "overlay", overlay })}
@@ -1100,9 +1146,7 @@ function TimedItem({
       style={style}
     >
       <strong>◷ {session.task_title}</strong>
-      <span>
-        {Math.round((item.end - item.start) * 60)} min · {session.task_status.replace("-", " ")}
-      </span>
+      <span>{t(SESSION_LINE[session.task_status], { count: Math.round((item.end - item.start) * 60) })}</span>
       {handle}
     </div>
   );

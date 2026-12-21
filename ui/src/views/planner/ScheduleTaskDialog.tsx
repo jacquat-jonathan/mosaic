@@ -9,6 +9,7 @@ import { isoDay, sessionHours } from "./calendarModel";
 import { spokenWhen, taskSessionInput, unschedulable } from "./calendarKeys";
 import { viewerZone } from "./zonedTime";
 import "./scheduleTaskDialog.css";
+import { t, tn } from "../../i18n";
 
 /**
  * "Schedule…": what dragging a task into the calendar does, from the keyboard. Asks for the day
@@ -50,7 +51,12 @@ export function ScheduleTaskDialog({
   const refusal = unschedulable(task),
     invalid = !day || (!allDay && !time),
     hours = sessionHours(task.estimate_minutes),
-    length = hours === 1 ? "1 hour" : hours < 1 ? `${Math.round(hours * 60)} minutes` : `${hours} hours`;
+    length =
+      hours === 1
+        ? t("1 hour")
+        : hours < 1
+          ? tn(Math.round(hours * 60), "{count} minutes", "{count} minutes")
+          : t("{hours} hours", { hours });
   const schedule = async () => {
     if (busy || invalid || refusal || !current()) return;
     const [hour, minute] = time.split(":").map(Number),
@@ -70,11 +76,11 @@ export function ScheduleTaskDialog({
     <DesignSystemScope className="schedule-task-scope">
       <Dialog
         open
-        title={`Schedule “${task.title}”`}
+        title={t("Schedule “{title}”", { title: task.title })}
         description={
           task.estimate_minutes
-            ? `Adds a work session to the calendar, ${length} long like the task's estimate.`
-            : "Adds a one-hour work session to the calendar."
+            ? t("Adds a work session to the calendar, {length} long like the task's estimate.", { length })
+            : t("Adds a one-hour work session to the calendar.")
         }
         onClose={onClose}
         dismissible={!busy}
@@ -83,10 +89,10 @@ export function ScheduleTaskDialog({
         actions={
           <>
             <Button variant="secondary" disabled={busy} onClick={onClose}>
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button variant="primary" disabled={busy || invalid || !!refusal} onClick={() => void schedule()}>
-              {busy ? "Scheduling…" : "Schedule"}
+              {busy ? t("Scheduling…") : t("Schedule")}
             </Button>
           </>
         }
@@ -101,11 +107,11 @@ export function ScheduleTaskDialog({
           {(refusal ?? error) && <Notice tone="error">{refusal ?? error}</Notice>}
           <TextField
             ref={first}
-            label="Day"
+            label={t("Day")}
             type="date"
             value={day}
             disabled={busy}
-            error={day ? undefined : "Choose a day."}
+            error={day ? undefined : t("Choose a day.")}
             onChange={(event) => setDay(event.target.value)}
           />
           <label className="schedule-task-all-day">
@@ -115,17 +121,17 @@ export function ScheduleTaskDialog({
               disabled={busy}
               onChange={(event) => setAllDay(event.target.checked)}
             />
-            All day
+            {t("All day")}
           </label>
           {!allDay && (
             <TextField
-              label="Start time"
+              label={t("Start time")}
               type="time"
               step="60"
               value={time}
               disabled={busy}
-              error={time ? undefined : "Enter a start time."}
-              hint={`Times in ${viewerZone()}`}
+              error={time ? undefined : t("Enter a start time.")}
+              hint={t("Times in {viewerZone}", { viewerZone: viewerZone() })}
               onChange={(event) => setTime(event.target.value)}
             />
           )}

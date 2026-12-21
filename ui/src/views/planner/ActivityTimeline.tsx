@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Notice } from "../../design-system/components";
 import { api } from "../../ipc/api";
 import { errorMessage, type PlannerActivityEntry } from "../../ipc/types";
+import { t, tx } from "../../i18n";
+import { dateTime } from "../../i18n/format";
 
 export function ActivityTimeline({
   kind,
@@ -55,7 +57,7 @@ export function ActivityTimeline({
   return (
     <details className="planner-activity" open={defaultOpen || undefined}>
       <summary ref={summary}>
-        Activity <span>{entries.length}</span>
+        {tx("Activity <span>{count}</span>", { span: (text) => <span>{text}</span> }, { count: entries.length })}
       </summary>
       {error ? (
         designSystem ? (
@@ -67,7 +69,7 @@ export function ActivityTimeline({
                 setAttempt((value) => value + 1);
               }}
             >
-              Retry activity
+              {t("Retry activity")}
             </Button>
           </Notice>
         ) : (
@@ -75,10 +77,10 @@ export function ActivityTimeline({
         )
       ) : designSystem && loading ? (
         <p className="mds-hint" role="status">
-          Loading activity…
+          {t("Loading activity…")}
         </p>
       ) : designSystem && !entries.length ? (
-        <p className="mds-hint">No activity yet.</p>
+        <p className="mds-hint">{t("No activity yet.")}</p>
       ) : (
         <ol>
           {[...entries].reverse().map((entry) => (
@@ -92,7 +94,7 @@ export function ActivityTimeline({
                   </small>
                 ) : null}
               </span>
-              <time dateTime={entry.occurred_at}>{new Date(entry.occurred_at).toLocaleString()}</time>
+              <time dateTime={entry.occurred_at}>{dateTime(new Date(entry.occurred_at))}</time>
             </li>
           ))}
         </ol>

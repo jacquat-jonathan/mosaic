@@ -760,10 +760,38 @@ describe("a Board card dragged into the calendar", () => {
     fireEvent.dragOver(cell, { dataTransfer: data });
     expect(data.dropEffect).toBe("copy");
     expect(document.querySelector(".planner-month-drop-preview")?.textContent).toContain("◷ Write tests");
+    // Only the task's title is the person's text; the pseudo-locale check reads the rest.
+    expect(document.querySelector(".planner-month-drop-preview [data-user-content]")?.textContent).toBe("Write tests");
     fireEvent.drop(cell, { dataTransfer: data });
     expect(onTaskDrop).toHaveBeenCalledWith("task-1", "2026-10-29");
     window.dispatchEvent(new Event("dragend"));
     expect(document.querySelector(".planner-month-drop-preview")).toBeNull();
+  });
+
+  it("is a work session in the month's preview when its title isn't known, as interface text", () => {
+    render(
+      <MonthView
+        days={[new Date("2026-10-28T12:00:00"), new Date("2026-10-29T12:00:00")]}
+        anchor={new Date("2026-10-01T12:00:00")}
+        data={range()}
+        overlays={[]}
+        today="2026-10-28"
+        show={{ events: true, sessions: true, due: true }}
+        onDay={vi.fn()}
+        onEvent={vi.fn()}
+        onSession={vi.fn()}
+        onOverlay={vi.fn()}
+        onEventMove={vi.fn()}
+        onSessionMove={vi.fn()}
+        onEventDelete={vi.fn()}
+        onSessionDelete={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+    fireEvent.dragOver(screen.getAllByRole("gridcell")[1], { dataTransfer: boardTransfer() });
+    const preview = document.querySelector(".planner-month-drop-preview");
+    expect(preview?.textContent).toBe("↳ ◷ Work session");
+    expect(preview?.querySelector("[data-user-content]")).toBeNull();
   });
 
   it("becomes a session at the hour it is dropped on in Week view, drawn as long as its estimate", () => {

@@ -3,7 +3,6 @@ import { api, onIndexProgress } from "./ipc/api";
 import { markOnce } from "./perfMarks";
 import { Welcome } from "./views/Welcome";
 import { WindowChrome } from "./views/WindowChrome";
-import { FeedbackHost } from "./views/FeedbackDialog";
 import { DestinationNavigation } from "./views/DestinationNavigation";
 import { SidebarHeader } from "./views/SidebarHeader";
 import { DesignSystemScope } from "./views/DesignSystemScope";
@@ -18,9 +17,10 @@ import { useShortcuts } from "./shortcuts";
 import { startCaptureShortcut } from "./captureShortcut";
 import { startSpellcheckLanguage } from "./spellcheckLanguage";
 import { startMenu } from "./menu";
+import { sendMenuTexts } from "./menuTexts";
 import { startQuitGuard } from "./state/unsaved";
 import { startUnsavedJournal } from "./state/journal";
-import { RIGHT_DEFAULT, SIDEBAR_DEFAULT, useUi } from "./state/ui";
+import { RIGHT_DEFAULT, SIDEBAR_DEFAULT, useUi, type Destination } from "./state/ui";
 import { RightPanel } from "./views/RightPanel";
 import { QuickSwitcher } from "./views/QuickSwitcher";
 import { startBookmarkSync, startVaultSync } from "./sync";
@@ -31,10 +31,7 @@ import { Picker } from "./views/Picker";
 import { NewNoteDialog } from "./views/NewNoteDialog";
 import { TagRenameDialog } from "./views/TagRenameDialog";
 import { Resizer } from "./views/Resizer";
-import { HistoryModal } from "./views/HistoryModal";
-import { ReleaseHistory } from "./views/ReleaseHistory";
-import { UpdatePrompt } from "./views/UpdatePrompt";
-import { FeatureTour } from "./views/FeatureTour";
+import { FeatureTour, FeedbackHost, HistoryModal, ReleaseHistory, UpdatePrompt } from "./views/lazyDialogs";
 import { startTourOnFirstLaunch } from "./state/tour";
 import { AreaSidebar } from "./views/AreaSidebar";
 import { useWorkspace } from "./state/workspace";
@@ -45,6 +42,16 @@ import { startIndexHealth } from "./state/indexHealth";
 import { IndexHealthNotice } from "./views/IndexHealthNotice";
 import { WorkspaceNotices } from "./views/WorkspaceNotices";
 import { useReview } from "./state/review";
+import { msgc, t, type MessageKey } from "./i18n";
+import { number } from "./i18n/format";
+
+/** The sidebar's accessible name for each destination. */
+const SIDEBAR_LABELS: Record<Destination, MessageKey> = {
+  notes: msgc("sidebar name", "notes sidebar"),
+  find: msgc("sidebar name", "find sidebar"),
+  ai: msgc("sidebar name", "ai sidebar"),
+  board: msgc("sidebar name", "board sidebar"),
+};
 
 export function App() {
   const vault = useVault((s) => s.vault);
@@ -107,6 +114,7 @@ export function App() {
     keep(startOpenNotesSync());
     keep(startNoteWindowSync());
     keep(startMenu());
+    void sendMenuTexts();
     keep(startQuitGuard());
     keep(Promise.resolve(startUnsavedJournal()));
     keep(Promise.resolve(startCaptureShortcut()));
@@ -216,7 +224,7 @@ function Main() {
           <aside
             className="sidebar"
             style={{ width: sidebarWidth }}
-            aria-label={`${tab} sidebar`}
+            aria-label={t(SIDEBAR_LABELS[tab])}
             data-focus-region
             tabIndex={-1}
           >
@@ -230,12 +238,12 @@ function Main() {
             {tab !== "notes" && <AreaSidebar destination={tab} />}
             {indexing && (
               <DesignSystemScope className="sidebar-indexing" role="status">
-                Indexing {indexing.done.toLocaleString()} / {indexing.total.toLocaleString()}
+                {t("Indexing {done} / {total}", { done: number(indexing.done), total: number(indexing.total) })}
               </DesignSystemScope>
             )}
             <Resizer
               side="right"
-              label="Resize sidebar"
+              label={t("Resize sidebar")}
               width={sidebarWidth}
               onResize={(w) => ui().setSidebarWidth(w)}
               onReset={() => ui().setSidebarWidth(SIDEBAR_DEFAULT)}
@@ -251,7 +259,7 @@ function Main() {
           <div className="right-wrap" style={{ width: rightWidth }}>
             <Resizer
               side="left"
-              label="Resize right panel"
+              label={t("Resize right panel")}
               width={rightWidth}
               onResize={(w) => ui().setRightWidth(w)}
               onReset={() => ui().setRightWidth(RIGHT_DEFAULT)}

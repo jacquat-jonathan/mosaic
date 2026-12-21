@@ -10,6 +10,7 @@ import { useUi } from "./state/ui";
 import { useVault } from "./state/vault";
 import { useVaultPreferences } from "./state/vaultPreferences";
 import { useWorkspace } from "./state/workspace";
+import { msg } from "./i18n";
 
 vi.mock("./export/confluenceNote", () => ({
   copyNoteForConfluence: vi.fn(async () => {}),
@@ -194,7 +195,7 @@ describe("the commands of a note in a window of its own", () => {
 
   it("turns a command nobody placed off instead of guessing", () => {
     const run = vi.fn();
-    const [unknown] = forNoteWindow([{ id: "brand-new-command", label: "New", run }]);
+    const [unknown] = forNoteWindow([{ id: "brand-new-command", label: msg("New"), run }]);
     expect(unknown.when?.()).toBe(false);
   });
 

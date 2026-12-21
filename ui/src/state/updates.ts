@@ -8,6 +8,7 @@ import { appInBackground, notifyNative } from "../notifications/native";
 import { leaveAllDrafts } from "./drafts";
 import { useSettings } from "./settings";
 import { useWorkspace } from "./workspace";
+import { t } from "../i18n";
 
 interface UpdateFlow {
   check: UpdateCheck | null;
@@ -47,8 +48,8 @@ export async function startUpdateListeners(): Promise<() => void> {
     if (done.ok && appInBackground()) {
       const version = useUpdateFlow.getState().check?.latest_version;
       void notifyNative(
-        version ? `Mosaic ${version} is ready to install` : "A Mosaic update is ready to install",
-        "Restart Mosaic to switch to the new version.",
+        version ? t("Mosaic {version} is ready to install", { version }) : t("A Mosaic update is ready to install"),
+        t("Restart Mosaic to switch to the new version."),
       );
     }
   });
@@ -92,7 +93,7 @@ export async function restartToUpdate(): Promise<string | null> {
   try {
     if (!(await leaveAllDrafts())) return null;
     if ((await useWorkspace.getState().flushAll()).length)
-      return "Some notes couldn't be saved. Resolve them first, then restart.";
+      return t("Some notes couldn't be saved. Resolve them first, then restart.");
     await api.finishUpdate();
     return null;
   } catch (cause) {

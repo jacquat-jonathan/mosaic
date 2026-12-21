@@ -25,6 +25,7 @@ import { DesignSystemScope } from "./DesignSystemScope";
 import { activeView, describeView, hasFilters, showBoard, useBoardViews, type BoardView } from "../state/boardViews";
 import type { MenuItem } from "../state/ui";
 import "./sidebarNavigation.css";
+import { t, tn, tc } from "../i18n";
 
 export { ChatList } from "./ChatHistory";
 
@@ -35,12 +36,12 @@ export function AreaSidebar({ destination }: { destination: Destination }) {
   if (destination === "find")
     return (
       <>
-        <DesignSystemScope as="nav" className="area-nav find-navigation" aria-label="Find views">
+        <DesignSystemScope as="nav" className="area-nav find-navigation" aria-label={t("Find views")}>
           {(
             [
-              ["search", "Search"],
-              ["bookmarks", "Bookmarks"],
-              ["tags", "Tags"],
+              ["search", tc("the Search area, as a tab or heading", "Search")],
+              ["bookmarks", t("Bookmarks")],
+              ["tags", t("Tags")],
             ] as const
           ).map(([id, title]) => (
             <Button
@@ -53,7 +54,7 @@ export function AreaSidebar({ destination }: { destination: Destination }) {
             </Button>
           ))}
           <Button className="area-link" onClick={() => open("search")}>
-            Open search in workspace
+            {t("Open search in workspace")}
           </Button>
         </DesignSystemScope>
         {tab === "tags" ? (
@@ -79,43 +80,45 @@ export function BoardSidebar() {
   const current = activeView(views, filters);
   const store = () => useBoardViews.getState();
   const rename = async (view: BoardView) => {
-    const name = await useUi.getState().askText({ title: "Rename view", value: view.name });
+    const name = await useUi.getState().askText({ title: t("Rename view"), value: view.name });
     if (name?.trim() && !store().rename(view.id, name))
-      useUi.getState().showMessage({ text: `There's already a view named “${name.trim()}”.`, tone: "error" });
+      useUi
+        .getState()
+        .showMessage({ text: t("There's already a view named “{name}”.", { name: name.trim() }), tone: "error" });
   };
   const saveCurrent = async () => {
-    const name = await useUi.getState().askText({ title: "Save view", value: "", placeholder: "View name" });
+    const name = await useUi.getState().askText({ title: t("Save view"), value: "", placeholder: t("View name") });
     if (name?.trim()) store().save(name);
   };
   const menu = (event: MouseEvent, view: BoardView, index: number) => {
     event.preventDefault();
     const items: MenuItem[] = [
-      { label: "Open", action: () => showBoard(view.id) },
-      { label: "Rename…", action: () => void rename(view) },
-      { label: "Move up", disabled: index === 0, action: () => store().move(view.id, -1) },
-      { label: "Move down", disabled: index === views.length - 1, action: () => store().move(view.id, 1) },
+      { label: t("Open"), action: () => showBoard(view.id) },
+      { label: t("Rename…"), action: () => void rename(view) },
+      { label: t("Move up"), disabled: index === 0, action: () => store().move(view.id, -1) },
+      { label: t("Move down"), disabled: index === views.length - 1, action: () => store().move(view.id, 1) },
       { label: "", separator: true },
       {
-        label: `Update with the current filters`,
+        label: t("Update with the current filters"),
         disabled: !onBoard || !hasFilters(filters) || current?.id === view.id,
         action: () => store().save(view.name),
       },
-      { label: "Delete view", danger: true, action: () => store().remove(view.id) },
+      { label: t("Delete view"), danger: true, action: () => store().remove(view.id) },
     ];
     useUi.getState().showMenu(event.clientX, event.clientY, items);
   };
   return (
-    <DesignSystemScope as="nav" className="area-nav board-nav" aria-label="Board views">
+    <DesignSystemScope as="nav" className="area-nav board-nav" aria-label={t("Board views")}>
       <Button
         className="area-link"
         aria-current={onBoard && !hasFilters(filters) ? "page" : undefined}
         onClick={() => showBoard(null)}
       >
-        <SquareKanban size={16} aria-hidden="true" /> <span>All tasks</span>
+        <SquareKanban size={16} aria-hidden="true" /> <span>{t("All tasks")}</span>
       </Button>
-      <h2 className="board-nav-heading">Saved views</h2>
+      <h2 className="board-nav-heading">{t("Saved views")}</h2>
       {views.length ? (
-        <ul className="board-view-list" aria-label="Saved views">
+        <ul className="board-view-list" aria-label={t("Saved views")}>
           {views.map((view, index) => (
             <li key={view.id}>
               <Button
@@ -138,12 +141,12 @@ export function BoardSidebar() {
         </ul>
       ) : (
         <p className="mds-hint board-nav-empty">
-          Search or filter the Board, then choose Save view… to keep those filters here.
+          {t("Search or filter the Board, then choose Save view… to keep those filters here.")}
         </p>
       )}
       {onBoard && hasFilters(filters) && !current && (
         <Button variant="secondary" className="area-link board-nav-save" onClick={() => void saveCurrent()}>
-          <Plus size={16} aria-hidden="true" /> <span>Save current filters…</span>
+          <Plus size={16} aria-hidden="true" /> <span>{t("Save current filters…")}</span>
         </Button>
       )}
     </DesignSystemScope>
@@ -184,13 +187,13 @@ export function AiSidebar() {
     </Button>
   );
   return (
-    <DesignSystemScope as="nav" className="area-nav ai-nav" aria-label="AI views">
+    <DesignSystemScope as="nav" className="area-nav ai-nav" aria-label={t("AI views")}>
       <SegmentedControl
-        label="AI sidebar section"
+        label={t("AI sidebar section")}
         value={section}
         options={[
-          { value: "chats", label: "Chats" },
-          { value: "automations", label: "Automations" },
+          { value: "chats", label: t("Chats") },
+          { value: "automations", label: t("Automations") },
         ]}
         onChange={(value) => useUi.getState().setAiSection(value)}
       />
@@ -203,33 +206,41 @@ export function AiSidebar() {
               className="area-link ai-new-chat"
               onClick={() => useUi.getState().showChat()}
             >
-              + New chat
+              {t("+ New chat")}
             </Button>
-            {item("chats", "All chats", MessagesSquare)}
+            {item("chats", t("All chats"), MessagesSquare)}
             <ChatList fallback={newChat} inheritScope />
           </>
         ) : (
           <>
-            {item("workflows", "Workflows", Workflow)}
+            {item("workflows", t("Workflows"), Workflow)}
             {!!agents.length && (
-              <div className="ai-workflow-list" role="group" aria-label="Workflows">
+              <div className="ai-workflow-list" role="group" aria-label={t("Workflows")} data-user-content>
                 {agents.map((a) => item("workflow", a.title, CalendarClock, a.name))}
               </div>
             )}
             <div className="ai-automation-nav">
               {item(
                 "runs",
-                `All runs${unread ? ` · ${unread} new` : ""}${failed ? ` · ${failed} new failed` : ""}`,
+                [
+                  t("All runs"),
+                  // Translator: new workflow runs, after “All runs”; agrees with “runs”.
+                  unread ? tn(unread, "{count} new", "{count} new") : null,
+                  // Translator: new failed workflow runs, after “All runs”; agrees with “runs”.
+                  failed ? tn(failed, "{count} new failed", "{count} new failed") : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
                 ListChecks,
               )}
-              {item("activity", `Activity & review${pending ? ` · ${pending}` : ""}`, Inbox)}
+              {item("activity", pending ? `${t("Activity & review")} · ${pending}` : t("Activity & review"), Inbox)}
             </div>
           </>
         )}
       </div>
       <details className="ai-manage" open={disconnected || undefined}>
-        <summary>Manage</summary>
-        {item("agents", "Agent library", Bot)}
+        <summary>{t("Manage")}</summary>
+        {item("agents", t("Agent library"), Bot)}
       </details>
     </DesignSystemScope>
   );

@@ -12,12 +12,18 @@
 //!
 //! Other platforms keep Tauri's default (no menu bar on Windows and Linux); `sync_menu` does nothing
 //! there.
+//!
+//! The texts are the UI's too (`set_menu_texts`, in the interface language): the menu changes them at
+//! once and keeps the last set in the app data folder, so the next launch builds the menu in that
+//! language from the start. An item the stored set doesn't name (an older version wrote it) shows
+//! its English text, from [`english_texts`].
 
 use serde::Deserialize;
 use specta::Type;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_opener::OpenerExt;
 
 /// The event a chosen command item sends to the window; the payload is the command id.
@@ -42,6 +48,51 @@ pub(crate) enum Native {
     Minimize,
     Zoom,
     BringAllToFront,
+}
+
+impl Native {
+    /// Its id among the menu texts.
+    fn id(self) -> &'static str {
+        match self {
+            Native::About => "native-about",
+            Native::Services => "native-services",
+            Native::Hide => "native-hide",
+            Native::HideOthers => "native-hide-others",
+            Native::ShowAll => "native-show-all",
+            Native::Undo => "native-undo",
+            Native::Redo => "native-redo",
+            Native::Cut => "native-cut",
+            Native::Copy => "native-copy",
+            Native::Paste => "native-paste",
+            Native::SelectAll => "native-select-all",
+            Native::Fullscreen => "native-fullscreen",
+            Native::Minimize => "native-minimize",
+            Native::Zoom => "native-zoom",
+            Native::BringAllToFront => "native-bring-all-to-front",
+        }
+    }
+
+    /// Its English text: muda's own (without its Windows `&` mnemonics) where Mosaic used to
+    /// leave the text to muda, so the English menu reads as before. `{name}` is the app's name.
+    fn english(self) -> &'static str {
+        match self {
+            Native::About => "About {name}",
+            Native::Services => "Services",
+            Native::Hide => "Hide {name}",
+            Native::HideOthers => "Hide Others",
+            Native::ShowAll => "Show All",
+            Native::Undo => "Undo",
+            Native::Redo => "Redo",
+            Native::Cut => "Cut",
+            Native::Copy => "Copy",
+            Native::Paste => "Paste",
+            Native::SelectAll => "Select All",
+            Native::Fullscreen => "Enter Full Screen",
+            Native::Minimize => "Minimize",
+            Native::Zoom => "Zoom",
+            Native::BringAllToFront => "Bring All to Front",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,6 +230,163 @@ pub(crate) fn command_ids() -> Vec<&'static str> {
             _ => None,
         })
         .collect()
+}
+
+/// A menu's id among the menu texts; none for the app menu, which macOS names after the app.
+fn title_id(title: &str) -> Option<&'static str> {
+    match title {
+        "File" => Some("menu-file"),
+        "Edit" => Some("menu-edit"),
+        "View" => Some("menu-view"),
+        "Window" => Some("menu-window"),
+        "Help" => Some("menu-help"),
+        _ => None,
+    }
+}
+
+/// Every text of the menu bar, by id, in English and in menu order: the menus' titles, then each
+/// item's. Exported to the UI as `MENU_TEXTS`; the UI sends them back translated
+/// (`set_menu_texts`). `{name}` stands for the app's name.
+pub(crate) fn english_texts() -> Vec<(&'static str, &'static str)> {
+    let mut texts = Vec::new();
+    for (title, entries) in LAYOUT {
+        if let Some(id) = title_id(title) {
+            texts.push((id, *title));
+        }
+        for entry in *entries {
+            match entry {
+                Command(id, text) | App(id, text, _) => texts.push((*id, *text)),
+                Entry::Native(native) => texts.push((native.id(), native.english())),
+                Separator => {}
+            }
+        }
+    }
+    texts
+}
+
+/// The file in the app data folder that keeps the last texts the UI sent, for the next launch.
+const TEXTS_FILE: &str = "menu-texts.json";
+/// Longer than any menu item should be; a longer text is refused (and English shows).
+const MAX_TEXT_CHARS: usize = 120;
+
+fn usable(text: &str) -> bool {
+    !text.is_empty()
+        && text.chars().count() <= MAX_TEXT_CHARS
+        && !text.chars().any(char::is_control)
+}
+
+/// What is kept of the texts the UI sent: those of known ids that a menu can show, trimmed.
+fn kept(texts: HashMap<String, String>) -> BTreeMap<String, String> {
+    let known = english_texts();
+    texts
+        .into_iter()
+        .filter(|(id, _)| known.iter().any(|(known, _)| known == id))
+        .map(|(id, text)| (id, text.trim().to_owned()))
+        .filter(|(_, text)| usable(text))
+        .collect()
+}
+
+/// The text each item shows, in menu order: the one given for its id, else its English text (an
+/// id the stored set lacks, or a text that isn't usable). `{name}` becomes `app_name`.
+fn resolved(given: &BTreeMap<String, String>, app_name: &str) -> Vec<(&'static str, String)> {
+    english_texts()
+        .into_iter()
+        .map(|(id, english)| {
+            let text = given
+                .get(id)
+                .map(|text| text.trim())
+                .filter(|text| usable(text))
+                .unwrap_or(english);
+            (id, text.replace("{name}", app_name))
+        })
+        .collect()
+}
+
+/// The texts kept in `dir`; none when there are none yet or the file can't be read (English
+/// shows). Read when the menu bar is built, on macOS.
+#[cfg(any(target_os = "macos", test))]
+fn stored_texts(dir: &Path) -> BTreeMap<String, String> {
+    std::fs::read(dir.join(TEXTS_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<HashMap<String, String>>(&bytes).ok())
+        .map(kept)
+        .unwrap_or_default()
+}
+
+/// Keeps `texts` in `dir`, replacing the file whole (a crash never leaves half of one).
+fn store_texts(dir: &Path, texts: &BTreeMap<String, String>) -> std::io::Result<()> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(&serde_json::to_vec_pretty(texts).map_err(std::io::Error::other)?)?;
+    file.persist(dir.join(TEXTS_FILE)).map_err(|e| e.error)?;
+    Ok(())
+}
+
+/// The menu bar's texts in the interface language, by id (the ids of `MENU_TEXTS`): the menu shows
+/// them at once and the next launch starts with them. Ids it doesn't know, and texts a menu can't
+/// show, are left out; those items keep their English text.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn set_menu_texts<R: Runtime>(
+    app: AppHandle<R>,
+    texts: HashMap<String, String>,
+) -> crate::CmdResult<()> {
+    let texts = kept(texts);
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| mosaic_core::Error::Invalid(format!("app data folder unavailable: {e}")))?;
+    store_texts(&dir, &texts)
+        .map_err(|e| mosaic_core::Error::Invalid(format!("couldn't keep the menu's texts: {e}")))?;
+    relabel(&app, resolved(&texts, &app.package_info().name));
+    Ok(())
+}
+
+/// Shows `texts` in the menu bar, on the main thread (see THE RULE on [`Menus`]: no item is
+/// changed with a lock held). Off macOS there is no menu bar.
+fn relabel<R: Runtime>(app: &AppHandle<R>, texts: Vec<(&'static str, String)>) {
+    #[cfg(target_os = "macos")]
+    {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(state) = handle.try_state::<TextItems>() else {
+                return;
+            };
+            let items = state.0.lock().expect("menu lock poisoned").clone();
+            for (id, text) in texts {
+                if let Some(item) = items.get(id) {
+                    item.set_text(&text);
+                }
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, texts);
+}
+
+/// Every item of the menu bar that has a text, by id, for [`relabel`].
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct TextItems(Mutex<HashMap<&'static str, TextItem>>);
+
+#[cfg(target_os = "macos")]
+#[derive(Clone)]
+enum TextItem {
+    Menu(tauri::menu::Submenu<tauri::Wry>),
+    Item(tauri::menu::MenuItem<tauri::Wry>),
+    Native(tauri::menu::PredefinedMenuItem<tauri::Wry>),
+}
+
+#[cfg(target_os = "macos")]
+impl TextItem {
+    fn set_text(&self, text: &str) {
+        let _ = match self {
+            TextItem::Menu(menu) => menu.set_text(text),
+            TextItem::Item(item) => item.set_text(text),
+            TextItem::Native(item) => item.set_text(text),
+        };
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -474,29 +682,56 @@ pub(crate) fn window_gone<R: tauri::Runtime>(app: &AppHandle<R>, window: &str) {
 pub(crate) fn install(app: &AppHandle) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem, Submenu};
 
+    // The texts the UI sent last time, English for the rest.
+    let stored = app
+        .path()
+        .app_data_dir()
+        .map(|dir| stored_texts(&dir))
+        .unwrap_or_default();
+    let texts: HashMap<&str, String> = resolved(&stored, &app.package_info().name)
+        .into_iter()
+        .collect();
+    let text =
+        |id: &str, english: &str| texts.get(id).cloned().unwrap_or_else(|| english.to_owned());
     let menu = Menu::new(app)?;
     let mut commands = HashMap::new();
+    let mut labelled = HashMap::new();
     let mut submenus = Vec::new();
     for (title, entries) in LAYOUT {
-        let submenu = Submenu::new(app, *title, true)?;
+        let submenu = match title_id(title) {
+            Some(id) => {
+                let submenu = Submenu::new(app, text(id, title), true)?;
+                labelled.insert(id, TextItem::Menu(submenu.clone()));
+                submenu
+            }
+            None => Submenu::new(app, *title, true)?,
+        };
         for entry in *entries {
             match entry {
                 Command(id, label) => {
                     // No shortcut until the UI says which one applies.
-                    let item = MenuItem::with_id(app, *id, *label, true, None::<&str>)?;
+                    let item = MenuItem::with_id(app, *id, text(id, label), true, None::<&str>)?;
                     submenu.append(&item)?;
+                    labelled.insert(*id, TextItem::Item(item.clone()));
                     commands.insert((*id).to_owned(), item);
                 }
                 App(id, label, accelerator) => {
-                    submenu.append(&MenuItem::with_id(app, *id, *label, true, *accelerator)?)?
+                    let item = MenuItem::with_id(app, *id, text(id, label), true, *accelerator)?;
+                    submenu.append(&item)?;
+                    labelled.insert(*id, TextItem::Item(item));
                 }
-                Entry::Native(native) => submenu.append(&native_item(app, *native)?)?,
+                Entry::Native(native) => {
+                    let item = native_item(app, *native, &text(native.id(), native.english()))?;
+                    submenu.append(&item)?;
+                    labelled.insert(native.id(), TextItem::Native(item));
+                }
                 Separator => submenu.append(&tauri::menu::PredefinedMenuItem::separator(app)?)?,
             }
         }
         menu.append(&submenu)?;
         submenus.push((*title, submenu));
     }
+    app.manage(TextItems(Mutex::new(labelled)));
     app.set_menu(menu)?;
     for (title, submenu) in submenus {
         match title {
@@ -517,35 +752,37 @@ pub(crate) fn install(app: &AppHandle) -> tauri::Result<()> {
 fn native_item(
     app: &AppHandle,
     native: Native,
+    text: &str,
 ) -> tauri::Result<tauri::menu::PredefinedMenuItem<tauri::Wry>> {
     use tauri::menu::{AboutMetadata, PredefinedMenuItem as P};
 
     let name = app.package_info().name.clone();
+    let text = Some(text);
     Ok(match native {
         Native::About => P::about(
             app,
-            Some(&format!("About {name}")),
+            text,
             Some(AboutMetadata {
-                name: Some(name.clone()),
+                name: Some(name),
                 version: Some(app.package_info().version.to_string()),
                 copyright: app.config().bundle.copyright.clone(),
                 ..Default::default()
             }),
         )?,
-        Native::Services => P::services(app, None)?,
-        Native::Hide => P::hide(app, Some(&format!("Hide {name}")))?,
-        Native::HideOthers => P::hide_others(app, None)?,
-        Native::ShowAll => P::show_all(app, None)?,
-        Native::Undo => P::undo(app, None)?,
-        Native::Redo => P::redo(app, None)?,
-        Native::Cut => P::cut(app, None)?,
-        Native::Copy => P::copy(app, None)?,
-        Native::Paste => P::paste(app, None)?,
-        Native::SelectAll => P::select_all(app, None)?,
-        Native::Fullscreen => P::fullscreen(app, Some("Enter Full Screen"))?,
-        Native::Minimize => P::minimize(app, None)?,
-        Native::Zoom => P::maximize(app, Some("Zoom"))?,
-        Native::BringAllToFront => P::bring_all_to_front(app, None)?,
+        Native::Services => P::services(app, text)?,
+        Native::Hide => P::hide(app, text)?,
+        Native::HideOthers => P::hide_others(app, text)?,
+        Native::ShowAll => P::show_all(app, text)?,
+        Native::Undo => P::undo(app, text)?,
+        Native::Redo => P::redo(app, text)?,
+        Native::Cut => P::cut(app, text)?,
+        Native::Copy => P::copy(app, text)?,
+        Native::Paste => P::paste(app, text)?,
+        Native::SelectAll => P::select_all(app, text)?,
+        Native::Fullscreen => P::fullscreen(app, text)?,
+        Native::Minimize => P::minimize(app, text)?,
+        Native::Zoom => P::maximize(app, text)?,
+        Native::BringAllToFront => P::bring_all_to_front(app, text)?,
     })
 }
 
@@ -956,5 +1193,111 @@ mod tests {
                 "{accelerator}"
             );
         }
+    }
+
+    fn texts(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(id, text)| ((*id).to_owned(), (*text).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn every_menu_and_item_has_one_english_text() {
+        let english = english_texts();
+        let ids: HashSet<_> = english.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids.len(), english.len(), "an id is there twice");
+        for (title, entries) in LAYOUT {
+            match title_id(title) {
+                Some(id) => assert!(english.contains(&(id, *title)), "{title}"),
+                // Only the app menu goes without: macOS names it after the app.
+                None => assert_eq!(*title, "Mosaic"),
+            }
+            for entry in *entries {
+                match entry {
+                    Command(id, text) | App(id, text, _) => {
+                        assert!(english.contains(&(*id, *text)), "{id}")
+                    }
+                    Entry::Native(native) => {
+                        assert!(english.contains(&(native.id(), native.english())))
+                    }
+                    Separator => {}
+                }
+            }
+        }
+        // What Mosaic named itself before the texts came from the UI.
+        let shown: HashMap<_, _> = resolved(&BTreeMap::new(), "Mosaic").into_iter().collect();
+        assert_eq!(shown["native-about"], "About Mosaic");
+        assert_eq!(shown["native-hide"], "Hide Mosaic");
+        assert_eq!(shown["native-fullscreen"], "Enter Full Screen");
+        assert_eq!(shown["native-zoom"], "Zoom");
+        assert_eq!(shown["menu-file"], "File");
+        assert_eq!(shown["quit"], "Quit Mosaic");
+    }
+
+    #[test]
+    fn an_item_the_stored_texts_lack_shows_its_english_text() {
+        // Written by an older version: an id that is gone, a known one, one that is empty.
+        let stored = kept(texts(&[
+            ("gone-command", "Weg"),
+            ("new-note", "Neue Notiz"),
+            ("menu-file", "Ablage"),
+            ("save", "   "),
+        ]));
+        let shown: HashMap<_, _> = resolved(&stored, "Mosaic").into_iter().collect();
+        assert_eq!(shown["new-note"], "Neue Notiz");
+        assert_eq!(shown["menu-file"], "Ablage");
+        assert_eq!(shown["save"], "Save");
+        assert_eq!(shown["new-folder"], "New Folder");
+        assert!(!shown.contains_key("gone-command"));
+        assert_eq!(shown.len(), english_texts().len());
+    }
+
+    #[test]
+    fn only_texts_a_menu_can_show_are_kept() {
+        let long = "x".repeat(MAX_TEXT_CHARS + 1);
+        let kept = kept(texts(&[
+            ("new-note", "  Nouvelle note  "),
+            ("save", "Enregistrer\nmaintenant"),
+            ("close-tab", &long),
+            ("unknown", "Inconnu"),
+            ("native-about", "À propos de {name}"),
+        ]));
+        assert_eq!(
+            kept.into_iter().collect::<Vec<_>>(),
+            [
+                ("native-about".to_owned(), "À propos de {name}".to_owned()),
+                ("new-note".to_owned(), "Nouvelle note".to_owned()),
+            ]
+        );
+        let shown: HashMap<_, _> = resolved(
+            &BTreeMap::from([("native-about".to_owned(), "À propos de {name}".to_owned())]),
+            "Mosaic",
+        )
+        .into_iter()
+        .collect();
+        assert_eq!(shown["native-about"], "À propos de Mosaic");
+    }
+
+    #[test]
+    fn the_texts_are_kept_for_the_next_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        // Nothing stored yet, or a file that can't be read: English.
+        assert!(stored_texts(dir.path()).is_empty());
+        std::fs::write(dir.path().join(TEXTS_FILE), "{not json").unwrap();
+        assert!(stored_texts(dir.path()).is_empty());
+        let folder = dir.path().join("not-there-yet");
+        let first = kept(texts(&[
+            ("new-note", "Nouvelle note"),
+            ("menu-edit", "Édition"),
+        ]));
+        store_texts(&folder, &first).unwrap();
+        assert_eq!(stored_texts(&folder), first);
+        // Replaced whole by the next set.
+        let next = kept(texts(&[("menu-edit", "Bearbeiten")]));
+        store_texts(&folder, &next).unwrap();
+        assert_eq!(stored_texts(&folder), next);
+        // Only the file itself is left in the folder (no temporary file).
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
     }
 }

@@ -15,9 +15,10 @@ export const MAX_TITLE_LENGTH = 256;
 
 export type FeedbackKind = "bug" | "idea";
 
-export const FEEDBACK_KINDS: Record<FeedbackKind, { label: string; template: string; heading: string }> = {
-  bug: { label: "bug", template: "bug_report.md", heading: "What happened" },
-  idea: { label: "enhancement", template: "feature_request.md", heading: "Idea" },
+// The issue is written for the maintainers, in English, whatever the interface language.
+export const FEEDBACK_KINDS: Record<FeedbackKind, { githubLabel: string; template: string; issueHeading: string }> = {
+  bug: { githubLabel: "bug", template: "bug_report.md", issueHeading: "What happened" },
+  idea: { githubLabel: "enhancement", template: "feature_request.md", issueHeading: "Idea" },
 };
 
 export type FeedbackEnvironment = { version: string; os: string };
@@ -39,7 +40,7 @@ function prefix(text: string, codePoints: number): string {
 }
 
 function body(feedback: Feedback, message: string, truncated: boolean): string {
-  const heading = FEEDBACK_KINDS[feedback.kind].heading;
+  const heading = FEEDBACK_KINDS[feedback.kind].issueHeading;
   const parts = [`### ${heading}`, message.trim() || "_No details given._"];
   if (truncated) parts.push(TRUNCATION_NOTE);
   if (feedback.environment) {
@@ -57,7 +58,7 @@ function url(feedback: Feedback, title: string, text: string): string {
   // encodeURIComponent (not URLSearchParams) so spaces become %20 and the link reads the same everywhere.
   const query = [
     ["template", kind.template],
-    ["labels", kind.label],
+    ["labels", kind.githubLabel],
     ["title", title],
     ["body", text],
   ]

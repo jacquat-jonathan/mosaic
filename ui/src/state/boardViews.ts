@@ -5,7 +5,8 @@
 import { create } from "zustand";
 import type { PlannerTaskStatus } from "../ipc/types";
 import { useUi } from "./ui";
-import { PLANNER_STATUSES } from "../views/planner/plannerModel";
+import { PLANNER_STATUSES, statusTitle } from "../views/planner/plannerModel";
+import { t, tc } from "../i18n";
 import { vaultStorageKey } from "./vaultStorage";
 
 export interface BoardFilters {
@@ -167,16 +168,18 @@ export const activeView = (views: BoardView[], filters: BoardFilters) =>
 
 /** What a view filters, in words: "Timeline · Blocked · “login” · Epic: Billing". */
 export function describeView(view: BoardFilters & { epicTitle?: string }): string {
-  const status = PLANNER_STATUSES.find((item) => item.id === view.status)?.title ?? "";
+  const status = STATUSES.includes(view.status) ? statusTitle(view.status) : "";
   const epic = !view.epic
     ? ""
     : view.epic === "__unassigned"
-      ? "Unassigned"
-      : `Epic: ${view.epicTitle ?? "another epic"}`;
+      ? t("Unassigned")
+      : t("Epic: {title}", { title: view.epicTitle ?? tc("lane", "another epic") });
   return [
-    view.layout === "timeline" ? "Timeline" : "",
+    view.layout === "timeline" ? t("Timeline") : "",
     status,
-    view.search.trim() ? `“${view.search.trim()}”` : "",
+    view.search.trim()
+      ? tc("the search of a saved view, in its description", "“{text}”", { text: view.search.trim() })
+      : "",
     epic,
   ]
     .filter(Boolean)

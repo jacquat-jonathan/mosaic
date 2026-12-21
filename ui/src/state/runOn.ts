@@ -12,6 +12,7 @@ import { useVault } from "./vault";
 import { baseName } from "../paths";
 import { sessionGeneration, vaultOperation } from "./vaultSession";
 import { useWorkspace } from "./workspace";
+import { t, tc } from "../i18n";
 
 /** The workflows a person can run on this kind of item, by title. None in a note's own window:
  *  workflows are started, watched and reported on in the main window, and the host refuses a
@@ -46,8 +47,10 @@ const noteTitle = (path: string) => `"${baseName(path).replace(/\.(md|markdown)$
 
 /** The item as messages name it. */
 function subjectLabel(subject: RunSubject): string {
-  if (subject.kind === "task") return subject.title ? `"${subject.title}"` : "a task";
-  return subject.kind === "selection" ? `selected text in ${noteTitle(subject.path)}` : noteTitle(subject.path);
+  if (subject.kind === "task") return subject.title ? `"${subject.title}"` : tc("what a workflow runs on", "a task");
+  return subject.kind === "selection"
+    ? tc("what a workflow runs on", "selected text in {note}", { note: noteTitle(subject.path) })
+    : noteTitle(subject.path);
 }
 
 /** Asks the workflow's question, if it has one. `null` means the person cancelled. */
@@ -70,10 +73,10 @@ const MAX_SELECTION_CHARS = 20_000;
 
 /** Why the backend would refuse this selected text, so the person hears it before the question. */
 function selectionProblem(text: string): string | null {
-  if (!text.trim()) return "Select some text first.";
+  if (!text.trim()) return t("Select some text first.");
   // Characters, as Rust counts them, not UTF-16 units.
   return [...text].length > MAX_SELECTION_CHARS
-    ? "Select at most 20,000 characters, or run the workflow on the whole note."
+    ? t("Select at most 20,000 characters, or run the workflow on the whole note.")
     : null;
 }
 
@@ -92,7 +95,10 @@ export async function startRunOn(agent: Agent, subject: RunSubject): Promise<voi
   if (subject.kind !== "task") {
     const saved = await saveNote(subject.path);
     if (!current()) return;
-    if (!saved) return fail(`Save ${noteTitle(subject.path)} first: it has changes Mosaic couldn't save.`);
+    if (!saved)
+      return fail(
+        t("Save {noteTitle} first: it has changes Mosaic couldn't save.", { noteTitle: noteTitle(subject.path) }),
+      );
   }
   try {
     const { id, waiting } = await api.tesseraRunOn(agent.name, subject, answer.reply, generation);
@@ -111,9 +117,9 @@ export async function runWorkflowItem(
   subject: RunSubject,
   prepare?: () => Promise<RunSubject | null>,
 ): Promise<MenuItem> {
-  const label = "Run workflow";
+  const label = t("Run workflow");
   const current = vaultOperation();
-  if (await isHidden(subject)) return { label, disabled: true, detail: "Hidden from AI" };
+  if (await isHidden(subject)) return { label, disabled: true, detail: t("Hidden from AI") };
   const start = async (agent: Agent) => {
     const ready = prepare ? await prepare() : subject;
     if (ready && current()) await startRunOn(agent, ready);
@@ -135,7 +141,7 @@ export async function runWorkflowItem(
     children: [
       ...workflows,
       ...(workflows.length ? [{ label: "", separator: true }] : []),
-      { label: "Set up workflows…", action: () => void setUp() },
+      { label: t("Set up workflows…"), action: () => void setUp() },
     ],
   };
 }
@@ -146,12 +152,12 @@ export async function pickWorkflow(subject: RunSubject): Promise<void> {
   const item = await runWorkflowItem(subject);
   if (!current()) return;
   if (item.disabled) {
-    useUi.getState().showMessage({ text: "This is hidden from AI, so workflows can't use it.", tone: "error" });
+    useUi.getState().showMessage({ text: t("This is hidden from AI, so workflows can't use it."), tone: "error" });
     return;
   }
   const choices = (item.children ?? []).filter((choice) => !choice.separator);
   useUi.getState().openPicker({
-    placeholder: `Run workflow on ${subjectLabel(subject)}`,
+    placeholder: t("Run workflow on {subjectLabel}", { subjectLabel: subjectLabel(subject) }),
     items: choices.map((choice, index) => ({ id: String(index), label: choice.label })),
     onPick: ({ id }) => choices[Number(id)].action?.(),
   });

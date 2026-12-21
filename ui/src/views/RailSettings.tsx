@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import {
   ArrowDown,
   ArrowUp,
@@ -33,6 +34,7 @@ import {
   moveToSection,
   PINNED_ITEMS,
   RAIL_LABELS,
+  sectionTitle,
   renameSection,
   sanitizeRail,
   setHidden,
@@ -96,17 +98,17 @@ export function RailSettings() {
   };
 
   const onRenameSection = async (section: RailSection) => {
-    const title = await useUi.getState().askText({ title: "Rename section", value: section.title });
-    if (!title?.trim() || title.trim() === section.title) return;
+    const title = await useUi.getState().askText({ title: t("Rename section"), value: sectionTitle(section) });
+    if (!title?.trim() || title.trim() === sectionTitle(section)) return;
     save(renameSection(currentLayout(), section.id, title.trim()));
   };
 
   const renderRow = (id: RailItem, sectionId: string | null) => {
-    const label = RAIL_LABELS[id];
+    const label = t(RAIL_LABELS[id]);
     const Icon = ICONS[id];
     const shown = !layout.hidden.includes(id);
     const movable = isMovable(id);
-    const kind = isSidebarItem(id) ? "Sidebar" : movable ? "View" : "Pinned";
+    const kind = isSidebarItem(id) ? t("Sidebar") : movable ? t("View") : t("Pinned");
     const isDragging = movable && draggedItem === id;
     const dropState = movable && dropItem?.id === id ? (dropItem.after ? "after" : "before") : undefined;
 
@@ -169,14 +171,14 @@ export function RailSettings() {
         }
       >
         {movable ? (
-          <span className="rail-settings-grip" aria-hidden="true" title="Drag to reorder or move between sections">
+          <span className="rail-settings-grip" aria-hidden="true" title={t("Drag to reorder or move between sections")}>
             <GripVertical size={15} />
           </span>
         ) : (
           <span className="rail-settings-grip-space" aria-hidden="true" />
         )}
         <Switch
-          label={`Show ${label}`}
+          label={t("Show {label}", { label })}
           checked={shown}
           onCheckedChange={(checked) => save(setHidden(currentLayout(), id, !checked))}
         />
@@ -188,13 +190,13 @@ export function RailSettings() {
         {movable && layout.sections.length > 1 && sectionId && (
           <select
             className="rail-settings-section-select"
-            aria-label={`Move ${label} to section`}
+            aria-label={t("Move {label} to section", { label })}
             value={sectionId}
             onChange={(event) => save(moveToSection(currentLayout(), id, event.target.value))}
           >
             {layout.sections.map((section) => (
               <option key={section.id} value={section.id}>
-                {section.title}
+                {sectionTitle(section)}
               </option>
             ))}
           </select>
@@ -202,14 +204,14 @@ export function RailSettings() {
         {movable && (
           <span className="rail-settings-move">
             <IconButton
-              label={`Move ${label} up`}
+              label={t("Move {label} up", { label })}
               disabled={!canMove(layout, id, -1)}
               onClick={() => save(moveBy(currentLayout(), id, -1))}
             >
               <ArrowUp aria-hidden="true" />
             </IconButton>
             <IconButton
-              label={`Move ${label} down`}
+              label={t("Move {label} down", { label })}
               disabled={!canMove(layout, id, 1)}
               onClick={() => save(moveBy(currentLayout(), id, 1))}
             >
@@ -223,12 +225,14 @@ export function RailSettings() {
 
   return (
     <SettingsGroup
-      title="Left bar"
-      description="App-wide · Drag items to reorder or move between sections, create divider groups, or right-click buttons in the bar."
+      title={t("Left bar")}
+      description={t(
+        "App-wide · Drag items to reorder or move between sections, create divider groups, or right-click buttons in the bar.",
+      )}
     >
       <div className="rail-settings-toolbar">
         <Button variant="secondary" onClick={() => setCreatingSection((open) => !open)}>
-          <FolderPlus size={15} aria-hidden="true" /> New section
+          <FolderPlus size={15} aria-hidden="true" /> {t("New section")}
         </Button>
       </div>
 
@@ -238,8 +242,8 @@ export function RailSettings() {
             ref={newSectionInput}
             type="text"
             className="mds-input"
-            aria-label="New left bar section name"
-            placeholder="Section name (e.g. Writing, Planning, Tools…)"
+            aria-label={t("New left bar section name")}
+            placeholder={t("Section name (e.g. Writing, Planning, Tools…)")}
             value={newSectionTitle}
             onChange={(event) => setNewSectionTitle(event.target.value)}
             onKeyDown={(event) => {
@@ -250,7 +254,7 @@ export function RailSettings() {
             }}
           />
           <Button type="submit" variant="primary" disabled={!newSectionTitle.trim()}>
-            Create
+            {t("Create")}
           </Button>
           <Button
             variant="secondary"
@@ -259,7 +263,7 @@ export function RailSettings() {
               setNewSectionTitle("");
             }}
           >
-            Cancel
+            {t("Cancel")}
           </Button>
         </form>
       )}
@@ -275,7 +279,7 @@ export function RailSettings() {
             <section
               key={section.id}
               className="rail-settings-section"
-              aria-label={section.title}
+              aria-label={sectionTitle(section)}
               data-rail-settings-section={section.id}
               data-drop-target={isDropTarget || undefined}
               data-section-dragging={isDraggingSection || undefined}
@@ -338,8 +342,8 @@ export function RailSettings() {
                     <button
                       type="button"
                       className="rail-settings-section-handle"
-                      aria-label={`Reorder section ${section.title}`}
-                      title="Drag to reorder section (or press ↑ / ↓)"
+                      aria-label={t("Reorder section {sectionTitle}", { sectionTitle: sectionTitle(section) })}
+                      title={t("Drag to reorder section (or press ↑ / ↓)")}
                       draggable
                       onKeyDown={(event) => {
                         if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
@@ -359,18 +363,21 @@ export function RailSettings() {
                       <GripVertical size={14} aria-hidden="true" />
                     </button>
                   )}
-                  <h4>{section.title}</h4>
+                  <h4>{sectionTitle(section)}</h4>
                   <span className="rail-settings-section-count">{section.items.length}</span>
                 </div>
                 <div className="rail-settings-section-actions">
-                  <IconButton label={`Rename section ${section.title}`} onClick={() => void onRenameSection(section)}>
+                  <IconButton
+                    label={t("Rename section {sectionTitle}", { sectionTitle: sectionTitle(section) })}
+                    onClick={() => void onRenameSection(section)}
+                  >
                     <Pencil size={14} aria-hidden="true" />
                   </IconButton>
                   {layout.sections.length > 1 && (
                     <IconButton
-                      label={`Delete section ${section.title}`}
+                      label={t("Delete section {sectionTitle}", { sectionTitle: sectionTitle(section) })}
                       className="rail-settings-delete"
-                      title="Delete section (its buttons move to a neighboring section)"
+                      title={t("Delete section (its buttons move to a neighboring section)")}
                       onClick={() => save(deleteSection(currentLayout(), section.id))}
                     >
                       <Trash2 size={14} aria-hidden="true" />
@@ -380,26 +387,26 @@ export function RailSettings() {
               </header>
 
               {section.items.length > 0 ? (
-                <ul className="rail-settings-list" aria-label={section.title}>
+                <ul className="rail-settings-list" aria-label={sectionTitle(section)}>
                   {section.items.map((id) => renderRow(id, section.id))}
                 </ul>
               ) : (
                 <p className="rail-settings-empty" data-drop-target={isDropTarget || undefined}>
-                  Drop buttons here to group them in {section.title}.
+                  {t("Drop buttons here to group them in {sectionTitle}.", { sectionTitle: sectionTitle(section) })}
                 </p>
               )}
             </section>
           );
         })}
 
-        <section className="rail-settings-section" aria-label="Pinned to the bottom">
+        <section className="rail-settings-section" aria-label={t("Pinned to the bottom")}>
           <header className="rail-settings-section-header">
             <div className="rail-settings-section-title">
-              <h4>Pinned to the bottom</h4>
+              <h4>{t("Pinned to the bottom")}</h4>
             </div>
-            <span className="rail-settings-pinned-note">Settings is always shown</span>
+            <span className="rail-settings-pinned-note">{t("Settings is always shown")}</span>
           </header>
-          <ul className="rail-settings-list" aria-label="Pinned to the bottom">
+          <ul className="rail-settings-list" aria-label={t("Pinned to the bottom")}>
             {PINNED_ITEMS.map((id) => renderRow(id, null))}
           </ul>
         </section>
@@ -407,7 +414,7 @@ export function RailSettings() {
 
       <div className="rail-settings-actions">
         <Button variant="secondary" disabled={isDefaultRail(layout)} onClick={() => save(DEFAULT_RAIL)}>
-          Reset left bar
+          {t("Reset left bar")}
         </Button>
       </div>
     </SettingsGroup>

@@ -1,11 +1,20 @@
+import { msg, t, type MessageKey } from "./i18n";
 import type { CliInfo, Registration, RegistrationProblem, Toolset } from "./ipc/types";
 
 /** The groups of tools a connection can offer, in the order `mosaic mcp --tools` names them. */
-export const TOOLSETS: readonly { id: Toolset; label: string; hint: string }[] = [
-  { id: "notes", label: "Notes and files", hint: "Read, search, write and reorganise files; links, history and undo." },
-  { id: "planner", label: "Board and to-dos", hint: "Board tasks, epics and the to-do list." },
-  { id: "calendar", label: "Calendar", hint: "Events, work sessions, iCal import and export, calendar subscriptions." },
-  { id: "workflows", label: "Agents and workflows", hint: "List, pause and run your agents." },
+export const TOOLSETS: readonly { id: Toolset; label: MessageKey; hint: MessageKey }[] = [
+  {
+    id: "notes",
+    label: msg("Notes and files"),
+    hint: msg("Read, search, write and reorganise files; links, history and undo."),
+  },
+  { id: "planner", label: msg("Board and to-dos"), hint: msg("Board tasks, epics and the to-do list.") },
+  {
+    id: "calendar",
+    label: msg("Calendar"),
+    hint: msg("Events, work sessions, iCal import and export, calendar subscriptions."),
+  },
+  { id: "workflows", label: msg("Agents and workflows"), hint: msg("List, pause and run your agents.") },
 ];
 
 export const ALL_TOOLSETS: readonly Toolset[] = TOOLSETS.map((set) => set.id);
@@ -41,16 +50,18 @@ export function aiSetup(info: CliInfo | null, sets: readonly Toolset[] = ALL_TOO
   };
 }
 
-const PROBLEMS: Record<RegistrationProblem, string> = {
-  "shadows-user": "In this folder it replaces the recommended registration for all projects.",
-  "pins-vault": "It is tied to one vault (--vault), so it doesn't follow the vault open in Mosaic.",
-  "not-absolute": "It runs a bare or relative command, which isn't found when Claude isn't started from a terminal.",
-  "command-missing": "Its command no longer exists (an older install location).",
-  "other-command": "It runs another program than this Mosaic app's command.",
+const PROBLEMS: Record<RegistrationProblem, MessageKey> = {
+  "shadows-user": msg("In this folder it replaces the recommended registration for all projects."),
+  "pins-vault": msg("It is tied to one vault (--vault), so it doesn't follow the vault open in Mosaic."),
+  "not-absolute": msg(
+    "It runs a bare or relative command, which isn't found when Claude isn't started from a terminal.",
+  ),
+  "command-missing": msg("Its command no longer exists (an older install location)."),
+  "other-command": msg("It runs another program than this Mosaic app's command."),
 };
 
 export function problemText(problem: RegistrationProblem) {
-  return PROBLEMS[problem];
+  return t(PROBLEMS[problem]);
 }
 
 /** The command that removes a local or project registration. A user registration is replaced by

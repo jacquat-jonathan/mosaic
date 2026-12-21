@@ -10,6 +10,7 @@ import { CANVAS_CLIP_TYPE, canvasClipboard, clipOf, clipText, type CanvasClip } 
 import { PASTE_ECHO_MS, PASTE_OFFSET, cardSizeFor, isTyping, type FlowNode } from "./canvasModel";
 import { isLastCanvas } from "./canvasFocus";
 import type { CanvasState, EditDoc } from "./canvasState";
+import { t } from "../../i18n";
 
 /**
  * Copying, duplicating and pasting cards, pasting images as file cards, and the document's paste
@@ -105,7 +106,10 @@ export function useCanvasClipboard(
       ]);
     } catch (e) {
       if (current())
-        useUi.getState().showMessage({ text: `Couldn't save the pasted image: ${errorMessage(e)}`, tone: "error" });
+        useUi.getState().showMessage({
+          text: t("Couldn't save the pasted image: {error}", { error: errorMessage(e) }),
+          tone: "error",
+        });
       return;
     }
     if (!current()) return;

@@ -5,6 +5,7 @@ export const APP_THEME_TOKENS = Object.fromEntries(
     "surface-subtle": "bg-side",
     "surface-hover": "bg-hover",
     "surface-selected": "bg-active",
+    // i18n-ignore: app CSS variable names, not text
     text: "fg",
     "text-muted": "muted",
     "text-faint": "faint",

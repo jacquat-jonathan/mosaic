@@ -9,6 +9,7 @@ import { isDark, isHighContrast } from "../theme";
 import { sanitizeSvg } from "../sanitizeSvg";
 import { decodeLinkUrl } from "../markdownSource";
 import { cacheGet, cacheSet } from "../renderCache";
+import { t } from "../i18n";
 
 function resolveRelative(fromFile: string, rel: string): string {
   const parts = parentOf(fromFile).split("/").filter(Boolean);
@@ -27,7 +28,7 @@ async function inlineData(spec: unknown, fromFile: string): Promise<void> {
   if (data && typeof data.url === "string") {
     const url = data.url;
     if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(url))
-      throw new Error(`Remote data isn't loaded (Mosaic works offline): ${url}`);
+      throw new Error(t("Remote data isn't loaded (Mosaic works offline): {url}", { url }));
     // A stray `%` (`50%.csv`) must not throw, and `%26` or `%2C` name `&` and `,` like in note links.
     const path = resolveRelative(fromFile, decodeLinkUrl(url));
     const text = (await api.read(path)).content ?? "";
@@ -55,16 +56,16 @@ async function inlineData(spec: unknown, fromFile: string): Promise<void> {
 
 const offlineLoader = {
   load: async (uri: string) => {
-    throw new Error(`Network access is disabled: ${uri}`);
+    throw new Error(t("Network access is disabled: {uri}", { uri }));
   },
   sanitize: async (uri: string) => {
-    throw new Error(`Network access is disabled: ${uri}`);
+    throw new Error(t("Network access is disabled: {uri}", { uri }));
   },
   http: async (uri: string) => {
-    throw new Error(`Network access is disabled: ${uri}`);
+    throw new Error(t("Network access is disabled: {uri}", { uri }));
   },
   file: async (uri: string) => {
-    throw new Error(`Network access is disabled: ${uri}`);
+    throw new Error(t("Network access is disabled: {uri}", { uri }));
   },
 };
 
@@ -104,7 +105,7 @@ export async function renderChart(source: string, el: HTMLElement, fromFile: str
   try {
     spec = JSON.parse(source);
   } catch (e) {
-    throw new Error(`Chart spec is not valid JSON: ${(e as Error).message}`);
+    throw new Error(t("Chart spec is not valid JSON: {error}", { error: (e as Error).message }));
   }
   await inlineData(spec, fromFile);
   confineSpec(spec);
@@ -155,7 +156,7 @@ export async function renderGraphviz(source: string, el: HTMLElement): Promise<v
     edgeAttributes: { color: fg, fontcolor: fg, fontname: "Helvetica" },
   });
   if (result.status !== "success") {
-    throw new Error(result.errors.map((e) => e.message).join("\n") || "Graphviz couldn't render this graph.");
+    throw new Error(result.errors.map((e) => e.message).join("\n") || t("Graphviz couldn't render this graph."));
   }
   // DOT `URL`/`href` attributes are copied into the SVG as links.
   const svg = sanitizeSvg(result.output);

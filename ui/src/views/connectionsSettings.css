@@ -85,7 +85,7 @@
   width: auto;
   max-width: 100%;
 }
-.mosaic-ds.connections-settings section[aria-label="Agent folder rules"] > .mds-button {
+.mosaic-ds.connections-settings section[data-section="agent-folder-rules"] > .mds-button {
   margin-top: var(--mds-space-6);
 }
 .mosaic-ds.connections-settings[data-density="compact"] .mds-setting-row {

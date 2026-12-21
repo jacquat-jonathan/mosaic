@@ -4,22 +4,18 @@ import type { AgentRun, Proposal } from "../ipc/types";
 import { isRunResult, useAttention } from "../state/attention";
 import { useUi } from "../state/ui";
 import { useWorkspace } from "../state/workspace";
-import { dayLabel } from "../time";
+import { dayAndTime } from "../time";
 import { pendingForRun, runResult, workflowRunState } from "./workflowPresentation";
 import "./runResults.css";
+import { t, tn } from "../i18n";
 
 /** How many results the list shows; the ledger below has every run. */
 export const RESULTS_SHOWN = 30;
 
 function when(run: AgentRun) {
   const at = new Date((run.finished ?? run.started) * 1000);
-  const day = dayLabel(at.getTime());
-  const date =
-    day === "Today" || day === "Yesterday"
-      ? day
-      : at.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
   return {
-    label: `${date}, ${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+    label: dayAndTime(at.getTime()),
     iso: at.toISOString(),
   };
 }
@@ -40,15 +36,17 @@ export function RunResults({ runs, pending }: { runs: AgentRun[]; pending: Propo
     <section className="run-results" aria-labelledby="run-results-heading">
       <header className="run-results-heading">
         <h2 id="run-results-heading">
-          Latest results
-          {!!unread.length && <Badge className="run-results-count">{unread.length} unread</Badge>}
+          {t("Latest results")}
+          {!!unread.length && (
+            <Badge className="run-results-count">{t("{count} unread", { count: unread.length })}</Badge>
+          )}
         </h2>
         <Button variant="secondary" disabled={!unread.length} onClick={() => read(unread)}>
-          Mark all as read
+          {t("Mark all as read")}
         </Button>
       </header>
       {!results.length ? (
-        <Notice>No results yet. When a workflow run ends, its reply and the notes it wrote appear here.</Notice>
+        <Notice>{t("No results yet. When a workflow run ends, its reply and the notes it wrote appear here.")}</Notice>
       ) : (
         <ol className="run-results-list">
           {results.map((run) => {
@@ -58,9 +56,17 @@ export function RunResults({ runs, pending }: { runs: AgentRun[]; pending: Propo
             const text = runResult(run, "").replace(/\s+/g, " ").trim();
             return (
               <li key={run.id} className="run-result" data-unread={isUnread || undefined}>
-                <article aria-label={`${run.title}, ${at.label}${isUnread ? ", unread" : ""}`}>
+                <article
+                  aria-label={
+                    isUnread
+                      ? t("{title}, {when}, unread", { title: run.title, when: at.label })
+                      : `${run.title}, ${at.label}`
+                  }
+                >
                   <header className="run-result-header">
-                    {isUnread && <span className="run-result-dot" role="img" aria-label="Unread" title="Unread" />}
+                    {isUnread && (
+                      <span className="run-result-dot" role="img" aria-label={t("Unread")} title={t("Unread")} />
+                    )}
                     <h3>{run.title}</h3>
                     <StatusLabel state={workflowRunState(run, reviews.length > 0)} />
                     <time dateTime={at.iso} className="mds-hint">
@@ -70,7 +76,7 @@ export function RunResults({ runs, pending }: { runs: AgentRun[]; pending: Propo
                   {text && <p className="run-result-text">{text.length > 400 ? `${text.slice(0, 400)}…` : text}</p>}
                   {!!run.changed_paths?.length && (
                     <div className="run-result-files">
-                      <span className="mds-hint">Wrote</span>
+                      <span className="mds-hint">{t("Wrote")}</span>
                       <ul>
                         {run.changed_paths.map((path) => (
                           <li key={path}>
@@ -92,7 +98,11 @@ export function RunResults({ runs, pending }: { runs: AgentRun[]; pending: Propo
                   {!!reviews.length && (
                     <div className="run-result-files">
                       <span className="mds-hint">
-                        Waiting for your review: {reviews.length} {reviews.length === 1 ? "change" : "changes"}
+                        {tn(
+                          reviews.length,
+                          "Waiting for your review: {count} change",
+                          "Waiting for your review: {count} changes",
+                        )}
                       </span>
                       <ul>
                         {reviews.map((proposal) => (
@@ -112,7 +122,7 @@ export function RunResults({ runs, pending }: { runs: AgentRun[]; pending: Propo
                           useUi.getState().openView("activity");
                         }}
                       >
-                        Review changes
+                        {t("Review changes")}
                       </Button>
                     )}
                     <Button
@@ -121,9 +131,9 @@ export function RunResults({ runs, pending }: { runs: AgentRun[]; pending: Propo
                         useUi.getState().openView("run", String(run.id));
                       }}
                     >
-                      Open run log
+                      {t("Open run log")}
                     </Button>
-                    {isUnread && <Button onClick={() => read([run.id])}>Mark as read</Button>}
+                    {isUnread && <Button onClick={() => read([run.id])}>{t("Mark as read")}</Button>}
                   </div>
                 </article>
               </li>

@@ -70,7 +70,9 @@ import {
   statusMovePlan,
   swimlanes,
   taskChildren,
+  statusTitle,
 } from "./plannerModel";
+import { t, tc, tn } from "../../i18n";
 
 /** A lane's key for the keyboard: its epic's id, or one name for the lane without an epic. */
 const laneKey = (id: string | null) => id ?? "__unassigned";
@@ -135,12 +137,14 @@ function AvailableBoardView() {
   const saveCurrentView = async () => {
     const name = await useUi
       .getState()
-      .askText({ title: "Save view", value: "", placeholder: "View name, e.g. Blocked this sprint" });
+      .askText({ title: t("Save view"), value: "", placeholder: t("View name, e.g. Blocked this sprint") });
     if (!name?.trim()) return;
     const view = useBoardViews.getState().save(name);
     if (view) {
       useUi.setState({ destination: "board", leftSidebar: true });
-      useUi.getState().showMessage({ text: `Saved “${view.name}”. It's in the Board's sidebar.`, tone: "info" });
+      useUi
+        .getState()
+        .showMessage({ text: t("Saved “{name}”. It's in the Board's sidebar.", { name: view.name }), tone: "info" });
     }
   };
   const mounted = useRef(true),
@@ -361,18 +365,22 @@ function AvailableBoardView() {
     if (!future.length) return "cancel" as const;
     if (
       await useUi.getState().ask({
-        title: "Cancel future work sessions?",
-        body: `${future.length} future session${future.length === 1 ? "" : "s"} can be cancelled now.`,
-        confirmLabel: "Cancel sessions",
+        title: t("Cancel future work sessions?"),
+        body: tn(
+          future.length,
+          "{count} future session can be cancelled now.",
+          "{count} future sessions can be cancelled now.",
+        ),
+        confirmLabel: t("Cancel sessions"),
       })
     )
       return "cancel" as const;
     if (!isCurrent()) return null;
     if (
       await useUi.getState().ask({
-        title: "Keep future work sessions?",
-        body: "They will remain visible after this task is completed.",
-        confirmLabel: "Keep sessions",
+        title: t("Keep future work sessions?"),
+        body: t("They will remain visible after this task is completed."),
+        confirmLabel: t("Keep sessions"),
       })
     )
       return "keep" as const;
@@ -426,9 +434,9 @@ function AvailableBoardView() {
         if (
           open &&
           !(await useUi.getState().ask({
-            title: "Complete task with unfinished subtasks?",
-            body: "The subtasks will remain incomplete.",
-            confirmLabel: "Complete task",
+            title: t("Complete task with unfinished subtasks?"),
+            body: t("The subtasks will remain incomplete."),
+            confirmLabel: t("Complete task"),
           }))
         )
           return false;
@@ -533,16 +541,17 @@ function AvailableBoardView() {
   const keyboard = useBoardKeyboard<PlannerTaskStatus>({
     root: boardElement,
     order,
-    refusal: lifecycle === "active" ? null : "archived and deleted tasks can't be moved.",
+    refusal:
+      lifecycle === "active" ? null : tc("why a card can't be moved", "archived and deleted tasks can't be moved."),
     cardElement,
     move: moveByKey,
-    cardTitle: (id) => tasks.find((item) => item.id === id)?.title ?? "The task",
-    statusTitle: (status) => PLANNER_STATUSES.find((item) => item.id === status)?.title ?? status,
-    laneTitle: (lane) => lanes.find((item) => laneKey(item.id) === lane)?.title ?? "another epic",
+    cardTitle: (id) => tasks.find((item) => item.id === id)?.title ?? t("The task"),
+    statusTitle: (status) => statusTitle(status),
+    laneTitle: (lane) => lanes.find((item) => laneKey(item.id) === lane)?.title ?? tc("lane", "another epic"),
     note: (intent) => {
       const task = tasks.find((item) => item.id === intent.id);
       if (intent.kind !== "status" || !task || task.status === intent.status) return "";
-      const title = PLANNER_STATUSES.find((item) => item.id === intent.status)?.title ?? intent.status;
+      const title = statusTitle(intent.status);
       return overLimitNote(title, columnCounts[intent.status], limitOf(intent.status));
     },
   });
@@ -555,9 +564,9 @@ function AvailableBoardView() {
     if ((await keepsEdits()) || !isCurrent()) return;
     const epicTitle = epics.find((item) => item.id === epicId)?.title;
     const title = await useUi.getState().askText({
-      title: epicTitle ? `New task in ${epicTitle}` : "New task",
+      title: epicTitle ? t("New task in {epicTitle}", { epicTitle }) : t("New task"),
       value: "",
-      placeholder: "What needs doing?",
+      placeholder: t("What needs doing?"),
     });
     if (!title?.trim() || !isCurrent()) return;
     try {
@@ -581,9 +590,9 @@ function AvailableBoardView() {
   const archiveEpic = async (epic: PlannerEpic) => {
     if (
       !(await useUi.getState().ask({
-        title: "Archive epic?",
-        body: "Its tasks stay linked to it and remain recoverable.",
-        confirmLabel: "Archive",
+        title: t("Archive epic?"),
+        body: t("Its tasks stay linked to it and remain recoverable."),
+        confirmLabel: t("Archive"),
       }))
     )
       return;
@@ -615,7 +624,12 @@ function AvailableBoardView() {
     await load();
     if (failures.length && isCurrent())
       setError(
-        `${failures.length} of ${picked.length} task${picked.length === 1 ? "" : "s"} could not be archived. ${failures.join("; ")}`,
+        tn(
+          picked.length,
+          "{failed} of {count} task could not be archived. {list}",
+          "{failed} of {count} tasks could not be archived. {list}",
+          { failed: failures.length, list: failures.join("; ") },
+        ),
       );
   };
   /** Adds the picked tasks that aren't in the to-do list yet, in board order. */
@@ -633,9 +647,8 @@ function AvailableBoardView() {
       if (!isCurrent()) return;
       const skipped = picked.length - added;
       setTodoNotice(
-        `Added ${added} task${added === 1 ? "" : "s"} to your to-do list.${
-          skipped ? ` ${skipped} ${skipped === 1 ? "was" : "were"} already there.` : ""
-        }`,
+        tn(added, "Added {count} task to your to-do list.", "Added {count} tasks to your to-do list.") +
+          (skipped ? ` ${tn(skipped, "{count} was already there.", "{count} were already there.")}` : ""),
       );
     } catch (reason) {
       if (isCurrent()) setError(errorMessage(reason));
@@ -644,9 +657,9 @@ function AvailableBoardView() {
   const trashEpic = async (epic: PlannerEpic) => {
     if (
       !(await useUi.getState().ask({
-        title: "Delete epic?",
-        body: "It will move to Deleted and remain recoverable.",
-        confirmLabel: "Delete",
+        title: t("Delete epic?"),
+        body: t("It will move to Deleted and remain recoverable."),
+        confirmLabel: t("Delete"),
       }))
     )
       return;
@@ -663,7 +676,7 @@ function AvailableBoardView() {
       if (inTauri) {
         const { save } = await import("@tauri-apps/plugin-dialog"),
           path = await save({
-            title: `Export planner as ${format.toUpperCase()}`,
+            title: t("Export planner as {format}", { format: format.toUpperCase() }),
             defaultPath: `mosaic-plan.${format}`,
             filters: [{ name: format.toUpperCase(), extensions: [format] }],
           });
@@ -688,28 +701,28 @@ function AvailableBoardView() {
         id={boardId}
         as="main"
         className="planner-board board-design"
-        aria-label="Task board"
+        aria-label={t("Task board")}
         aria-busy={loading}
       >
         <header className="board-header">
           <div className="board-toolbar">
             <h1 ref={boardHeading} tabIndex={-1}>
-              Board
+              {t("Board")}
             </h1>
             <SegmentedControl<BoardLayout>
-              label="Board layout"
+              label={t("Board layout")}
               value={layout}
               onChange={(value) => setFilters({ layout: value })}
               options={[
-                { value: "board", label: "Board" },
-                { value: "timeline", label: "Timeline" },
+                { value: "board", label: t("Board") },
+                { value: "timeline", label: t("Timeline") },
               ]}
             />
-            <div className="board-actions" role="group" aria-label="Board actions">
+            <div className="board-actions" role="group" aria-label={t("Board actions")}>
               {lifecycle === "active" && (
                 <>
                   <Button variant="secondary" onClick={() => void createTask(null)}>
-                    New task
+                    {t("New task")}
                   </Button>
                   <Button
                     onClick={(event) => {
@@ -717,60 +730,60 @@ function AvailableBoardView() {
                       setEpicEditor("new");
                     }}
                   >
-                    New epic
+                    {t("New epic")}
                   </Button>
                 </>
               )}
-              <PlannerExportMenu label="Export" onExport={(format) => void exportPlan(format)} />
+              <PlannerExportMenu label={t("Export")} onExport={(format) => void exportPlan(format)} />
             </div>
           </div>
-          <div className="board-filters" role="group" aria-label="Board filters">
+          <div className="board-filters" role="group" aria-label={t("Board filters")}>
             <TextField
-              label="Search planner tasks"
+              label={t("Search planner tasks")}
               type="search"
-              aria-label="Search planner tasks"
-              placeholder="Search tasks…"
+              aria-label={t("Search planner tasks")}
+              placeholder={t("Search tasks…")}
               value={search}
               onChange={(event) => setFilters({ search: event.target.value })}
             />
             <Select
-              label="Filter by epic"
+              label={t("Filter by epic")}
               value={epicFilter}
               onChange={(event) => setFilters({ epic: event.target.value })}
             >
-              <option value="">All epics</option>
+              <option value="">{t("All epics")}</option>
               {epics.map((epic) => (
                 <option value={epic.id} key={epic.id}>
                   {epic.title}
                 </option>
               ))}
-              <option value="__unassigned">Unassigned</option>
+              <option value="__unassigned">{t("Unassigned")}</option>
               {!loading &&
                 epicFilter &&
                 epicFilter !== "__unassigned" &&
                 !epics.some((epic) => epic.id === epicFilter) && (
                   <option value={epicFilter}>
                     {lifecycle === "active"
-                      ? "An epic that's no longer here"
-                      : (epicNames[epicFilter] ?? "An epic that isn't in this list")}
+                      ? t("An epic that's no longer here")
+                      : (epicNames[epicFilter] ?? t("An epic that isn't in this list"))}
                   </option>
                 )}
             </Select>
             <Select
-              label="Filter by status"
+              label={t("Filter by status")}
               value={statusFilter}
               onChange={(event) => setFilters({ status: event.target.value as PlannerTaskStatus | "" })}
             >
-              <option value="">All statuses</option>
+              <option value="">{t("All statuses")}</option>
               {PLANNER_STATUSES.map((item) => (
                 <option value={item.id} key={item.id}>
-                  {item.title}
+                  {t(item.title)}
                 </option>
               ))}
             </Select>
             <Select
-              label="Planner lifecycle view"
-              title="Deleted items remain recoverable and can be restored."
+              label={t("Planner lifecycle view")}
+              title={t("Deleted items remain recoverable and can be restored.")}
               value={lifecycle}
               onChange={(event) => {
                 const next = event.target.value as typeof lifecycle;
@@ -781,12 +794,12 @@ function AvailableBoardView() {
                   });
               }}
             >
-              <option value="active">Active</option>
-              <option value="archived">Archive</option>
-              <option value="trash">Deleted</option>
+              <option value="active">{t("Active")}</option>
+              <option value="archived">{tc("board filter: archived tasks", "Archive")}</option>
+              <option value="trash">{t("Deleted")}</option>
             </Select>
             {currentView ? (
-              <Badge className="board-current-view" title="The filters match this saved view">
+              <Badge className="board-current-view" title={t("The filters match this saved view")}>
                 <Filter size={14} aria-hidden="true" />
                 <span>{currentView.name}</span>
               </Badge>
@@ -795,10 +808,10 @@ function AvailableBoardView() {
                 variant="secondary"
                 className="board-save-view"
                 disabled={!hasFilters(filters)}
-                title="Save this search and these filters as a view in the Board's sidebar"
+                title={t("Save this search and these filters as a view in the Board's sidebar")}
                 onClick={() => void saveCurrentView()}
               >
-                Save view…
+                {t("Save view…")}
               </Button>
             )}
           </div>
@@ -814,7 +827,7 @@ function AvailableBoardView() {
                 void load(retryTask.current);
               }}
             >
-              Retry
+              {t("Retry")}
             </Button>
           </Notice>
         )}
@@ -822,10 +835,10 @@ function AvailableBoardView() {
           <Notice>
             {todoNotice}
             <Button variant="secondary" onClick={() => useUi.getState().openView("todo")}>
-              Open to-do list
+              {t("Open to-do list")}
             </Button>
-            <Button aria-label="Dismiss" onClick={() => setTodoNotice(null)}>
-              Dismiss
+            <Button aria-label={t("Dismiss")} onClick={() => setTodoNotice(null)}>
+              {t("Dismiss")}
             </Button>
           </Notice>
         )}
@@ -833,16 +846,16 @@ function AvailableBoardView() {
           <Notice>
             {scheduledNotice}
             <Button variant="secondary" onClick={() => useUi.getState().openView("calendar")}>
-              Open calendar
+              {t("Open calendar")}
             </Button>
-            <Button aria-label="Dismiss" onClick={() => setScheduledNotice(null)}>
-              Dismiss
+            <Button aria-label={t("Dismiss")} onClick={() => setScheduledNotice(null)}>
+              {t("Dismiss")}
             </Button>
           </Notice>
         )}
         {loading && !summary && (
           <p className="mds-hint" role="status">
-            Loading planner…
+            {t("Loading planner…")}
           </p>
         )}
         {layout === "timeline" ? (
@@ -860,7 +873,7 @@ function AvailableBoardView() {
             ref={boardScrollRef}
             className="board-scroll"
             role="region"
-            aria-label="Board lanes"
+            aria-label={t("Board lanes")}
             // biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline
             tabIndex={0}
             onDragOverCapture={(event) => {
@@ -970,7 +983,7 @@ function AvailableBoardView() {
                                 setHistoryEpic(lane.epic!);
                               }}
                             >
-                              History
+                              {t("History")}
                             </Button>
                             {lifecycle === "active" && (
                               <Button
@@ -979,15 +992,18 @@ function AvailableBoardView() {
                                   setEpicEditor(lane.epic!);
                                 }}
                               >
-                                Edit
+                                {t("Edit")}
                               </Button>
                             )}
                             {lifecycle === "active" && (
                               <Button
-                                title={`Open “${lane.title}.canvas” with a live card for each task and an arrow for each dependency`}
+                                title={t(
+                                  "Open “{title}.canvas” with a live card for each task and an arrow for each dependency",
+                                  { title: lane.title },
+                                )}
                                 onClick={() => void openEpicAsCanvas(lane.epic!)}
                               >
-                                Open as canvas
+                                {t("Open as canvas")}
                               </Button>
                             )}
                             {lane.epic!.trashed_at ? (
@@ -999,7 +1015,7 @@ function AvailableBoardView() {
                                   )
                                 }
                               >
-                                Restore
+                                {t("Restore")}
                               </Button>
                             ) : lane.epic!.archived_at ? (
                               <>
@@ -1011,30 +1027,31 @@ function AvailableBoardView() {
                                     )
                                   }
                                 >
-                                  Restore
+                                  {t("Restore")}
                                 </Button>
-                                <Button onClick={() => void trashEpic(lane.epic!)}>Delete</Button>
+                                <Button onClick={() => void trashEpic(lane.epic!)}>{t("Delete")}</Button>
                               </>
                             ) : (
-                              <Button onClick={() => void archiveEpic(lane.epic!)}>Archive</Button>
+                              <Button onClick={() => void archiveEpic(lane.epic!)}>{t("Archive")}</Button>
                             )}
                           </>
                         ) : undefined
                       }
                     />
                     {!closed && (
-                      <BoardGrid label={`${lane.title} tasks`}>
+                      <BoardGrid label={t("{title} tasks", { title: lane.title })}>
                         {PLANNER_STATUSES.map((status) => {
-                          const target = `${key}:${status.id}`,
+                          const title = t(status.title),
+                            target = `${key}:${status.id}`,
                             columnTasks = lane.tasks.filter((task) => task.status === status.id),
                             limit = limitOf(status.id),
                             onBoard = columnCounts[status.id];
                           return (
                             <BoardColumn
                               key={status.id}
-                              title={status.title}
+                              title={title}
                               label={`${lane.title}: ${
-                                limit === undefined ? status.title : limitedColumnName(status.title, onBoard, limit)
+                                limit === undefined ? title : limitedColumnName(title, onBoard, limit)
                               }`}
                               headingLevel={3}
                               count={columnTasks.length}
@@ -1048,21 +1065,24 @@ function AvailableBoardView() {
                                     {columnTasks.length > 0 && (
                                       <Button
                                         className="board-column-select"
-                                        aria-label={`Select tasks in ${lane.title}: ${status.title}`}
-                                        title="Select tasks to archive or add to your to-do list"
+                                        aria-label={t("Select tasks in {title}: {title2}", {
+                                          title: lane.title,
+                                          title2: title,
+                                        })}
+                                        title={t("Select tasks to archive or add to your to-do list")}
                                         onClick={(event) => {
                                           columnReturn.current = event.currentTarget;
                                           setColumnPick({
-                                            title: `${lane.title}: ${status.title}`,
+                                            title: `${lane.title}: ${title}`,
                                             tasks: columnTasks,
                                           });
                                         }}
                                       >
-                                        Select…
+                                        {t("Select…")}
                                       </Button>
                                     )}
                                     <ColumnMenu
-                                      name={`${lane.title}: ${status.title}`}
+                                      name={`${lane.title}: ${title}`}
                                       onSetLimit={() => {
                                         limitReturn.current = document.activeElement as HTMLElement | null;
                                         setLimitDialog(status.id);
@@ -1141,7 +1161,7 @@ function AvailableBoardView() {
                               {!lane.tasks.some((task) => task.status === status.id) && (
                                 <BoardDropIndicator
                                   active={dropTarget === target}
-                                  label={dropTarget === target ? "Drop task here" : "No tasks"}
+                                  label={dropTarget === target ? t("Drop task here") : t("No tasks")}
                                 />
                               )}
                             </BoardColumn>
@@ -1156,10 +1176,12 @@ function AvailableBoardView() {
           </div>
         )}
         {lifecycle === "active" && summary && !tasks.length && !loading && (
-          <p className="planner-empty">No planner tasks yet. Use New task or add one inside an epic.</p>
+          <p className="planner-empty">{t("No planner tasks yet. Use New task or add one inside an epic.")}</p>
         )}
         {lifecycle !== "active" && !tasks.length && !epics.length && !loading && (
-          <p className="planner-empty">No {lifecycle === "archived" ? "archived" : "deleted"} planner items.</p>
+          <p className="planner-empty">
+            {lifecycle === "archived" ? t("No archived planner items.") : t("No deleted planner items.")}
+          </p>
         )}
       </DesignSystemScope>
       {selected && (
@@ -1197,7 +1219,7 @@ function AvailableBoardView() {
       )}
       {columnPick && (
         <ColumnTasksDialog
-          title={`Select tasks · ${columnPick.title}`}
+          title={t("Select tasks · {title}", { title: columnPick.title })}
           tasks={columnPick.tasks}
           actions={[addToTodoAction(addTasksToTodo), archiveAction(archiveTasks)]}
           onClose={() => setColumnPick(null)}
@@ -1208,19 +1230,24 @@ function AvailableBoardView() {
         <ColumnLimitDialog
           key={limitDialog}
           status={limitDialog}
-          title={PLANNER_STATUSES.find((item) => item.id === limitDialog)?.title ?? limitDialog}
+          title={statusTitle(limitDialog)}
           limit={limits[limitDialog]}
           count={columnCounts[limitDialog]}
           returnFocusRef={limitReturn}
           onClose={() => setLimitDialog(null)}
           onSaved={(limit) => {
-            const title = PLANNER_STATUSES.find((item) => item.id === limitDialog)?.title ?? limitDialog;
+            const title = statusTitle(limitDialog);
             setLimits((current) => ({ ...current, [limitDialog]: limit ?? undefined }));
             setLimitDialog(null);
             void load();
             // Said once the dialog has closed: while it is open, the rest of the page is silent.
             setTimeout(
-              () => announce(limit === null ? `Removed the limit on ${title}.` : `${title} is limited to ${limit}.`),
+              () =>
+                announce(
+                  limit === null
+                    ? t("Removed the limit on {title}.", { title })
+                    : t("{title} is limited to {limit}.", { title, limit }),
+                ),
               0,
             );
           }}
@@ -1236,7 +1263,7 @@ function AvailableBoardView() {
           returnFocusRef={scheduleReturn}
           onClose={() => setScheduling(null)}
           onScheduled={(when) => {
-            const said = `Scheduled “${scheduling.title}” for ${when}.`;
+            const said = t("Scheduled “{title}” for {when}.", { title: scheduling.title, when });
             setScheduling(null);
             setScheduledNotice(said);
             // Said once the dialog has closed: while it is open, the rest of the page is silent.
@@ -1253,9 +1280,9 @@ function ColumnMenu({ name, onSetLimit }: { name: string; onSetLimit(): void }) 
   return (
     <span className="board-column-menu">
       <MenuButton
-        label="More"
-        ariaLabel={`More for ${name}`}
-        items={[{ id: "limit", label: "Set limit…", onSelect: onSetLimit }]}
+        label={t("More")}
+        ariaLabel={t("More for {name}", { name })}
+        items={[{ id: "limit", label: t("Set limit…"), onSelect: onSetLimit }]}
       />
     </span>
   );
@@ -1315,12 +1342,12 @@ function TaskCard({
   /** `item` is the card's task or one of its subtasks. */
   const showMenu = (item: PlannerTask, x: number, y: number) =>
     void showMenuWhenReady(x, y, async () => [
-      { label: "Open", action: () => onSelect(item.id) },
+      { label: t("Open"), action: () => onSelect(item.id) },
       ...(historical
         ? []
         : [
             {
-              label: "Schedule…",
+              label: t("Schedule…"),
               shortcut: item.id === task.id ? "S" : undefined,
               disabled: item.status === "done",
               action: () => onSchedule(item, card.current),
@@ -1422,9 +1449,12 @@ function TaskCard({
         task.recurrence_rule ? (
           <div className="board-task-metadata">
             {waiting.length > 0 && (
-              <span className="board-task-waiting" title={`Waiting on ${waiting.map((item) => item.title).join(", ")}`}>
+              <span
+                className="board-task-waiting"
+                title={t("Waiting on {list}", { list: waiting.map((item) => item.title).join(", ") })}
+              >
                 <Link2 size={12} aria-hidden="true" />
-                Waiting on {waiting.length}
+                {t("Waiting on {count}", { count: waiting.length })}
               </span>
             )}
             {task.recurrence_rule && (
@@ -1434,14 +1464,14 @@ function TaskCard({
               </span>
             )}
             {task.remind_at && task.status !== "done" && !historical && <ReminderChip remindAt={task.remind_at} />}
-            {task.due_date && <span>Due {task.due_date}</span>}
-            {task.estimate_minutes !== null && <span>{task.estimate_minutes} min</span>}
-            {progress.total > 0 && (
-              <span>
-                {progress.done}/{progress.total} subtasks
-              </span>
+            {task.due_date && <span>{t("Due {due_date}", { due_date: task.due_date })}</span>}
+            {task.estimate_minutes !== null && (
+              <span>{t("{estimate_minutes} min", { estimate_minutes: task.estimate_minutes })}</span>
             )}
-            {task.trashed_at ? <span>Deleted</span> : historical && <span>Archived</span>}
+            {progress.total > 0 && (
+              <span>{t("{done}/{total} subtasks", { done: progress.done, total: progress.total })}</span>
+            )}
+            {task.trashed_at ? <span>{t("Deleted")}</span> : historical && <span>{t("Archived")}</span>}
           </div>
         ) : undefined
       }
@@ -1461,7 +1491,11 @@ function TaskCard({
                 checked={child.status === "done"}
                 disabled={busy || historical}
                 tabIndex={tabStop ? 0 : -1}
-                aria-label={`Mark ${child.title} ${child.status === "done" ? "not done" : "done"}`}
+                aria-label={
+                  child.status === "done"
+                    ? t("Mark {title} not done", { title: child.title })
+                    : t("Mark {title} done", { title: child.title })
+                }
                 onChange={() => onToggleDone(child)}
               />
               <Button data-task-id={child.id} tabIndex={tabStop ? 0 : -1} onClick={() => onSelect(child.id)}>

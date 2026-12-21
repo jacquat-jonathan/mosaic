@@ -109,9 +109,13 @@ test('UI bundle check rejects the in-memory mock in a production bundle', t => {
   // Built from the mock (its source map says so), or holding the mock vault's path without a map.
   chunk(dist, 'index-b.js', [[0, 'var m=1;']], ['../../src/ipc/mock.ts']);
   chunk(dist, 'plain.js', [[0, 'var p="/mock/vault";']], sources, { map: false });
+  // The pseudo-locale is a development build's too; the real loader next to it is not.
+  chunk(dist, 'pseudo-c.js', [[0, 'var q=1;']], ['../../src/i18n/pseudo.ts']);
+  chunk(dist, 'loader-d.js', [[0, 'var l=1;']], ['../../src/i18n/loader.ts']);
   assert.deepEqual(findDevOnlyCode(dist), [
     { file: 'assets/index-b.js', why: 'built from ../../src/ipc/mock.ts' },
     { file: 'assets/plain.js', why: 'contains "/mock/vault"' },
+    { file: 'assets/pseudo-c.js', why: 'built from ../../src/i18n/pseudo.ts' },
   ]);
   const cli = spawnSync(process.execPath, [join(root, 'scripts/check-ui-bundle.mjs'), dist], { encoding: 'utf8' });
   assert.equal(cli.status, 1);

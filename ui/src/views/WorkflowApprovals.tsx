@@ -5,25 +5,40 @@ import { errorMessage } from "../ipc/types";
 import type { PendingWorkflow } from "../ipc/bindings";
 import { useAttention } from "../state/attention";
 import { useVault } from "../state/vault";
+import { t, tc } from "../i18n";
 
 /** When a pending workflow would run on its own. */
 export function approvalTriggers(w: PendingWorkflow): string {
   const parts = [
-    ...(w.schedule ? [`on a schedule (${w.schedule})`] : []),
-    ...w.on.map((on) => `when a note is ${on.trim()}`),
+    ...(w.schedule
+      ? [tc("a workflow trigger, in “Runs {triggers}”", "on a schedule ({schedule})", { schedule: w.schedule })]
+      : []),
+    ...w.on.map((on) => tc("a workflow trigger, in “Runs {triggers}”", "when a note is {event}", { event: on.trim() })),
   ];
-  return parts.length ? `Runs ${parts.join(" and ")}` : "Runs only when you or another AI app starts it";
+  return parts.length
+    ? t("Runs {triggers}", {
+        triggers: parts.reduce((first, second) =>
+          tc("two workflow triggers joined, in “Runs {triggers}”", "{first} and {second}", { first, second }),
+        ),
+      })
+    : t("Runs only when you or another AI app starts it");
 }
 
 /** What a pending workflow could do without review. */
 export function approvalGrants(w: PendingWorkflow): string {
   const direct = w.may_change.map((entry) =>
-    entry === "" ? "the whole vault" : entry.endsWith(":") ? `${entry.slice(0, -1)} (app data)` : entry,
+    entry === ""
+      ? tc("workflow grant", "the whole vault")
+      : entry.endsWith(":")
+        ? tc("workflow grant", "{scope} (app data)", { scope: entry.slice(0, -1) })
+        : entry,
   );
   return [
-    ...(w.shell ? ["can run shell commands as you, outside folder rules and review"] : []),
-    w.web ? "can use the web" : "no web access",
-    direct.length ? `changes directly: ${direct.join(", ")}` : "every change goes to review",
+    ...(w.shell ? [tc("workflow grant", "can run shell commands as you, outside folder rules and review")] : []),
+    w.web ? tc("workflow grant", "can use the web") : tc("workflow grant", "no web access"),
+    direct.length
+      ? tc("workflow grant", "changes directly: {folders}", { folders: direct.join(", ") })
+      : tc("workflow grant", "every change goes to review"),
   ].join(" · ");
 }
 
@@ -75,11 +90,12 @@ export function WorkflowApprovals({ name }: { name?: string }) {
       <div className="workflow-approvals" data-testid="workflow-approvals">
         <strong>
           {shown.length === 1
-            ? "This workflow can't run on its own on this Mac yet."
-            : `${shown.length} workflows can't run on their own on this Mac yet.`}
+            ? t("This workflow can't run on its own on this Mac yet.")
+            : t("{count} workflows can't run on their own on this Mac yet.", { count: shown.length })}
         </strong>{" "}
-        They come from this vault or were changed outside your edits in Mosaic. Check what each may do before you allow
-        it; you can still run any of them yourself.
+        {t(
+          "They come from this vault or were changed outside your edits in Mosaic. Check what each may do before you allow it; you can still run any of them yourself.",
+        )}
         <ul>
           {shown.map((w) => (
             <li key={w.path}>
@@ -89,7 +105,7 @@ export function WorkflowApprovals({ name }: { name?: string }) {
         </ul>
         {problem && <p role="alert">{problem}</p>}
         <Button variant="secondary" disabled={busy} onClick={() => void allow()}>
-          {shown.length === 1 ? "Allow it on this Mac" : "Allow them on this Mac"}
+          {shown.length === 1 ? t("Allow it on this Mac") : t("Allow them on this Mac")}
         </Button>
       </div>
     </Notice>

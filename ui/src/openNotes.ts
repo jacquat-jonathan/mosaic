@@ -13,6 +13,7 @@ import { sessionGeneration, vaultOperation } from "./state/vaultSession";
 import { announceTrash } from "./trashUndo";
 import { useWorkspace } from "./state/workspace";
 import { isSpecialTab } from "./views/specialTabs";
+import { t } from "./i18n";
 
 /** How long the tabs must stay as they are before they are reported: flipping through tabs reports once. */
 export const REPORT_OPEN_NOTES_MS = 500;
@@ -116,9 +117,10 @@ export async function startNoteWindowSync(): Promise<() => void> {
     onNoteWindowClosed((path, trashed) =>
       trashed?.deleted.length
         ? announceTrash(trashed, [path])
-        : useUi
-            .getState()
-            .showMessage({ tone: "info", text: `“${baseName(path)}” was deleted, so its window closed.` }),
+        : useUi.getState().showMessage({
+            tone: "info",
+            text: t("“{name}” was deleted, so its window closed.", { name: baseName(path) }),
+          }),
     ),
   ]);
   return () => stops.forEach((stop) => stop());

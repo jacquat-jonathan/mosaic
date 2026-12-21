@@ -12,6 +12,7 @@ import {
 } from "react";
 import { ChevronDown, X } from "lucide-react";
 import { DismissScope, dismissOnEscape, isTopDismissLayer, useDismissLayer } from "./dismiss";
+import { type MessageKey, msg, t, msgc } from "../i18n";
 
 const classes = (...values: (string | undefined | false)[]) => values.filter(Boolean).join(" ");
 
@@ -425,7 +426,7 @@ export function Dialog({
           <h2 id={`${id}-title`}>{title}</h2>
           {description && <p id={`${id}-description`}>{description}</p>}
         </div>
-        <IconButton label="Close dialog" onClick={onClose} disabled={!dismissible}>
+        <IconButton label={t("Close dialog")} onClick={onClose} disabled={!dismissible}>
           <X />
         </IconButton>
       </header>
@@ -601,12 +602,12 @@ export function SettingsGroup({
 // (design-system.html) draws this picker without the app's theme.css, where var(--folder-red) would be
 // unset. scripts/tests/ui-styles.test.mjs checks that the two lists stay equal.
 export const FOLDER_COLOR_OPTIONS = [
-  { value: "", label: "Default", color: "transparent" },
-  { value: "red", label: "Red", color: "#d65a5a" },
-  { value: "orange", label: "Orange", color: "#dc923b" },
-  { value: "green", label: "Green", color: "#52a77a" },
-  { value: "blue", label: "Blue", color: "#5d91dd" },
-  { value: "purple", label: "Purple", color: "#ab78d2" },
+  { value: "", label: msgc("colour", "Default"), color: "transparent" },
+  { value: "red", label: msg("Red"), color: "#d65a5a" },
+  { value: "orange", label: msg("Orange"), color: "#dc923b" },
+  { value: "green", label: msg("Green"), color: "#52a77a" },
+  { value: "blue", label: msg("Blue"), color: "#5d91dd" },
+  { value: "purple", label: msg("Purple"), color: "#ab78d2" },
 ] as const;
 
 /** Visible names and native radios make swatches usable without relying on color alone. */
@@ -620,7 +621,7 @@ export function ColorPicker({
 }: {
   label: string;
   value: string;
-  options: readonly { value: string; label: string; color: string }[];
+  options: readonly { value: string; label: MessageKey; color: string }[];
   disabled?: boolean;
   onChange(value: string): void;
   "aria-describedby"?: string;
@@ -639,7 +640,7 @@ export function ColorPicker({
             onChange={() => onChange(option.value)}
           />
           <span className="mds-color-swatch" style={{ backgroundColor: option.color }} aria-hidden="true" />
-          <span>{option.label}</span>
+          <span>{t(option.label)}</span>
         </label>
       ))}
     </div>

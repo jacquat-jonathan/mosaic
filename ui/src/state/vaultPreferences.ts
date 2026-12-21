@@ -5,6 +5,7 @@ import { prefs } from "./settings";
 import type * as B from "../ipc/bindings";
 import { errorMessage } from "../ipc/types";
 import { isNoteWindow } from "../noteWindow";
+import { t } from "../i18n";
 
 /** As the core sends them: every field is present (`#[serde(default)]` only applies when it reads
  * them), and the choice fields are the values `VaultPreferences::validate` accepts. */
@@ -72,7 +73,7 @@ export async function loadVaultPreferences(root: string) {
 export async function saveVaultPreferences(patch: Partial<VaultPreferences>) {
   const current = vaultOperation();
   const { root, session } = useVaultPreferences.getState();
-  if (!root) throw new Error("Open a vault first");
+  if (!root) throw new Error(t("Open a vault first"));
   await api.setVaultPreferences(patch, session);
   if (!current()) return;
   const value = await api.vaultPreferences();

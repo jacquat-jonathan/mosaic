@@ -1,5 +1,6 @@
 import type { TemplateConfig, TemplateRequest } from "./ipc/types";
 import { isSameOrInside } from "./paths";
+import { t } from "./i18n";
 
 export const defaultTemplateConfig = (): TemplateConfig => ({ version: 1, folder: "Templates", rules: [] });
 /** Whether `path` is `folder` or inside it, as moves are matched (letter case ignored); no folder
@@ -17,7 +18,7 @@ export function newNotePath(folder: string, name: string): string {
   const n = name.trim().replace(/\.md$/i, "");
   // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
   if (!n || /[\\/\u0000-\u001f]/.test(n) || n.startsWith(".") || n === "..")
-    throw new Error("Enter a note name without slashes or a leading dot.");
+    throw new Error(t("Enter a note name without slashes or a leading dot."));
   return `${folder ? `${folder}/` : ""}${n}.md`;
 }
 export function templateRequest(path: string, choice: string, timestamp: string): TemplateRequest {

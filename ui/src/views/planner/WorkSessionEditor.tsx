@@ -9,6 +9,7 @@ import { viewerZone } from "./zonedTime";
 import { workSessionDraft, workSessionError, workSessionUpdate, type WorkSessionDraft } from "./workSessionModel";
 import "./plannerEditor.css";
 import { sessionGeneration } from "../../state/vaultSession";
+import { t } from "../../i18n";
 
 export function WorkSessionEditor({
   session,
@@ -72,12 +73,12 @@ export function WorkSessionEditor({
     <DesignSystemScope
       as="aside"
       className="planner-editor work-session-editor planner-editor-design"
-      aria-label={`Edit work session for ${taskTitle}`}
+      aria-label={t("Edit work session for {taskTitle}", { taskTitle })}
       aria-busy={busy}
     >
       <header>
-        <h2>Work session</h2>
-        <IconButton label="Close work session editor" onClick={onClose}>
+        <h2>{t("Work session")}</h2>
+        <IconButton label={t("Close work session editor")} onClick={onClose}>
           <X size={16} />
         </IconButton>
       </header>
@@ -94,7 +95,7 @@ export function WorkSessionEditor({
                 setConflict(false);
               }}
             >
-              Reload latest
+              {t("Reload latest")}
             </Button>
           )}
         </Notice>
@@ -106,11 +107,11 @@ export function WorkSessionEditor({
           disabled={busy}
           onChange={(event) => setDraft((value) => ({ ...value, allDay: event.target.checked }))}
         />{" "}
-        All day
+        {t("All day")}
       </label>
       <TextField
         ref={first}
-        label="Day"
+        label={t("Day")}
         type="date"
         value={draft.day}
         disabled={busy}
@@ -121,7 +122,7 @@ export function WorkSessionEditor({
       {!draft.allDay && (
         <div className="planner-editor-row">
           <TextField
-            label="Start time"
+            label={t("Start time")}
             type="time"
             step="60"
             value={draft.startTime}
@@ -130,7 +131,7 @@ export function WorkSessionEditor({
             onChange={(event) => setDraft((value) => ({ ...value, startTime: event.target.value }))}
           />
           <TextField
-            label="End time"
+            label={t("End time")}
             type="time"
             step="60"
             value={draft.endTime}
@@ -141,7 +142,7 @@ export function WorkSessionEditor({
           />
         </div>
       )}
-      <p className="mds-hint">Times in {viewerZone()}</p>
+      <p className="mds-hint">{t("Times in {viewerZone}", { viewerZone: viewerZone() })}</p>
       {validation && (
         <div id={errorId}>
           <Notice tone="error">{validation}</Notice>
@@ -153,7 +154,7 @@ export function WorkSessionEditor({
           disabled={busy}
           onClick={() => void run(() => api.cancelPlannerWorkSession(session.id, session.revision, generation))}
         >
-          Delete
+          {t("Delete")}
         </Button>
         <Button
           variant="secondary"
@@ -162,7 +163,7 @@ export function WorkSessionEditor({
             void run(() => api.updatePlannerWorkSession(session.id, workSessionUpdate(session, draft), generation))
           }
         >
-          {busy ? "Saving…" : "Save"}
+          {busy ? t("Saving…") : t("Save")}
         </Button>
       </footer>
     </DesignSystemScope>

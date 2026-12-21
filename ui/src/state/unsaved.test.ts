@@ -4,6 +4,7 @@ import { api } from "../ipc/api";
 import type { VaultInfo } from "../ipc/types";
 import { useUi, resetUiForTests } from "./ui";
 import { leaveWorkspace, startQuitGuard } from "./unsaved";
+import { readJournal } from "./journal";
 import { useVault, resetVaultForTests } from "./vault";
 import { useVaultPreferences } from "./vaultPreferences";
 import { useWorkspace } from "./workspace";
@@ -235,4 +236,18 @@ test("reconnecting saves the changes kept while the vault was away", async () =>
   await useVault.getState().openVault("/a", { preserveWorkspace: true });
   expect(write).toHaveBeenCalledWith("Away.md", "offline words", "base", "3");
   expect(ws().buffers["Away.md"]).toMatchObject({ dirty: false, error: null });
+});
+
+test("a language change that gave up waiting asks nothing and keeps the crash-recovery journal", async () => {
+  show(note("Clash.md", { content: "mine", dirty: true, conflict: { diskHash: "theirs" } }));
+  const journaled = () => Object.keys(readJournal()).some((key) => key.endsWith("Clash.md"));
+  const { asked } = answer(true);
+  expect(await leaveWorkspace("language", () => false)).toBe(false);
+  expect(asked).toEqual([]);
+  expect(journaled()).toBe(true);
+  expect(ws().buffers["Clash.md"].content).toBe("mine");
+  // Answered in time, "Change anyway" drops it: the reload follows.
+  expect(await leaveWorkspace("language", () => true)).toBe(true);
+  expect(asked).toEqual(["A note couldn't be saved"]);
+  expect(journaled()).toBe(false);
 });

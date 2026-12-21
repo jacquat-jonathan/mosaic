@@ -35,10 +35,17 @@ import "../design-system/patterns.css";
 import "./workflowList.css";
 import "./workflowStatus.css";
 import "./runsHistory.css";
+import { t, tc, tn } from "../i18n";
+import { dateTime } from "../i18n/format";
 
 function summary(run: AgentRun, reviews: number) {
-  if (reviews) return `${reviews} proposed ${reviews === 1 ? "change is" : "changes are"} waiting for review.`;
-  const text = runResult(run, "Open the run log for details.").replace(/\s+/g, " ").trim();
+  if (reviews)
+    return tn(
+      reviews,
+      "{count} proposed change is waiting for review.",
+      "{count} proposed changes are waiting for review.",
+    );
+  const text = runResult(run, t("Open the run log for details.")).replace(/\s+/g, " ").trim();
   return text.length > 240 ? `${text.slice(0, 240)}…` : text;
 }
 type WorkflowListProps = { agentsOnly?: boolean; name?: string; onEdit?: () => void };
@@ -120,13 +127,13 @@ function WorkflowCatalog({
       .entries.filter((entry) => !entry.is_dir && folders.some((folder) => matchesEventFolder(entry.path, folder)));
     pickerOpener.current = opener;
     useUi.getState().openPicker({
-      placeholder: "Choose an existing note for the test event",
+      placeholder: t("Choose an existing note for the test event"),
       items: notes.map((note) => ({
         id: note.path,
         label: note.name,
         detail: note.path.includes("/") ? note.path : undefined,
       })),
-      hint: notes.length ? "↵ test trigger · esc cancel" : "No matching Markdown notes",
+      hint: notes.length ? tc("keyboard hint", "↵ test trigger · esc cancel") : t("No matching Markdown notes"),
       onPick: (item) =>
         void act(async () => {
           const id = await api.tesseraTestEvent(agent.name, item.id);
@@ -137,9 +144,15 @@ function WorkflowCatalog({
   const remove = (agent: Agent, opener: HTMLElement) =>
     act(async () => {
       const accepted = await useUi.getState().ask({
-        title: `Delete “${agent.title}”?`,
-        body: `${agent.skill_folder ? "Its agent folder" : "Its agent file"} will be moved to the macOS Trash and future automatic runs will stop. Existing run history will be kept.`,
-        confirmLabel: "Delete workflow",
+        title: t("Delete “{title}”?", { title: agent.title }),
+        body: agent.skill_folder
+          ? t(
+              "Its agent folder will be moved to the macOS Trash and future automatic runs will stop. Existing run history will be kept.",
+            )
+          : t(
+              "Its agent file will be moved to the macOS Trash and future automatic runs will stop. Existing run history will be kept.",
+            ),
+        confirmLabel: t("Delete workflow"),
         danger: true,
       });
       if (!accepted || !current()) return;
@@ -148,7 +161,7 @@ function WorkflowCatalog({
         live?.agents.some((entry) => entry.name === agent.name && entry.running) ||
         live?.runs.some((run) => run.agent === agent.name && run.status === "running")
       )
-        throw new Error("Wait for the current run to finish before deleting this workflow.");
+        throw new Error(t("Wait for the current run to finish before deleting this workflow."));
       if (!(await useVault.getState().remove(workflowDeleteTarget(agent)))) return;
       if (!current()) return;
       await api.mirrorAgents();
@@ -160,17 +173,25 @@ function WorkflowCatalog({
   const saveAsTemplate = (agent: Agent, opener: HTMLElement) =>
     act(async () => {
       const name = await useUi.getState().askText({
-        title: "Save as ready-made workflow",
+        title: t("Save as ready-made workflow"),
         value: agent.title,
-        placeholder: "Name in “Start from a ready-made workflow…”",
+        placeholder: t("Name in “Start from a ready-made workflow…”"),
       });
       if (name === null || !current()) return;
       const path = await saveUserTemplate(agent.path, !!agent.shell, name);
       if (!current()) return;
       useUi.getState().showMessage({
-        text: `Saved “${baseName(path).replace(/\.md$/i, "")}” to your ready-made workflows${agent.shell ? ", with shell commands off" : ""}. It is under Yours when you start from a ready-made workflow.`,
+        text: agent.shell
+          ? t(
+              "Saved “{name}” to your ready-made workflows, with shell commands off. It is under Yours when you start from a ready-made workflow.",
+              { name: baseName(path).replace(/\.md$/i, "") },
+            )
+          : t(
+              "Saved “{name}” to your ready-made workflows. It is under Yours when you start from a ready-made workflow.",
+              { name: baseName(path).replace(/\.md$/i, "") },
+            ),
         tone: "info",
-        action: { label: "Show", run: () => void openWorkflowGallery() },
+        action: { label: t("Show"), run: () => void openWorkflowGallery() },
       });
     }, opener);
   return (
@@ -178,16 +199,22 @@ function WorkflowCatalog({
       <DesignSystemScope
         className="workflow-list workflow-status-scope"
         role="group"
-        aria-label={name ? "Workflow detail" : agentsOnly ? "Agent library" : "Workflow catalog"}
+        aria-label={name ? t("Workflow detail") : agentsOnly ? t("Agent library") : t("Workflow catalog")}
       >
         <header className="workflow-list-heading">
           <div>
             <h1>
               {selected?.title ??
-                (name ? (status ? "Workflow unavailable" : "Workflow") : agentsOnly ? "Agents" : "Workflows")}
+                (name
+                  ? status
+                    ? t("Workflow unavailable")
+                    : t("Workflow")
+                  : agentsOnly
+                    ? t("Agents")
+                    : t("Workflows"))}
             </h1>
             <p className="mds-hint">
-              Repeatable work on your vault files. Schedules and events run while Mosaic is open.
+              {t("Repeatable work on your vault files. Schedules and events run while Mosaic is open.")}
             </p>
           </div>
           <Button
@@ -201,7 +228,7 @@ function WorkflowCatalog({
               else useUi.getState().openView("new-workflow");
             }}
           >
-            {name ? "Edit workflow" : "Create workflow"}
+            {name ? t("Edit workflow") : t("Create workflow")}
           </Button>
           {!name && (
             <Button
@@ -211,7 +238,7 @@ function WorkflowCatalog({
                 if (current()) void openWorkflowGallery();
               }}
             >
-              Start from a ready-made workflow…
+              {t("Start from a ready-made workflow…")}
             </Button>
           )}
           {!name && !agentsOnly && (
@@ -219,7 +246,7 @@ function WorkflowCatalog({
               disabled={busy || !status || !root}
               onClick={(event) => void act(() => api.tesseraPauseAll(!status?.paused), event.currentTarget)}
             >
-              {status?.paused ? "Resume automations" : "Pause automations"}
+              {status?.paused ? t("Resume automations") : t("Pause automations")}
             </Button>
           )}
         </header>
@@ -227,13 +254,13 @@ function WorkflowCatalog({
           <Notice tone="error">
             {problem || error}{" "}
             <Button variant="secondary" disabled={busy} onClick={() => void act(async () => {})}>
-              Refresh workflows
+              {t("Refresh workflows")}
             </Button>
           </Notice>
         )}
         {busy && (
           <p className="mds-hint workflow-list-note" role="status">
-            Updating workflows…
+            {t("Updating workflows…")}
           </p>
         )}
         {status?.notice && !agentsOnly && (
@@ -244,27 +271,27 @@ function WorkflowCatalog({
               disabled={busy}
               onClick={(event) => void act(() => api.tesseraDismissNotice(), event.currentTarget)}
             >
-              Dismiss
+              {t("Dismiss")}
             </Button>
           </Notice>
         )}
         {status?.paused && (
           <Notice tone="warning">
-            All automatic workflows are paused. Manual runs and test triggers are available.
+            {t("All automatic workflows are paused. Manual runs and test triggers are available.")}
           </Notice>
         )}
         {!agentsOnly && <WorkflowApprovals name={name} />}
         {!root ? (
-          <Notice>Open a vault to configure workflows.</Notice>
+          <Notice>{t("Open a vault to configure workflows.")}</Notice>
         ) : !shown.length ? (
           <Notice>
             {status
               ? name
-                ? "This workflow is unavailable. Return to the workflow list to choose another."
-                : "No workflows yet. Create one to choose an agent, trigger, and folders."
+                ? t("This workflow is unavailable. Return to the workflow list to choose another.")
+                : t("No workflows yet. Create one to choose an agent, trigger, and folders.")
               : error
-                ? "Workflows could not be loaded."
-                : "Loading workflows…"}
+                ? t("Workflows could not be loaded.")
+                : t("Loading workflows…")}
             {name && status && (
               <Button
                 variant="secondary"
@@ -272,7 +299,7 @@ function WorkflowCatalog({
                   if (current()) useUi.getState().openView("workflows");
                 }}
               >
-                Back to workflows
+                {t("Back to workflows")}
               </Button>
             )}
           </Notice>
@@ -303,7 +330,7 @@ function WorkflowCatalog({
               return (
                 <WorkflowCard
                   key={agent.name}
-                  title={name ? "Workflow configuration" : agent.title}
+                  title={name ? t("Workflow configuration") : agent.title}
                   description={agent.description}
                   state={state}
                   onOpen={
@@ -317,22 +344,27 @@ function WorkflowCatalog({
                     kind: agent.on.length ? "event" : agent.schedule ? "schedule" : "manual",
                     label: workflowTrigger(agent),
                   }}
-                  input="Vault files allowed by folder rules"
-                  output="Defined in the agent instructions"
+                  input={t("Vault files allowed by folder rules")}
+                  output={t("Defined in the agent instructions")}
                   reviewPolicy={
                     (allowedFolders(agent).length
-                      ? `May update ${allowedFolders(agent).join(", ")} directly. Other changes require review. Folder rules take precedence.`
-                      : "Every change requires review. Folder rules take precedence.") +
-                    (canChangePlanner(agent) ? " May change Board and calendar." : "")
+                      ? t("May update {list} directly. Other changes require review. Folder rules take precedence.", {
+                          list: allowedFolders(agent).join(", "),
+                        })
+                      : t("Every change requires review. Folder rules take precedence.")) +
+                    (canChangePlanner(agent) ? ` ${t("May change Board and calendar.")}` : "")
                   }
                   metadata={[
-                    { label: "Agent", value: agent.name },
-                    { label: "Model", value: agent.model || "Claude Code default" },
-                    { label: "May change without review", value: allowedFolders(agent).join(", ") || "None" },
-                    { label: "Board and calendar", value: canChangePlanner(agent) ? "Can change" : "Can't change" },
-                    { label: "Web", value: agent.web ? "Can use the web" : "No web access" },
-                    { label: "Shell", value: agent.shell ? "Can run shell commands" : "No shell commands" },
-                    ...(schedule?.queued ? [{ label: "Waiting runs", value: schedule.queued }] : []),
+                    { label: t("Agent"), value: agent.name },
+                    { label: t("Model"), value: agent.model || t("Claude Code default") },
+                    { label: t("May change without review"), value: allowedFolders(agent).join(", ") || t("None") },
+                    {
+                      label: t("Board and calendar"),
+                      value: canChangePlanner(agent) ? t("Can change") : t("Can't change"),
+                    },
+                    { label: t("Web"), value: agent.web ? t("Can use the web") : t("No web access") },
+                    { label: t("Shell"), value: agent.shell ? t("Can run shell commands") : t("No shell commands") },
+                    ...(schedule?.queued ? [{ label: t("Waiting runs"), value: schedule.queued }] : []),
                   ]}
                   notice={
                     schedule?.error || agent.run_on_unknown.length ? (
@@ -348,7 +380,7 @@ function WorkflowCatalog({
                     last
                       ? {
                           state: workflowRunState(last, reviews > 0),
-                          when: new Date(last.started * 1000).toLocaleString(),
+                          when: dateTime(new Date(last.started * 1000)),
                           summary: summary(last, reviews),
                           action: (
                             <Button
@@ -356,12 +388,12 @@ function WorkflowCatalog({
                                 if (current()) useUi.getState().openView("run", String(last.id));
                               }}
                             >
-                              Open run log
+                              {t("Open run log")}
                             </Button>
                           ),
                         }
                       : status
-                        ? { when: "Not run yet", summary: "No result recorded yet." }
+                        ? { when: t("Not run yet"), summary: t("No result recorded yet.") }
                         : undefined
                   }
                   actions={
@@ -371,14 +403,14 @@ function WorkflowCatalog({
                         disabled={running || busy || !!schedule?.error || !status}
                         onClick={(event) => void runNow(agent, event.currentTarget)}
                       >
-                        Run now
+                        {t("Run now")}
                       </Button>
                       {!!agent.on.length && (
                         <Button
                           disabled={running || busy || !!schedule?.error || !status}
                           onClick={(event) => testEvent(agent, event.currentTarget)}
                         >
-                          Test trigger…
+                          {t("Test trigger…")}
                         </Button>
                       )}
                       {automatic && (
@@ -388,11 +420,11 @@ function WorkflowCatalog({
                             void act(() => api.tesseraPauseAgent(agent.name, !schedule?.paused), event.currentTarget)
                           }
                         >
-                          {schedule?.paused ? "Resume" : "Pause"}
+                          {schedule?.paused ? t("Resume") : t("Pause")}
                         </Button>
                       )}
                       <IconButton
-                        label={`More actions for ${agent.title}`}
+                        label={t("More actions for {title}", { title: agent.title })}
                         disabled={busy}
                         onClick={(event) => {
                           const opener = event.currentTarget,
@@ -403,7 +435,7 @@ function WorkflowCatalog({
                             bounds.bottom,
                             [
                               {
-                                label: "Edit workflow",
+                                label: t("Edit workflow"),
                                 action: () => {
                                   if (!current()) return;
                                   if (name === agent.name) onEdit?.();
@@ -411,26 +443,26 @@ function WorkflowCatalog({
                                 },
                               },
                               {
-                                label: "Edit agent source",
+                                label: t("Edit agent source"),
                                 action: () => {
                                   if (current())
                                     return act(() => useWorkspace.getState().open(agent.path, { newTab: true }));
                                 },
                               },
                               ...(agent.on.length
-                                ? [{ label: "Test event trigger…", action: () => testEvent(agent, opener) }]
+                                ? [{ label: t("Test event trigger…"), action: () => testEvent(agent, opener) }]
                                 : []),
                               {
-                                label: "Save as ready-made workflow…",
-                                detail: agent.shell ? "Saved with shell commands off" : undefined,
+                                label: t("Save as ready-made workflow…"),
+                                detail: agent.shell ? t("Saved with shell commands off") : undefined,
                                 action: () => saveAsTemplate(agent, opener),
                               },
                               { separator: true, label: "" },
                               {
-                                label: "Delete workflow…",
+                                label: t("Delete workflow…"),
                                 danger: true,
                                 disabled: running,
-                                detail: running ? "Wait for the current run to finish" : undefined,
+                                detail: running ? t("Wait for the current run to finish") : undefined,
                                 action: () => remove(agent, opener),
                               },
                             ],
@@ -449,7 +481,7 @@ function WorkflowCatalog({
         )}
         {!agentsOnly && (
           <p className="mds-hint workflow-list-note">
-            Recent run history appears below. Open a run to inspect its complete result.
+            {t("Recent run history appears below. Open a run to inspect its complete result.")}
           </p>
         )}
       </DesignSystemScope>
@@ -457,13 +489,15 @@ function WorkflowCatalog({
         <DesignSystemScope
           className="workflow-list-recent workflow-status-scope"
           role="region"
-          aria-label="Recent runs"
+          aria-label={t("Recent runs")}
         >
-          <h2>Recent runs</h2>
+          <h2>{t("Recent runs")}</h2>
           {runs.length ? (
             <RunsLedger runs={runs} pending={pending} />
           ) : (
-            <Notice>{status ? "No runs yet." : error ? "Run history could not be loaded." : "Loading runs…"}</Notice>
+            <Notice>
+              {status ? t("No runs yet.") : error ? t("Run history could not be loaded.") : t("Loading runs…")}
+            </Notice>
           )}
         </DesignSystemScope>
       )}

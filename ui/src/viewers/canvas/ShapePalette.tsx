@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import { SHAPES, SHAPE_GROUPS, ShapePreview, type ShapeName } from "../../diagrams/shapes";
 import { ICONS, ICON_NAMES, iconLabel } from "../../diagrams/icons";
 import { STICKERS } from "../../diagrams/stickers";
+import { t } from "../../i18n";
 
 /** Drag data for a shape or icon from the palette onto the canvas. */
 export const SHAPE_DRAG = "application/x-mosaic-shape";
@@ -66,9 +67,9 @@ export function ShapePalette({
   }, [returnFocusRef]);
   const tile = (item: PaletteItem, label: string, picture: React.ReactNode) => (
     <Button
-      key={label}
+      key={JSON.stringify(item)}
       className="palette-tile"
-      title={`${label}: click to add, or drag onto the canvas`}
+      title={t("{label}: click to add, or drag onto the canvas", { label })}
       draggable
       onDragStart={(e) => {
         e.dataTransfer.setData(SHAPE_DRAG, JSON.stringify(item));
@@ -80,7 +81,7 @@ export function ShapePalette({
       <span>{label.replace(/ \(.*\)$/, "")}</span>
     </Button>
   );
-  const title = kind === "stickers" ? "Stickers" : "Shapes and icons";
+  const title = kind === "stickers" ? t("Stickers") : t("Shapes and icons");
   return createPortal(
     // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
     // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
@@ -88,7 +89,7 @@ export function ShapePalette({
       <DesignSystemScope className="canvas-palette" role="dialog" aria-label={title}>
         <header>
           <h3>{title}</h3>
-          <IconButton label={kind === "stickers" ? "Close stickers" : "Close shapes"} onClick={onClose}>
+          <IconButton label={kind === "stickers" ? t("Close stickers") : t("Close shapes")} onClick={onClose}>
             <X />
           </IconButton>
         </header>
@@ -98,14 +99,14 @@ export function ShapePalette({
               {STICKERS.map((s) =>
                 tile(
                   { sticker: s.emoji },
-                  s.name,
+                  t(s.name),
                   <span className="palette-emoji" aria-hidden="true">
                     {s.emoji}
                   </span>,
                 ),
               )}
             </div>
-            <p className="palette-hint">A sticker is a card: double-click it to type any other emoji.</p>
+            <p className="palette-hint">{t("A sticker is a card: double-click it to type any other emoji.")}</p>
           </section>
         ) : (
           <>
@@ -120,7 +121,7 @@ export function ShapePalette({
               </section>
             ))}
             <section>
-              <h4>Icons</h4>
+              <h4>{t("Icons")}</h4>
               <div className="palette-grid">
                 {ICON_NAMES.map((name) => {
                   const Icon = ICONS[name];

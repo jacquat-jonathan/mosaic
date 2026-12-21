@@ -262,7 +262,6 @@ test("a sync that would delete a calendar's events stops, and keeping them is th
   ).toHaveText(["Dentist", "Lunch with Sam", "Trip to Lisbon"]);
   const keep = dialog.getByRole("button", { name: "Keep the events", exact: true });
   await expect(keep).toBeFocused();
-
   await expect(dialog.getByRole("button", { name: "Move 3 events to Trash", exact: true })).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(dialog).toHaveCount(0);

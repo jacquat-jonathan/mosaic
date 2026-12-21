@@ -161,17 +161,17 @@ export function DiagramEdge(props: EdgeProps<DiagramFlowEdge>) {
       />
       <EdgeLabelRenderer>
         {showLabels && typeof label === "string" && label && (
-          <div className={`edge-label nodrag nopan ${labelClass}`} style={labelStyle(labelX, labelY)}>
+          <div className={`edge-label nodrag nopan ${labelClass}`} data-user-content style={labelStyle(labelX, labelY)}>
             {label}
           </div>
         )}
         {showLabels && typeof edge.fromLabel === "string" && edge.fromLabel && (
-          <div className={`edge-end-label ${labelClass}`} style={labelStyle(from.x, from.y)}>
+          <div className={`edge-end-label ${labelClass}`} data-user-content style={labelStyle(from.x, from.y)}>
             {edge.fromLabel}
           </div>
         )}
         {showLabels && typeof edge.toLabel === "string" && edge.toLabel && (
-          <div className={`edge-end-label ${labelClass}`} style={labelStyle(to.x, to.y)}>
+          <div className={`edge-end-label ${labelClass}`} data-user-content style={labelStyle(to.x, to.y)}>
             {edge.toLabel}
           </div>
         )}

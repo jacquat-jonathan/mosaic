@@ -10,6 +10,8 @@ export function registerDraft(path: string, guard: () => Promise<boolean>) {
   };
 }
 export const hasDraft = (path: string) => guards.has(path);
+/** Whether any draft would be asked about before leaving. */
+export const hasDrafts = () => guards.size > 0;
 export async function leaveDraft(path: string | null) {
   if (!path) return true;
   for (const guard of guards.get(path) ?? []) if (!(await guard())) return false;

@@ -2,6 +2,8 @@
 // destinations and workspace views) can live in any section and be dragged freely between sections.
 // Settings is always shown; Send feedback stays pinned to the bottom.
 
+import { msg, t, type MessageKey } from "./i18n";
+
 export const SIDEBAR_ITEMS = ["notes", "find", "ai"] as const;
 export const VIEW_ITEMS = ["board", "todo", "calendar", "graph", "notifications"] as const;
 export const MOVABLE_ITEMS = [...SIDEBAR_ITEMS, ...VIEW_ITEMS] as const;
@@ -25,25 +27,40 @@ export interface RailLayout {
   hidden: RailItem[];
 }
 
-export const RAIL_LABELS: Record<RailItem, string> = {
-  notes: "Files",
-  find: "Find",
-  ai: "AI",
-  board: "Board",
-  todo: "To-do list",
-  calendar: "Calendar",
-  graph: "Graph view",
-  notifications: "Notifications",
-  feedback: "Send feedback",
+/** Shown with `t()`. */
+export const RAIL_LABELS: Record<RailItem, MessageKey> = {
+  notes: msg("Files"),
+  find: msg("Find"),
+  ai: msg("AI"),
+  board: msg("Board"),
+  todo: msg("To-do list"),
+  calendar: msg("Calendar"),
+  graph: msg("Graph view"),
+  notifications: msg("Notifications"),
+  feedback: msg("Send feedback"),
 };
 
 export const DEFAULT_RAIL: RailLayout = {
   sections: [
-    { id: "sidebars", title: "Sidebars", items: [...SIDEBAR_ITEMS] },
-    { id: "views", title: "Views", items: [...VIEW_ITEMS] },
+    { id: "sidebars", title: msg("Sidebars"), items: [...SIDEBAR_ITEMS] },
+    { id: "views", title: msg("Views"), items: [...VIEW_ITEMS] },
   ],
   hidden: [],
 };
+
+/** The titles the default sections are stored with (English, whatever the interface language), and
+ *  the title each shows. Stored titles are never rewritten. */
+const DEFAULT_SECTION_TITLES: Record<string, [stored: string, shown: MessageKey]> = {
+  sidebars: ["Sidebars", msg("Sidebars")],
+  views: ["Views", msg("Views")],
+};
+
+/** The title a section shows. A default section whose stored title is still its default shows the
+ *  default title in the interface's language; any other title is the person's own and shows as it is. */
+export function sectionTitle(section: RailSection): string {
+  const [stored, shown] = DEFAULT_SECTION_TITLES[section.id] ?? [];
+  return shown !== undefined && section.title === stored ? t(shown) : section.title;
+}
 
 const ALL: readonly string[] = [...MOVABLE_ITEMS, ...PINNED_ITEMS];
 
@@ -139,8 +156,8 @@ export function sanitizeRail(raw: unknown): RailLayout {
   if (Array.isArray(r.sidebar) || Array.isArray(r.views)) {
     return {
       sections: [
-        { id: "sidebars", title: "Sidebars", items: orderGroup(r.sidebar, SIDEBAR_ITEMS) },
-        { id: "views", title: "Views", items: orderGroup(r.views, VIEW_ITEMS) },
+        { id: "sidebars", title: msg("Sidebars"), items: orderGroup(r.sidebar, SIDEBAR_ITEMS) },
+        { id: "views", title: msg("Views"), items: orderGroup(r.views, VIEW_ITEMS) },
       ],
       hidden,
     };

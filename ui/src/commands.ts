@@ -41,6 +41,7 @@ import { requestTagRename } from "./state/tagRename";
 import { showReplace } from "./state/replace";
 import { isNoteWindow } from "./noteWindow";
 import { forNoteWindow } from "./noteWindowCommands";
+import { msg, t, tc, type MessageKey } from "./i18n";
 
 /** Turns custom CSS off without deleting it; runs from the menu even on the Welcome screen or under a dialog. */
 export const TURN_OFF_CUSTOM_CSS = "turn-off-custom-css";
@@ -58,7 +59,8 @@ export interface Keys {
 
 export interface Command {
   id: string;
-  label: string;
+  /** English; shown through `t` (the palette also matches the English). */
+  label: MessageKey;
   /** The default shortcut; what applies is `keysFor(command)` (Settings › Shortcuts can change it). */
   keys?: Keys;
   run(): void;
@@ -93,24 +95,33 @@ export function formatKeys(k: Keys): string {
   return `${k.alt ? "⌥" : ""}${k.shift ? "⇧" : ""}${k.meta ? "⌘" : ""}${key}`;
 }
 
-/** Shortcuts macOS and every text field rely on: taking one would break copy, paste or quitting. */
-const RESERVED: { key: string; shift?: boolean; alt?: boolean; what: string }[] = [
-  { key: "C", what: "Copy" },
-  { key: "V", what: "Paste" },
-  { key: "V", shift: true, what: "Paste and Match Style" },
-  { key: "V", shift: true, alt: true, what: "Paste and Match Style" },
-  { key: "X", what: "Cut" },
-  { key: "A", what: "Select All" },
-  { key: "Z", what: "Undo" },
-  { key: "Z", shift: true, what: "Redo" },
-  { key: "Q", what: "Quit" },
-  { key: "H", what: "Hide Mosaic" },
-  { key: "H", alt: true, what: "Hide Others" },
-  { key: "M", what: "Minimize" },
-  { key: "`", what: "switching windows" },
+/**
+ * Shortcuts macOS and every text field rely on: taking one would break copy, paste or quitting. Each
+ * names the Mac's menu command, which the sentence quotes, or says what the shortcut does.
+ */
+const RESERVED: ({ key: string; shift?: boolean; alt?: boolean } & (
+  | { command: MessageKey }
+  | { does: "switch windows" }
+))[] = [
+  { key: "C", command: msg("Copy") },
+  { key: "V", command: msg("Paste") },
+  { key: "V", shift: true, command: msg("Paste and Match Style") },
+  { key: "V", shift: true, alt: true, command: msg("Paste and Match Style") },
+  { key: "X", command: msg("Cut") },
+  { key: "A", command: msg("Select All") },
+  { key: "Z", command: msg("Undo") },
+  { key: "Z", shift: true, command: msg("Redo") },
+  { key: "Q", command: msg("Quit") },
+  { key: "H", command: msg("Hide Mosaic") },
+  { key: "H", alt: true, command: msg("Hide Others") },
+  { key: "M", command: msg("Minimize") },
+  { key: "`", does: "switch windows" },
 ];
 
-/** What macOS uses `keys` for, when it is one of the shortcuts a command must not take. */
+/**
+ * Why `keys` can't be a shortcut, as the sentence Settings shows, when macOS uses it for something
+ * every app relies on; otherwise null.
+ */
 export function reservedBy(keys: Keys): string | null {
   if (!keys.meta) return null;
   // By the character typed, and by the key's place: macOS still pastes with ⌘ and the V key on a
@@ -121,7 +132,16 @@ export function reservedBy(keys: Keys): string | null {
   const hit = RESERVED.find(
     (r) => (r.key === typed || (!latin && r.key === placed)) && !!r.shift === !!keys.shift && !!r.alt === !!keys.alt,
   );
-  return hit?.what ?? null;
+  if (!hit) return null;
+  const shown = formatKeys(keys);
+  return "command" in hit
+    ? t("{keys} is used for “{command}” everywhere on the Mac, so it can't be a shortcut here. Try another.", {
+        keys: shown,
+        command: t(hit.command),
+      })
+    : t("{keys} is used for switching windows everywhere on the Mac, so it can't be a shortcut here. Try another.", {
+        keys: shown,
+      });
 }
 
 export function matches(
@@ -174,26 +194,26 @@ export function resetCommandsForTests() {
 }
 
 const buildCommands = (): Command[] => [
-  { id: "palette", label: "Open command palette", keys: { code: "KeyP", meta: true }, run: () => openPalette() },
+  { id: "palette", label: msg("Open command palette"), keys: { code: "KeyP", meta: true }, run: () => openPalette() },
   {
     id: "switcher",
-    label: "Quick switcher: open a file",
+    label: msg("Quick switcher: open a file"),
     keys: { code: "KeyO", meta: true },
     run: () => useUi.getState().setSwitcher(true),
   },
   {
     id: "search",
-    label: "Search in all files",
+    label: msg("Search in all files"),
     keys: { code: "KeyF", meta: true, shift: true },
     run: () => useUi.getState().showSearch(),
   },
   {
     id: "replace-in-vault",
-    label: "Replace in vault…",
+    label: msg("Replace in vault…"),
     keys: { code: "KeyH", meta: true, shift: true },
     run: () => showReplace(),
   },
-  { id: "new-note", label: "New note", keys: { code: "KeyN", meta: true }, run: () => void newNote(newNoteDir()) },
+  { id: "new-note", label: msg("New note"), keys: { code: "KeyN", meta: true }, run: () => void newNote(newNoteDir()) },
   ...NEW_KINDS.filter((k) => k.ext !== "md").map<Command>((k) => ({
     id: `new-${k.ext}`,
     label: k.label,
@@ -201,31 +221,31 @@ const buildCommands = (): Command[] => [
   })),
   {
     id: "new-folder",
-    label: "New folder",
+    label: msg("New folder"),
     keys: { code: "KeyN", meta: true, shift: true },
     run: () => void useVault.getState().newFolder(activeDir()),
   },
-  { id: "calendar", label: "Open calendar", run: () => openCalendar() },
+  { id: "calendar", label: msg("Open calendar"), run: () => openCalendar() },
   {
     id: "graph",
-    label: "Open graph view",
+    label: msg("Open graph view"),
     run: () => void useWorkspace.getState().open(graphTab(), { newTab: true }),
   },
   {
     id: "local-graph",
-    label: "Open local graph of this note",
+    label: msg("Open local graph of this note"),
     when: hasActive,
     run: () => void useWorkspace.getState().open(graphTab(active()!), { newTab: true }),
   },
   {
     id: "chat",
-    label: "Chat with Claude",
+    label: msg("Chat with Claude"),
     keys: { code: "KeyL", meta: true, shift: true },
     run: () => useUi.getState().showChat(),
   },
   {
     id: "add-property",
-    label: "Add a property to this note",
+    label: msg("Add a property to this note"),
     keys: { code: "Semicolon", meta: true },
     when: () => !!active()?.toLowerCase().endsWith(".md"),
     run: () => {
@@ -235,7 +255,7 @@ const buildCommands = (): Command[] => [
   },
   {
     id: "similar-notes",
-    label: "Find similar notes",
+    label: msg("Find similar notes"),
     when: () => !!active()?.toLowerCase().endsWith(".md"),
     run: () => {
       useUi.setState({ rightPanel: true });
@@ -244,14 +264,14 @@ const buildCommands = (): Command[] => [
   },
   {
     id: "daily-note",
-    label: "Open today's daily note",
+    label: msg("Open today's daily note"),
     when: () => vaultPrefs().daily_notes_enabled,
     keys: { code: "KeyD", meta: true, shift: true },
     run: () => void openDailyNote(),
   },
   {
     id: "quick-capture",
-    label: "Quick capture: add a thought or a task",
+    label: msg("Quick capture: add a thought or a task"),
     keys: { code: "Space", meta: true, shift: true },
     global: true,
     when: () => !!useVault.getState().vault,
@@ -259,33 +279,33 @@ const buildCommands = (): Command[] => [
   },
   {
     id: "export-html",
-    label: "Export current note as HTML",
+    label: msg("Export current note as HTML"),
     when: () => active()?.toLowerCase().endsWith(".md") ?? false,
     run: () => void import("./export/note").then((m) => m.exportNoteHtml(active()!)),
   },
   {
     id: "export-pdf",
-    label: "Export current note as PDF (print)…",
+    label: msg("Export current note as PDF (print)…"),
     keys: { code: "KeyP", meta: true, shift: true },
     when: () => active()?.toLowerCase().endsWith(".md") ?? false,
     run: () => void import("./export/note").then((m) => m.printNote(active()!)),
   },
   {
     id: "copy-confluence",
-    label: "Copy current note for Confluence",
+    label: msg("Copy current note for Confluence"),
     when: () => active()?.toLowerCase().endsWith(".md") ?? false,
     // Not imported on demand: the clipboard write must start during the click or key press.
     run: () => void copyNoteForConfluence(active()!),
   },
   {
     id: "export-confluence",
-    label: "Export current note for Confluence…",
+    label: msg("Export current note for Confluence…"),
     when: () => active()?.toLowerCase().endsWith(".md") ?? false,
     run: () => void exportNoteForConfluence(active()!),
   },
   {
     id: "run-workflow-note",
-    label: "Run workflow on current note…",
+    label: msg("Run workflow on current note…"),
     when: () => {
       const path = active();
       return !!path && !isSpecialTab(path) && kindOf(path) === "markdown";
@@ -294,7 +314,7 @@ const buildCommands = (): Command[] => [
   },
   {
     id: "run-workflow-selection",
-    label: "Run workflow on selected text…",
+    label: msg("Run workflow on selected text…"),
     when: () => !!activeSelection(),
     run: () => {
       const selection = activeSelection();
@@ -303,7 +323,7 @@ const buildCommands = (): Command[] => [
   },
   {
     id: "move-to-new-note",
-    label: "Move selection to new note",
+    label: msg("Move selection to new note"),
     when: () => kindOf(active() ?? "") === "markdown" && !!activeSelection(),
     run: () => {
       const view = noteView(active()!);
@@ -312,7 +332,7 @@ const buildCommands = (): Command[] => [
   },
   {
     id: "add-ai-note",
-    label: "Add note for the AI",
+    label: msg("Add note for the AI"),
     when: () => {
       const path = active();
       const view = path && kindOf(path) === "markdown" ? noteView(path) : null;
@@ -325,68 +345,68 @@ const buildCommands = (): Command[] => [
   },
   {
     id: "file-history",
-    label: "Show file history",
+    label: msg("Show file history"),
     when: hasActive,
     run: () => useUi.getState().openHistory(active()!),
   },
   {
     id: "save",
-    label: "Save current file",
+    label: msg("Save current file"),
     keys: { code: "KeyS", meta: true },
     when: hasActive,
     run: () => void useWorkspace.getState().save(active()!),
   },
   {
     id: "close-tab",
-    label: "Close current tab",
+    label: msg("Close current tab"),
     keys: { code: "KeyW", meta: true },
     when: () => !!useWorkspace.getState().activePath(),
     run: () => useWorkspace.getState().closeTab(useWorkspace.getState().focused, useWorkspace.getState().activePath()!),
   },
   {
     id: "open-in-new-window",
-    label: "Open current file in a new window",
+    label: msg("Open current file in a new window"),
     keys: { code: "KeyO", meta: true, shift: true },
     when: () => canOpenInNewWindow(useWorkspace.getState().activePath()),
     run: () => void moveToNewWindow(useWorkspace.getState().activePath()!),
   },
   {
     id: "pin-tab",
-    label: "Pin / unpin current tab",
+    label: msg("Pin / unpin current tab"),
     when: () => !!useWorkspace.getState().activePath(),
     run: () =>
       useWorkspace.getState().togglePin(useWorkspace.getState().focused, useWorkspace.getState().activePath()!),
   },
   {
     id: "split-right",
-    label: "Split right",
+    label: msg("Split right"),
     keys: { code: "Backslash", meta: true },
     run: () => useWorkspace.getState().split("row"),
   },
   {
     id: "split-down",
-    label: "Split down",
+    label: msg("Split down"),
     keys: { code: "Backslash", meta: true, shift: true },
     run: () => useWorkspace.getState().split("column"),
   },
   {
     id: "toggle-left",
-    label: "Toggle left sidebar",
+    label: msg("Toggle left sidebar"),
     keys: { code: "KeyL", meta: true, alt: true },
     run: () => useUi.getState().toggleLeftSidebar(),
   },
   {
     id: "toggle-right",
-    label: "Toggle right context panel",
+    label: msg("Toggle right context panel"),
     keys: { code: "KeyB", meta: true, alt: true },
     run: () => useUi.getState().toggleRightPanel(),
   },
   // ⌘3 belonged to Plan, which became the Board's own button: it opens the Board, so ⌘4 stays AI.
   ...(
     [
-      ["notes", "Go to Files", 1],
-      ["find", "Go to Find", 2],
-      ["ai", "Go to AI", 4],
+      ["notes", msg("Go to Files"), 1],
+      ["find", msg("Go to Find"), 2],
+      ["ai", msg("Go to AI"), 4],
     ] as const
   ).map(([destination, label, digit]) => ({
     id: `destination-${destination}`,
@@ -394,44 +414,51 @@ const buildCommands = (): Command[] => [
     keys: { code: `Digit${digit}`, meta: true },
     run: () => useUi.getState().selectDestination(destination),
   })),
-  ...[
-    "chats",
-    "agents",
-    "workflows",
-    "runs",
-    "activity",
-    "notifications",
-    "connections",
-    "board",
-    "todo",
-    "tasks",
-    "today",
-    "week",
-    "overdue",
-  ].map((kind) => ({
+  ...(
+    [
+      ["chats", msg("Open chats")],
+      ["agents", msg("Open agents")],
+      ["workflows", msg("Open workflows")],
+      ["runs", msg("Open runs")],
+      ["activity", msg("Open activity")],
+      ["notifications", msg("Open notifications")],
+      ["connections", msg("Open connections")],
+      ["board", msg("Open task board")],
+      ["todo", msg("Open to-do list")],
+      ["tasks", msg("Open tasks")],
+      ["today", msg("Open today")],
+      ["week", msg("Open week")],
+      ["overdue", msg("Open overdue")],
+    ] as const
+  ).map(([kind, label]) => ({
     id: `open-${kind}`,
-    label: kind === "board" ? "Open task board" : kind === "todo" ? "Open to-do list" : `Open ${kind}`,
+    label,
     ...(kind === "board" ? { keys: { code: "Digit3", meta: true } } : {}),
     run: () => (kind === "board" ? showBoard() : useUi.getState().openView(kind)),
   })),
-  { id: "epic-canvas", label: "Open epic as canvas…", run: () => void pickEpicForCanvas() },
-  { id: "create-workflow", label: "Create workflow", run: () => useUi.getState().openView("new-workflow") },
-  { id: "workflow-gallery", label: "Start from a ready-made workflow…", run: openWorkflowGallery },
-  { id: "move-file", label: "Move current file…", when: hasActive, run: () => pickFolderAndMove([active()!]) },
-  { id: "show-files", label: "Show files", run: () => useUi.getState().setSidebarTab("files") },
-  { id: "show-bookmarks", label: "Show bookmarks", run: () => useUi.getState().setSidebarTab("bookmarks") },
-  { id: "show-tags", label: "Show tags", run: () => useUi.getState().setSidebarTab("tags") },
-  { id: "rename-tag", label: "Rename tag…", run: () => requestTagRename() },
+  { id: "epic-canvas", label: msg("Open epic as canvas…"), run: () => void pickEpicForCanvas() },
+  { id: "create-workflow", label: msg("Create workflow"), run: () => useUi.getState().openView("new-workflow") },
+  { id: "workflow-gallery", label: msg("Start from a ready-made workflow…"), run: openWorkflowGallery },
+  { id: "move-file", label: msg("Move current file…"), when: hasActive, run: () => pickFolderAndMove([active()!]) },
+  { id: "show-files", label: msg("Show files"), run: () => useUi.getState().setSidebarTab("files") },
+  { id: "show-bookmarks", label: msg("Show bookmarks"), run: () => useUi.getState().setSidebarTab("bookmarks") },
+  { id: "show-tags", label: msg("Show tags"), run: () => useUi.getState().setSidebarTab("tags") },
+  { id: "rename-tag", label: msg("Rename tag…"), run: () => requestTagRename() },
   {
     id: "bookmark",
-    label: "Bookmark current file / remove bookmark",
+    label: msg("Bookmark current file / remove bookmark"),
     when: hasActive,
     run: () => void useVault.getState().toggleBookmark(active()!),
   },
-  { id: "reveal", label: "Reveal current file in the file tree", when: hasActive, run: () => revealInTree(active()!) },
+  {
+    id: "reveal",
+    label: msg("Reveal current file in the file tree"),
+    when: hasActive,
+    run: () => revealInTree(active()!),
+  },
   {
     id: "rename",
-    label: "Rename current file",
+    label: msg("Rename current file"),
     when: hasActive,
     run: () => {
       revealInTree(active()!);
@@ -440,34 +467,39 @@ const buildCommands = (): Command[] => [
   },
   {
     id: "delete",
-    label: "Move current file to the Trash",
+    label: msg("Move current file to the Trash"),
     when: hasActive,
     run: () => void deletePath(active()!, false),
   },
-  { id: "open-vault", label: "Open another vault…", run: () => void openVaultFolder() },
-  { id: "create-vault", label: "Create new vault…", run: () => void createVault() },
+  { id: "open-vault", label: msg("Open another vault…"), run: () => void openVaultFolder() },
+  { id: "create-vault", label: msg("Create new vault…"), run: () => void createVault() },
   {
     id: "settings",
-    label: "Open settings",
+    label: msg("Open settings"),
     keys: { code: "Comma", meta: true },
     run: () => useUi.getState().openSettings(),
   },
-  { id: "zoom-in", label: "Zoom in", keys: { code: "Equal", meta: true }, run: () => zoom(1) },
-  { id: "zoom-out", label: "Zoom out", keys: { code: "Minus", meta: true }, run: () => zoom(-1) },
-  { id: "zoom-reset", label: "Actual size (reset zoom)", keys: { code: "Digit0", meta: true }, run: () => zoom(0) },
+  { id: "zoom-in", label: msg("Zoom in"), keys: { code: "Equal", meta: true }, run: () => zoom(1) },
+  { id: "zoom-out", label: msg("Zoom out"), keys: { code: "Minus", meta: true }, run: () => zoom(-1) },
+  {
+    id: "zoom-reset",
+    label: msg("Actual size (reset zoom)"),
+    keys: { code: "Digit0", meta: true },
+    run: () => zoom(0),
+  },
   {
     // Also in the View menu, which works however a stylesheet has broken the page (README: Personalize Mosaic).
     id: TURN_OFF_CUSTOM_CSS,
-    label: "Turn off custom CSS",
+    label: msg("Turn off custom CSS"),
     when: () => prefs().customCssEnabled && prefs().customCss.trim() !== "",
     run: () => useSettings.getState().set("customCssEnabled", false),
   },
-  { id: "feature-tour", label: "Show feature tour", run: () => showTour() },
-  { id: "feedback", label: "Send feedback…", run: () => useFeedback.getState().show() },
-  { id: "check-updates", label: "Check for updates", run: () => useUi.getState().openSettings("about") },
-  { id: "release-notes", label: "Show release notes", run: () => showReleaseHistory() },
-  { id: "shortcuts", label: "Show keyboard shortcuts", run: () => useUi.getState().openSettings("shortcuts") },
-  { id: "connect-ai", label: "Connect AI (MCP / CLI)", run: () => useUi.getState().openSettings("ai") },
+  { id: "feature-tour", label: msg("Show feature tour"), run: () => showTour() },
+  { id: "feedback", label: msg("Send feedback…"), run: () => useFeedback.getState().show() },
+  { id: "check-updates", label: msg("Check for updates"), run: () => useUi.getState().openSettings("about") },
+  { id: "release-notes", label: msg("Show release notes"), run: () => showReleaseHistory() },
+  { id: "shortcuts", label: msg("Show keyboard shortcuts"), run: () => useUi.getState().openSettings("shortcuts") },
+  { id: "connect-ai", label: msg("Connect AI (MCP / CLI)"), run: () => useUi.getState().openSettings("ai") },
 ];
 
 /** The shortcut that applies to a command: the user's choice in Settings › Shortcuts, or the default. */
@@ -491,7 +523,7 @@ export function rebind(id: string, keys: Keys | null): { shortcuts: Record<strin
       const k = keysFor(other);
       if (other.id !== id && k && sameKeys(k, keys)) {
         shortcuts[other.id] = null;
-        tookFrom = other.label;
+        tookFrom = t(other.label);
       }
     }
   }
@@ -513,12 +545,12 @@ export function openPalette() {
   if (ui.picker) return ui.closePicker();
   const available = commands().filter((c) => c.id !== "palette" && (c.when?.() ?? true));
   ui.openPicker({
-    placeholder: "Type a command…",
+    placeholder: t("Type a command…"),
     items: available.map((c) => {
       const k = keysFor(c);
-      return { id: c.id, label: c.label, shortcut: k && formatKeys(k) };
+      return { id: c.id, label: t(c.label), english: c.label, shortcut: k && formatKeys(k) };
     }),
-    hint: "↵ run · esc close",
+    hint: tc("keyboard hint", "↵ run · esc close"),
     onPick: (item) =>
       commands()
         .find((c) => c.id === item.id)

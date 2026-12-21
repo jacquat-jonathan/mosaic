@@ -11,6 +11,7 @@ import { useVault } from "./state/vault";
 import { useWorkspace } from "./state/workspace";
 import { sessionGeneration, vaultOperation } from "./state/vaultSession";
 import { baseName, isSameOrInside } from "./paths";
+import { t, tn } from "./i18n";
 
 /** The last deletion that can be undone, in the vault activation it was made in. */
 let last: { operation: number; generation: string; tabs: string[] } | null = null;
@@ -23,10 +24,11 @@ export function resetTrashUndo() {
   copyMentioned = false;
 }
 
-const what = (paths: string[]) =>
-  paths.length === 1
-    ? `“${displayName({ name: baseName(paths[0]), kind: kindOf(paths[0]) })}”`
-    : `${paths.length} items`;
+/** The item's name, for one path. The sentence around it puts it in quotes, so a translation can use its own. */
+const nameOf = (path: string) => displayName({ name: baseName(path), kind: kindOf(path) });
+
+/** Whole sentences, joined the way the messages always were. */
+const sentences = (...parts: (string | null)[]) => parts.filter(Boolean).join(" ");
 
 /** The tabs open on `paths` or inside them, which deleting them closes. */
 export function tabsUnder(paths: string[]): string[] {
@@ -37,10 +39,28 @@ export function tabsUnder(paths: string[]): string[] {
 /** What a move to the Trash left where it was: the item it stopped at, or what changed since an undo. */
 const leftText = (left: FailedLink[]) =>
   left.length === 0
-    ? ""
+    ? null
     : left.length === 1
-      ? ` ${what([left[0].path])} stayed: ${left[0].error}.`
-      : ` ${left.length} items stayed (the first, ${what([left[0].path])}: ${left[0].error}).`;
+      ? t("“{name}” stayed: {error}.", { name: nameOf(left[0].path), error: left[0].error })
+      : tn(
+          left.length,
+          "{count} item stayed (the first, “{name}”: {error}).",
+          "{count} items stayed (the first, “{name}”: {error}).",
+          {
+            name: nameOf(left[0].path),
+            error: left[0].error,
+          },
+        );
+
+/** "Moved … to the Trash." */
+const movedText = (paths: string[], again: boolean) =>
+  paths.length === 1
+    ? again
+      ? t("Moved “{name}” to the Trash again.", { name: nameOf(paths[0]) })
+      : t("Moved “{name}” to the Trash.", { name: nameOf(paths[0]) })
+    : again
+      ? tn(paths.length, "Moved {count} item to the Trash again.", "Moved {count} items to the Trash again.")
+      : tn(paths.length, "Moved {count} item to the Trash.", "Moved {count} items to the Trash.");
 
 /**
  * Says what a deletion moved to the Trash, with Undo when the core kept what it needs. A move that
@@ -50,22 +70,22 @@ const leftText = (left: FailedLink[]) =>
 export function announceTrash(trashed: Trashed, tabs: string[], again = false, left: FailedLink[] = []) {
   if (!trashed.deleted.length) return;
   const stayed = leftText(trashed.failed ? [trashed.failed, ...left] : left);
-  const moved = `Moved ${what(trashed.deleted)} to the Trash${again ? " again" : ""}.`;
+  const moved = movedText(trashed.deleted, again);
   const tone = stayed ? "error" : "info";
   const operation = trashed.operation;
   if (operation === null) {
     last = null;
     useUi.getState().showMessage({
-      text: `${moved} It's too large to undo here; it is in the Trash if you need it back.${stayed}`,
+      text: sentences(moved, t("It's too large to undo here; it is in the Trash if you need it back."), stayed),
       tone,
     });
     return;
   }
   last = { operation, generation: sessionGeneration(), tabs };
   useUi.getState().showMessage({
-    text: `${moved}${stayed}`,
+    text: sentences(moved, stayed),
     tone,
-    action: { label: "Undo", run: () => void undoTrash(operation, tabs) },
+    action: { label: t("Undo"), run: () => void undoTrash(operation, tabs) },
   });
 }
 
@@ -88,15 +108,23 @@ export async function undoTrash(operation: number, tabs: string[]) {
     for (const tab of tabs)
       if (undone.restored.includes(tab)) await useWorkspace.getState().open(tab, { newTab: true });
     if (!current()) return;
-    const back = what(undone.restored.length ? undone.restored : tabs);
-    const copy = copyMentioned ? "" : " The Trash keeps a copy.";
+    const back = undone.restored.length ? undone.restored : tabs;
+    const copy = copyMentioned ? null : t("The Trash keeps a copy.");
     copyMentioned = true;
-    const skipped = undone.skipped.length ? ` ${undone.skipped.length} couldn't be brought back.` : "";
+    const skipped = undone.skipped.length
+      ? tn(undone.skipped.length, "{count} couldn't be brought back.", "{count} couldn't be brought back.")
+      : null;
     const redo = undone.operation;
     useUi.getState().showMessage({
-      text: `Brought back ${back}.${copy}${skipped}`,
+      text: sentences(
+        back.length === 1
+          ? t("Brought back “{name}”.", { name: nameOf(back[0]) })
+          : tn(back.length, "Brought back {count} item.", "Brought back {count} items."),
+        copy,
+        skipped,
+      ),
       tone: skipped && !undone.restored.length ? "error" : "info",
-      action: redo === null ? undefined : { label: "Redo", run: () => void redoTrash(redo) },
+      action: redo === null ? undefined : { label: t("Redo"), run: () => void redoTrash(redo) },
     });
   } catch (cause) {
     if (!current()) return;
@@ -104,8 +132,8 @@ export async function undoTrash(operation: number, tabs: string[]) {
     const taken = code === "already_exists" ? message?.replace(/^already exists: /, "") : undefined;
     useUi.getState().showMessage({
       text: taken
-        ? `Couldn't undo: “${baseName(taken)}” exists again. Rename or move it, then try again.`
-        : `Couldn't undo: ${errorMessage(cause)}`,
+        ? t("Couldn't undo: “{name}” exists again. Rename or move it, then try again.", { name: baseName(taken) })
+        : t("Couldn't undo: {error}", { error: errorMessage(cause) }),
       tone: "error",
     });
   }
@@ -132,9 +160,10 @@ async function redoTrash(operation: number) {
     if (!current()) return;
     if (!redone.restored.length && redone.skipped.length) {
       // Everything changed since it came back: nothing went, and nothing is hidden about why.
-      useUi
-        .getState()
-        .showMessage({ text: `Nothing was moved to the Trash.${leftText(redone.skipped)}`, tone: "error" });
+      useUi.getState().showMessage({
+        text: sentences(t("Nothing was moved to the Trash."), leftText(redone.skipped)),
+        tone: "error",
+      });
       return;
     }
     announceTrash(
@@ -144,6 +173,9 @@ async function redoTrash(operation: number) {
       redone.skipped,
     );
   } catch (cause) {
-    if (current()) useUi.getState().showMessage({ text: `Couldn't redo: ${errorMessage(cause)}`, tone: "error" });
+    if (current())
+      useUi
+        .getState()
+        .showMessage({ text: t("Couldn't redo: {error}", { error: errorMessage(cause) }), tone: "error" });
   }
 }

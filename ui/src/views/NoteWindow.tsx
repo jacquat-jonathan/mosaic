@@ -20,12 +20,13 @@ import { startBookmarkSync, startVaultSync } from "../sync";
 import { FileView } from "../viewers/FileView";
 import { DesignSystemScope } from "./DesignSystemScope";
 import { displayName } from "./FileTree";
-import { HistoryModal } from "./HistoryModal";
+import { HistoryModal } from "./lazyHistoryModal";
 import { NewNoteDialog } from "./NewNoteDialog";
 import { ConfirmDialog, ContextMenu, ErrorToast, PromptDialog } from "./Overlays";
 import { Picker } from "./Picker";
 import { StatusMessage } from "./StatusMessage";
 import "./noteWindow.css";
+import { t, tx } from "../i18n";
 
 export function NoteWindow() {
   /** Null while the note loads; false when there is none to show. */
@@ -97,10 +98,15 @@ export function NoteWindow() {
   return (
     <>
       <div className="shell note-window">
-        <DesignSystemScope as="header" className="note-window-chrome" aria-label="Window title" data-tauri-drag-region>
+        <DesignSystemScope
+          as="header"
+          className="note-window-chrome"
+          aria-label={t("Window title")}
+          data-tauri-drag-region
+        >
           <span className="note-window-title">
-            {dirty && <span className="note-window-unsaved" role="img" aria-label="Unsaved changes" />}
-            <span className="note-window-name">{name || "Mosaic"}</span>
+            {dirty && <span className="note-window-unsaved" role="img" aria-label={t("Unsaved changes")} />}
+            <span className="note-window-name">{name || t("Mosaic")}</span>
           </span>
         </DesignSystemScope>
         <div className="shell-body">
@@ -108,8 +114,9 @@ export function NoteWindow() {
             {offline && (
               <DesignSystemScope className="note-window-notices">
                 <Notice tone="warning" role="alert">
-                  The vault folder is unavailable (disk ejected or folder moved). Unsaved changes are kept in memory;
-                  reconnect from the main window.
+                  {t(
+                    "The vault folder is unavailable (disk ejected or folder moved). Unsaved changes are kept in memory; reconnect from the main window.",
+                  )}
                 </Notice>
               </DesignSystemScope>
             )}
@@ -124,16 +131,21 @@ export function NoteWindow() {
                 {found === false ? (
                   <>
                     <Notice>
-                      <strong>There is no note to show in this window.</strong> Open it again from the main window.
+                      {tx(
+                        "<strong>There is no note to show in this window.</strong> Open it again from the main window.",
+                        {
+                          strong: (text) => <strong>{text}</strong>,
+                        },
+                      )}
                     </Notice>
                     <div className="document-state-actions">
                       <Button variant="secondary" onClick={() => void api.closeNoteWindow(false)}>
-                        Close window
+                        {t("Close window")}
                       </Button>
                     </div>
                   </>
                 ) : (
-                  <Notice>Loading file…</Notice>
+                  <Notice>{t("Loading file…")}</Notice>
                 )}
               </DesignSystemScope>
             )}

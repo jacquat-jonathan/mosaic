@@ -1,6 +1,7 @@
 import { CircleAlert } from "lucide-react";
 import { limitState } from "./boardLimits";
 import "./boardColumnLimit.css";
+import { t } from "../../i18n";
 
 /**
  * A limited Board column's count, in its header in every lane: the column's cards on the whole
@@ -11,12 +12,16 @@ import "./boardColumnLimit.css";
 export function BoardColumnLimit({ count, limit }: { count: number; limit: number }) {
   const state = limitState(count, limit);
   return (
-    <span className="board-column-limit" data-state={state} title={`${count} on the Board, limit ${limit}`}>
+    <span
+      className="board-column-limit"
+      data-state={state}
+      title={t("{count} on the Board, limit {limit}", { count, limit })}
+    >
       {state === "over" && <CircleAlert size={12} aria-hidden="true" />}
       <span className="board-column-limit-count">
         {count} / {limit}
       </span>
-      {state !== "under" && <span>{state === "over" ? "Over limit" : "Full"}</span>}
+      {state !== "under" && <span>{state === "over" ? t("Over limit") : t("Full")}</span>}
     </span>
   );
 }

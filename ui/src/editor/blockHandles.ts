@@ -16,6 +16,7 @@ import { type Block, blockAt, blockRanges, insertionAfter, moveBlock, siblingsOf
 import { editorButton, editorScope } from "./designSystemDom";
 import { textChanges } from "./textDiff";
 import "./editorControls.css";
+import { t } from "../i18n";
 
 const BLOCK_MIME = "application/x-mosaic-block";
 const HIDE_DELAY = 250;
@@ -94,13 +95,13 @@ class BlockHandles {
     this.add = editorButton(document.createElement("button"));
     this.add.classList.add("cm-block-add");
     this.add.textContent = "+";
-    this.add.title = "Add a block below";
-    this.add.setAttribute("aria-label", "Add a block below");
+    this.add.title = t("Add a block below");
+    this.add.setAttribute("aria-label", t("Add a block below"));
     this.handle = editorButton(document.createElement("button"));
     this.handle.classList.add("cm-block-handle");
     this.handle.draggable = true;
-    this.handle.title = "Drag to move. Click to select. Arrow keys move it.";
-    this.handle.setAttribute("aria-label", "Move block");
+    this.handle.title = t("Drag to move. Click to select. Arrow keys move it.");
+    this.handle.setAttribute("aria-label", t("Move block"));
     this.overlay.append(this.add, this.handle);
     this.dropLine = document.createElement("div");
     this.dropLine.className = "cm-block-drop";
@@ -184,7 +185,7 @@ class BlockHandles {
     this.stale = false;
     if (replace) {
       this.current = block;
-      this.handle.setAttribute("aria-label", block.heading ? "Move section" : "Move block");
+      this.handle.setAttribute("aria-label", block.heading ? t("Move section") : t("Move block"));
     }
     this.place();
   }

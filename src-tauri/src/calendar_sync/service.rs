@@ -225,7 +225,16 @@ fn unsendable_counts(planner: &PlannerService) -> HashMap<String, u32> {
 /// [`unsendable_counts`] of what reading the events' sync state gave.
 pub(crate) fn counted(infos: mosaic_core::Result<Vec<EventSyncInfo>>) -> HashMap<String, u32> {
     let mut counts = HashMap::new();
-    for info in infos.unwrap_or_default() {
+    let infos = infos.unwrap_or_else(|_| {
+        // A fixed line only: the error could name the vault's path.
+        if cfg!(debug_assertions) {
+            eprintln!(
+                "mosaic: the events' sync state could not be read; no change counted as unsendable"
+            );
+        }
+        Vec::new()
+    });
+    for info in infos {
         if info.unsendable.is_some() {
             let count: &mut u32 = counts.entry(info.account_id).or_default();
             *count = count.saturating_add(1);

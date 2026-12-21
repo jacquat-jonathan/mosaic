@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { Badge, Button, IconButton, type ButtonProps } from "./components";
+import { msg, t, msgc, tc } from "../i18n";
 
 export type RunState =
   | "ready"
@@ -32,17 +33,17 @@ export type RunState =
   | "stopped"
   | "interrupted";
 const states = {
-  ready: { label: "Ready", icon: Circle },
-  queued: { label: "Waiting", icon: Clock3 },
-  running: { label: "Running", icon: LoaderCircle },
-  paused: { label: "Paused", icon: Pause },
-  completed: { label: "Completed", icon: CheckCircle2 },
-  "needs-review": { label: "Needs review", icon: Eye },
-  failed: { label: "Failed", icon: CircleAlert },
-  skipped: { label: "Skipped", icon: SkipForward },
-  cancelled: { label: "Cancelled", icon: Ban },
-  stopped: { label: "Stopped", icon: Square },
-  interrupted: { label: "Interrupted", icon: CircleAlert },
+  ready: { label: msg("Ready"), icon: Circle },
+  queued: { label: msg("Waiting"), icon: Clock3 },
+  running: { label: msgc("workflow run status", "Running"), icon: LoaderCircle },
+  paused: { label: msgc("workflow run status", "Paused"), icon: Pause },
+  completed: { label: msgc("workflow run status", "Completed"), icon: CheckCircle2 },
+  "needs-review": { label: msg("Needs review"), icon: Eye },
+  failed: { label: msgc("workflow run status", "Failed"), icon: CircleAlert },
+  skipped: { label: msg("Skipped"), icon: SkipForward },
+  cancelled: { label: msg("Cancelled"), icon: Ban },
+  stopped: { label: msg("Stopped"), icon: Square },
+  interrupted: { label: msg("Interrupted"), icon: CircleAlert },
 };
 
 export function StatusLabel({ state }: { state: RunState }) {
@@ -50,7 +51,7 @@ export function StatusLabel({ state }: { state: RunState }) {
   return (
     <span className={`mds-status mds-status--${state}`}>
       <Icon size={15} aria-hidden="true" />
-      {label}
+      {t(label)}
     </span>
   );
 }
@@ -84,7 +85,7 @@ export function WorkflowCard({
 }) {
   const TriggerIcon = trigger.kind === "schedule" ? CalendarClock : trigger.kind === "event" ? Zap : Circle;
   return (
-    <article className="mds-workflow-card" aria-label={title}>
+    <article className="mds-workflow-card" aria-label={title} data-user-content>
       <header>
         <h3>
           {onOpen ? (
@@ -104,11 +105,11 @@ export function WorkflowCard({
       </div>
       <dl className="mds-workflow-scope">
         <div>
-          <dt>Reads</dt>
+          <dt>{t("Reads")}</dt>
           <dd>{input}</dd>
         </div>
         <div>
-          <dt>Produces</dt>
+          <dt>{t("Produces")}</dt>
           <dd>{output}</dd>
         </div>
       </dl>
@@ -120,7 +121,7 @@ export function WorkflowCard({
       {lastRun && (
         <div className="mds-workflow-last-run">
           <div>
-            <span>Latest run</span>
+            <span>{t("Latest run")}</span>
             <span>{lastRun.when}</span>
           </div>
           {lastRun.state && <StatusLabel state={lastRun.state} />}
@@ -129,10 +130,10 @@ export function WorkflowCard({
         </div>
       )}
       <details className="mds-workflow-settings">
-        <summary>Workflow settings</summary>
+        <summary>{t("Workflow settings")}</summary>
         <dl className="mds-metadata">
-          {metadata.map(({ label, value }) => (
-            <div key={label}>
+          {metadata.map(({ label, value }, index) => (
+            <div key={index}>
               <dt>{label}</dt>
               <dd>{value}</dd>
             </div>
@@ -163,7 +164,7 @@ export function RunsTable({
   runs,
   onOpenRun,
   selectedId,
-  label = "Workflow runs preview",
+  label = t("Workflow runs preview"),
 }: {
   runs: readonly RunSummary[];
   onOpenRun(id: string): void;
@@ -175,13 +176,13 @@ export function RunsTable({
       <table className="mds-runs-table" aria-label={label}>
         <thead>
           <tr>
-            <th scope="col">Workflow</th>
-            <th scope="col">Status</th>
+            <th scope="col">{t("Workflow")}</th>
+            <th scope="col">{t("Status")}</th>
             <th scope="col" className="mds-run-started">
-              Started
+              {t("Started")}
             </th>
             <th scope="col" className="mds-run-duration">
-              Duration
+              {t("Duration")}
             </th>
           </tr>
         </thead>
@@ -209,7 +210,9 @@ export function RunsTable({
               </td>
               <td>
                 <StatusLabel state={run.state} />
-                {run.newFailure && <span className="mds-new-failure">New</span>}
+                {run.newFailure && (
+                  <span className="mds-new-failure">{tc("a run failure not seen before", "New")}</span>
+                )}
                 {run.note && <small>{run.note}</small>}
                 <small className="mds-run-mobile">{run.duration}</small>
                 {run.action && <div className="mds-run-action">{run.action}</div>}
@@ -222,7 +225,7 @@ export function RunsTable({
           ))}
         </tbody>
       </table>
-      {!runs.length && <p className="mds-pattern-empty">No runs yet. Run a workflow to see its history here.</p>}
+      {!runs.length && <p className="mds-pattern-empty">{t("No runs yet. Run a workflow to see its history here.")}</p>}
     </div>
   );
 }
@@ -230,7 +233,7 @@ export function RunsTable({
 export function TranscriptMessage({ speaker, children }: { speaker: "user" | "assistant"; children: ReactNode }) {
   return (
     <div className={`mds-message mds-message--${speaker}`}>
-      <span className="mds-message-speaker">{speaker === "user" ? "You" : "Assistant"}</span>
+      <span className="mds-message-speaker">{speaker === "user" ? t("You") : t("Assistant")}</span>
       <div>{children}</div>
     </div>
   );
@@ -267,7 +270,7 @@ export function RunPanel({
   outcome,
   titleAs: Heading = "h3",
   details,
-  logTitle = "Run log",
+  logTitle = t("Run log"),
   transcriptProps,
 }: {
   title: string;
@@ -281,7 +284,7 @@ export function RunPanel({
   transcriptProps?: ComponentPropsWithRef<"div">;
 }) {
   return (
-    <article className="mds-run-panel" aria-label={`Run detail: ${title}`}>
+    <article className="mds-run-panel" aria-label={t("Run detail: {title}", { title })}>
       <header>
         <Heading>{title}</Heading>
         <StatusLabel state={state} />
@@ -310,11 +313,11 @@ export function ChatComposer({
   modelOptions,
   onModelChange,
   canSend = !!value.trim(),
-  messageLabel = "Message",
+  messageLabel = t("Message"),
   textareaProps,
   attachmentContent,
   footerStart,
-  annotation = <Badge>Preview</Badge>,
+  annotation = <Badge>{tc("badge on a feature still being tried", "Preview")}</Badge>,
   sendVariant = "primary",
   stopVariant = "danger",
 }: {
@@ -353,7 +356,7 @@ export function ChatComposer({
             <span className="mds-attachment" key={name}>
               {name}
               {onRemoveAttachment && (
-                <IconButton label={`Remove attachment ${name}`} onClick={() => onRemoveAttachment(name)}>
+                <IconButton label={t("Remove attachment {name}", { name })} onClick={() => onRemoveAttachment(name)}>
                   <X size={12} />
                 </IconButton>
               )}
@@ -362,7 +365,7 @@ export function ChatComposer({
         {onAttach && (
           <Button onClick={onAttach}>
             <Plus />
-            Attach note
+            {t("Attach note")}
           </Button>
         )}
       </div>
@@ -373,7 +376,7 @@ export function ChatComposer({
         id={id}
         className="mds-input"
         rows={3}
-        placeholder="Ask about your notes…"
+        placeholder={t("Ask about your notes…")}
         disabled={busy}
         {...textareaProps}
         value={value}
@@ -384,10 +387,10 @@ export function ChatComposer({
         {annotation}
         {modelOptions && (
           <label className="mds-composer-model">
-            Model{" "}
+            {t("Model")}{" "}
             <select
               className="mds-input"
-              aria-label="Chat model"
+              aria-label={t("Chat model")}
               value={model}
               disabled={busy || !onModelChange}
               onChange={(event) => onModelChange?.(event.target.value)}
@@ -403,11 +406,11 @@ export function ChatComposer({
         {busy ? (
           <Button variant={stopVariant} onClick={onStop} disabled={!onStop}>
             <Square />
-            Stop
+            {t("Stop")}
           </Button>
         ) : (
           <Button type="submit" variant={sendVariant} disabled={!canSend}>
-            Send
+            {t("Send")}
           </Button>
         )}
       </footer>
@@ -447,7 +450,7 @@ export function ChangeRow({
           {actor} · {action} · {time}
         </div>
         <div className="mds-change-path">{path}</div>
-        {stale && <span className="mds-change-stale">File changed since proposal</span>}
+        {stale && <span className="mds-change-stale">{t("File changed since proposal")}</span>}
       </div>
       <div className="mds-change-actions">{children}</div>
       {notice}
@@ -457,7 +460,7 @@ export function ChangeRow({
 
 export function DiffView({
   lines,
-  label = "Proposed changes",
+  label = t("Proposed changes"),
 }: {
   lines: readonly { type: "context" | "add" | "remove"; text: string; control?: ReactNode }[];
   label?: string;

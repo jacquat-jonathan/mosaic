@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { useUi } from "../state/ui";
-import { Picker } from "./Picker";
+import { filterItems, Picker } from "./Picker";
 
 // jsdom has no layout.
 Element.prototype.scrollIntoView = () => {};
@@ -59,4 +59,27 @@ test("a row's Remove button removes it; a search lists matches without headings"
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "" } });
   fireEvent.click(screen.getByRole("button", { name: "Remove Mine" }));
   expect(run).toHaveBeenCalledWith(items[0]);
+});
+
+test("a label shown in another language is found by its English too, and English labels rank as before", () => {
+  const translated = [
+    { id: "new", label: "Nouvelle note", english: "New note" },
+    { id: "open", label: "Ouvrir le calendrier", english: "Open calendar" },
+  ];
+  expect(filterItems(translated, "new note").map((it) => it.id)).toEqual(["new"]);
+  expect(filterItems(translated, "nouvelle").map((it) => it.id)).toEqual(["new"]);
+  const plain = [
+    { id: "note", label: "New note" },
+    { id: "folder", label: "New folder" },
+    { id: "graph", label: "Open graph" },
+  ];
+  const ids = (list: { id: string }[]) => list.map((it) => it.id);
+  expect(
+    ids(
+      filterItems(
+        plain.map((it) => ({ ...it, english: it.label })),
+        "ne",
+      ),
+    ),
+  ).toEqual(ids(filterItems(plain, "ne")));
 });

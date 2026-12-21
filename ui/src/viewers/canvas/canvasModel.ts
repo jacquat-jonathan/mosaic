@@ -7,6 +7,7 @@ import { iconLabel, iconOf } from "../../diagrams/icons";
 import type { DiagramEdgeData } from "./DiagramEdge";
 import { colorOf, isLocked, type CanvasDoc, type CanvasEdge, type CanvasNode, type Side } from "./jsonCanvas";
 import type { PaletteItem } from "./ShapePalette";
+import { t } from "../../i18n";
 
 export const TREE_DRAG = "application/x-mosaic-path";
 const DEFAULT_EDGE_COLOR = "#8a8f9c";
@@ -105,6 +106,8 @@ export function toFlowEdge(e: CanvasEdge, byId: Map<string, CanvasNode>): Edge {
     type: "diagram",
     source: e.fromNode,
     target: e.toNode,
+    // React Flow's own name for a connection, in the interface language.
+    ariaLabel: t("Edge from {source} to {target}", { source: e.fromNode, target: e.toNode }),
     sourceHandle,
     targetHandle,
     label: e.label,

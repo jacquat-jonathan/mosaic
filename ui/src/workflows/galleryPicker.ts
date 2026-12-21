@@ -1,8 +1,9 @@
 import { errorMessage } from "../ipc/types";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
-import { WORKFLOW_GALLERY } from "./gallery";
+import { templateLabel, templateSummary, WORKFLOW_GALLERY } from "./gallery";
 import { listUserTemplates } from "./userTemplates";
+import { t } from "../i18n";
 
 /** Lists the person's own templates ("Yours", saved with "Save as ready-made workflow…") above the
  * built-in ready-made workflows; picking one opens the workflow form filled in from it. */
@@ -11,23 +12,31 @@ export async function openWorkflowGallery() {
   const yours = await listUserTemplates().catch(() => []);
   if (useVault.getState().vault?.root !== root) return;
   useUi.getState().openPicker({
-    title: "Start from a ready-made workflow",
-    placeholder: "Find a ready-made workflow…",
+    title: t("Start from a ready-made workflow"),
+    placeholder: t("Find a ready-made workflow…"),
     items: [
-      ...yours.map((t) => ({ id: t.id, label: t.title, detail: t.description, group: "Yours", removable: true })),
-      ...WORKFLOW_GALLERY.map((t) => ({
-        id: t.id,
-        label: t.title,
-        detail: t.description,
-        group: yours.length ? "Ready-made" : undefined,
+      ...yours.map((template) => ({
+        id: template.id,
+        label: template.title,
+        detail: template.description,
+        group: t("Yours"),
+        removable: true,
+      })),
+      ...WORKFLOW_GALLERY.map((template) => ({
+        id: template.id,
+        label: templateLabel(template),
+        // Typing the English name finds a translated one too.
+        ...(templateLabel(template) === template.title ? {} : { english: template.title }),
+        detail: templateSummary(template),
+        group: yours.length ? t("Ready-made") : undefined,
       })),
     ],
     onPick: (item) => useUi.getState().openView("new-workflow", item.id),
     hint: yours.length
-      ? "Opens the workflow form filled in. Change anything you like before you save it. ⌘⌫ removes one of yours."
-      : "Opens the workflow form filled in. Change anything you like before you save it.",
+      ? t("Opens the workflow form filled in. Change anything you like before you save it. ⌘⌫ removes one of yours.")
+      : t("Opens the workflow form filled in. Change anything you like before you save it."),
     remove: {
-      label: (item) => `Remove “${item.label}” from your ready-made workflows`,
+      label: (item) => t("Remove “{label}” from your ready-made workflows", { label: item.label }),
       run: (item) => void removeUserTemplate(item.id.slice(item.id.indexOf(":") + 1), item.label),
     },
   });
@@ -37,9 +46,9 @@ export async function openWorkflowGallery() {
 async function removeUserTemplate(path: string, title: string) {
   const root = useVault.getState().vault?.root;
   const ok = await useUi.getState().ask({
-    title: `Remove “${title}” from your ready-made workflows?`,
-    body: `Its note (${path}) will be moved to the Trash. Workflows you started from it are kept.`,
-    confirmLabel: "Remove",
+    title: t("Remove “{title}” from your ready-made workflows?", { title }),
+    body: t("Its note ({path}) will be moved to the Trash. Workflows you started from it are kept.", { path }),
+    confirmLabel: t("Remove"),
     danger: true,
   });
   if (useVault.getState().vault?.root !== root) return;

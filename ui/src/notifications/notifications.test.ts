@@ -7,6 +7,8 @@ import {
   type NotificationSnapshot,
 } from "./registry";
 import { registerBuiltInSources } from "./sources";
+// Made-up sources: their labels are not in keys.ts, which only the app's own calls fill.
+import type { MessageKey } from "../i18n";
 
 registerBuiltInSources();
 const now = new Date(2026, 10, 5, 12, 0, 0);
@@ -145,7 +147,7 @@ describe("registry", () => {
     offs.push(
       registerNotificationSource({
         kind: "custom",
-        label: "Custom thing",
+        label: "Custom thing" as MessageKey,
         derive: () => [
           { id: "custom:1", kind: "custom", severity: "info", title: "Hello", at: 1, target: { view: "tasks" } },
         ],
@@ -159,7 +161,7 @@ describe("registry", () => {
     offs.push(
       registerNotificationSource({
         kind: "bad",
-        label: "Bad",
+        label: "Bad" as MessageKey,
         derive: () => {
           throw new Error("nope");
         },
@@ -167,7 +169,7 @@ describe("registry", () => {
     );
     const off = registerNotificationSource({
       kind: "good",
-      label: "Good",
+      label: "Good" as MessageKey,
       derive: () => [{ id: "good:1", kind: "good", severity: "info", title: "ok", at: 1, target: { view: "tasks" } }],
     });
     expect(kinds(snap({ proposals: [proposal({})] }))).toContain("good:1");

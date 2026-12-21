@@ -3,6 +3,7 @@ import { RotateCcw } from "lucide-react";
 import { Button, IconButton, SettingRow, Switch } from "../design-system/components";
 import { DEFAULT_PREFS, useSettings, type Prefs } from "../state/settings";
 import { useUi } from "../state/ui";
+import { t } from "../i18n";
 
 export function AppPreference({
   name,
@@ -51,10 +52,10 @@ export function AppPreference({
             step={step}
             aria-describedby={hint ? `${id}-hint` : undefined}
             value={value}
-            aria-valuetext={`${value} pixels`}
+            aria-valuetext={t("{value} pixels", { value })}
             onChange={(event) => set(name, Number(event.target.value) as never)}
           />
-          <output htmlFor={id}>{value} px</output>
+          <output htmlFor={id}>{t("{value} px", { value })}</output>
         </div>
       ) : (
         <Switch
@@ -65,7 +66,7 @@ export function AppPreference({
           onCheckedChange={(checked) => set(name, checked as never)}
         />
       )}
-      <IconButton label={`Reset ${label}`} onClick={() => set(name, DEFAULT_PREFS[name])}>
+      <IconButton label={t("Reset {label}", { label })} onClick={() => set(name, DEFAULT_PREFS[name])}>
         <RotateCcw aria-hidden="true" />
       </IconButton>
     </SettingRow>
@@ -82,9 +83,11 @@ export function SectionReset({ keys, label }: { keys: (keyof Prefs)[]; label: st
         void useUi
           .getState()
           .ask({
-            title: `Reset ${label}?`,
-            body: "Only this app-wide section returns to its defaults. Vault files, templates, permissions and history are unchanged.",
-            confirmLabel: "Reset section",
+            title: t("Reset {label}?", { label }),
+            body: t(
+              "Only this app-wide section returns to its defaults. Vault files, templates, permissions and history are unchanged.",
+            ),
+            confirmLabel: t("Reset section"),
           })
           .then((accepted) => {
             if (accepted) for (const key of keys) useSettings.getState().set(key, DEFAULT_PREFS[key]);
@@ -92,7 +95,7 @@ export function SectionReset({ keys, label }: { keys: (keyof Prefs)[]; label: st
           });
       }}
     >
-      Reset {label}…
+      {t("Reset {label}…", { label })}
     </Button>
   );
 }

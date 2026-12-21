@@ -31,6 +31,8 @@ export interface MenuItem {
 export interface PickerItem {
   id: string;
   label: string;
+  /** The label in English, when it is shown in another language: typing the English finds it too. */
+  english?: string;
   detail?: string;
   shortcut?: string;
   /** Items of the same group are listed together under this heading while nothing is typed. */
@@ -64,6 +66,10 @@ interface Confirm {
   body: string;
   confirmLabel: string;
   danger?: boolean;
+  /** The label of the button that answers no ("Cancel" when unset). */
+  cancelLabel?: string;
+  /** Focus starts on the no button, so Return keeps what the person has. */
+  cancelByDefault?: boolean;
   resolve(ok: boolean): void;
 }
 

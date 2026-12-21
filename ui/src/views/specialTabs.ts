@@ -1,3 +1,5 @@
+import { msg, t, type MessageKey, msgc } from "../i18n";
+
 // Reserved workspace routes; file paths never contain this prefix.
 export const CALENDAR_TAB = "mosaic:calendar";
 /** The graph of the whole vault, or of the notes around `note`. */
@@ -12,36 +14,37 @@ export function parseView(path: string): { kind: string; id: string } {
     return { kind, id: "" };
   }
 }
-const names: Record<string, string> = {
-  calendar: "Calendar",
-  today: "Today",
-  tasks: "Tasks",
-  board: "Task board",
-  todo: "To-do list",
-  week: "My week",
-  overdue: "Overdue",
-  projects: "Project tasks",
-  search: "Search",
-  query: "Query",
-  chat: "Chat",
-  chats: "Chats",
-  agents: "Agents",
-  workflows: "Workflows",
-  workflow: "Workflow",
-  "new-workflow": "Create workflow",
-  run: "Run",
-  runs: "Runs",
-  activity: "Activity & review",
-  notifications: "Notifications",
-  connections: "Connections",
-  settings: "Settings",
-  planning: "Planning view",
-  graph: "Graph",
+const names: Record<string, MessageKey> = {
+  calendar: msg("Calendar"),
+  today: msg("Today"),
+  tasks: msg("Tasks"),
+  board: msg("Task board"),
+  todo: msg("To-do list"),
+  week: msg("My week"),
+  overdue: msg("Overdue"),
+  projects: msg("Project tasks"),
+  search: msgc("the Search area, as a tab or heading", "Search"),
+  query: msg("Query"),
+  chat: msg("Chat"),
+  chats: msg("Chats"),
+  agents: msg("Agents"),
+  workflows: msg("Workflows"),
+  workflow: msg("Workflow"),
+  "new-workflow": msg("Create workflow"),
+  run: msgc("a workflow run, as a tab name", "Run"),
+  runs: msg("Runs"),
+  activity: msg("Activity & review"),
+  notifications: msg("Notifications"),
+  connections: msg("Connections"),
+  settings: msg("Settings"),
+  planning: msg("Planning view"),
+  graph: msg("Graph"),
 };
 export const specialTabName = (path: string) => {
   const { kind, id } = parseView(path);
-  if (kind === "graph" && id) return `Graph · ${id.split("/").pop()!.replace(/\.md$/, "")}`;
-  return `${names[kind] ?? kind}${id && ["workflow", "run", "planning"].includes(kind) ? ` · ${id}` : ""}`;
+  if (kind === "graph" && id) return t("Graph · {note}", { note: id.split("/").pop()!.replace(/\.md$/, "") });
+  const name = names[kind] ? t(names[kind]) : kind;
+  return `${name}${id && ["workflow", "run", "planning"].includes(kind) ? ` · ${id}` : ""}`;
 };
 export function contextKind(path: string | null): "note" | "chat" | "workflow" | "calendar" | null {
   if (!path) return null;

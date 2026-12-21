@@ -45,7 +45,7 @@ import { editTableSource, tableSource, TableSourceButton } from "./tableSource";
 import { focusTableAtSelection } from "./TableWidget";
 import { parseWidths } from "./tableWidths";
 import { rowPrefix } from "./tableEdit";
-import { CALLOUT_KINDS, parseCalloutHeader } from "../callouts";
+import { CALLOUT_KINDS, parseCalloutHeader, shownDefaultTitle } from "../callouts";
 import { aiNoteText } from "../aiNotes";
 import { AiNoteWidget } from "./aiNotes";
 
@@ -519,8 +519,8 @@ function buildInline(
             const widget = new CalloutMarkerWidget(
               header.kind,
               style.icon,
-              header.defaultTitle,
-              header.title ? "" : header.defaultTitle,
+              shownDefaultTitle(header),
+              header.title ? "" : shownDefaultTitle(header),
             );
             out.push(Decoration.replace({ widget }).range(markerFrom, markerTo));
           }

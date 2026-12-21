@@ -20,7 +20,7 @@ import {
   replaceCommands,
 } from "./mock/commands/all";
 export { bindingCall, mockCommandTable } from "./mock/registry";
-export { mockExternalDelete, mockExternalDirectory, mockHiddenFile } from "./mock/files";
+export { mockExternalDelete, mockExternalDirectory, mockFileText, mockHiddenFile } from "./mock/files";
 export { mockInvoke } from "./mock/invoke";
 export { mockPropose, finishMockRun, mockAgentInvoke } from "./mock/workflows";
 export { resetMock } from "./mock/vault";

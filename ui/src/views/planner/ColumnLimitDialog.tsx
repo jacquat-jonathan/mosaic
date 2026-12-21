@@ -7,6 +7,7 @@ import { sessionGeneration } from "../../state/vaultSession";
 import { DesignSystemScope } from "../DesignSystemScope";
 import { MAX_COLUMN_LIMIT, parseColumnLimit } from "./boardLimits";
 import "./boardColumnLimit.css";
+import { t } from "../../i18n";
 
 /**
  * "Set limit…" on a Board column: the most cards the column is meant to hold, for everyone who opens
@@ -73,8 +74,11 @@ export function ColumnLimitDialog({
     <DesignSystemScope className="column-limit-scope">
       <Dialog
         open
-        title={`Limit for ${title}`}
-        description={`The most cards ${title} is meant to hold, in all epics, for everyone who opens this vault. It holds ${count} now. Moving a card into a full column still works; the column shows it is over its limit.`}
+        title={t("Limit for {title}", { title })}
+        description={t(
+          "The most cards {title} is meant to hold, in all epics, for everyone who opens this vault. It holds {count} now. Moving a card into a full column still works; the column shows it is over its limit.",
+          { title, count },
+        )}
         onClose={onClose}
         dismissible={!busy}
         returnFocusRef={returnFocusRef}
@@ -88,14 +92,14 @@ export function ColumnLimitDialog({
                 disabled={busy}
                 onClick={() => void save(null)}
               >
-                Remove limit
+                {t("Remove limit")}
               </Button>
             )}
             <Button variant="secondary" disabled={busy} onClick={onClose}>
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button variant="primary" disabled={busy} onClick={submit}>
-              {busy ? "Saving…" : "Save"}
+              {busy ? t("Saving…") : t("Save")}
             </Button>
           </>
         }
@@ -112,7 +116,7 @@ export function ColumnLimitDialog({
           {error && <Notice tone="error">{error}</Notice>}
           <TextField
             ref={field}
-            label="Limit"
+            label={t("Limit")}
             type="number"
             inputMode="numeric"
             min={1}
@@ -120,7 +124,7 @@ export function ColumnLimitDialog({
             step={1}
             value={text}
             disabled={busy}
-            hint={`A whole number from 1 to ${MAX_COLUMN_LIMIT}.`}
+            hint={t("A whole number from 1 to {MAX_COLUMN_LIMIT}.", { MAX_COLUMN_LIMIT })}
             error={touched && "error" in parsed ? parsed.error : undefined}
             onChange={(event) => {
               setText(event.target.value);

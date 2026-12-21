@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import type { DayTask } from "../ipc/types";
 import { useWorkspace } from "../state/workspace";
 import { progress } from "./calendar";
+import { t, tc } from "../i18n";
 
 const noteName = (path: string) => (path.split("/").pop() ?? path).replace(/\.md$/i, "");
 export function CalendarTaskList({
@@ -30,12 +31,13 @@ export function CalendarTaskList({
               type="checkbox"
               checked={task.status === "done"}
               disabled={pending || !tickable}
-              aria-label={task.text || "Task"}
+              aria-label={task.text || t("Task")}
+              data-user-content={task.text ? "" : undefined}
               onChange={(event) => onTick(task, event.target.checked)}
             />
             <span className="calendar-task-text">
               {task.status === "moved" && "→ "}
-              {task.text || "(empty task)"}
+              {task.text ? <span data-user-content>{task.text}</span> : tc("task without text", "(empty task)")}
               {item && (
                 <span className="calendar-progress">
                   {" "}
@@ -44,6 +46,7 @@ export function CalendarTaskList({
               )}
               <Button
                 className="calendar-note-link"
+                data-user-content
                 onClick={() => void useWorkspace.getState().open(task.path, { newTab: true })}
               >
                 {noteName(task.path)}

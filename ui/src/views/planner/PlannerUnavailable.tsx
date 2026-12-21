@@ -4,6 +4,8 @@ import { api } from "../../ipc/api";
 import { errorMessage } from "../../ipc/types";
 import { useVault } from "../../state/vault";
 import { useUi } from "../../state/ui";
+import { t } from "../../i18n";
+import { dateTime } from "../../i18n/format";
 
 const recovering = new Set<string>();
 
@@ -22,13 +24,16 @@ export function PlannerUnavailable() {
     try {
       if (restore) {
         const confirmed = await useUi.getState().ask({
-          title: "Restore planner backup?",
-          body: `${
-            failure.backup_at
-              ? `Restore the planner as it was on ${new Date(failure.backup_at).toLocaleString()}? Changes made after that are not in the backup.`
-              : "Restore the last valid planner backup?"
-          } The damaged database will be preserved for recovery. Markdown files will not be changed.`,
-          confirmLabel: "Restore backup",
+          title: t("Restore planner backup?"),
+          body: failure.backup_at
+            ? t(
+                "Restore the planner as it was on {date}? Changes made after that are not in the backup. The damaged database will be preserved for recovery. Markdown files will not be changed.",
+                { date: dateTime(new Date(failure.backup_at)) },
+              )
+            : t(
+                "Restore the last valid planner backup? The damaged database will be preserved for recovery. Markdown files will not be changed.",
+              ),
+          confirmLabel: t("Restore backup"),
           danger: true,
         });
         if (!confirmed || useVault.getState().vault !== vault) return;
@@ -45,14 +50,14 @@ export function PlannerUnavailable() {
   };
   return (
     <Notice tone="warning" role="alert">
-      <span>Planner unavailable. Your notes remain available. {failure.message}</span>
-      {failure.code === "planner_newer_schema" && <span>Open this vault with a newer version of Mosaic.</span>}
+      <span>{t("Planner unavailable. Your notes remain available. {message}", { message: failure.message })}</span>
+      {failure.code === "planner_newer_schema" && <span>{t("Open this vault with a newer version of Mosaic.")}</span>}
       <Button disabled={busy} onClick={() => void recover(false)}>
-        Retry planner
+        {t("Retry planner")}
       </Button>
       {failure.can_restore && (
         <Button disabled={busy} onClick={() => void recover(true)}>
-          Restore planner backup
+          {t("Restore planner backup")}
         </Button>
       )}
       {error && <span>{error}</span>}

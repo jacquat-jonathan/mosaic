@@ -121,8 +121,9 @@ export function findLookbehind(dist, allowances = ALLOWANCES) {
   return problems;
 }
 
-/** Source files only development and test builds may contain: the in-memory mock backend. */
-export const DEV_ONLY_SOURCE = /(^|\/)src\/ipc\/mock(\.ts|\/)/;
+/** Source files only development and test builds may contain: the in-memory mock backend and the
+ *  pseudo-locale (ui/src/i18n/loader.ts loads it only when `import.meta.env.DEV`). */
+export const DEV_ONLY_SOURCE = /(^|\/)src\/(ipc\/mock(\.ts|\/)|i18n\/pseudo\.ts$)/;
 /** The mock vault's path: production code has no reason to hold it. */
 export const DEV_ONLY_TEXT = '/mock/vault';
 

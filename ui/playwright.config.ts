@@ -13,6 +13,8 @@ export default defineConfig({
   use: {
     baseURL: "http://localhost:1440",
     headless: true,
+    // Tests read the interface in English with US formatting, whatever the machine's language.
+    locale: "en-US",
     // CI records only the retry of a failing test instead of every test; local runs have no
     // retries, so they keep recording and retain what fails.
     trace: process.env.CI ? "on-first-retry" : "retain-on-failure",

@@ -216,11 +216,56 @@ test('the folder colour swatches match the --folder-* tokens', () => {
     [...readFileSync(join(src, 'styles/theme.css'), 'utf8').matchAll(/--folder-(\w+):\s*(#[0-9a-f]+);/gi)].map((m) => [m[1], m[2].toLowerCase()]),
   );
   const swatches = Object.fromEntries(
-    [...readFileSync(join(src, 'design-system/components.tsx'), 'utf8').matchAll(/\{ value: "(\w+)", label: "\w+", color: "(#[0-9a-f]+)" \}/gi)].map((m) => [
+    [...readFileSync(join(src, 'design-system/components.tsx'), 'utf8').matchAll(/\{ value: "(\w+)", label: msg\("\w+"\), color: "(#[0-9a-f]+)" \}/gi)].map((m) => [
       m[1],
       m[2].toLowerCase(),
     ]),
   );
   assert.equal(Object.keys(tokens).length, 5);
   assert.deepEqual(swatches, tokens, 'FOLDER_COLOR_OPTIONS in design-system/components.tsx must use the --folder-* values of styles/theme.css');
+});
+
+/**
+ * Dialogs that load when they first open (ui/src/views/lazyDialogs.tsx, lazyHistoryModal.tsx) bring
+ * their stylesheet with them, so it joins the cascade late. Each of its selectors must name a class
+ * that only that dialog renders, or loading the dialog would restyle something already on screen.
+ * `patterns.css` (HistoryModal) is also imported by modules in the first load, so it is already there.
+ */
+const LAZY_DIALOG_STYLES = {
+  'views/FeatureTour.tsx': ['views/featureTour.css'],
+  'views/ReleaseHistory.tsx': ['views/releaseHistory.css'],
+  'views/UpdatePrompt.tsx': ['views/updatePrompt.css'],
+  'views/FeedbackDialog.tsx': ['views/feedbackDialog.css'],
+  'views/HistoryModal.tsx': ['views/historyModal.css'],
+};
+
+test('CSS that loads with a lazy dialog styles only that dialog', () => {
+  const sources = files(src, (name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name)).map((file) => ({
+    file: rel(file).replace(/^src\//, ''),
+    text: readFileSync(file, 'utf8'),
+  }));
+  // A class is used where a line names it next to `class` (className, classList, class=) or a
+  // selector lookup; a command id that happens to match ("feature-tour") is not a use.
+  const usedIn = (name) => {
+    const word = new RegExp(`(?<![\\w-])${name}(?![\\w-])`);
+    return sources
+      .filter(({ text }) => text.split('\n').some((line) => word.test(line) && /class|querySelector|closest\(|matches\(/i.test(line)))
+      .map((s) => s.file);
+  };
+  const problems = [];
+  for (const [dialog, sheets] of Object.entries(LAZY_DIALOG_STYLES)) {
+    for (const sheet of sheets) {
+      for (const { selector } of parseRules(readFileSync(join(src, sheet), 'utf8'))) {
+        if (!selector || selector.startsWith('@')) continue;
+        for (const part of selector.split(',')) {
+          const owned = [...part.matchAll(/\.([\w-]+)/g)].some(([, name]) => {
+            const users = usedIn(name);
+            return users.length > 0 && users.every((file) => file === dialog);
+          });
+          if (!owned) problems.push(`${sheet}: ${part.trim()}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(problems, [], 'each selector needs a class used only by the dialog that loads the stylesheet');
 });

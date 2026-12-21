@@ -9,6 +9,7 @@ import { DesignSystemScope } from "./DesignSystemScope";
 import "../design-system/patterns.css";
 import "./chatPanel.css";
 import "./workflowStatus.css";
+import { t, tc } from "../i18n";
 
 export function ChatContext({ id }: { id: string }) {
   const root = useChat((state) => state.root);
@@ -23,13 +24,13 @@ function Context({ id, root }: { id: string; root: string | null }) {
     <DesignSystemScope
       className="context-content chat-context workflow-status-scope"
       role="group"
-      aria-label="Chat context"
+      aria-label={t("Chat context")}
     >
       {!chat ? (
-        <Notice>Chat unavailable.</Notice>
+        <Notice>{t("Chat unavailable.")}</Notice>
       ) : (
         <>
-          <h3>Attachments</h3>
+          <h3>{t("Attachments")}</h3>
           {chat.attached.length ? (
             chat.attached.map((path) => (
               <Button
@@ -50,33 +51,33 @@ function Context({ id, root }: { id: string; root: string | null }) {
               </Button>
             ))
           ) : (
-            <p className="mds-hint">No attached files.</p>
+            <p className="mds-hint">{t("No attached files.")}</p>
           )}
           {selection && (
             <>
-              <h3>Selection</h3>
+              <h3>{t("Selection")}</h3>
               <blockquote>{selection.text}</blockquote>
             </>
           )}
           <dl className="mds-metadata">
             {[
-              ["Provider", "Claude Code"],
-              ["Model", chat.model || "Default"],
-              ["Session", chat.session || "Not started"],
-              ["Cost", `$${chat.cost.toFixed(2)}`],
-            ].map(([label, value]) => (
-              <div key={label}>
+              [t("Provider"), "Claude Code"],
+              [t("Model"), chat.model || tc("AI model", "Default")],
+              [t("Session"), chat.session || t("Not started")],
+              [t("Cost"), `$${chat.cost.toFixed(2)}`],
+            ].map(([label, value], index) => (
+              <div key={index}>
                 <dt>{label}</dt>
                 <dd>{value}</dd>
               </div>
             ))}
             <div>
-              <dt>Status</dt>
+              <dt>{t("Status")}</dt>
               <dd>
                 {chat.run !== null ? (
                   <StatusLabel state="running" />
                 ) : chat.noMosaic ? (
-                  "Tools disconnected"
+                  t("Tools disconnected")
                 ) : (
                   <StatusLabel state="ready" />
                 )}
@@ -85,7 +86,7 @@ function Context({ id, root }: { id: string; root: string | null }) {
           </dl>
           {last?.kind === "user" && (
             <>
-              <h3>Last message context</h3>
+              <h3>{t("Last message context")}</h3>
               {last.context.map((path) => (
                 <p key={path}>{path}</p>
               ))}

@@ -20,6 +20,7 @@ import { appInBackground, notifyNative } from "../notifications/native";
 import { useAttention } from "./attention";
 import { useReview } from "./review";
 import { vaultStorageKey } from "./vaultStorage";
+import { t } from "../i18n";
 
 registerBuiltInSources();
 
@@ -120,11 +121,11 @@ export const useNotifications = create<NotificationState>((set, get) => {
       const remindAt = storedReminder(new Date(Date.now() + minutes * 60_000));
       if (subject.kind === "task") {
         const task = (await api.plannerTasks()).find((item) => item.id === subject.id);
-        if (!task) throw new Error("This task is no longer on the Board.");
+        if (!task) throw new Error(t("This task is no longer on the Board."));
         await api.setPlannerTaskReminder(task.id, task.revision, remindAt);
       } else {
         const todo = (await api.plannerTodos()).find((item) => item.id === subject.id);
-        if (!todo) throw new Error("This to-do is no longer in the list.");
+        if (!todo) throw new Error(t("This to-do is no longer in the list."));
         await api.setPlannerTodoReminder(todo.id, todo.revision, remindAt);
       }
       await get().refreshTasks();

@@ -12,6 +12,8 @@ import { what, who } from "./history";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "../design-system/patterns.css";
 import "./historyModal.css";
+import { t } from "../i18n";
+import { dateTime } from "../i18n/format";
 
 export function HistoryModal() {
   const spec = useUi((state) => state.history);
@@ -182,14 +184,14 @@ function History({ path, focus, root }: { path: string; focus?: number; root?: s
       <Dialog
         open
         size="wide"
-        title={`History of ${name}`}
+        title={t("History of {name}", { name })}
         description={path}
         onClose={close}
         dismissible={!busy}
         actions={
           <>
             <Button ref={closeButton} disabled={busy} onClick={close}>
-              Close
+              {t("Close")}
             </Button>
             <Button
               ref={restoreButton}
@@ -198,7 +200,7 @@ function History({ path, focus, root }: { path: string; focus?: number; root?: s
               onClick={() => void restore()}
             >
               <RotateCcw aria-hidden="true" />
-              {busy ? "Restoring…" : "Restore this version"}
+              {busy ? t("Restoring…") : t("Restore this version")}
             </Button>
           </>
         }
@@ -207,20 +209,22 @@ function History({ path, focus, root }: { path: string; focus?: number; root?: s
           <Notice tone="error">
             {listError}
             <Button variant="secondary" onClick={() => setRefreshTick((tick) => tick + 1)}>
-              Retry history
+              {t("Retry history")}
             </Button>
           </Notice>
         )}
         {versions === null ? (
-          !listError && <Notice>Loading history…</Notice>
+          !listError && <Notice>{t("Loading history…")}</Notice>
         ) : !versions.length ? (
           <Notice>
-            No versions yet. Mosaic keeps one each time this file is changed by you, the command line or an AI agent.
+            {t(
+              "No versions yet. Mosaic keeps one each time this file is changed by you, the command line or an AI agent.",
+            )}
           </Notice>
         ) : (
           <div className="history-columns">
             {/* biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a11y permanent: an ARIA listbox of versions; a different element would change the list's styling. */}
-            <ul className="history-version-list" role="listbox" aria-label="File versions">
+            <ul className="history-version-list" role="listbox" aria-label={t("File versions")}>
               {versions.map((version) => (
                 <li key={version.id} role="presentation">
                   <Button
@@ -235,10 +239,7 @@ function History({ path, focus, root }: { path: string; focus?: number; root?: s
                     onKeyDown={(event) => move(event, version.id)}
                     onClick={() => selectVersion(version.id)}
                   >
-                    <time
-                      dateTime={new Date(version.time).toISOString()}
-                      title={new Date(version.time).toLocaleString()}
-                    >
+                    <time dateTime={new Date(version.time).toISOString()} title={dateTime(new Date(version.time))}>
                       {ago(version.time)}
                     </time>
                     <strong>{who(version)}</strong>
@@ -247,12 +248,12 @@ function History({ path, focus, root }: { path: string; focus?: number; root?: s
                 </li>
               ))}
             </ul>
-            <div className="history-comparison" aria-label="Version comparison" role="region">
+            <div className="history-comparison" aria-label={t("Version comparison")} role="region">
               {readError && (
                 <Notice tone="error">
                   {readError}
                   <Button variant="secondary" onClick={() => setRefreshTick((tick) => tick + 1)}>
-                    Retry current file
+                    {t("Retry current file")}
                   </Button>
                 </Notice>
               )}
@@ -260,21 +261,21 @@ function History({ path, focus, root }: { path: string; focus?: number; root?: s
                 <Notice tone="error">
                   {contentError}
                   <Button variant="secondary" onClick={() => setContentTick((tick) => tick + 1)}>
-                    Retry version
+                    {t("Retry version")}
                   </Button>
                 </Notice>
               )}
               {chosen && current !== undefined && content !== null && (
                 <p>
                   {current
-                    ? "From this version to the file as it is now: red lines would come back, green lines would go."
-                    : "The file doesn't exist now (it was deleted or moved). Restore brings this version back."}
+                    ? t("From this version to the file as it is now: red lines would come back, green lines would go.")
+                    : t("The file doesn't exist now (it was deleted or moved). Restore brings this version back.")}
                 </p>
               )}
-              {same && <Notice>This version is the same as the file now.</Notice>}
+              {same && <Notice>{t("This version is the same as the file now.")}</Notice>}
               {lines && !same && (
                 <DiffView
-                  label="Version comparison"
+                  label={t("Version comparison")}
                   lines={lines.map((line) => ({
                     type: line.op === "add" ? "add" : line.op === "del" ? "remove" : "context",
                     text: line.text || " ",
@@ -282,18 +283,20 @@ function History({ path, focus, root }: { path: string; focus?: number; root?: s
                 />
               )}
               {chosen && !readError && !contentError && (current === undefined || content === undefined) && (
-                <Notice>Loading comparison…</Notice>
+                <Notice>{t("Loading comparison…")}</Notice>
               )}
-              {chosen && content === null && <Notice>This version has no text content to compare or restore.</Notice>}
+              {chosen && content === null && (
+                <Notice>{t("This version has no text content to compare or restore.")}</Notice>
+              )}
             </div>
           </div>
         )}
-        {restored && <Notice>Version restored. The previous file remains available in history.</Notice>}
+        {restored && <Notice>{t("Version restored. The previous file remains available in history.")}</Notice>}
         {error && (
           <Notice tone="error">
             {error}
             <Button variant="secondary" onClick={() => setRefreshTick((tick) => tick + 1)}>
-              Reload comparison
+              {t("Reload comparison")}
             </Button>
           </Notice>
         )}

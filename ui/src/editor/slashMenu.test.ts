@@ -4,6 +4,7 @@ import type { EditorView } from "@codemirror/view";
 import { CompletionContext, type CompletionSection } from "@codemirror/autocomplete";
 import { markdown } from "@codemirror/lang-markdown";
 import { footnoteEdit, formatDate, formatDateTime, slashCompletion } from "./slashMenu";
+import { install } from "../i18n";
 
 function completion(doc: string, pos = doc.length, readOnly = false) {
   const state = EditorState.create({
@@ -242,4 +243,22 @@ test("Footnote inserts the next free number and its definition at the end, with 
   expect(next.doc.toString()).toBe("Claim[^1] and more [^2]\n\n[^1]: Source\n[^2]: ");
   expect(next.selection.main.head).toBe(next.doc.length);
   expect(edited("Text /", 5).doc.toString()).toBe("Text [^1]\n\n[^1]: ");
+});
+
+test("in another language an option shows its translation and is found by either word, accents included", () => {
+  install({
+    language: "fr",
+    translate: (key) => (key === "Heading 1" ? "Titre 1" : key === "Table" ? "Tableau à deux" : undefined),
+  });
+  try {
+    const result = completion("/")!;
+    const heading = result.options.find((o) => o.displayLabel === "Titre 1")!;
+    expect(heading.label).toBe("Titre 1 Heading 1");
+    expect(result.options.find((o) => o.label === "Divider")?.displayLabel).toBeUndefined();
+    const validFor = result.validFor as RegExp;
+    expect(validFor.test("tableau à")).toBe(true);
+    expect(validFor.test("table")).toBe(true);
+  } finally {
+    install({ language: "en" });
+  }
 });

@@ -7,16 +7,39 @@ import { api } from "../ipc/api";
 import { errorMessage } from "../ipc/types";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./captureWindow.css";
+import { t, tc } from "../i18n";
 
 /** How long "Added to …" shows before the window goes away. */
 export const CONFIRM_MS = 700;
 
+/**
+ * The text not captured yet, kept for this run of the app. Hiding the window keeps it; so does the
+ * reload that changes the interface language (`i18n/listen.ts` reloads quick capture when hidden).
+ */
+export const DRAFT_KEY = "mosaic:capture-draft";
+const readDraft = () => {
+  try {
+    return sessionStorage.getItem(DRAFT_KEY) ?? "";
+  } catch {
+    return "";
+  }
+};
+const keepDraft = (text: string) => {
+  try {
+    if (text) sessionStorage.setItem(DRAFT_KEY, text);
+    else sessionStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // Without storage the draft lives as long as the page, as before.
+  }
+};
+
 export function CaptureWindow({ now = () => new Date() }: { now?: () => Date }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(readDraft);
   const [target, setTarget] = useState<CaptureTarget>(lastTarget);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ tone: "neutral" | "warning" | "error"; text: string } | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => keepDraft(text), [text]);
 
   // The window is only hidden between captures: each time it comes back, the cursor goes to the text.
   useEffect(() => {
@@ -74,8 +97,8 @@ export function CaptureWindow({ now = () => new Date() }: { now?: () => Date }) 
       <textarea
         ref={input}
         className="mds-input capture-text"
-        aria-label="Thought to capture"
-        placeholder={target === "task" ? "New task (first line is the title)" : "Capture a thought…"}
+        aria-label={t("Thought to capture")}
+        placeholder={target === "task" ? t("New task (first line is the title)") : t("Capture a thought…")}
         value={text}
         // Not `disabled`: that would take the focus, and the keys with it, away from the form.
         readOnly={saving}
@@ -85,9 +108,17 @@ export function CaptureWindow({ now = () => new Date() }: { now?: () => Date }) 
         }}
       />
       <div className="capture-footer">
-        <SegmentedControl label="Capture to" value={target} options={CAPTURE_TARGETS} onChange={pick} />
-        <span className="mds-hint capture-keys" title="↵ save · ⇧↵ new line · ⌘1–3 where it goes · esc close">
-          ↵ save · ⌘1–3 where · esc close
+        <SegmentedControl
+          label={t("Capture to")}
+          value={target}
+          options={CAPTURE_TARGETS.map((target) => ({ ...target, label: t(target.label) }))}
+          onChange={pick}
+        />
+        <span
+          className="mds-hint capture-keys"
+          title={tc("keyboard hint", "↵ save · ⇧↵ new line · ⌘1–3 where it goes · esc close")}
+        >
+          {tc("keyboard hint", "↵ save · ⌘1–3 where · esc close")}
         </span>
       </div>
       {notice && <Notice tone={notice.tone}>{notice.text}</Notice>}

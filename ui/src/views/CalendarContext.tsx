@@ -10,6 +10,7 @@ import { openDailyNote } from "../actions";
 import { CalendarTaskList } from "./CalendarTaskList";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./calendarContext.css";
+import { t, tn } from "../i18n";
 
 export function CalendarContext() {
   const dailyNotes = useVaultPreferences((s) => s.value.daily_notes_enabled);
@@ -79,7 +80,7 @@ export function CalendarContext() {
     }
   };
   return (
-    <DesignSystemScope className="calendar-context" role="group" aria-label="Calendar details">
+    <DesignSystemScope className="calendar-context" role="group" aria-label={t("Calendar details")}>
       <h3>{day}</h3>
       {dailyNotes && (
         <Button
@@ -89,7 +90,7 @@ export function CalendarContext() {
             if (current()) void openDailyNote(new Date(`${day}T12:00`), { newTab: true });
           }}
         >
-          Open daily note
+          {t("Open daily note")}
         </Button>
       )}
       {error && (
@@ -103,31 +104,35 @@ export function CalendarContext() {
                 setTick((value) => value + 1);
               }}
             >
-              Retry calendar details
+              {t("Retry calendar details")}
             </Button>
           )}
         </Notice>
       )}
       {!data && !error && (
         <p className="mds-hint" role="status">
-          Loading calendar details…
+          {t("Loading calendar details…")}
         </p>
       )}
       {pending && (
         <p className="mds-hint" role="status">
-          Saving task…
+          {t("Saving task…")}
         </p>
       )}
       {data && (
         <>
           <p className="mds-hint">
-            {data.days[0]?.tasks.filter((task) => task.status === "open").length ?? 0} open tasks
+            {tn(
+              data.days[0]?.tasks.filter((task) => task.status === "open").length ?? 0,
+              "{count} open tasks",
+              "{count} open tasks",
+            )}
           </p>
           <h3 ref={overdue} tabIndex={-1}>
-            Overdue
+            {t("Overdue")}
           </h3>
           <CalendarTaskList tasks={data.overdue} pending={pending} onTick={(task, done) => void toggle(task, done)} />
-          {!data.overdue.length && <p className="mds-hint">No overdue tasks.</p>}
+          {!data.overdue.length && <p className="mds-hint">{t("No overdue tasks.")}</p>}
         </>
       )}
     </DesignSystemScope>

@@ -1,9 +1,10 @@
 import { dayStamp } from "../../daily";
 import type { PlannerEpic, PlannerTask, PlannerTaskStatus, PlannerTodo, PlannerTodoSection } from "../../ipc/types";
-import { PLANNER_STATUSES, type PlannerLifecycle } from "./plannerModel";
+import { type PlannerLifecycle, statusTitle as titleOfStatus } from "./plannerModel";
+import { t, tc } from "../../i18n";
+import { date as formatDate } from "../../i18n/format";
 
-export const statusTitle = (task: PlannerTask) =>
-  PLANNER_STATUSES.find((item) => item.id === task.status)?.title ?? task.status;
+export const statusTitle = (task: PlannerTask) => titleOfStatus(task.status);
 
 export interface Shown {
   title: string;
@@ -27,10 +28,15 @@ export function describeTodo(
 ): Shown {
   if (!todo.task_id) return { title: todo.title, task: null, epic: null, state: null, missing: false };
   const task = tasks.get(todo.task_id);
-  if (!task) return { title: "Task no longer available", task: null, epic: null, state: null, missing: true };
+  if (!task) return { title: t("Task no longer available"), task: null, epic: null, state: null, missing: true };
   const epic = (task.epic_id && epics.get(task.epic_id)) || null;
   const lifecycle = lifecycles.get(task.id) ?? "active";
-  const state = lifecycle === "trash" ? "Deleted" : lifecycle === "archived" ? "Archived" : statusTitle(task);
+  const state =
+    lifecycle === "trash"
+      ? tc("task state", "Deleted")
+      : lifecycle === "archived"
+        ? tc("task state", "Archived")
+        : statusTitle(task);
   return { title: task.title, task, epic, state, missing: false };
 }
 
@@ -38,11 +44,11 @@ export function describeTodo(
 export function dueLabel(date: string, now: Date) {
   const today = dayStamp(now),
     tomorrow = dayStamp(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
-  const day = new Date(`${date}T12:00:00`).toLocaleDateString([], { day: "numeric", month: "short" });
-  if (date < today) return { text: `Overdue · ${day}`, tone: "late" };
-  if (date === today) return { text: "Due today", tone: "soon" };
-  if (date === tomorrow) return { text: "Due tomorrow", tone: "soon" };
-  return { text: `Due ${day}`, tone: undefined };
+  const day = formatDate(new Date(`${date}T12:00:00`), { day: "numeric", month: "short" }, []);
+  if (date < today) return { text: t("Overdue · {day}", { day }), tone: "late" };
+  if (date === today) return { text: t("Due today"), tone: "soon" };
+  if (date === tomorrow) return { text: t("Due tomorrow"), tone: "soon" };
+  return { text: t("Due {day}", { day }), tone: undefined };
 }
 
 /** Where a drop lands relative to the row or section under the pointer. */
@@ -146,12 +152,12 @@ export function pickerEpicOptions(tasks: PlannerTask[], epics: Map<string, Plann
   const entries: PickerEpicOption[] = [];
   for (const [key, count] of counts.entries()) {
     if (key === UNASSIGNED_EPIC) {
-      entries.push({ id: key, title: "Unassigned", color: null, count, position: Number.MAX_SAFE_INTEGER });
+      entries.push({ id: key, title: t("Unassigned"), color: null, count, position: Number.MAX_SAFE_INTEGER });
     } else {
       const epic = epics.get(key);
       entries.push({
         id: key,
-        title: epic?.title ?? "Unassigned",
+        title: epic?.title ?? t("Unassigned"),
         color: epic?.color ?? null,
         count,
         position: epic?.position ?? Number.MAX_SAFE_INTEGER - 1,
@@ -178,7 +184,7 @@ export const pickerMatches = (
   tasks.filter((task) => {
     if (statusFilter !== "all" && task.status !== statusFilter) return false;
     if (!needle) return true;
-    const epicTitle = (task.epic_id && epics.get(task.epic_id)?.title) || "Unassigned";
+    const epicTitle = (task.epic_id && epics.get(task.epic_id)?.title) || t("Unassigned");
     return (
       task.title.toLowerCase().includes(needle) ||
       epicTitle.toLowerCase().includes(needle) ||

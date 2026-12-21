@@ -5,6 +5,7 @@ import { errorMessage, type SimilarNote } from "../ipc/types";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
 import { Badge, Button, Notice } from "../design-system/components";
+import { t, tc } from "../i18n";
 
 /** A request from the "Find similar notes" command: the next Similar notes section shown opens and
  * takes focus. */
@@ -64,25 +65,26 @@ export function SimilarNotes({ path, root, revision }: { path: string; root: str
   }, [open, path, root, revision, tick]);
   const current = () => mounted.current && useVault.getState().vault?.root === root;
   return (
-    <section aria-label="Similar notes" aria-busy={loading}>
+    <section aria-label={t("Similar notes")} aria-busy={loading}>
       <h3>
         <Button ref={toggle} className="section-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-          {open ? "▾" : "▸"} Similar notes {notes && open && <Badge>{notes.length}</Badge>}
+          {open ? "▾" : "▸"} {t("Similar notes")} {notes && open && <Badge>{notes.length}</Badge>}
         </Button>
       </h3>
       {open && loading && !notes && (
         <p className="mds-hint" role="status">
-          Finding similar notes…
+          {t("Finding similar notes…")}
         </p>
       )}
       {open && !loading && notes?.length === 0 && (
-        <p className="mds-hint">No related notes found by links, tags, folder or shared words.</p>
+        <p className="mds-hint">{t("No related notes found by links, tags, folder or shared words.")}</p>
       )}
       {open &&
         notes?.map((note) => (
           <div key={note.path} className="backlink similar-note">
             <Button
               className="detail-link backlink-source"
+              data-user-label
               title={note.path}
               onClick={(event) =>
                 void useWorkspace
@@ -91,11 +93,11 @@ export function SimilarNotes({ path, root, revision }: { path: string; root: str
                   .catch((cause) => current() && setProblem(errorMessage(cause)))
               }
             >
-              {note.title}
+              <span data-user-content>{note.title}</span>
               {note.linked && (
                 <>
                   {" "}
-                  <Badge className="similar-linked">linked</Badge>
+                  <Badge className="similar-linked">{tc("similar note badge", "linked")}</Badge>
                 </>
               )}
             </Button>
@@ -114,7 +116,7 @@ export function SimilarNotes({ path, root, revision }: { path: string; root: str
               setTick((value) => value + 1);
             }}
           >
-            Retry similar notes
+            {t("Retry similar notes")}
           </Button>
         </Notice>
       )}

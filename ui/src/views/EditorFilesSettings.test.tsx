@@ -81,7 +81,7 @@ test("internet defaults save and reset independently of scripts", async () => {
   expect(save).toHaveBeenLastCalledWith({ allow_html_internet: false }, expect.any(String));
 });
 
-const language = () => screen.getByRole("combobox", { name: "Language" }) as HTMLSelectElement;
+const language = () => screen.getByRole("combobox", { name: "Spelling language" }) as HTMLSelectElement;
 const optionNames = () => Array.from(language().options, (o) => o.textContent);
 const GONE = "This Mac's spell checker no longer offers German";
 

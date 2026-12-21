@@ -2,6 +2,7 @@ import { useId, useRef, useState, type CSSProperties, type HTMLAttributes, type 
 import { ChevronDown, ChevronRight, ArrowUp, ArrowDown, Plus, LockKeyhole } from "lucide-react";
 import { Badge, Button, IconButton, MenuButton } from "./components";
 import { dismissOnEscape, useDismissLayer } from "./dismiss";
+import { t } from "../i18n";
 
 type ColorStyle = CSSProperties & { "--mds-planning-color"?: string };
 const colorStyle = (color?: string): ColorStyle => ({ "--mds-planning-color": color ?? "var(--mds-accent)" });
@@ -50,7 +51,7 @@ export function BoardColumn({
     >
       <header>
         <Heading id={id}>{title}</Heading>
-        {countBadge ?? <Badge aria-label={`${count} tasks`}>{count}</Badge>}
+        {countBadge ?? <Badge aria-label={t("{count} tasks", { count })}>{count}</Badge>}
         {actions}
       </header>
       <div className="mds-board-column-body">{children}</div>
@@ -58,7 +59,13 @@ export function BoardColumn({
   );
 }
 
-export function BoardDropIndicator({ label = "Drop task here", active = false }: { label?: string; active?: boolean }) {
+export function BoardDropIndicator({
+  label = t("Drop task here"),
+  active = false,
+}: {
+  label?: string;
+  active?: boolean;
+}) {
   return (
     <div className="mds-board-drop" data-active={active || undefined}>
       {label}
@@ -88,7 +95,7 @@ export function EpicLane({
     <section
       {...dragEvents}
       className="mds-epic-lane"
-      aria-label={`${title} epic`}
+      aria-label={t("{title} epic", { title })}
       draggable={draggable}
       data-dragging={dragging || undefined}
       data-drop-position={dropPosition}
@@ -140,33 +147,41 @@ export function EpicHeader({
   return (
     <header className="mds-epic-header" style={colorStyle(color)}>
       <IconButton
-        label={`${expanded ? "Collapse" : "Expand"} ${title}`}
+        label={expanded ? t("Collapse {title}", { title }) : t("Expand {title}", { title })}
         aria-expanded={expanded}
         onClick={() => onExpandedChange(!expanded)}
       >
         {expanded ? <ChevronDown /> : <ChevronRight />}
       </IconButton>
       <Heading>{title}</Heading>
-      <span className="mds-hint">{count} tasks</span>
+      <span className="mds-hint">{t("{count} tasks", { count })}</span>
       <span className="mds-epic-actions">
         {onCreateTask && (
           <Button
-            aria-label={`Add task to ${title}`}
+            aria-label={t("Add task to {title}", { title })}
             onClick={(event) => {
               event.currentTarget.focus();
               onCreateTask();
             }}
           >
             <Plus aria-hidden="true" />
-            Task
+            {t("Task")}
           </Button>
         )}
         {(onMoveUp || onMoveDown) && (
           <>
-            <IconButton label={`Move ${title} up`} disabled={reorderDisabled || !onMoveUp} onClick={onMoveUp}>
+            <IconButton
+              label={t("Move {title} up", { title })}
+              disabled={reorderDisabled || !onMoveUp}
+              onClick={onMoveUp}
+            >
               <ArrowUp />
             </IconButton>
-            <IconButton label={`Move ${title} down`} disabled={reorderDisabled || !onMoveDown} onClick={onMoveDown}>
+            <IconButton
+              label={t("Move {title} down", { title })}
+              disabled={reorderDisabled || !onMoveDown}
+              onClick={onMoveDown}
+            >
               <ArrowDown />
             </IconButton>
           </>
@@ -261,7 +276,7 @@ export function BoardCard({
 }
 
 export function PlannerExportMenu({
-  label = "Export plan",
+  label = t("Export plan"),
   onExport,
 }: {
   label?: string;
@@ -271,8 +286,8 @@ export function PlannerExportMenu({
     <MenuButton
       label={label}
       items={[
-        { id: "json", label: "JSON export", onSelect: () => onExport("json") },
-        { id: "csv", label: "CSV table", onSelect: () => onExport("csv") },
+        { id: "json", label: t("JSON export"), onSelect: () => onExport("json") },
+        { id: "csv", label: t("CSV table"), onSelect: () => onExport("csv") },
       ]}
     />
   );
@@ -289,7 +304,7 @@ export type CalendarLayer = {
 
 /** A disclosure containing form controls: normal Tab order, Escape and outside dismissal. */
 export function CalendarChooser({
-  label = "Calendars",
+  label = t("Calendars"),
   layers,
   onVisibilityChange,
   actions,
@@ -354,7 +369,7 @@ export function CalendarChooser({
               {layer.readOnly && (
                 <>
                   <LockKeyhole size={14} aria-hidden="true" />
-                  <span className="mds-planning-sr-only">Read only</span>
+                  <span className="mds-planning-sr-only">{t("Read only")}</span>
                 </>
               )}
             </label>
@@ -398,11 +413,11 @@ export function CalendarChip({
       {time && <span className="mds-calendar-chip-time">{time}</span>}
       <strong>{title}</strong>
       <span className="mds-calendar-chip-kind">
-        {kind === "session" ? "Work session" : kind === "due" ? "Due date" : "Event"}
+        {kind === "session" ? t("Work session") : kind === "due" ? t("Due date") : t("Event")}
         {readOnly && (
           <>
             {" "}
-            · <LockKeyhole size={12} aria-hidden="true" /> Read only
+            · <LockKeyhole size={12} aria-hidden="true" /> {t("Read only")}
           </>
         )}
       </span>
@@ -452,7 +467,7 @@ export function CalendarDay({
     <section className="mds-calendar-day" aria-label={label} data-today={today || undefined}>
       <Button
         className="mds-calendar-day-heading"
-        aria-label={`Open ${label}`}
+        aria-label={t("Open {label}", { label })}
         aria-pressed={!!selected}
         aria-current={today ? "date" : undefined}
         onClick={onOpen}
@@ -465,7 +480,7 @@ export function CalendarDay({
 }
 
 export function CalendarSessionMenu({
-  label = "Session actions",
+  label = t("Session actions"),
   onEdit,
   onUnschedule,
   disabled = false,
@@ -479,15 +494,15 @@ export function CalendarSessionMenu({
     <MenuButton
       label={label}
       items={[
-        { id: "edit", label: "Edit work session", disabled, onSelect: onEdit },
-        { id: "unschedule", label: "Unschedule session", danger: true, disabled, onSelect: onUnschedule },
+        { id: "edit", label: t("Edit work session"), disabled, onSelect: onEdit },
+        { id: "unschedule", label: t("Unschedule session"), danger: true, disabled, onSelect: onUnschedule },
       ]}
     />
   );
 }
 
 export function TaskTray({
-  title = "Open tasks",
+  title: named,
   count,
   collapsed,
   onCollapsedChange,
@@ -502,11 +517,21 @@ export function TaskTray({
   children: ReactNode;
 }) {
   const id = useId();
+  const title = named ?? t("Open tasks");
+  // The default title's own words; a given title is lower-cased into the sentence.
+  const toggle =
+    named === undefined
+      ? collapsed
+        ? t("Show open tasks")
+        : t("Hide open tasks")
+      : collapsed
+        ? t("Show {title}", { title: named.toLowerCase() })
+        : t("Hide {title}", { title: named.toLowerCase() });
   return (
     <aside className="mds-task-tray" aria-label={title}>
       <header>
         <IconButton
-          label={`${collapsed ? "Show" : "Hide"} ${title.toLowerCase()}`}
+          label={toggle}
           aria-expanded={!collapsed}
           aria-controls={!collapsed ? id : undefined}
           onClick={() => onCollapsedChange(!collapsed)}
@@ -562,7 +587,12 @@ export function TaskTrayItem({
   onSchedule(): void;
 }) {
   return (
-    <Button className="mds-task-tray-item" aria-label={`Schedule ${title}`} disabled={disabled} onClick={onSchedule}>
+    <Button
+      className="mds-task-tray-item"
+      aria-label={t("Schedule {title}", { title })}
+      disabled={disabled}
+      onClick={onSchedule}
+    >
       <strong>{title}</strong>
       {metadata && <span className="mds-planning-meta">{metadata}</span>}
     </Button>

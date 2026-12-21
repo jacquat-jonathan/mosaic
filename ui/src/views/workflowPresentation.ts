@@ -1,6 +1,7 @@
 import type { RunState } from "../design-system/patterns";
 import type { Agent, AgentRun, Proposal } from "../ipc/types";
 import { parentOf } from "../paths";
+import { t, tc, tn } from "../i18n";
 
 export function pendingForRun(run: AgentRun | undefined, pending: Proposal[]) {
   if (!run) return [];
@@ -20,39 +21,43 @@ export function latestRun(runs: AgentRun[], agent: string): AgentRun | undefined
 export function runState(run: AgentRun, needsReview = false) {
   switch (run.status) {
     case "queued":
-      return "Waiting";
+      return t("Waiting");
     case "running":
-      return "Running";
+      return t("Running");
     case "failed":
-      return "Failed";
+      return t("Failed");
     case "skipped":
-      return "Skipped";
+      return t("Skipped");
     case "cancelled":
-      return "Cancelled";
+      return t("Cancelled");
     case "stopped":
-      return "Stopped";
+      return t("Stopped");
     case "interrupted":
-      return "Interrupted";
+      return t("Interrupted");
     default:
-      return needsReview ? "Needs review" : "Completed";
+      return needsReview ? t("Needs review") : t("Completed");
   }
 }
 export function runDuration(run: AgentRun) {
-  if (run.status === "running") return "In progress";
-  if (run.status === "queued") return "Waiting";
+  if (run.status === "running") return t("In progress");
+  if (run.status === "queued") return t("Waiting");
   // A cancelled run never ran: its times only tell how long it waited.
   if (run.status === "cancelled" || run.finished === null) return "—";
   const seconds = Math.max(0, Math.round(run.finished - run.started));
-  if (seconds < 60) return `${seconds}s`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-  return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+  if (seconds < 60) return tc("duration", "{seconds}s", { seconds });
+  if (seconds < 3600)
+    return tc("duration", "{minutes}m {seconds}s", { minutes: Math.floor(seconds / 60), seconds: seconds % 60 });
+  return tc("duration", "{hours}h {minutes}m", {
+    hours: Math.floor(seconds / 3600),
+    minutes: Math.floor((seconds % 3600) / 60),
+  });
 }
 /** The run's error or output, or what its state says when it has neither. */
 export function runResult(run: AgentRun, otherwise: string) {
   if (run.error || run.answer) return run.error || run.answer;
-  if (run.status === "queued") return "Waiting to start…";
-  if (run.status === "running") return "Waiting for output…";
-  if (run.status === "cancelled") return "Cancelled before it started.";
+  if (run.status === "queued") return t("Waiting to start…");
+  if (run.status === "running") return t("Waiting for output…");
+  if (run.status === "cancelled") return t("Cancelled before it started.");
   return otherwise;
 }
 
@@ -62,7 +67,7 @@ export const matchesEventFolder = (path: string, folder: string) =>
   path.toLowerCase().endsWith(".md") && (!folder || path.startsWith(`${folder}/`));
 export function workflowTrigger(agent: Agent) {
   const triggers = [...(agent.schedule ? [agent.schedule] : []), ...(agent.on ?? [])];
-  return triggers.length ? triggers.join(" · ") : "Manual";
+  return triggers.length ? triggers.join(" · ") : tc("run trigger", "Manual");
 }
 export const workflowDeleteTarget = (agent: Agent) => (agent.skill_folder ? parentOf(agent.path) : agent.path);
 
@@ -119,5 +124,10 @@ export const RUN_ON_KINDS = ["note", "selection", "task"] as const;
 
 /** A warning for `run-on` values Mosaic doesn't know. It never stops a workflow from running. */
 export function unknownRunOnMessage(values: string[]): string {
-  return `Unknown "run-on" ${values.length === 1 ? "value" : "values"}: ${values.join(", ")}. The rest of this workflow still works.`;
+  return tn(
+    values.length,
+    'Unknown "run-on" value: {values}. The rest of this workflow still works.',
+    'Unknown "run-on" values: {values}. The rest of this workflow still works.',
+    { values: values.join(", ") },
+  );
 }

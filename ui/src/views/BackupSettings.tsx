@@ -3,6 +3,7 @@ import { Button, Dialog, Notice, SettingRow, SettingsGroup, Switch, TextField } 
 import { api } from "../ipc/api";
 import { errorMessage, type BackupCreated } from "../ipc/types";
 import "./backupSettings.css";
+import { t, tn, tx } from "../i18n";
 
 /** The shortest passphrase a new encrypted backup takes; the backend refuses a shorter one too. */
 export const MIN_PASSPHRASE_CHARS = 12;
@@ -22,22 +23,28 @@ export function BackupSettings({ vaultName, disabled }: { vaultName: string; dis
   const [made, setMade] = useState<BackupCreated | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
   return (
-    <SettingsGroup title="Backup" description="This vault · A recovery copy to keep somewhere else">
+    <SettingsGroup title={t("Backup")} description={t("This vault · A recovery copy to keep somewhere else")}>
       <SettingRow
-        label="Back up this vault"
-        hint="Saves the notes, attachments and planner outside the vault, optionally encrypted with a passphrase. Restoring makes a new vault: run “mosaic backup restore” in a terminal."
+        label={t("Back up this vault")}
+        hint={t(
+          "Saves the notes, attachments and planner outside the vault, optionally encrypted with a passphrase. Restoring makes a new vault: run “mosaic backup restore” in a terminal.",
+        )}
       >
         <Button ref={opener} variant="secondary" disabled={disabled} onClick={() => setOpen(true)}>
-          Back up…
+          {t("Back up…")}
         </Button>
       </SettingRow>
       {made && (
         <Notice>
-          <strong>{made.encrypted ? "Encrypted backup saved." : "Backup saved."}</strong>{" "}
-          {made.files === 1 ? "1 file" : `${made.files} files`} in <span className="backup-path">{made.path}</span>.
+          <strong>{made.encrypted ? t("Encrypted backup saved.") : t("Backup saved.")}</strong>{" "}
+          {tx(
+            "{files} in <span>{path}</span>.",
+            { span: (text) => <span className="backup-path">{text}</span> },
+            { files: tn(made.files, "1 file", "{count} files"), path: made.path },
+          )}{" "}
           {made.encrypted
-            ? " Keep the passphrase: without it nobody can open this backup."
-            : " It is not encrypted: protect it like the notes themselves."}
+            ? t("Keep the passphrase: without it nobody can open this backup.")
+            : t("It is not encrypted: protect it like the notes themselves.")}
         </Notice>
       )}
       {open && (
@@ -104,7 +111,7 @@ export function BackupDialog({
       return;
     }
     setBusy(true);
-    setProgress("Choose where to save the backup.");
+    setProgress(t("Choose where to save the backup."));
     try {
       // The host shows the save dialog and keeps the answer: this page gets a token for it, good for
       // one backup. Cancelling the dialog keeps what was typed.
@@ -114,8 +121,8 @@ export function BackupDialog({
       forget();
       setProgress(
         secret === null
-          ? "Backing up… Keep this window open until it is done."
-          : "Encrypting and backing up… Keep this window open until it is done.",
+          ? t("Backing up… Keep this window open until it is done.")
+          : t("Encrypting and backing up… Keep this window open until it is done."),
       );
       onMade(await api.createBackup(destination.token, includePrivate, secret));
     } catch (reason) {
@@ -142,8 +149,8 @@ export function BackupDialog({
   return (
     <Dialog
       open
-      title="Back up this vault"
-      description={`Saves a copy of ${vaultName} to a place you choose. Nothing in the vault changes.`}
+      title={t("Back up this vault")}
+      description={t("Saves a copy of {vaultName} to a place you choose. Nothing in the vault changes.", { vaultName })}
       size="wide"
       dismissible={!busy}
       returnFocusRef={returnFocusRef}
@@ -151,10 +158,10 @@ export function BackupDialog({
       actions={
         <>
           <Button onClick={close} disabled={busy}>
-            Cancel
+            {t("Cancel")}
           </Button>
           <Button variant="primary" type="submit" form={formId} disabled={busy}>
-            {busy ? "Backing up…" : "Choose where to save…"}
+            {busy ? t("Backing up…") : t("Choose where to save…")}
           </Button>
         </>
       }
@@ -169,14 +176,16 @@ export function BackupDialog({
         }}
       >
         <SettingRow
-          label="Include private state"
-          hint="Undo history and proposals, bookmarks, folder rules for AI, workflow runs and this vault's settings. Leave off for a copy of the notes and planner only."
+          label={t("Include private state")}
+          hint={t(
+            "Undo history and proposals, bookmarks, folder rules for AI, workflow runs and this vault's settings. Leave off for a copy of the notes and planner only.",
+          )}
           controlId={privateId}
           hintId={`${privateId}-hint`}
         >
           <Switch
             id={privateId}
-            label="Include private state"
+            label={t("Include private state")}
             aria-describedby={`${privateId}-hint`}
             checked={includePrivate}
             disabled={busy}
@@ -184,14 +193,16 @@ export function BackupDialog({
           />
         </SettingRow>
         <SettingRow
-          label="Encrypt with a passphrase"
-          hint="One file that only the passphrase opens. Without encryption the backup is a folder that anyone who can reach it can read."
+          label={t("Encrypt with a passphrase")}
+          hint={t(
+            "One file that only the passphrase opens. Without encryption the backup is a folder that anyone who can reach it can read.",
+          )}
           controlId={encryptId}
           hintId={`${encryptId}-hint`}
         >
           <Switch
             id={encryptId}
-            label="Encrypt with a passphrase"
+            label={t("Encrypt with a passphrase")}
             aria-describedby={`${encryptId}-hint`}
             checked={encrypt}
             disabled={busy}
@@ -204,25 +215,32 @@ export function BackupDialog({
         {encrypt && (
           <div className="backup-passphrase">
             <Notice tone="warning">
-              <strong>There is no way to recover this backup if you lose the passphrase.</strong> Mosaic doesn’t keep it
-              and can’t reset it. Store it somewhere safe, such as a password manager.
+              {tx(
+                "<strong>There is no way to recover this backup if you lose the passphrase.</strong> Mosaic doesn’t keep it and can’t reset it. Store it somewhere safe, such as a password manager.",
+                { strong: (text) => <strong>{text}</strong> },
+              )}
             </Notice>
             <TextField
               {...fieldProps}
               ref={passphraseInput}
-              label="Passphrase"
+              label={t("Passphrase")}
               value={passphrase}
-              hint={`At least ${MIN_PASSPHRASE_CHARS} characters. Length is what counts: a few unrelated words work well.`}
+              hint={t(
+                "At least {MIN_PASSPHRASE_CHARS} characters. Length is what counts: a few unrelated words work well.",
+                { MIN_PASSPHRASE_CHARS },
+              )}
               error={
-                checked && tooShort ? `Use at least ${MIN_PASSPHRASE_CHARS} characters for the passphrase.` : undefined
+                checked && tooShort
+                  ? t("Use at least {MIN_PASSPHRASE_CHARS} characters for the passphrase.", { MIN_PASSPHRASE_CHARS })
+                  : undefined
               }
               onChange={(event) => setPassphrase(event.target.value)}
             />
             <TextField
               {...fieldProps}
-              label="Repeat passphrase"
+              label={t("Repeat passphrase")}
               value={repeat}
-              error={checked && !tooShort && differs ? "The two passphrases differ." : undefined}
+              error={checked && !tooShort && differs ? t("The two passphrases differ.") : undefined}
               onChange={(event) => setRepeat(event.target.value)}
             />
             <Button
@@ -231,7 +249,7 @@ export function BackupDialog({
               disabled={busy}
               onClick={() => setShown((value) => !value)}
             >
-              {shown ? "Hide passphrase" : "Show passphrase"}
+              {shown ? t("Hide passphrase") : t("Show passphrase")}
             </Button>
           </div>
         )}

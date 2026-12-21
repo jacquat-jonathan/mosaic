@@ -1,6 +1,6 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import shared from "../../fixtures/daily-notes.json";
-import { dailyDate, dailyPath, dayStamp, fillTemplate } from "./daily";
+import { dailyDate, dailyPath, dayStamp, ensureDailyNote, fillTemplate } from "./daily";
 
 const day = new Date(2026, 9, 2, 9, 5);
 
@@ -24,4 +24,15 @@ test("templates get the date, weekday and time", () => {
   expect(fillTemplate("# {{title}}\n{{weekday}} at {{ time }}\n{{unknown}}", day)).toBe(
     "# 2026-10-02\nFriday at 09:05\n{{unknown}}",
   );
+});
+
+test("a daily note template that isn't there is reported, quoted, and the note starts empty", async () => {
+  const warn = vi.fn();
+  const path = await ensureDailyNote(new Date(2031, 0, 15, 12), {
+    prefs: { daily_folder: "Daily", daily_template: "Templates/Gone", daily_format: "YYYY-MM-DD" },
+    entries: [],
+    warn,
+  });
+  expect(path).toBe("Daily/2031-01-15.md");
+  expect(warn).toHaveBeenCalledWith("The daily note template “Templates/Gone” wasn't found; the note starts empty.");
 });

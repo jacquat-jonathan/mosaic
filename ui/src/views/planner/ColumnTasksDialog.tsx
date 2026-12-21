@@ -2,6 +2,7 @@ import { useRef, useState, type RefObject } from "react";
 import { Button, Dialog } from "../../design-system/components";
 import type { PlannerTask } from "../../ipc/types";
 import { DesignSystemScope } from "../DesignSystemScope";
+import { t, tn } from "../../i18n";
 
 /** One bulk action offered for the tasks picked in a board column. */
 export type ColumnTaskAction = {
@@ -12,19 +13,17 @@ export type ColumnTaskAction = {
   run(tasks: PlannerTask[]): Promise<void>;
 };
 
-const plural = (count: number) => `${count} task${count === 1 ? "" : "s"}`;
-
 /** Put the picked tasks in the to-do list; tasks already there are skipped. */
 export const addToTodoAction = (run: ColumnTaskAction["run"]): ColumnTaskAction => ({
   id: "todo",
-  label: (count) => `Add ${plural(count)} to to-do list`,
+  label: (count) => tn(count, "Add {count} task to to-do list", "Add {count} tasks to to-do list"),
   run,
 });
 
 /** The default bulk action: archive the picked tasks and leave their epic as it is. */
 export const archiveAction = (run: ColumnTaskAction["run"]): ColumnTaskAction => ({
   id: "archive",
-  label: (count) => `Archive ${plural(count)}`,
+  label: (count) => tn(count, "Archive {count} task", "Archive {count} tasks"),
   primary: true,
   run,
 });
@@ -72,7 +71,7 @@ export function ColumnTasksDialog({
       <Dialog
         open
         title={title}
-        description="Pick the tasks to act on. Archiving takes subtasks along and leaves the epic as it is."
+        description={t("Pick the tasks to act on. Archiving takes subtasks along and leaves the epic as it is.")}
         onClose={onClose}
         dismissible={!busy}
         returnFocusRef={returnFocusRef}
@@ -80,7 +79,7 @@ export function ColumnTasksDialog({
         actions={
           <>
             <Button variant="secondary" disabled={busy} onClick={onClose}>
-              Cancel
+              {t("Cancel")}
             </Button>
             {actions.map((action) => (
               <Button
@@ -95,19 +94,21 @@ export function ColumnTasksDialog({
           </>
         }
       >
-        <div className="column-tasks-select" role="group" aria-label="Selection">
+        <div className="column-tasks-select" role="group" aria-label={t("Selection")}>
           <Button
             ref={first}
             disabled={busy || picked.size === tasks.length}
             onClick={() => setPicked(new Set(tasks.map((task) => task.id)))}
           >
-            Select all
+            {t("Select all")}
           </Button>
           <Button disabled={busy || !picked.size} onClick={() => setPicked(new Set())}>
-            Select none
+            {t("Select none")}
           </Button>
           <span role="status">
-            {chosen.length} of {plural(tasks.length)} selected
+            {tn(tasks.length, "{chosen} of {count} task selected", "{chosen} of {count} tasks selected", {
+              chosen: chosen.length,
+            })}
           </span>
         </div>
         <ul className="column-tasks-list">

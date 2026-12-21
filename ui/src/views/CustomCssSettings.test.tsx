@@ -70,6 +70,16 @@ test("text over the cap is kept in the editor but not saved", () => {
   expect(screen.getByText(/Longer than 200 KB/)).toBeTruthy();
 });
 
+test("the size hint counts bytes, then kilobytes with one decimal", () => {
+  useSettings.getState().set("customCss", "a");
+  const { unmount } = render(<CustomCssSettings />);
+  expect(screen.getByText("1 byte of 200 KB")).toBeTruthy();
+  unmount();
+  useSettings.getState().set("customCss", "x".repeat(1536));
+  render(<CustomCssSettings />);
+  expect(screen.getByText("1.5 KB of 200 KB")).toBeTruthy();
+});
+
 test("a change made elsewhere shows in the editor", () => {
   render(<CustomCssSettings />);
   act(() => useSettings.getState().set("customCss", "c { color: green; }"));

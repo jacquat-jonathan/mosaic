@@ -17,6 +17,7 @@ import { useChat } from "../state/chat";
 import { IconButton } from "../design-system/components";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "./workspaceChrome.css";
+import { t } from "../i18n";
 
 const TAB_DRAG = "application/x-mosaic-tab";
 
@@ -47,13 +48,16 @@ function Divider({ index, direction }: { index: number; direction: "row" | "colu
     <DesignSystemScope
       className="pane-divider"
       role="separator"
-      aria-label="Resize workspace panes"
+      aria-label={t("Resize workspace panes")}
       aria-orientation={direction === "row" ? "vertical" : "horizontal"}
       aria-valuemin={10}
       aria-valuemax={Math.round(((before + after) / total) * 100 - 10)}
       aria-valuenow={Math.round((before / total) * 100)}
-      aria-valuetext={`Pane ${index + 1}: ${Math.round((before / total) * 100)}% of workspace`}
-      title="Drag or use arrow keys to resize · Enter to balance adjacent panes"
+      aria-valuetext={t("Pane {pane}: {percent}% of workspace", {
+        pane: index + 1,
+        percent: Math.round((before / total) * 100),
+      })}
+      title={t("Drag or use arrow keys to resize · Enter to balance adjacent panes")}
       tabIndex={0}
       onKeyDown={(event) => {
         const backwards = direction === "row" ? "ArrowLeft" : "ArrowUp";
@@ -160,7 +164,7 @@ function PaneView({ pane, topLeft, topRight }: { pane: Pane; topLeft: boolean; t
     <section
       className={`pane ${focused && multi ? "focused" : ""} ${dropping ? "drop" : ""} ${topLeft ? "top-left" : ""}`}
       style={{ flexGrow: pane.size ?? 1 }}
-      aria-label="Workspace pane"
+      aria-label={t("Workspace pane")}
       data-focus-region
       tabIndex={-1}
       onFocusCapture={() => useWorkspace.getState().focus(pane.id)}
@@ -178,14 +182,14 @@ function PaneView({ pane, topLeft, topRight }: { pane: Pane; topLeft: boolean; t
         {topLeft && !left && (
           <IconButton
             className="bar-toggle workspace-sidebar-toggle"
-            label="Show sidebar"
-            title={`Show sidebar (${shortcutOf("toggle-left")})`}
+            label={t("Show sidebar")}
+            title={t("Show sidebar ({shortcut})", { shortcut: shortcutOf("toggle-left") })}
             onClick={() => useUi.getState().toggleLeftSidebar()}
           >
             <PanelLeftOpen size={16} />
           </IconButton>
         )}
-        <div ref={tabs} className="tabs" role="tablist" aria-label="Workspace tabs">
+        <div ref={tabs} className="tabs" role="tablist" aria-label={t("Workspace tabs")}>
           {pane.tabs.map((path, i) => (
             <Tab
               key={path}
@@ -202,8 +206,11 @@ function PaneView({ pane, topLeft, topRight }: { pane: Pane; topLeft: boolean; t
         </div>
         <IconButton
           className="bar-toggle workspace-split-toggle"
-          label="Split right"
-          title={`Split right (${shortcutOf("split-right")}); split down: ${shortcutOf("split-down")}. Or drag a tab to the right or bottom edge of a pane.`}
+          label={t("Split right")}
+          title={t(
+            "Split right ({shortcut}); split down: {shortcut2}. Or drag a tab to the right or bottom edge of a pane.",
+            { shortcut: shortcutOf("split-right"), shortcut2: shortcutOf("split-down") },
+          )}
           onClick={() => {
             useWorkspace.getState().focus(pane.id);
             useWorkspace.getState().split("row");
@@ -213,7 +220,8 @@ function PaneView({ pane, topLeft, topRight }: { pane: Pane; topLeft: boolean; t
         </IconButton>
         <IconButton
           className="bar-toggle"
-          label="More workspace actions"
+          label={t("More workspace actions")}
+          data-focus-target="workspace-actions"
           aria-haspopup="menu"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
@@ -240,7 +248,7 @@ function PaneView({ pane, topLeft, topRight }: { pane: Pane; topLeft: boolean; t
               r.bottom,
               commands()
                 .filter((c) => ids.includes(c.id) && (c.when?.() ?? true))
-                .map((c) => ({ label: c.label, action: c.run, danger: c.id === "delete" })),
+                .map((c) => ({ label: t(c.label), action: c.run, danger: c.id === "delete" })),
               e.currentTarget,
             );
           }}
@@ -250,9 +258,14 @@ function PaneView({ pane, topLeft, topRight }: { pane: Pane; topLeft: boolean; t
         {topRight && contextKind(pane.active) && (
           <IconButton
             className={`bar-toggle workspace-context-toggle ${right ? "active" : ""}`}
-            label={right ? "Hide right panel" : "Show right panel"}
+            label={right ? t("Hide right panel") : t("Show right panel")}
+            data-focus-target="right-panel-toggle"
             aria-pressed={right}
-            title={`${right ? "Hide" : "Show"} context panel (${shortcutOf("toggle-right")})`}
+            title={
+              right
+                ? t("Hide context panel ({shortcut})", { shortcut: shortcutOf("toggle-right") })
+                : t("Show context panel ({shortcut})", { shortcut: shortcutOf("toggle-right") })
+            }
             onClick={() => useUi.getState().toggleRightPanel()}
           >
             <PanelRight size={16} />
@@ -318,6 +331,8 @@ function Tab({
   return (
     <div
       className={`tab ${active ? "active" : ""} ${pinned ? "pinned" : ""}`}
+      // Its tooltip is the file's path (a view's tooltip is its translated name).
+      data-user-label={!special || undefined}
       data-pinned={pinned || undefined}
       role="tab"
       aria-selected={active}
@@ -352,11 +367,11 @@ function Tab({
           clientX,
           clientY,
           async (): Promise<MenuItem[]> => [
-            { label: pinned ? "Unpin tab" : "Pin tab", action: () => ws().togglePin(pane.id, path) },
-            { label: "Close", shortcut: "⌘W", action: () => ws().closeTab(pane.id, path) },
+            { label: pinned ? t("Unpin tab") : t("Pin tab"), action: () => ws().togglePin(pane.id, path) },
+            { label: t("Close"), shortcut: "⌘W", action: () => ws().closeTab(pane.id, path) },
             {
               // Pinned tabs stay: they're what pinning is for.
-              label: "Close others",
+              label: t("Close others"),
               action: () =>
                 pane.tabs
                   .filter((t) => t !== path && !pane.pinned?.includes(t))
@@ -365,7 +380,7 @@ function Tab({
             ...(canOpenInNewWindow(path)
               ? [
                   {
-                    label: "Open in New Window",
+                    label: t("Open in New Window"),
                     shortcut: shortcutOf("open-in-new-window"),
                     action: () => void moveToNewWindow(path),
                   },
@@ -373,14 +388,14 @@ function Tab({
               : []),
             { label: "", separator: true },
             {
-              label: "Split right",
+              label: t("Split right"),
               action: () => {
                 ws().activate(pane.id, path);
                 ws().split("row");
               },
             },
             {
-              label: "Split down",
+              label: t("Split down"),
               action: () => {
                 ws().activate(pane.id, path);
                 ws().split("column");
@@ -394,11 +409,14 @@ function Tab({
       }}
     >
       <span className="tab-icon">{special ? specialTabIcon(path) : kindIcon(kind, 13)}</span>
-      <span className="tab-name">{name}</span>
+      {/* A file's or chat's name is the person's; a view's name (Board, Search…) is interface text. */}
+      <span className="tab-name" data-user-content={!special || name === chatTitle || undefined}>
+        {name}
+      </span>
       {pinned && (
         <IconButton
           className="tab-pin"
-          label={`Unpin ${name}`}
+          label={t("Unpin {name}", { name })}
           onKeyDown={(event) => event.stopPropagation()}
           onClick={(ev) => {
             ev.stopPropagation();
@@ -410,8 +428,8 @@ function Tab({
       )}
       <IconButton
         className={`tab-close ${dirty ? "dirty" : ""}`}
-        label="Close tab"
-        title={`${dirty ? "Unsaved changes · " : ""}Close ${name}`}
+        label={t("Close tab")}
+        title={dirty ? t("Unsaved changes · Close {name}", { name }) : t("Close {name}", { name })}
         onKeyDown={(event) => event.stopPropagation()}
         onClick={(ev) => {
           ev.stopPropagation();
@@ -436,7 +454,9 @@ function EmptyPane() {
   return (
     <DesignSystemScope className="empty workspace-empty">
       <p>
-        {hasFiles ? "Pick a file in the sidebar, or press ⌘N for a new note." : "Press ⌘N to create your first note."}
+        {hasFiles
+          ? t("Pick a file in the sidebar, or press ⌘N for a new note.")
+          : t("Press ⌘N to create your first note.")}
       </p>
     </DesignSystemScope>
   );

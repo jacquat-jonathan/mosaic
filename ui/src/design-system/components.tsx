@@ -433,8 +433,13 @@ export function Dialog({
       const top = openDialogs.at(-1) === entry;
       openDialogs.splice(openDialogs.indexOf(entry), 1);
       entry.closed = true;
-      if (nativeModal) element.close();
-      else {
+      if (nativeModal) {
+        element.close();
+        // WebKit keeps the style it had while the dialog was modal until the next style update, and
+        // judges an element added since (a panel the dialog's action brought up) from it: inert, so
+        // that element's focus() did nothing. The style is brought up to date at once.
+        void getComputedStyle(element).display;
+      } else {
         document.removeEventListener("focusin", keepFocus);
         element.removeAttribute("open");
         showPage(hidden);

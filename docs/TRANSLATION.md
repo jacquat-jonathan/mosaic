@@ -140,8 +140,10 @@ For every key of `keys.ts`, in every catalogue present:
 
 - **Every key is there**, no key that no longer exists, and no empty text.
 - **Translated, or identical by decision.** A text the same as the English fails unless the key is
-  listed in `identical.<lang>` of `glossary.json`, or every word in it is in `unchanged` (product
-  names, formats, key names; single letters) or it has no letters ("{count} / {limit}").
+  listed in `identical.<lang>` of `glossary.json`, the glossary fixes the key as that text (`fixed`:
+  German "In QA", the Italian menu "File"), every word in it is in `unchanged` (product names,
+  formats, key names, whole phrases such as "Time Machine"; single letters) or it has no letters
+  ("{count} / {limit}").
 - **Placeholders and tags preserved exactly**: the same `{name}` placeholders, the same tags in the
   same order, the same literal `{{…}}` text. In a plural, `{count}` may be left out of `one` only
   where `one` means exactly 1 (German, Italian), never in French, whose `one` also covers 0.
@@ -170,7 +172,8 @@ Exemptions are listed per key, never as a blanket rule: `identical.<lang>`, `exe
 `ui/src/i18n/glossary.json` is the glossary below as data. Its fields:
 
 - `languages`: each language's name in the picker and its address form.
-- `unchanged`: words that stay as they are in every language.
+- `unchanged`: words and phrases that stay as they are in every language. An entry of several words
+  ("Time Machine", "Claude Code") is a phrase and counts only whole: "Time" alone is still translated.
 - `identical`: per language, keys whose translation is the English by decision.
 - `fixed`: keys whose translation is fixed word for word, per language.
 - `address`: the forms each language doesn't use; `midSentence` allows a match that starts a
@@ -183,9 +186,13 @@ Exemptions are listed per key, never as a blanket rule: `identical.<lang>`, `exe
 Patterns are regular expressions, case-insensitive unless written `{ "match": "…", "case": true }`,
 and match whole words: a leading `*` lets a pattern start inside a word and a trailing `*` lets it
 end inside one (`"restaur*"` matches *restaurer* and *restauré*; `"*notiz*"` matches *Tagesnotiz*).
+A `*` anywhere else repeats the letter before it, as in any regular expression, so "any letters" in
+the middle of a pattern is written `\p{L}*` (in the JSON file `"déplac\\p{L}* vers la corbeille"`).
 Placeholders and tags are removed before matching, so `{vault}` is not the word "vault".
-`catalogues.test.ts` also checks the data itself: every pattern compiles, and every exemption and
-fixed text names a key that exists.
+`catalogues.test.ts` also checks the data itself: every pattern compiles and has no `*` after a
+letter in its middle, every exemption and fixed text names a key that exists, every fixed text
+passes the glossary, address and spacing checks, and every forbidden word of the glossary tables
+below is refused by a pattern.
 
 ## Glossary
 
@@ -212,7 +219,7 @@ otherwise classed.
 | D11 | **Italian: tab vs. card** (tab 24, card 39) | tab *scheda* / *pannello* (Apple Safari: verify); card *scheda* (Trello) / *card* / *riquadro* | **tab = scheda, card = card (f.)** | Both want *scheda*. *pannello* is taken by panels ("pannello contestuale"), and *riquadro* by callouts. |
 | D12 | **Quoted Google Cloud and Microsoft Entra labels** in the setup steps (13 keys, for example “APIs & Services”, “Audience”, “Desktop app”, App registrations) | (a) keep the English labels; (b) translate them to what those consoles show in that language; (c) translated label plus the English in brackets | **(a) keep English** | We can't check the consoles' localised labels; the steps already say they "may not match word for word". Everything around the quotes is translated. |
 
-Gender in brackets where it drives agreement (m./f./n.). **D#** = the decision above. "Forbidden" lists words the catalogue test refuses **when the English source contains the term**. Some forbidden words are correct elsewhere (de *Tag* = day), so the test can't refuse them everywhere (see `glossary.json` above).
+Gender in brackets where it drives agreement (m./f./n.). **D#** = the decision above. "Forbidden" lists words the catalogue test refuses **when the English source contains the term**. Some forbidden words are correct elsewhere (de *Tag* = day), so the test can't refuse them everywhere (see `glossary.json` above). Each forbidden word in these tables (in italics, after the language code) is refused by a pattern of `glossary.json`, and a unit test compares the two, except where it is marked: *(checked by the reviewer, not the test)* means it depends on where the text appears, which a pattern can't tell, so the reviewer of the catalogue looks for it; *(held by its fixed text)* means the key has a text in `fixed`, which the test holds it to.
 
 ### Core objects
 
@@ -227,7 +234,7 @@ Gender in brackets where it drives agreement (m./f./n.). **D#** = the decision a
 | template | 51 | modèle | Vorlage | modello | fr *gabarit*, *template*; de *Template* | |
 | trash (macOS) | 39 | Corbeille | Papierkorb | Cestino | fr *poubelle*; it *spazzatura* | Three trashes exist: the macOS Trash (*Corbeille*), "Mosaic's Trash" for calendar events (*Corbeille de Mosaic* / *Papierkorb von Mosaic* / *Cestino di Mosaic*), and the "Board's trash" (*corbeille du Tableau* / *Papierkorb des Boards* / *cestino della Bacheca*) |
 | Move to Trash | — | Placer dans la Corbeille | In den Papierkorb legen | Sposta nel Cestino | fr *Déplacer vers la corbeille*; de *In den Papierkorb verschieben* | Finder wording, verify |
-| app | 49 | app (f.) | App (f.) | app (f.) | fr *appli*, *application* in short labels | Apple's words |
+| app | 49 | app (f.) | App (f.) | app (f.) | fr *appli*; fr *application* in short labels (checked by the reviewer, not the test) | Apple's words |
 | Mosaic, Claude, Claude Code, Claude Desktop, MCP, CLI, iCloud, Google, Microsoft, Outlook, CalDAV, Fastmail, Nextcloud, Confluence, GitHub, Obsidian, Opus, Sonnet, Haiku | — | unchanged | unchanged | unchanged | | Product names (plan §3) |
 
 ### Notes and files
@@ -316,7 +323,7 @@ Gender in brackets where it drives agreement (m./f./n.). **D#** = the decision a
 
 | English | count | fr | de | it | forbidden alternatives | note |
 |---|---|---|---|---|---|---|
-| AI | 49 | IA | KI | IA | AI in fr/de/it running text | The rail and menu destination "AI" is translated too |
+| AI | 49 | IA | KI | IA | fr/de/it *AI* in running text | The rail and menu destination "AI" is translated too |
 | AI activity | — | Activité IA | KI-Aktivität | Attività IA | | |
 | workflow | 94 | workflow (m.) | Workflow (m.) | workflow (m.) | fr *flux de travail*; it *flusso di lavoro* | D6 |
 | run (noun / verb) | 102 | exécution / exécuter | Ausführung / ausführen | esecuzione / eseguire | de *Lauf*, *Run* | D6 |
@@ -345,7 +352,7 @@ Gender in brackets where it drives agreement (m./f./n.). **D#** = the decision a
 | Settings groups: Personal · App · Vault | — | Personnel · App · Coffre | Persönlich · App · Vault | Personali · App · Vault | | |
 | Appearance | 5 | Apparence | Erscheinungsbild | Aspetto | | Apple's words |
 | Workspace | 19 | Espace de travail | Arbeitsbereich | Area di lavoro | | |
-| Editor & files | — | Éditeur et fichiers | Editor und Dateien | Editor e file | "&" in fr/de/it | |
+| Editor & files | — | Éditeur et fichiers | Editor und Dateien | Editor e file | fr/de/it "&" (checked by the reviewer, not the test, except in menu texts: see the menu trap) | |
 | Shortcuts | 30 | Raccourcis clavier | Tastaturkurzbefehle | Abbreviazioni da tastiera | de *Shortcuts*, *Tastenkürzel*; it *scorciatoie* | Apple's words, verify |
 | Calendar & note links | — | Calendrier et liens de notes | Kalender und Notizlinks | Calendario e link alle note | | |
 | About & updates | — | À propos et mises à jour | Info und Updates | Info e aggiornamenti | | |
@@ -353,7 +360,7 @@ Gender in brackets where it drives agreement (m./f./n.). **D#** = the decision a
 | Calendar accounts | — | Comptes de calendrier | Kalenderkonten | Account di calendario | | |
 | Connections & safety | — | Connexions et sécurité | Verbindungen und Sicherheit | Connessioni e sicurezza | | |
 | App-wide | 5 | Pour toute l'app | App-weit | Per tutta l'app | | |
-| update | 49 | mise à jour | Update | aggiornamento | de *Aktualisierung* in labels | Apple's de words, verify |
+| update | 49 | mise à jour | Update | aggiornamento | de *Aktualisierung* (refused wherever the English says “update”, but the verb aktualisieren is fine) | Apple's de words, verify |
 | release notes | 14 | notes de version | Versionshinweise | note di rilascio | | |
 | theme / color theme | 28 | thème | Farbschema | tema | de *Theme* | |
 | accent color | 8 | couleur d'accentuation | Akzentfarbe | colore di accento | | Apple's words |
@@ -429,7 +436,7 @@ fr and de buttons use the **infinitive**, it uses the **tu imperative** (address
 |---|---|---|---|---|---|
 | Save | 101 | Enregistrer | Sichern (D10) | Salva | fr *Sauvegarder* (that is back up); de *Speichern* if D10 = Sichern |
 | Cancel | 27 | Annuler | Abbrechen | Annulla | de *Stornieren* |
-| Undo | 19 | Annuler | Widerrufen | Annulla | de *Rückgängig machen* in buttons |
+| Undo | 19 | Annuler | Widerrufen | Annulla | de *Rückgängig machen* (rückgängig is refused wherever the English says “Undo” with a capital, but a lower-case “undo” in a sentence may be rückgängig machen) |
 | Delete | 88 | Supprimer | Löschen | Elimina | it *Cancella* |
 | Remove | 58 | Retirer | Entfernen | Rimuovi | fr *Supprimer* when the English says Remove and nothing is destroyed. Exception: "Remove account" uses *Supprimer le compte* (calendar) |
 | Discard | 8 | Abandonner | Verwerfen | Scarta | |
@@ -438,7 +445,7 @@ fr and de buttons use the **infinitive**, it uses the **tu imperative** (address
 | Open | 166 | Ouvrir | Öffnen | Apri | |
 | New | — | Nouveau / Nouvelle | Neu | Nuovo / Nuova | |
 | Add | — | Ajouter | Hinzufügen | Aggiungi | |
-| Done (closes a dialog) | — | OK | Fertig | Fine | fr *Terminé* on a button |
+| Done (closes a dialog) | — | OK | Fertig | Fine | fr *Terminé* on a button (held by its fixed text) |
 | Dismiss | 7 | Ignorer | Ausblenden | Ignora | |
 | Retry | 29 | Réessayer | Erneut versuchen | Riprova | |
 | Rename | 31 | Renommer | Umbenennen | Rinomina | |

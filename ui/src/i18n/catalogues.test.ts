@@ -9,7 +9,7 @@
 // MOSAIC_I18N_REPORT=<file.json> also writes the length report (short texts that grow by more than
 // 1.6 times) per language, which is never a failure.
 
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 // @ts-expect-error: a plain JavaScript module of the dev scripts, without types.
 import { extract } from "../../scripts/i18n-extract.mjs";
@@ -143,6 +143,44 @@ describe("the checks, on samples", () => {
     ]);
   });
 
+  test("a phrase kept as it is counts only whole: its words alone are translated", () => {
+    const keys = ["Time", "Code", "Desktop", "Back up with Time Machine", "Open Claude Desktop", "Claude Code"];
+    const same = Object.fromEntries(keys.map((key) => [key, key]));
+    for (const language of ["fr", "de", "it"])
+      expect(catalogueProblems(language, same, keys).filter((p) => p.includes("same as English"))).toEqual(
+        ["Time", "Code", "Desktop", "Back up with Time Machine", "Open Claude Desktop"].map(
+          (key) =>
+            `${show(key)}: same as English (translate it, or list the key in identical.${language} of glossary.json)`,
+        ),
+      );
+    expect(catalogueProblems("fr", { Time: "Time" }, ["Time"])).toEqual([
+      '"Time": same as English (translate it, or list the key in identical.fr of glossary.json)',
+    ]);
+    expect(
+      catalogueProblems("de", { "Open Claude Desktop": "Claude Desktop öffnen" }, ["Open Claude Desktop"]),
+    ).toEqual([]);
+  });
+
+  test("a text the glossary fixes as the English is identical by decision", () => {
+    const status = `task status${CONTEXT}In QA`;
+    const file = `menu${CONTEXT}File`;
+    const services = `menu${CONTEXT}Services`;
+    expect(GLOSSARY.fixed[status]).toMatchObject({ de: "In QA", it: "In QA" });
+    expect(GLOSSARY.fixed[file]?.it).toBe("File");
+    expect(GLOSSARY.fixed[services]?.fr).toBe("Services");
+    for (const [language, catalogue] of [
+      ["de", { [status]: "In QA" }],
+      ["it", { [status]: "In QA", [file]: "File" }],
+      ["fr", { [services]: "Services" }],
+    ] as const)
+      expect(catalogueProblems(language, catalogue, Object.keys(catalogue))).toEqual([]);
+    // Only the fixed text: another language, or another text, is still refused.
+    expect(catalogueProblems("de", { [file]: "File" }, [file])).toEqual([
+      `${show(file)}: same as English (translate it, or list the key in identical.de of glossary.json)`,
+      `${show(file)}: the glossary fixes this as “Ablage”`,
+    ]);
+  });
+
   test("a key the glossary fixes must be that text", () => {
     const key = `menu${CONTEXT}File`;
     expect(catalogueProblems("de", { [key]: "Ablage" }, [key])).toEqual([]);
@@ -217,6 +255,16 @@ describe("the checks, on samples", () => {
     const glossary: Glossary = { ...GLOSSARY, exempt: { ...GLOSSARY.exempt, address: { de: ["Choose a folder"] } } };
     const choose = { "Choose a folder": "Wählen Sie einen Ordner" };
     expect(catalogueProblems("de", choose, ["Choose a folder"], glossary)).toEqual([]);
+    // Without the exemption, the catalogue check refuses it, in every language's form.
+    expect(catalogueProblems("de", choose, ["Choose a folder"])).toEqual([
+      '"Choose a folder": address form “Sie”: de says “du”',
+    ]);
+    expect(catalogueProblems("fr", { "Choose a folder": "Choisis ton dossier" }, ["Choose a folder"])).toEqual([
+      '"Choose a folder": address form “ton”: fr says “vous”',
+    ]);
+    expect(catalogueProblems("it", { "Choose a folder": "Scelga la Sua cartella" }, ["Choose a folder"])).toEqual([
+      '"Choose a folder": address form “Sua”: it says “tu”',
+    ]);
   });
 
   test("glossary terms both ways, with Unicode word edges, compounds, case and per-key exemptions", () => {
@@ -255,6 +303,92 @@ describe("the checks, on samples", () => {
     expect(glossaryProblems("Open the vault", "Ouvrir l’archive", "fr", glossary)).toEqual([]);
   });
 
+  test("the forbidden words TRANSLATION.md promises are refused", () => {
+    const flagged = (english: string, text: string, language: string) =>
+      glossaryProblems(english, text, language).filter((problem) => problem.includes(" is not the "));
+    expect(flagged("Move to Trash", "Déplacer vers la corbeille", "fr")).toEqual([
+      "glossary: “Déplacer vers la corbeille” is not the fr word for “Move to Trash” (“Placer dans la Corbeille”)",
+    ]);
+    expect(flagged("Open Settings", "Ouvrir les Préférences", "fr")).toEqual([
+      "glossary: “Préférences” is not the fr word for “Settings” (“Réglages”)",
+    ]);
+    expect(flagged("Change the passphrase", "Modifier le mot de passe", "fr")).toEqual([
+      "glossary: “mot de passe” is not the fr word for “passphrase” (“phrase secrète”)",
+    ]);
+    expect(flagged("Close tab", "Chiudi pannello", "it")).toEqual([
+      "glossary: “pannello” is not the it word for “tab” (“scheda”)",
+    ]);
+    expect(flagged("Close tab", "Chiudi tab", "it")).toEqual([
+      "glossary: “tab” is not the it word for “tab” (“scheda”)",
+    ]);
+    expect(glossaryProblems("Undo", "Rückgängig machen", "de")).toEqual([
+      "glossary: the English says “Undo”, so the de text uses “Widerrufen”",
+      "glossary: “Rückgängig” is not the de word for “Undo” (“Widerrufen”)",
+    ]);
+    expect(glossaryProblems("Undo this change", "Diese Änderung widerrufen", "de")).toEqual([]);
+    // Lower-case "undo" in a sentence may be "rückgängig machen".
+    expect(glossaryProblems("Couldn't undo: {error}", "Konnte nicht rückgängig gemacht werden: {error}", "de")).toEqual(
+      [],
+    );
+    expect(glossaryProblems("Update available", "Aktualisierung verfügbar", "de")).toEqual([
+      "glossary: “Aktualisierung” is not the de word for “update” (“Update”)",
+    ]);
+    expect(glossaryProblems("Update available", "Update verfügbar", "de")).toEqual([]);
+    expect(glossaryProblems("Could not update task", "Aufgabe konnte nicht aktualisiert werden", "de")).toEqual([]);
+    // The Tab key and the tab delimiter are not tabs of the window.
+    expect(glossaryProblems("keyboard key\u0004tab", "Tab", "it")).toEqual([]);
+    expect(glossaryProblems("delimiter\u0004tab", "tabulation", "fr")).toEqual([]);
+  });
+
+  test("every forbidden word of the glossary tables in TRANSLATION.md is refused by glossary.json", () => {
+    const doc = readFileSync(new URL("../../../docs/TRANSLATION.md", import.meta.url), "utf8");
+    const tables = doc.slice(doc.indexOf("## Glossary"), doc.indexOf("## Style and typography"));
+    const forbidden = (language: "fr" | "de" | "it") =>
+      GLOSSARY.terms.flatMap((term) => {
+        const forbid = term[language]?.forbid;
+        return forbid === undefined ? [] : Array.isArray(forbid) ? forbid : [forbid];
+      });
+    const unrefused: string[] = [];
+    let rows = 0;
+    let column = -1;
+    for (const line of tables.split("\n")) {
+      const cells = line
+        .trim()
+        .replace(/^\||\|$/g, "")
+        .split("|")
+        .map((cell) => cell.trim());
+      if (!line.startsWith("|")) column = -1;
+      else if (cells.includes("forbidden alternatives")) column = cells.indexOf("forbidden alternatives");
+      else if (column >= 0 && !/^-+$/.test(cells[0] ?? ""))
+        for (const segment of (cells[column] ?? "").split(";").map((part) => part.trim())) {
+          if (!segment || /checked by the reviewer, not the test|held by its fixed text/.test(segment)) continue;
+          rows++;
+          const languages = (segment.match(/^(?:fr|de|it)(?:\/(?:fr|de|it))*(?![\w])/)?.[0] ?? "").split("/");
+          const words = [...segment.matchAll(/\*([^*]+)\*/g)].map((m) => m[1] as string);
+          if (!languages[0] || !words.length) unrefused.push(`${cells[0]}: can't read “${segment}”`);
+          for (const language of languages.filter(Boolean) as ("fr" | "de" | "it")[])
+            for (const word of words)
+              if (!forbidden(language).some((pattern) => compile(pattern).test(word)))
+                unrefused.push(`${cells[0]}: ${language} “${word}”`);
+        }
+    }
+    expect(rows).toBeGreaterThan(40);
+    expect(unrefused).toEqual([]);
+  });
+
+  test("the glossary's fixed texts pass the glossary's own checks", () => {
+    const problems: string[] = [];
+    for (const [key, texts] of Object.entries(GLOSSARY.fixed))
+      for (const [language, text] of Object.entries(texts))
+        for (const problem of [
+          ...glossaryProblems(key, text, language),
+          ...addressProblems(text, language),
+          ...(language === "fr" ? frenchSpacing(text) : []),
+        ])
+          problems.push(`${JSON.stringify(key)} (${language}): ${problem}`);
+    expect(problems).toEqual([]);
+  });
+
   test("patterns: whole words unless * says otherwise", () => {
     expect(compile("*notiz*").test("Tagesnotiz")).toBe(true);
     expect(compile("notiz").test("Tagesnotiz")).toBe(false);
@@ -285,6 +419,13 @@ describe("the checks, on samples", () => {
     expect(problems).toContain("terms[bad]: no de rule");
     expect(problems).toContain('terms[bad].exempt.fr: no such key "Nowhere"');
     expect(problems).toContain('fixed: no such key "Nowhere"');
+    const starred: Glossary = {
+      ...GLOSSARY,
+      terms: [{ ...(GLOSSARY.terms[0] as Glossary["terms"][number]), en: "déplac* vers" }],
+    };
+    expect(glossaryDataProblems(keys, starred)).toEqual([
+      `terms[note].en: a “*” inside “déplac* vers” repeats the letter before it; write \\p{L}* for any letters`,
+    ]);
   });
 
   test("a catalogue's translate gives its entries and leaves the rest to English", () => {

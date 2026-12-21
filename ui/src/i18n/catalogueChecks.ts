@@ -110,11 +110,20 @@ export function compile(pattern: Pattern, global = false): RegExp {
 const list = (patterns: Patterns | undefined): readonly Pattern[] =>
   patterns === undefined ? [] : Array.isArray(patterns) ? patterns : [patterns as Pattern];
 
-/** Whether a translation may be the English text: listed for the language, or no word to translate. */
+/**
+ * Whether a translation may be the English text: listed for the language, fixed as this text by the
+ * glossary, or with no word to translate. An `unchanged` entry of several words ("Time Machine") is a
+ * phrase: it counts only whole, so its words alone ("Time") are still translated.
+ */
 function mayStayEnglish(key: string, text: string, language: string, glossary: Glossary): boolean {
   if (glossary.identical[language]?.includes(key)) return true;
-  const unchanged = new Set(glossary.unchanged);
-  const words = wordsOf(text).match(/\p{L}[\p{L}\p{M}]*/gu) ?? [];
+  if (glossary.fixed[key]?.[language] === text) return true;
+  let rest = wordsOf(text);
+  const phrases = glossary.unchanged.filter((entry) => entry.includes(" ")).sort((a, b) => b.length - a.length);
+  for (const phrase of phrases)
+    rest = rest.replace(compile({ match: phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), case: true }, true), " ");
+  const unchanged = new Set(glossary.unchanged.filter((entry) => !entry.includes(" ")));
+  const words = rest.match(/\p{L}[\p{L}\p{M}]*/gu) ?? [];
   return words.every((word) => word.length === 1 || unchanged.has(word));
 }
 
@@ -298,6 +307,10 @@ export function glossaryDataProblems(keys: readonly string[], glossary: Glossary
     } catch (error) {
       problems.push(`${where}: ${(error as Error).message}`);
     }
+    // Only a leading or trailing * means "inside a word"; elsewhere it repeats the letter before it.
+    const body = (typeof pattern === "string" ? pattern : pattern.match).replace(/^\*|\*$/g, "");
+    if (/(?<!\\)\p{L}\*/u.test(body))
+      problems.push(`${where}: a “*” inside “${body}” repeats the letter before it; write \\p{L}* for any letters`);
   };
   const keysExist = (where: string, names: readonly string[] | undefined) => {
     for (const key of names ?? []) if (!known.has(key)) problems.push(`${where}: no such key ${JSON.stringify(key)}`);

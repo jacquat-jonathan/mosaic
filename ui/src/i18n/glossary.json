@@ -15,8 +15,8 @@
   "unchanged": [
     "Mosaic",
     "Claude",
-    "Code",
-    "Desktop",
+    "Claude Code",
+    "Claude Desktop",
     "MCP",
     "CLI",
     "iCloud",
@@ -38,8 +38,7 @@
     "Markdown",
     "macOS",
     "Finder",
-    "Time",
-    "Machine",
+    "Time Machine",
     "JSON",
     "CSV",
     "HTML",
@@ -193,7 +192,7 @@
     {
       "term": "Move to Trash",
       "en": "mov(e|es|ed|ing) (\\S+ )?to (the |Mosaic['’]s )?Trash",
-      "fr": { "word": "Placer dans la Corbeille", "forbid": ["déplac* vers la corbeille"] },
+      "fr": { "word": "Placer dans la Corbeille", "forbid": ["déplac\\p{L}* vers la corbeille"] },
       "de": { "word": "In den Papierkorb legen", "forbid": ["papierkorb verschieb*"] },
       "it": { "word": "Sposta nel Cestino" },
       "exempt": { "fr": [], "de": [], "it": [] },
@@ -554,10 +553,17 @@
     {
       "term": "passphrase",
       "en": "passphrases?",
-      "fr": { "word": "phrase secrète", "use": "phrases? secrètes?" },
+      "fr": { "word": "phrase secrète", "use": "phrases? secrètes?", "forbid": ["mots? de passe"] },
       "de": { "word": "Passphrase", "use": "*passphrase*" },
       "it": { "word": "passphrase", "use": "passphrase" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [
+          "<strong>There is no way to recover this backup if you lose the passphrase.</strong> Mosaic doesn’t keep it and can’t reset it. Store it somewhere safe, such as a password manager.",
+          "settings search words\u0004agents daily notes enable disable file name format folder template new notes attachments folder colors creation discovery current root fixed missing create folder hidden files dotfiles dot .claude .github backup back up export recovery copy encrypt encrypted passphrase password"
+        ],
+        "de": [],
+        "it": []
+      }
     },
     {
       "term": "conflict",
@@ -792,7 +798,7 @@
     {
       "term": "Settings",
       "en": { "match": "Settings", "case": true },
-      "fr": { "word": "Réglages", "use": "réglages", "forbid": ["paramètres"] },
+      "fr": { "word": "Réglages", "use": "réglages", "forbid": ["paramètres", "préférences"] },
       "de": { "word": "Einstellungen", "use": "*einstellungen*", "forbid": ["optionen"] },
       "it": { "word": "Impostazioni", "use": "impostazioni", "forbid": ["preferenze"] },
       "exempt": { "fr": [], "de": [], "it": [] }
@@ -829,6 +835,15 @@
       "de": { "word": "Versionshinweise", "use": "*versionshinweis*" },
       "it": { "word": "note di rilascio", "use": "note di rilascio" },
       "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "update",
+      "en": "updates?",
+      "fr": { "word": "mise à jour" },
+      "de": { "word": "Update", "forbid": ["*aktualisierung*"] },
+      "it": { "word": "aggiornamento" },
+      "exempt": { "fr": [], "de": [], "it": [] },
+      "verify": true
     },
     {
       "term": "theme",
@@ -875,8 +890,12 @@
       "en": { "match": "tabs?", "case": true },
       "fr": { "word": "onglet", "use": "onglets?" },
       "de": { "word": "Tab", "use": "*tab*" },
-      "it": { "word": "scheda", "use": "sched[ae]" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "it": { "word": "scheda", "use": "sched[ae]", "forbid": ["pannell[oi]", "tabs?"] },
+      "exempt": {
+        "fr": ["delimiter\u0004tab", "keyboard key\u0004tab"],
+        "de": ["delimiter\u0004tab", "keyboard key\u0004tab"],
+        "it": ["delimiter\u0004tab", "keyboard key\u0004tab"]
+      }
     },
     {
       "term": "window",
@@ -923,6 +942,14 @@
       "en": "cancel(s|led|ling)?",
       "fr": { "word": "Annuler", "use": "annul*" },
       "de": { "word": "Abbrechen", "use": ["*abbrech*", "*abgebrochen*", "*brich*"], "forbid": ["stornier*"] },
+      "it": { "word": "Annulla", "use": "annull*" },
+      "exempt": { "fr": [], "de": [], "it": [] }
+    },
+    {
+      "term": "Undo",
+      "en": { "match": "Undo", "case": true },
+      "fr": { "word": "Annuler", "use": "annul*" },
+      "de": { "word": "Widerrufen", "use": "*widerruf*", "forbid": ["rückgängig"] },
       "it": { "word": "Annulla", "use": "annull*" },
       "exempt": { "fr": [], "de": [], "it": [] }
     },

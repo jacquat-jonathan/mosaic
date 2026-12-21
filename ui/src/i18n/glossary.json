@@ -58,7 +58,65 @@
     "Esc"
   ],
   "identical": {
-    "fr": [],
+    "fr": [
+      "#{tag} · {count} note\u0005#{tag} · {count} notes",
+      "10 minutes",
+      "15 minutes",
+      "30 minutes",
+      "5 minutes",
+      "Actions",
+      "Agent",
+      "Agents",
+      "App",
+      "Assistant",
+      "Canvas",
+      "Centres",
+      "Date",
+      "Description",
+      "Destinations",
+      "Epic",
+      "Instructions",
+      "Interface",
+      "Kanban",
+      "Message",
+      "Notes",
+      "Notifications",
+      "Orange",
+      "Page",
+      "Page {number}",
+      "Palette",
+      "Participants",
+      "Service",
+      "Session",
+      "Shell",
+      "Source",
+      "Tag",
+      "Tags",
+      "Type",
+      "Version",
+      "Violet",
+      "Web",
+      "Workflow",
+      "Workflows",
+      "a sticker's name\u0004Date",
+      "a sticker's name\u0004Important",
+      "count in a replace message\u0004{count} note\u0005{count} notes",
+      "query table column\u0004Note",
+      "who made a planner change\u0004agent",
+      "who made a planner change\u0004app",
+      "{count} minutes\u0005{count} minutes",
+      "{count} note\u0005{count} notes",
+      "{count} page\u0005{count} pages",
+      "{count} section\u0005{count} sections",
+      "{count} tag\u0005{count} tags",
+      "{estimate_minutes} min",
+      "{file}, page {shown}",
+      "{next} px",
+      "{path}, page {page}",
+      "{pdf}, page {page}",
+      "{value} pixels",
+      "{value} px"
+    ],
     "de": [],
     "it": []
   },
@@ -121,7 +179,16 @@
   },
   "exempt": {
     "address": { "fr": [], "de": [], "it": [] },
-    "spacing": { "fr": [] },
+    "spacing": {
+      "fr": [
+        "A regular expression; ^ and $ are line ends. tag:x and path:folder narrow it.",
+        "Finds this exact text, in any case. tag:x and path:folder narrow it.",
+        "Use tag:x, path:folder, or an “exact phrase”.",
+        "Ignored: <code>@import</code> and <code2>url()</code2> other than <code3>data:</code3> URLs, so nothing is loaded from the internet. Rely on the design tokens listed in the README; class names may change between versions. If a stylesheet makes Mosaic hard to use, choose View › Turn Off Custom CSS.",
+        "example query\u0004task:open tag:project",
+        "query example\u0004tag:project status=active OR priority>2"
+      ]
+    },
     "ellipsis": { "fr": [], "de": [], "it": [] }
   },
   "terms": [
@@ -131,7 +198,7 @@
       "fr": { "word": "note", "use": "notes?", "forbid": ["mémos?"] },
       "de": { "word": "Notiz", "use": "*notiz*", "forbid": ["anmerkung*"] },
       "it": { "word": "nota", "use": "not[ae]", "forbid": ["appunt[oi]"] },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": { "fr": ["Note", "Note panel"], "de": [], "it": [] }
     },
     {
       "term": "vault",
@@ -342,7 +409,7 @@
       "fr": { "word": "tâche", "use": "*tâches?" },
       "de": { "word": "Aufgabe", "use": "*aufgabe*", "forbid": ["tasks?"] },
       "it": { "word": "attività", "use": "*attività", "forbid": ["compit[oi]"] },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": { "fr": ["example query\u0004task:open tag:project"], "de": [], "it": [] }
     },
     {
       "term": "subtask",
@@ -402,7 +469,7 @@
       "fr": { "word": "statut", "use": "statuts?" },
       "de": { "word": "Status", "use": "*status*" },
       "it": { "word": "stato", "use": "stat[oi]" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": { "fr": ["query example\u0004tag:project status=active OR priority>2"], "de": [], "it": [] }
     },
     {
       "term": "due date",
@@ -675,7 +742,11 @@
         "forbid": ["lauf", "runs?"]
       },
       "it": { "word": "esecuzione, eseguire", "use": ["*esegu*", "*esecuzion*"] },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": ["Bars run from the first planned work session (or the day the task was created) to the due date."],
+        "de": [],
+        "it": []
+      }
     },
     {
       "term": "agent",
@@ -708,7 +779,15 @@
       "fr": { "word": "vérification, vérifier", "use": "*vérifi*", "forbid": ["relectures?"] },
       "de": { "word": "Prüfung, prüfen", "use": "*prüf*" },
       "it": { "word": "revisione, rivedere", "use": ["*revision*", "*rived*", "*rivist*"] },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [
+          "Weekly review",
+          "Friday afternoons, writes Reviews/<year>-W<week>.md: done, still open, overdue, next week, questions.",
+          "Monday mornings, a report in Reviews/ of tasks stuck in progress, overdue, or blocked with no reason."
+        ],
+        "de": [],
+        "it": []
+      }
     },
     {
       "term": "accept",
@@ -740,7 +819,13 @@
       "fr": { "word": "autorisation", "use": "autorisations?", "forbid": ["permissions?"] },
       "de": { "word": "Berechtigung", "use": "*berechtigung*" },
       "it": { "word": "autorizzazione", "use": "autorizzazion[ei]" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [
+          "Under API permissions, add Microsoft Graph's delegated permissions Calendars.ReadWrite, User.Read and offline_access. At work, if you can't agree to them yourself, an administrator grants admin consent there."
+        ],
+        "de": [],
+        "it": []
+      }
     },
     {
       "term": "change",
@@ -817,7 +902,13 @@
       "fr": { "word": "espace de travail", "use": "espaces? de travail" },
       "de": { "word": "Arbeitsbereich", "use": "*arbeitsbereich*" },
       "it": { "word": "area di lavoro", "use": "aree? di lavoro" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [
+          "If the page in your browser says that the app is blocked or not allowed (an administrator of a Google Workspace can do that), Google doesn't tell Mosaic. Press Cancel: the wait ends and nothing is connected."
+        ],
+        "de": [],
+        "it": []
+      }
     },
     {
       "term": "keyboard shortcut",
@@ -935,7 +1026,16 @@
       "fr": { "word": "Enregistrer", "use": "enregistr*", "forbid": ["sauvegard*"] },
       "de": { "word": "Sichern", "use": ["*sicher*", "*gesichert*"], "forbid": ["*speicher*"] },
       "it": { "word": "Salva", "use": "*salv*" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [
+          "Backup saved.",
+          "Encrypted backup saved.",
+          "Choose where to save the backup.",
+          "Saves the notes, attachments and planner outside the vault, optionally encrypted with a passphrase. Restoring makes a new vault: run “mosaic backup restore” in a terminal."
+        ],
+        "de": [],
+        "it": []
+      }
     },
     {
       "term": "Cancel",
@@ -967,7 +1067,17 @@
       "fr": { "word": "Retirer (Remove account: Supprimer le compte)", "use": "retir*", "forbid": ["supprim*"] },
       "de": { "word": "Entfernen", "use": "*entfern*" },
       "it": { "word": "Rimuovi", "use": ["rimuov*", "rimoss*"] },
-      "exempt": { "fr": ["Remove account"], "de": [], "it": [] }
+      "exempt": {
+        "fr": [
+          "Remove account",
+          "Remove account…",
+          "Remove {name}?",
+          "Removing…",
+          "Under “Data access”, choose “Add or remove scopes” and add https://www.googleapis.com/auth/calendar. If the list doesn't offer it, paste it under “Manually add scopes”."
+        ],
+        "de": [],
+        "it": []
+      }
     },
     {
       "term": "Discard",
@@ -1019,7 +1129,7 @@
       "fr": { "word": "Modifier", "use": "*modifi*" },
       "de": { "word": "Bearbeiten", "use": "*bearbeit*" },
       "it": { "word": "Modifica", "use": "*modific*" },
-      "exempt": { "fr": [], "de": [], "it": ["menu\u0004Edit"] }
+      "exempt": { "fr": ["menu\u0004Edit"], "de": [], "it": ["menu\u0004Edit"] }
     },
     {
       "term": "Hide",
@@ -1043,7 +1153,7 @@
       "fr": { "word": "Ouvrir", "use": ["ouvr*", "ouvert*"] },
       "de": { "word": "Öffnen", "use": ["*öffn*", "*offen*"] },
       "it": { "word": "Apri", "use": ["apr(i|e|o|a)*", "apert*"] },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": { "fr": ["example query\u0004task:open tag:project"], "de": [], "it": [] }
     },
     {
       "term": "Close",

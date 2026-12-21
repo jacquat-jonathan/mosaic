@@ -9,16 +9,18 @@ import {
 } from "./languages";
 import { sanitize } from "../state/settings";
 
-test("English is the default and the only shipped language; System stays off", () => {
+test("English is the default and French ships as a preview; System stays off", () => {
   expect(SYSTEM_LANGUAGE_ENABLED).toBe(false);
   expect(DEFAULT_LANGUAGE).toBe("en");
   // The pseudo-locale is a development build's (tests run as one).
-  expect(LANGUAGES.map((l) => l.id)).toEqual(["en", "pseudo"]);
+  expect(LANGUAGES.map((l) => l.id)).toEqual(["en", "fr", "pseudo"]);
+  expect(LANGUAGES.find((l) => l.id === "fr")?.name).toBe("Français (aperçu)");
   expect(isInterfaceLanguage("en")).toBe(true);
   expect(isInterfaceLanguage("system")).toBe(false);
-  expect(isInterfaceLanguage("fr")).toBe(false);
+  expect(isInterfaceLanguage("fr")).toBe(true);
+  expect(isInterfaceLanguage("es")).toBe(false);
   expect(resolveLanguage("system", ["fr-CH", "en"])).toBe("en");
-  expect(resolveLanguage("fr")).toBe("en");
+  expect(resolveLanguage("fr")).toBe("fr");
   expect(resolveLanguage("pseudo")).toBe("pseudo");
 });
 

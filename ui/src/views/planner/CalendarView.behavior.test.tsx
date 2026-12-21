@@ -918,6 +918,7 @@ describe("calendar accounts in the calendar", () => {
         person_retry_at: null,
         running: false,
         needs_client: false,
+        unsendable: 0,
         calendars,
       },
     ],
@@ -935,8 +936,10 @@ describe("calendar accounts in the calendar", () => {
     state: "synced",
     read_only: null,
     read_only_explanation: null,
+    times_only: false,
     pending: false,
     create_refused: false,
+    unsendable: null,
     ...over,
   });
 
@@ -1036,6 +1039,22 @@ describe("calendar accounts in the calendar", () => {
     expect(screen.queryByText(/wasn't deleted/)).toBeNull();
   });
 
+  it("deletes no event while neither the accounts nor what syncs can be read", async () => {
+    vi.spyOn(calendarSync, "overview").mockRejectedValue(new Error("planner busy"));
+    vi.spyOn(calendarSync, "eventInfos").mockRejectedValue(new Error("planner busy"));
+    render(<CalendarView initialMode="week" />);
+    await screen.findByTestId("week-view");
+    const timed = calendarRange.events[0];
+    await act(async () => invoke(childProps.week, "onEventDelete", timed));
+    expect(
+      await screen.findByText(
+        "“Planning” wasn't deleted: Mosaic couldn't read whether it can be changed here. Try again.",
+      ),
+    ).toBeTruthy();
+    expect(api.archivePlannerEvent).not.toHaveBeenCalled();
+    expect(api.trashPlannerEvent).not.toHaveBeenCalled();
+  });
+
   it("gives the editor the synced calendars and the event's state, and leaves a read-only event where it is", async () => {
     vi.spyOn(calendarSync, "overview").mockResolvedValue(
       overview([syncedCalendar(), syncedCalendar({ id: "cal-2", name: "Holidays", server_read_only: true })]),
@@ -1093,5 +1112,44 @@ describe("calendar accounts in the calendar", () => {
     // An event that syncs and can be changed moves as any other.
     await act(async () => invoke(childProps.week, "onEventMove", recurring, "2026-10-29", 11));
     await waitFor(() => expect(api.replacePlannerEventOccurrence).toHaveBeenCalled());
+  });
+
+  it("moves an occurrence, and deletes, of a series whose times are fixed, but never moves the series", async () => {
+    vi.spyOn(calendarSync, "overview").mockResolvedValue(overview([syncedCalendar()]));
+    const fixed: Partial<SyncEventView> = {
+      read_only: "series_times_fixed",
+      read_only_explanation: "its occurrences would be lost",
+      times_only: true,
+    };
+    const infos = vi
+      .spyOn(calendarSync, "eventInfos")
+      .mockResolvedValue([info("series-1", fixed), info("series-recurring", fixed)]);
+    render(<CalendarView initialMode="week" />);
+    await screen.findByTestId("week-view");
+    await waitFor(() => expect(infos).toHaveBeenCalled());
+    const timed = calendarRange.events[0],
+      recurring = calendarRange.events[1];
+    // Moving the event itself would change the series' times.
+    await act(async () => invoke(childProps.week, "onEventMove", timed, "2026-10-29", 11));
+    expect(
+      await screen.findByText("“Planning” can't be moved here because its occurrences would be lost."),
+    ).toBeTruthy();
+    expect(api.updatePlannerEvent).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    // One occurrence moves on its own.
+    await act(async () => invoke(childProps.week, "onEventMove", recurring, "2026-10-29", 11));
+    await waitFor(() => expect(api.replacePlannerEventOccurrence).toHaveBeenCalled());
+    // The archive treats it as any other event.
+    fireEvent.click(screen.getByText("Calendars"));
+    fireEvent.click(screen.getByRole("button", { name: "Archived local events…" }));
+    const readOnly = (
+      childProps.archives as { readOnly(event: { id: string; series_id: string | null }): string | null }
+    ).readOnly;
+    expect(readOnly({ id: "series-1", series_id: null })).toBeNull();
+    act(() => invoke(childProps.archives, "onClose"));
+    // And it can go to the Trash.
+    await act(async () => invoke(childProps.week, "onEventDelete", timed));
+    await waitFor(() => expect(api.trashPlannerEvent).toHaveBeenCalled());
+    expect(screen.queryByText(/can't be (moved|changed) here/)).toBeNull();
   });
 });

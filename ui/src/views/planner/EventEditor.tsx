@@ -122,13 +122,22 @@ function localInstant(day: string, time: string) {
   return day && time ? fromZoned(day, time, viewerZone()) : "";
 }
 
-function CalendarDateInput({ value, onChange }: { value: string; onChange(value: string): void }) {
+function CalendarDateInput({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: string;
+  onChange(value: string): void;
+  disabled?: boolean;
+}) {
   const [text, setText] = useState(() => formatCalendarDate(value));
   useEffect(() => setText(formatCalendarDate(value)), [value]);
   return (
     <input
       className="mds-input"
       type="text"
+      disabled={disabled}
       inputMode="numeric"
       placeholder="dd/mm/yyyy"
       value={text}
@@ -267,7 +276,14 @@ export function EventEditor({
   const isExisting = !!series,
     recurring = !!occurrence?.recurring;
   // The planner refuses every change to an event that is read-only in Mosaic, so none is offered.
-  const lockedBecause = sync?.read_only ? (sync.read_only_explanation ?? "it is read-only in Mosaic") : null;
+  // A series whose times are fixed (`times_only`) keeps only its times, repetition and "this and
+  // following" locked: one occurrence, and everything else of the series, can change.
+  const lockedBecause =
+    sync?.read_only && !sync.times_only ? (sync.read_only_explanation ?? "it is read-only in Mosaic") : null;
+  const timesLockedBecause =
+    sync?.read_only && sync.times_only && scope !== "occurrence"
+      ? (sync.read_only_explanation ?? "they can't be changed from Mosaic")
+      : null;
   /** The synced calendar a local event goes to; "" keeps it in Mosaic only. An event that is
    *  synced is in its own calendar, whenever the editor learns of it. */
   const [target, setCalendar] = useState(""),
@@ -325,6 +341,22 @@ export function EventEditor({
       until,
       untilChanged,
     ],
+  );
+  // A series whose times are fixed is saved with its times exactly as stored, so a title edit
+  // can't read as a change to them.
+  const saved = useMemo<CreatePlannerEvent>(
+    () =>
+      timesLockedBecause && series
+        ? {
+            ...input,
+            all_day: series.all_day,
+            start_value: series.start_value,
+            end_value: series.end_value,
+            timezone: series.timezone,
+            recurrence_rule: series.recurrence_rule,
+          }
+        : input,
+    [input, timesLockedBecause, series],
   );
   const validation = eventError(input, scope !== "occurrence" && repeat !== "none", interval);
   // What the fields held when the editor opened: anything else is an unsaved edit.
@@ -406,7 +438,7 @@ export function EventEditor({
               generation,
               "following",
             )
-          : api.updatePlannerEvent(series.id, { ...input, expected_revision: series.revision }, generation);
+          : api.updatePlannerEvent(series.id, { ...saved, expected_revision: series.revision }, generation);
     });
   const remove = () =>
     series &&
@@ -466,6 +498,18 @@ export function EventEditor({
       )}
       {error && !conflict && <Notice tone="error">{error}</Notice>}
       {lockedBecause && <Notice>This event can't be changed here because {lockedBecause}.</Notice>}
+      {timesLockedBecause && (
+        <Notice>
+          The times and repetition of this series can't be changed here because {timesLockedBecause}. Its other details,
+          and single occurrences, can.
+        </Notice>
+      )}
+      {sync?.unsendable && (
+        <Notice tone="warning">
+          The calendar service can't take this change, so none of it was sent: {sync.unsendable}. Change the event again
+          to retry.
+        </Notice>
+      )}
       {sync?.create_refused && (
         <Notice tone="warning">
           The calendar account refused this event, so it is in Mosaic only. Changing it sends it again.
@@ -488,6 +532,7 @@ export function EventEditor({
               <input
                 name={scopeName}
                 type="radio"
+                disabled={!!sync?.times_only}
                 checked={scope === "following"}
                 onChange={() => chooseScope("following")}
               />{" "}
@@ -518,12 +563,18 @@ export function EventEditor({
           />
         </label>
         <label className="event-check">
-          <input type="checkbox" checked={allDay} onChange={(event) => toggleAllDay(event.target.checked)} /> All day
+          <input
+            type="checkbox"
+            checked={allDay}
+            disabled={!!timesLockedBecause}
+            onChange={(event) => toggleAllDay(event.target.checked)}
+          />{" "}
+          All day
         </label>
         <div className={`event-date-fields ${allDay ? "all-day" : ""}`}>
           <label>
             Start day
-            <CalendarDateInput value={startDay} onChange={setStartDay} />
+            <CalendarDateInput value={startDay} onChange={setStartDay} disabled={!!timesLockedBecause} />
           </label>
           {!allDay && (
             <label>
@@ -532,6 +583,7 @@ export function EventEditor({
                 className="mds-input"
                 type="time"
                 step="900"
+                disabled={!!timesLockedBecause}
                 value={startTime}
                 onChange={(event) => setStartTime(event.target.value)}
               />
@@ -539,7 +591,7 @@ export function EventEditor({
           )}
           <label>
             End day
-            <CalendarDateInput value={endDay} onChange={setEndDay} />
+            <CalendarDateInput value={endDay} onChange={setEndDay} disabled={!!timesLockedBecause} />
           </label>
           {!allDay && (
             <label>
@@ -548,6 +600,7 @@ export function EventEditor({
                 className="mds-input"
                 type="time"
                 step="900"
+                disabled={!!timesLockedBecause}
                 value={endTime}
                 onChange={(event) => setEndTime(event.target.value)}
               />
@@ -566,6 +619,7 @@ export function EventEditor({
                 Repeat
                 <select
                   className="mds-input"
+                  disabled={!!timesLockedBecause}
                   value={repeat}
                   onChange={(event) => {
                     setRecurrenceChanged(true);
@@ -589,6 +643,7 @@ export function EventEditor({
                     type="number"
                     min="1"
                     max="366"
+                    disabled={!!timesLockedBecause}
                     value={interval}
                     aria-invalid={validation?.startsWith("Repeat every") ? true : undefined}
                     onChange={(event) => {
@@ -606,6 +661,7 @@ export function EventEditor({
                 <input
                   className="mds-input"
                   type="date"
+                  disabled={!!timesLockedBecause}
                   value={until}
                   onChange={(event) => {
                     setRecurrenceChanged(true);

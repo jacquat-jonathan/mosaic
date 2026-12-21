@@ -5,13 +5,11 @@
 //! them, answers capped in size. On top of that, an account's credentials only ever go to the
 //! site the account was connected to.
 
-use super::super::net::{Network, Origin, Refused, within};
+use super::super::net::{Network, Origin, Refused, retry_after, within};
 use super::super::oauth::Authorizer;
 use super::super::provider::{ProviderError, SetupProblem};
 use reqwest::Url;
-use reqwest::header::{
-    CONTENT_TYPE, ETAG, IF_MATCH, IF_NONE_MATCH, LOCATION, RETRY_AFTER, WWW_AUTHENTICATE,
-};
+use reqwest::header::{CONTENT_TYPE, ETAG, IF_MATCH, IF_NONE_MATCH, LOCATION, WWW_AUTHENTICATE};
 use std::time::Duration;
 
 /// The largest answer that is read (the calendar feeds' limit).
@@ -399,21 +397,6 @@ fn redirected(from: &Url, location: &str, followed: usize) -> Result<Url, Provid
         ));
     }
     Ok(next)
-}
-
-fn retry_after(response: &reqwest::Response) -> Option<Duration> {
-    let value = response.headers().get(RETRY_AFTER)?.to_str().ok()?.trim();
-    if let Ok(seconds) = value.parse::<u64>() {
-        return Some(Duration::from_secs(seconds));
-    }
-    let until = chrono::DateTime::parse_from_rfc2822(value).ok()?;
-    let from = response
-        .headers()
-        .get(reqwest::header::DATE)
-        .and_then(|date| date.to_str().ok())
-        .and_then(|date| chrono::DateTime::parse_from_rfc2822(date).ok())
-        .map_or_else(chrono::Utc::now, |date| date.with_timezone(&chrono::Utc));
-    (until.with_timezone(&chrono::Utc) - from).to_std().ok()
 }
 
 impl<A: Authorizer> Transport<A> {

@@ -394,7 +394,10 @@ pub(super) fn update_event_in(
             .map_err(sql_error)?;
         retire_replacements(tx, id, at)?;
     }
-    Ok((before, event_in(tx, id)?))
+    let after = event_in(tx, id)?;
+    // Compared as stored: a series whose times are fixed may take this unless its times moved.
+    super::sync_store::ensure_writable_change(tx, &before, &after)?;
+    Ok((before, after))
 }
 
 /// The local days a planned session covers: (first, last), both inclusive. None for a malformed row.

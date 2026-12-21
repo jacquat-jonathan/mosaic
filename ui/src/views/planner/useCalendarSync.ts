@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { calendarSync, onCalendarSyncChanged, type SyncEventView, type SyncOverview } from "../../ipc/calendarSync";
 import { onPlannerReload } from "../../state/plannerChanges";
-import { sentence } from "../calendarAccounts/words";
+import { sentence, signInOf } from "../calendarAccounts/words";
+import type { EventMark } from "./eventMarks";
 
 /** A synced calendar the event editor can put an event into, or show as an event's calendar. */
 export interface SyncedCalendarChoice {
@@ -24,6 +25,8 @@ export interface CalendarSyncState {
    * changeable. A vault with no account (or none known) is never held up by sync: `null`.
    */
   infoNow(eventId: string | null | undefined): Promise<SyncEventView | null>;
+  /** What the grid marks on an event, by series id. */
+  mark(seriesId: string): EventMark | null;
   /** What needs the person in Settings › Calendar accounts, one sentence each. */
   attention: string[];
   /** Reads the accounts and the events' sync state again. */
@@ -40,7 +43,7 @@ export function syncAttention(overview: SyncOverview | null): string[] {
   for (const account of overview.accounts) {
     if (account.status === "needs_credentials")
       out.push(
-        `“${account.name}” is not syncing: ${account.kind === "google" ? "it needs you to sign in again" : "it needs your password"}.`,
+        `“${account.name}” is not syncing: ${signInOf(overview.kinds, account) === "browser" ? "it needs you to sign in again" : "it needs your password"}.`,
       );
     for (const calendar of account.calendars)
       if (calendar.needs_confirmation)
@@ -132,15 +135,27 @@ export function useCalendarSync(root: string, current: () => boolean): CalendarS
       (eventId: string | null | undefined) => (eventId ? (infos.get(eventId) ?? null) : null),
       [infos],
     ),
+    mark = useCallback(
+      (seriesId: string): EventMark | null => {
+        const known = infos.get(seriesId);
+        if (!known?.unsendable && !known?.read_only) return null;
+        return {
+          unsent: known.unsendable,
+          fixed: known.read_only ? (known.times_only ? "series" : "all") : null,
+        };
+      },
+      [infos],
+    ),
     read = readFor === root,
+    // Whether the vault has an account: as last read, or asked now. When neither tells (no read
+    // has worked this session and this one fails too), the answer is not made up: the error goes
+    // to the caller, which refuses the change rather than take the event as one that doesn't sync.
     hasAccount = useCallback(async () => {
       const known = accounts.current;
       if (known?.root === root) return known.any;
-      try {
-        return (await calendarSync.overview()).accounts.length > 0;
-      } catch {
-        return false;
-      }
+      const any = (await calendarSync.overview()).accounts.length > 0;
+      accounts.current = { root, any };
+      return any;
     }, [root]),
     infoNow = useCallback(
       async (eventId: string | null | undefined) => {
@@ -149,15 +164,15 @@ export function useCalendarSync(root: string, current: () => boolean): CalendarS
           return (await calendarSync.eventInfos()).find((item) => item.event_id === eventId) ?? null;
         } catch (error) {
           // Not read is not known, but only an account's calendar can make an event read-only:
-          // a vault with no account, or none Mosaic can tell of, keeps its events changeable.
-          if (await hasAccount()) throw error;
+          // a vault known to have no account keeps its events changeable.
+          if (await hasAccount().catch(() => true)) throw error;
           return null;
         }
       },
       [read, info, hasAccount],
     );
   return useMemo(
-    () => ({ calendars, info, infoNow, attention, reload }),
-    [calendars, info, infoNow, attention, reload],
+    () => ({ calendars, info, infoNow, mark, attention, reload }),
+    [calendars, info, infoNow, mark, attention, reload],
   );
 }

@@ -38,7 +38,13 @@ export function mockUpdateEvent(event: PlannerEvent, input: UpdatePlannerEvent) 
   if (!input.title.trim()) throw err("invalid", "Event title cannot be empty");
   const range = mockRange(input.all_day, input.start_value, input.end_value, input.timezone, true);
   plannerConflict(event, input.expected_revision);
-  mockSyncEditable(event.id);
+  const times =
+    event.all_day !== input.all_day ||
+    event.start_value !== range.start_value ||
+    event.end_value !== range.end_value ||
+    event.timezone !== range.timezone ||
+    (event.recurrence_rule ?? null) !== (input.recurrence_rule ?? null);
+  mockSyncEditable(event.id, times);
   mockSyncEdited(event.id);
   Object.assign(event, structuredClone(input), range, {
     title: input.title.trim(),
@@ -293,7 +299,8 @@ export const eventsCommands = {
       const event = M.plannerEvents.find((item) => item.id === a.seriesId);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
-      mockSyncEditable(event.id);
+      // "This and following" changes the rule: refused also where only the times are fixed.
+      mockSyncEditable(event.id, scope === "following");
       if (scope === "following") {
         // Like core's cancel_event_following: the series ends before that occurrence, or is
         // archived when nothing of it shows before.
@@ -337,7 +344,8 @@ export const eventsCommands = {
       const event = M.plannerEvents.find((item) => item.id === a.seriesId);
       if (!event) throw err("not_found", "Planner event not found");
       plannerConflict(event, Number(a.expectedRevision));
-      mockSyncEditable(event.id);
+      // "This and following" changes the rule: refused also where only the times are fixed.
+      mockSyncEditable(event.id, scope === "following");
       if (scope === "following") {
         // Like core's replace_event_following: the series keeps its earlier occurrences and the
         // input continues as a new event, or rewrites the series when nothing of it shows before.

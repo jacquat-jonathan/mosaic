@@ -175,13 +175,16 @@ To regenerate the record after a large rewrite, drop the `a11y baseline` comment
 `biome lint --only=a11y/<rule> --suppress --reason="a11y baseline" src e2e` from `ui/` for each of
 the five rules, then `biome format --write`, and rebuild the record from the comments.
 
-`ui/e2e/a11y.spec.ts` scans 49 states of the mock app (main views, menus, dialogs, every Settings
+`ui/e2e/a11y.spec.ts` scans 53 states of the mock app (main views, menus, dialogs, every Settings
 section, Calendar accounts with its dialogs) with axe's WCAG 2.0-2.2 A and AA rules, in the **E2E
 Chrome** shards only (the `webkit` project ignores it). Every rule must pass except the entries in
 `axe.allowed` of `ui/a11y-baseline.json`: per state, a rule, a selector every failing element must
 match, and the exact number of failing elements, so a new element failing it, or a fixed one, fails
 the test until the entry is updated (the selector is tested on the element axe names, with
 `Element.matches`). They cover `nested-interactive` and `label-content-name-mismatch`.
+Four states scan only the part they add to a screen that another state scans whole (the editor's
+notices about a synced event, its Month-view mark, the account card's line), with
+`checkA11y(…, scope)`; the scope must select something, and those states have no allowed entries.
 
 `nested-interactive` is allowed on two kinds of element:
 
@@ -215,7 +218,7 @@ What these checks do not cover:
 
 - No screen reader is run: neither VoiceOver nor any other reads the app in CI, so what is
   announced, and in what order, is checked only through names, roles and states.
-- axe runs in Chrome only, on the 49 recorded states of the mock app; WebKit (the engine the app
+- axe runs in Chrome only, on the 53 recorded states of the mock app; WebKit (the engine the app
   ships in) and screens outside those states are not scanned.
 - Colour contrast, target size and scrollable regions are reported, never failed.
 - The known findings stay: the Biome baseline (`a11y baseline` suppressions) and the `axe.allowed`

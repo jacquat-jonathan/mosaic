@@ -37,6 +37,12 @@ pub(super) enum Outcome {
     Denied,
     /// The service reported another error.
     Failed,
+    /// The service reported an error and named its own numbered code for it at the start of
+    /// the description; `denied`: the error was `access_denied`.
+    Service {
+        code: u32,
+        denied: bool,
+    },
     TimedOut,
     Cancelled,
 }
@@ -192,8 +198,33 @@ fn read_head(stream: &mut TcpStream, until: Instant, cancelled: &AtomicBool) -> 
     }
 }
 
-/// Decides about one request from its request line and headers.
+/// Decides about one request from its request line and headers (tests).
+#[cfg(test)]
 fn judge(head: &str, port: u16, path: &str, state: &Secret) -> Seen {
+    judge_reading_codes(head, port, path, state, None)
+}
+
+/// The number at the start of an error description: `prefix` and then one to ten digits, which
+/// end the description or are followed by something that is not a digit. Nothing else of the
+/// description is looked at or kept.
+fn leading_code(description: &str, prefix: &str) -> Option<u32> {
+    let rest = description.strip_prefix(prefix)?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 || digits > 10 {
+        return None;
+    }
+    rest[..digits].parse().ok()
+}
+
+/// Decides about one request from its request line and headers, reading a service's numbered code from the description of an error when `prefix`
+/// is set.
+fn judge_reading_codes(
+    head: &str,
+    port: u16,
+    path: &str,
+    state: &Secret,
+    prefix: Option<&str>,
+) -> Seen {
     let mut lines = head.split("\r\n");
     let mut request = lines.next().unwrap_or_default().split(' ');
     let (Some(method), Some(target), Some(_version), None) = (
@@ -237,6 +268,15 @@ fn judge(head: &str, port: u16, path: &str, state: &Secret) -> Seen {
         return Seen::Ignored(400);
     }
     let (codes, errors) = (values("code"), values("error"));
+    if let ([], [error], Some(prefix)) = (codes.as_slice(), errors.as_slice(), prefix)
+        && let [description] = values("error_description").as_slice()
+        && let Some(code) = leading_code(description, prefix)
+    {
+        return Seen::Ended(Outcome::Service {
+            code,
+            denied: error == "access_denied",
+        });
+    }
     match (codes.as_slice(), errors.as_slice()) {
         ([code], []) if !code.is_empty() => Seen::Ended(Outcome::Code(Secret::new(code.clone()))),
         ([], [error]) if error == "access_denied" => Seen::Ended(Outcome::Denied),
@@ -285,16 +325,40 @@ fn watch_the_clock(watch: Arc<Shared>, deadline: Instant) -> std::io::Result<()>
 
 impl Listener {
     /// Listens on a free port of 127.0.0.1 for a `GET` of `path` that carries `state`, for at
-    /// most `timeout`.
+    /// most `timeout` (tests; a sign-in names its service's code prefix).
+    #[cfg(test)]
     pub(super) fn start(state: Secret, path: String, timeout: Duration) -> std::io::Result<Self> {
-        Self::start_with(state, path, timeout, answer, watch_the_clock)
+        Self::start_reading_codes(state, path, None, timeout)
+    }
+
+    /// [`Listener::start`], reading a service's numbered code from the start of an error's
+    /// description when `prefix` is set ([`super::OAuthConfig::description_code_prefix`]).
+    pub(super) fn start_reading_codes(
+        state: Secret,
+        path: String,
+        prefix: Option<&'static str>,
+        timeout: Duration,
+    ) -> std::io::Result<Self> {
+        Self::start_full(state, path, prefix, timeout, answer, watch_the_clock)
     }
 
     /// [`Listener::start`], with the two parts a test replaces: how a request is answered and
     /// how the clock is watched.
+    #[cfg(test)]
     fn start_with(
         state: Secret,
         path: String,
+        timeout: Duration,
+        answer: fn(&mut TcpStream, u16),
+        clock: impl FnOnce(Arc<Shared>, Instant) -> std::io::Result<()>,
+    ) -> std::io::Result<Self> {
+        Self::start_full(state, path, None, timeout, answer, clock)
+    }
+
+    fn start_full(
+        state: Secret,
+        path: String,
+        prefix: Option<&'static str>,
         timeout: Duration,
         answer: fn(&mut TcpStream, u16),
         clock: impl FnOnce(Arc<Shared>, Instant) -> std::io::Result<()>,
@@ -337,7 +401,7 @@ impl Listener {
                         None
                     };
                     let seen = match head {
-                        Some(head) => judge(&head, port, &path, &state),
+                        Some(head) => judge_reading_codes(&head, port, &path, &state, prefix),
                         None => Seen::Ignored(400),
                     };
                     match seen {
@@ -441,6 +505,108 @@ mod tests {
             cancelled: AtomicBool::new(false),
             listening: AtomicBool::new(true),
         })
+    }
+
+    #[test]
+    fn only_the_digits_after_the_prefix_are_read_from_an_error_description() {
+        let host = "127.0.0.1:4321";
+        let judged = |target: &str, prefix| match judge_reading_codes(
+            &head(target, host),
+            4321,
+            "/",
+            &Secret::new("the-state"),
+            prefix,
+        ) {
+            Seen::Ended(outcome) => Some(outcome),
+            Seen::Ignored(_) => None,
+        };
+        let with = |error: &str, description: &str| {
+            let mut url = reqwest::Url::parse("http://127.0.0.1:4321/").unwrap();
+            url.query_pairs_mut()
+                .append_pair("error", error)
+                .append_pair("error_description", description)
+                .append_pair("state", "the-state");
+            format!("/?{}", url.query().unwrap())
+        };
+        let prefix = Some("AADSTS");
+        assert_eq!(
+            judged(
+                &with(
+                    "access_denied",
+                    "AADSTS65004: User declined. <script>x</script>"
+                ),
+                prefix
+            ),
+            Some(Outcome::Service {
+                code: 65004,
+                denied: true
+            })
+        );
+        assert_eq!(
+            judged(&with("invalid_request", "AADSTS4294967295"), prefix),
+            Some(Outcome::Service {
+                code: u32::MAX,
+                denied: false
+            })
+        );
+        // Anything else is the plain error: no digits, too many, too large, not at the start,
+        // another prefix, another case, or no prefix asked for.
+        for (description, denied) in [
+            ("AADSTS: no number", true),
+            ("AADSTS12345678901 eleven digits", false),
+            ("AADSTS4294967296", false),
+            (" AADSTS65001", true),
+            ("Error AADSTS65001", false),
+            ("aadsts65001", true),
+            ("AADSTS\u{0665}5001", false),
+        ] {
+            let error = if denied {
+                "access_denied"
+            } else {
+                "server_error"
+            };
+            let expected = if denied {
+                Outcome::Denied
+            } else {
+                Outcome::Failed
+            };
+            assert_eq!(
+                judged(&with(error, description), prefix),
+                Some(expected.clone()),
+                "{description}"
+            );
+            assert_eq!(
+                judged(&with(error, "AADSTS65001"), None),
+                Some(expected),
+                "{description}"
+            );
+        }
+        // Two descriptions, or a code alongside, are what they were.
+        assert_eq!(
+            judged(
+                &format!(
+                    "{}&error_description=AADSTS1",
+                    with("server_error", "AADSTS2")
+                ),
+                prefix
+            ),
+            Some(Outcome::Failed)
+        );
+        assert_eq!(
+            judged(
+                "/?state=the-state&code=abc&error_description=AADSTS65001",
+                prefix
+            ),
+            Some(Outcome::Code(Secret::new("abc")))
+        );
+        // The state still decides first.
+        assert_eq!(
+            judged(
+                &with("access_denied", "AADSTS65004").replace("the-state", "another"),
+                prefix
+            ),
+            None
+        );
     }
 
     #[test]

@@ -559,8 +559,10 @@ describe("synced calendars", () => {
     state: "synced",
     read_only: null,
     read_only_explanation: null,
+    times_only: false,
     pending: false,
     create_refused: false,
+    unsendable: null,
     ...over,
   });
 
@@ -849,5 +851,82 @@ describe("synced calendars", () => {
       />,
     );
     expect(screen.getByText("This event can't be changed here because it is read-only in Mosaic.")).toBeTruthy();
+  });
+
+  test("a series whose times are fixed keeps only its times locked, and saves them as stored", async () => {
+    const daily: PlannerEvent = { ...local, recurrence_rule: "FREQ=DAILY;COUNT=5" };
+    const update = vi.spyOn(api, "updatePlannerEvent").mockResolvedValue({ ...daily, revision: 5 });
+    const second: EventOccurrence = {
+      event_id: "local",
+      series_id: "local",
+      occurrence_key: "2026-11-13T12:00:00Z",
+      title: daily.title,
+      description: daily.description,
+      location: "",
+      meeting_url: null,
+      participants: [],
+      epic_id: null,
+      color: null,
+      all_day: false,
+      start_value: "2026-11-13T12:00:00Z",
+      end_value: "2026-11-13T13:00:00Z",
+      timezone: "UTC",
+      recurring: true,
+    };
+    render(
+      <EventEditor
+        {...props}
+        occurrence={second}
+        series={daily}
+        calendars={calendars}
+        sync={synced({
+          read_only: "series_times_fixed",
+          read_only_explanation: "it has changed or skipped occurrences",
+          times_only: true,
+        })}
+        onDone={vi.fn()}
+      />,
+    );
+    // One occurrence can change in full; "this and following" would change the series' times.
+    expect(screen.getByLabelText("This and following events").matches(":disabled")).toBe(true);
+    expect(screen.getByLabelText("Start time").matches(":disabled")).toBe(false);
+    await userEvent.click(screen.getByLabelText("Entire series"));
+    expect(
+      screen.getByText(
+        "The times and repetition of this series can't be changed here because it has changed or skipped occurrences. Its other details, and single occurrences, can.",
+      ),
+    ).toBeTruthy();
+    for (const name of ["All day", "Start day", "Start time", "End day", "End time", "Repeat"]) {
+      expect(screen.getByLabelText(name).matches(":disabled"), name).toBe(true);
+    }
+    expect(screen.getByLabelText("Title").matches(":disabled")).toBe(false);
+    await userEvent.clear(screen.getByLabelText("Title"));
+    await userEvent.type(screen.getByLabelText("Title"), "Long lunch");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(update).toHaveBeenCalledWith(
+      "local",
+      expect.objectContaining({
+        title: "Long lunch",
+        all_day: false,
+        start_value: daily.start_value,
+        end_value: daily.end_value,
+        timezone: "UTC",
+        recurrence_rule: "FREQ=DAILY;COUNT=5",
+      }),
+      "",
+    );
+  });
+
+  test("a change the calendar service can't take says so until the event changes", () => {
+    const editor = (sync: SyncEventView) => (
+      <EventEditor {...props} series={local} calendars={calendars} sync={sync} onDone={vi.fn()} />
+    );
+    const notice =
+      "The calendar service can't take this change, so none of it was sent: it has too many participants. Change the event again to retry.";
+    const { rerender } = render(editor(synced({ pending: true, unsendable: "it has too many participants" })));
+    expect(screen.getByText(notice)).toBeTruthy();
+    expect(screen.getByLabelText("Title").matches(":disabled")).toBe(false);
+    rerender(editor(synced()));
+    expect(screen.queryByText(notice)).toBeNull();
   });
 });

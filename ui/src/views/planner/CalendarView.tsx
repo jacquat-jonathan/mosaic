@@ -36,6 +36,7 @@ import { useCalendarMode } from "./useCalendarMode";
 import { useCalendarSubscriptions } from "./useCalendarSubscriptions";
 import type { SyncEventView } from "../../ipc/calendarSync";
 import { useCalendarSync } from "./useCalendarSync";
+import { EventMarks } from "./eventMarks";
 import { useUi } from "../../state/ui";
 import { useResizeQueue } from "./useResizeQueue";
 import { viewerZone } from "./zonedTime";
@@ -237,11 +238,23 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
   const refreshSubscriptions = useCalendarSubscriptions({ root, current, load, setError });
   // Calendar accounts: which calendars sync, and which events can't be changed from Mosaic.
   const sync = useCalendarSync(root, current);
-  /** Says why a read-only synced event stays where it is; the planner would refuse the change. */
-  const refusedAsReadOnly = (occurrence: EventOccurrence, info = sync.info(occurrence.series_id)) => {
+  /**
+   * Says why a read-only synced event stays where it is; the planner would refuse the change.
+   * `delete`: the change is Trash (of the event, or a skip of one occurrence), which a series
+   * whose times are fixed allows; so does moving or resizing one of its occurrences. Moving the
+   * series itself changes its times, which it doesn't.
+   */
+  const refusedAsReadOnly = (
+    occurrence: EventOccurrence,
+    info = sync.info(occurrence.series_id),
+    change: "move" | "delete" = "move",
+  ) => {
     if (!info?.read_only) return false;
+    if (info.times_only && (change === "delete" || occurrence.recurring)) return false;
     setActionError(
-      `“${occurrence.title}” can't be changed here because ${info.read_only_explanation ?? "it is read-only in Mosaic"}.`,
+      info.times_only
+        ? `“${occurrence.title}” can't be moved here because ${info.read_only_explanation ?? "its times are fixed"}.`
+        : `“${occurrence.title}” can't be changed here because ${info.read_only_explanation ?? "it is read-only in Mosaic"}.`,
     );
     return true;
   };
@@ -546,7 +559,7 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
           );
         return false;
       }
-      if (!current() || refusedAsReadOnly(occurrence, info)) return false;
+      if (!current() || refusedAsReadOnly(occurrence, info, "delete")) return false;
       if (!editorDraft.current?.dirty()) setEditor(null);
       return sessionAction(async () => {
         if (occurrence.recurring) {
@@ -846,47 +859,21 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
             Loading planner calendar…
           </p>
         )}
-        <div className={`planner-calendar-content mode-${mode}`}>
-          {mode === "month" ? (
-            <MonthView
-              days={days}
-              anchor={anchor}
-              data={selectedData}
-              overlays={overlay.occurrences}
-              today={today}
-              show={show}
-              onDay={(day) => {
-                setAnchor(atNoon(new Date(`${day}T12:00:00`)));
-                setMode("day");
-              }}
-              onCreate={(day) => void newEvent(day)}
-              onNavigate={showDay}
-              onEvent={(id, key) => void openEvent(id, key)}
-              onSession={(session) => void selectSession(session)}
-              onOverlay={(item) => {
-                setSelectedRange(null);
-                setSelectedSessionId(null);
-                setOverlayDetails(item);
-              }}
-              onEventMove={(event, day) => moveEvent(event, day)}
-              onSessionMove={moveSessionToDay}
-              onTaskDrop={(taskId, day) => void dropTask(taskId, day, null)}
-              onEventDelete={deleteEvent}
-              onSessionDelete={(session) =>
-                sessionAction(() => api.cancelPlannerWorkSession(session.id, session.revision))
-              }
-            />
-          ) : (
-            <>
-              <WeekView
-                designSystem
+        <EventMarks.Provider value={sync.mark}>
+          <div className={`planner-calendar-content mode-${mode}`}>
+            {mode === "month" ? (
+              <MonthView
                 days={days}
+                anchor={anchor}
                 data={selectedData}
                 overlays={overlay.occurrences}
+                today={today}
                 show={show}
-                selectedRange={selectedRange}
-                taskDragPreview={taskDragPreview}
-                weekdaysOnly={mode === "week"}
+                onDay={(day) => {
+                  setAnchor(atNoon(new Date(`${day}T12:00:00`)));
+                  setMode("day");
+                }}
+                onCreate={(day) => void newEvent(day)}
                 onNavigate={showDay}
                 onEvent={(id, key) => void openEvent(id, key)}
                 onSession={(session) => void selectSession(session)}
@@ -895,41 +882,69 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
                   setSelectedSessionId(null);
                   setOverlayDetails(item);
                 }}
-                onEmptyRange={(day, start, end, allDay) => {
-                  setSelectedRange(allDay ? null : { day, startHour: start, endHour: end });
-                  void newEvent(day, start, end, allDay);
-                }}
-                onTaskDrop={(taskId, day, hour) => void dropTask(taskId, day, hour)}
-                onSessionMove={moveSession}
-                onEventMove={(event, day, hour) => moveEvent(event, day, hour)}
-                onEventResize={(event, minutes, edge) => void resizeEvent(event, minutes, edge)}
-                onSessionResize={resizeSession}
+                onEventMove={(event, day) => moveEvent(event, day)}
+                onSessionMove={moveSessionToDay}
+                onTaskDrop={(taskId, day) => void dropTask(taskId, day, null)}
                 onEventDelete={deleteEvent}
-                onSessionCancel={(session) =>
+                onSessionDelete={(session) =>
                   sessionAction(() => api.cancelPlannerWorkSession(session.id, session.revision))
                 }
               />
-              <UnscheduledTray
-                designSystem
-                tasks={selectedData.unscheduled_tasks}
-                epics={epics}
-                // A weekend anchor is not in Week view: schedule on its first visible day instead.
-                onSchedule={(task) =>
-                  void scheduleTask(
-                    task,
-                    days.some((date) => isoDay(date) === isoDay(anchor)) ? isoDay(anchor) : isoDay(days[0]),
-                    9,
-                  )
-                }
-                onChooseTime={(task, from) => {
-                  editorReturn.current = from;
-                  setScheduling(task);
-                }}
-                onDragPreview={setTaskDragPreview}
-              />
-            </>
-          )}
-        </div>
+            ) : (
+              <>
+                <WeekView
+                  designSystem
+                  days={days}
+                  data={selectedData}
+                  overlays={overlay.occurrences}
+                  show={show}
+                  selectedRange={selectedRange}
+                  taskDragPreview={taskDragPreview}
+                  weekdaysOnly={mode === "week"}
+                  onNavigate={showDay}
+                  onEvent={(id, key) => void openEvent(id, key)}
+                  onSession={(session) => void selectSession(session)}
+                  onOverlay={(item) => {
+                    setSelectedRange(null);
+                    setSelectedSessionId(null);
+                    setOverlayDetails(item);
+                  }}
+                  onEmptyRange={(day, start, end, allDay) => {
+                    setSelectedRange(allDay ? null : { day, startHour: start, endHour: end });
+                    void newEvent(day, start, end, allDay);
+                  }}
+                  onTaskDrop={(taskId, day, hour) => void dropTask(taskId, day, hour)}
+                  onSessionMove={moveSession}
+                  onEventMove={(event, day, hour) => moveEvent(event, day, hour)}
+                  onEventResize={(event, minutes, edge) => void resizeEvent(event, minutes, edge)}
+                  onSessionResize={resizeSession}
+                  onEventDelete={deleteEvent}
+                  onSessionCancel={(session) =>
+                    sessionAction(() => api.cancelPlannerWorkSession(session.id, session.revision))
+                  }
+                />
+                <UnscheduledTray
+                  designSystem
+                  tasks={selectedData.unscheduled_tasks}
+                  epics={epics}
+                  // A weekend anchor is not in Week view: schedule on its first visible day instead.
+                  onSchedule={(task) =>
+                    void scheduleTask(
+                      task,
+                      days.some((date) => isoDay(date) === isoDay(anchor)) ? isoDay(anchor) : isoDay(days[0]),
+                      9,
+                    )
+                  }
+                  onChooseTime={(task, from) => {
+                    editorReturn.current = from;
+                    setScheduling(task);
+                  }}
+                  onDragPreview={setTaskDragPreview}
+                />
+              </>
+            )}
+          </div>
+        </EventMarks.Provider>
       </DesignSystemScope>
       {editor && (
         <EventEditor
@@ -1041,7 +1056,10 @@ function AvailableCalendarView({ initialMode }: { initialMode?: CalendarMode }) 
           returnFocusRef={editorReturn}
           readOnly={(event) => {
             const info = sync.info(event.series_id ?? event.id);
-            return info?.read_only ? (info.read_only_explanation ?? "it is read-only in Mosaic") : null;
+            // Archiving, Trash and restoring are allowed where only the times are fixed.
+            return info?.read_only && !info.times_only
+              ? (info.read_only_explanation ?? "it is read-only in Mosaic")
+              : null;
           }}
           onClose={() => setArchivesOpen(false)}
           onChange={load}

@@ -76,8 +76,13 @@ pub(in super::super) fn begin_within(
     }
     let state = random_secret()?;
     let verifier = random_secret()?;
-    let listener = Listener::start(state.clone(), config.redirect_path.clone(), timeout)
-        .map_err(|_| SignInError::Listener)?;
+    let listener = Listener::start_reading_codes(
+        state.clone(),
+        config.redirect_path.clone(),
+        config.description_code_prefix,
+        timeout,
+    )
+    .map_err(|_| SignInError::Listener)?;
     let redirect_uri = format!(
         "http://127.0.0.1:{}{}",
         listener.port(),
@@ -137,6 +142,15 @@ impl PendingSignIn {
             Outcome::Code(code) => code,
             Outcome::Denied => return Err(SignInError::Denied),
             Outcome::Failed => return Err(SignInError::Failed),
+            Outcome::Service { code, denied } => {
+                return Err(self
+                    .config
+                    .sign_in_sentence(Some(code))
+                    .unwrap_or(match denied {
+                        true => SignInError::Denied,
+                        false => SignInError::Failed,
+                    }));
+            }
             Outcome::TimedOut => return Err(SignInError::TimedOut),
             Outcome::Cancelled => return Err(SignInError::Cancelled),
         };
@@ -150,21 +164,27 @@ impl PendingSignIn {
         )
         .await
         .map_err(|error| match error {
-            TokenError::InvalidGrant => SignInError::CodeRefused,
-            TokenError::ClientRefused => SignInError::ClientRefused,
-            TokenError::Refused => SignInError::Refused,
+            TokenError::InvalidGrant(code) => self
+                .config
+                .sign_in_sentence(code)
+                .unwrap_or(SignInError::CodeRefused),
+            TokenError::ClientRefused(code) => self
+                .config
+                .sign_in_sentence(code)
+                .unwrap_or(SignInError::ClientRefused),
+            TokenError::Refused(code) => self
+                .config
+                .sign_in_sentence(code)
+                .unwrap_or(SignInError::Refused),
             TokenError::Busy(_) => SignInError::Busy,
             TokenError::Unreachable => SignInError::Unreachable,
             TokenError::NotAllowed => SignInError::Misconfigured,
         })?;
         // An answer that names no scopes grants what was asked for (RFC 6749 section 5.1).
-        let missing_scope = granted.scopes.as_ref().is_some_and(|scopes| {
-            !self
-                .config
-                .required_scopes
-                .iter()
-                .all(|required| scopes.contains(required))
-        });
+        let missing_scope = granted
+            .scopes
+            .as_ref()
+            .is_some_and(|scopes| !self.config.grants_required(scopes));
         let problem = match (&granted.refresh, missing_scope) {
             (_, true) => Some(SignInError::ScopeNotGranted),
             (None, false) => Some(SignInError::NoRefreshToken),

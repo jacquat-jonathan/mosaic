@@ -519,6 +519,78 @@ test("calendar: a synced event that opens read-only", async ({ page }, info) => 
   await checkA11y(page, info, "calendar-synced-event");
 });
 
+/** A CalDAV account with "Personal" synced, and a mock hook applied to its "Dentist" event. */
+async function syncedDentist(page: Page, op: "unsendable" | "times_fixed") {
+  await connectCaldav(page);
+  await page.evaluate(async (op) => {
+    const { mockInvoke } = window.__mosaic;
+    const events = await mockInvoke<{ id: string; title: string }[]>("planner_events", {
+      includeArchived: false,
+      includeTrashed: false,
+    });
+    const dentist = events.find((event) => event.title === "Dentist");
+    if (!dentist) throw new Error("no Dentist event");
+    await mockInvoke("mock_calendar_sync", { op, event_id: dentist.id, sentence: "it has too many participants" });
+  }, op);
+}
+
+/** Week view with the "Dentist" event of a synced calendar, after `op`. */
+async function syncedWeek(page: Page, op: "unsendable" | "times_fixed") {
+  await freezeCalendarTime(page);
+  await start(page);
+  await syncedDentist(page, op);
+  await page.evaluate(() => window.__mosaic.useWorkspace.getState().open("mosaic:week", { newTab: true }));
+  const calendar = page.getByRole("main", { name: "Calendar", exact: true });
+  await calendar.waitFor();
+  return calendar;
+}
+
+const UNSENT = /^Dentist, .*Not sent: the calendar service can't take this change$/;
+
+// These states add one part to a screen that another state scans whole (the Week view of
+// `calendar-synced-event`, the accounts of `calendar-accounts`), so each scans that part.
+test("calendar: a synced event whose times are fixed", async ({ page }, info) => {
+  const calendar = await syncedWeek(page, "times_fixed");
+  await calendar.getByRole("button", { name: /^Dentist, / }).click();
+  const editor = page.getByRole("complementary", { name: "Edit Dentist", exact: true });
+  await expect(
+    editor.getByText(/^The times and repetition of this series can't be changed here because/),
+  ).toBeVisible();
+  await expect(editor.getByLabel("Start time", { exact: true })).toBeDisabled();
+  await expect(editor.getByLabel("Title", { exact: true })).toBeEnabled();
+  await checkA11y(page, info, "event-editor-times-fixed", '[aria-label="Edit Dentist"]');
+});
+
+test("calendar: a synced event whose change the service can't take", async ({ page }, info) => {
+  const calendar = await syncedWeek(page, "unsendable");
+  const dentist = calendar.getByRole("button", { name: UNSENT });
+  await expect(dentist.locator("svg.planner-unsent-mark")).toBeVisible();
+  await dentist.click();
+  const editor = page.getByRole("complementary", { name: "Edit Dentist", exact: true });
+  await expect(
+    editor.getByText(
+      "The calendar service can't take this change, so none of it was sent: it has too many participants. Change the event again to retry.",
+    ),
+  ).toBeVisible();
+  await checkA11y(page, info, "event-editor-unsendable", '[aria-label="Edit Dentist"]');
+  await editor.getByRole("button", { name: "Close event editor", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  // In Month view, the event's chip with its mark and its name.
+  await calendar.getByRole("radio", { name: "Month", exact: true }).click();
+  await expect(calendar.getByRole("button", { name: UNSENT }).locator("svg.planner-unsent-mark")).toBeVisible();
+  await checkA11y(page, info, "calendar-month-unsent", '.planner-month-item[aria-label*="Not sent"]');
+});
+
+test("calendar accounts: changes the service can't take", async ({ page }, info) => {
+  const section = await openAccounts(page, () => syncedDentist(page, "unsendable"));
+  await expect(
+    section
+      .getByRole("article", { name: "iCloud", exact: true })
+      .getByText("1 change CalDAV can't take was not sent. Open the event to see why; changing it tries again."),
+  ).toBeVisible();
+  await checkA11y(page, info, "calendar-accounts-unsendable", 'article[aria-label="iCloud"]');
+});
+
 test("dialogs", async ({ page }, info) => {
   // History lists versions by time: a fixed clock keeps the layout record's selectors the same.
   await freezeCalendarTime(page);

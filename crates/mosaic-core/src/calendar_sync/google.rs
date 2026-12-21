@@ -119,6 +119,9 @@ impl Service {
                 ],
                 client_secret: ClientSecret::Required,
                 redirect_path: "/".into(),
+                scope_resource: None,
+                service_codes: &[],
+                description_code_prefix: None,
             },
             caldav_root: format!("{caldav}/caldav/v2/"),
             principal_template: "{root}{address}/user".into(),
@@ -532,9 +535,10 @@ impl<'a, S: SecretStore> Google<'a, S> {
             return Err(Error::Invalid(DIFFERENT_ACCOUNT.into()));
         }
         let id = secret_id(account_id);
-        self.secrets.set(&id, tokens.refresh.expose())?;
-        self.cache.forget(&id);
-        self.cache.keep(&id, &tokens);
+        // A renewal of the old sign-in still under way keeps nothing of its own.
+        self.cache.replace(&id, &tokens, || {
+            self.secrets.set(&id, tokens.refresh.expose())
+        })?;
         if found.principal_reported {
             config.principal_source = PrincipalSource::Reported;
         }
@@ -637,7 +641,8 @@ impl<'a, S: SecretStore> Google<'a, S> {
         let id = secret_id(account_id);
         let token = self.secrets.get(&id).ok().map(Secret::new);
         engine::remove_account(planner, self.secrets, account_id, trash_events)?;
-        self.cache.forget(&id);
+        // A refresh token the Keychain didn't take is the one the service knows now.
+        let token = self.cache.forget(&id).or(token);
         match token {
             Some(token) => Ok(oauth::revoke(&self.network, &self.service.oauth, &token).await),
             None => Ok(false),

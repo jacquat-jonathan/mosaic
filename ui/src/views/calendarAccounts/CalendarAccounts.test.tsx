@@ -439,6 +439,27 @@ describe("the account list", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add account…" })));
+
+    // A switch that opens a dialog, while something else has focus: focus comes back to the switch.
+    const work = within(account("iCloud")).getByRole("switch", { name: "Sync Work" });
+    screen.getByRole("button", { name: "Add account…" }).focus();
+    fireEvent.click(work);
+    await screen.findByRole("dialog", { name: "Sync “Work”?" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(account("iCloud")).getByRole("switch", { name: "Sync Work" })),
+    );
+
+    // An action of the More menu: focus comes back to the menu's button.
+    fireEvent.click(within(account("iCloud")).getByRole("button", { name: "More" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove account…" }));
+    await screen.findByRole("dialog", { name: "Remove iCloud?" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(account("iCloud")).getByRole("button", { name: "More" })),
+    );
   });
 
   test("the deletion guard asks, and the default is to keep the events", async () => {
@@ -457,14 +478,19 @@ describe("the account list", () => {
     ).toBeTruthy();
     await user.click(within(card).getByRole("button", { name: "Review…" }));
     const dialog = await screen.findByRole("dialog", { name: "3 events would be deleted" });
-    expect(
-      within(within(dialog).getByRole("list", { name: "Events that would be deleted" })).getAllByRole("listitem"),
-    ).toHaveLength(3);
+    const list = within(dialog).getByRole("list", { name: "Events that would be deleted" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    // The list is shown in full in the dialog's body, never folded away, while the confirm button is.
+    expect(within(dialog).getByRole("button", { name: "Move 3 events to Trash" })).toBeTruthy();
+    expect(list.closest("details")).toBeNull();
+    expect(list.parentElement?.classList.contains("mds-dialog-body")).toBe(true);
     const keep = within(dialog).getByRole("button", { name: "Keep the events" });
     await waitFor(() => expect(document.activeElement).toBe(keep));
     // Enter on the focused default keeps everything.
     await user.keyboard("{Enter}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // Kept: "Review…" is still there, and focus is back on it.
+    expect(document.activeElement).toBe(within(account("iCloud")).getByRole("button", { name: "Review…" }));
     expect((await events()).filter((item) => item.trashed_at)).toEqual([]);
     expect((await calendarSync.overview()).accounts[0].calendars[0].needs_confirmation).not.toBeNull();
 
@@ -476,6 +502,8 @@ describe("the account list", () => {
       id: calendar.id,
       needs_confirmation: null,
     });
+    // "Review…" went with the deletions: focus is on the account's card, not lost to the page.
+    expect(document.activeElement).toBe(within(account("iCloud")).getByRole("heading", { name: "iCloud" }));
   });
 
   test("a report that changes while its dialog is open shows the new numbers in place, and a late click confirms nothing", async () => {
@@ -1060,6 +1088,37 @@ describe("the account list", () => {
     await user.click(screen.getByRole("button", { name: "Dismiss Mosaic's version of Trip (mine)" }));
     await waitFor(() => expect(screen.queryByRole("list", { name: "Versions that sync replaced" })).toBeNull());
     expect((await events()).some((item) => item.title === "Trip (theirs)")).toBe(true);
+  });
+
+  test("changes the account's service can't take are counted on its card", async () => {
+    const { calendar } = await connectAndSync();
+    const walk = {
+      title: "Walk",
+      description: "",
+      location: "",
+      meeting_url: null,
+      participants: [],
+      epic_id: null,
+      color: null,
+      all_day: false,
+      start_value: "2026-11-02T09:00:00Z",
+      end_value: "2026-11-02T10:00:00Z",
+      timezone: "UTC",
+      recurrence_rule: null,
+    };
+    const first = await calendarSync.createEvent(walk, calendar.id),
+      second = await calendarSync.createEvent({ ...walk, title: "Run" }, calendar.id);
+    await show();
+    expect(within(account("iCloud")).queryByText(/can't take/)).toBeNull();
+    await act(() => hook("unsendable", { event_id: first.id, sentence: "it can't repeat this way" }));
+    const one = "1 change CalDAV can't take was not sent. Open the event to see why; changing it tries again.";
+    expect((await within(account("iCloud")).findByText(one)).getAttribute("data-tone")).toBe("warning");
+    await act(() => hook("unsendable", { event_id: second.id, sentence: "it can't repeat this way" }));
+    expect(
+      await within(account("iCloud")).findByText(
+        "2 changes CalDAV can't take were not sent. Open the event to see why; changing it tries again.",
+      ),
+    ).toBeTruthy();
   });
 
   test("recent activity is listed on request", async () => {

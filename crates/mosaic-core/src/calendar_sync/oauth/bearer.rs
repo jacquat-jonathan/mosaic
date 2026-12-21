@@ -4,11 +4,17 @@
 //! each time a new access token is needed, so two programs on one account (the app and the
 //! command-line tool) see each other's renewals. The access token is only ever in memory. One
 //! request at a time renews it, within one process; the others wait for that one.
+//!
+//! A refresh token the service replaced and the Keychain refused to store is kept in the
+//! account's slot for the life of the process: the service may already have withdrawn the old
+//! one. Every renewal, and the first request of each pass, tries the write again first; a
+//! renewal uses the kept token once it is stored. A sign-in again and a removed account start
+//! a new epoch of the slot, and a renewal that began in an older one keeps nothing.
 
 use super::super::net::{Network, Origin, within};
 use super::super::provider::{ProviderError, SetupProblem};
 use super::token::{self, TokenError};
-use super::{Authorizer, OAuthClient, OAuthConfig, Secret, Tokens};
+use super::{Authorizer, OAuthClient, OAuthConfig, RenewalRefusal, Secret, Tokens};
 use crate::calendar_subscriptions::SecretStore;
 use reqwest::Url;
 use reqwest::header::{AUTHORIZATION, HeaderValue};
@@ -39,6 +45,12 @@ struct Access {
 #[derive(Default)]
 struct State {
     access: Option<Access>,
+    /// A refresh token the service gave in place of the stored one, which the Keychain refused
+    /// to store. It is the account's refresh token until it is stored.
+    unsaved: Option<Secret>,
+    /// Moves on when the account is signed in again or removed: a renewal that started in an
+    /// earlier epoch keeps nothing of what it got.
+    epoch: u64,
     /// Counts the access tokens this slot has held, so a refusal names the one it is about.
     generation: u64,
     /// A request is at the token endpoint.
@@ -64,7 +76,14 @@ impl Slot {
 
     /// Takes a new access token. Returns its number.
     fn hold(&self, token: Secret, expires_in: Option<Duration>) -> u64 {
-        let mut state = self.state();
+        self.state().hold(token, expires_in)
+    }
+}
+
+impl State {
+    /// Takes a new access token. Returns its number.
+    fn hold(&mut self, token: Secret, expires_in: Option<Duration>) -> u64 {
+        let state = self;
         state.generation += 1;
         state.access = Some(Access {
             token,
@@ -133,6 +152,25 @@ impl TokenCache {
             .hold(tokens.access.clone(), tokens.expires_in);
     }
 
+    /// Puts the tokens of a sign-in again in an account's slot: a new epoch starts before
+    /// `store` writes the refresh token to the Keychain, so a renewal still under way keeps
+    /// nothing of its own; only once `store` succeeded does the slot take the new access token
+    /// and drop a refresh token it held unsaved. When `store` fails, the slot is as it was.
+    pub(in super::super) fn replace<E>(
+        &self,
+        key: &str,
+        tokens: &Tokens,
+        store: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E> {
+        let slot = self.slot(key);
+        let mut state = slot.state();
+        state.epoch += 1;
+        store()?;
+        state.unsaved = None;
+        state.hold(tokens.access.clone(), tokens.expires_in);
+        Ok(())
+    }
+
     /// Makes an account's access token count as run out (tests).
     #[cfg(test)]
     pub(in super::super) fn expire(&self, key: &str) {
@@ -151,12 +189,29 @@ impl TokenCache {
             .is_some_and(|slot| slot.state().access.is_some())
     }
 
-    /// Drops an account's access token (the account was removed, or signed in again).
-    pub fn forget(&self, key: &str) {
+    /// Whether an account's slot holds a refresh token the Keychain didn't take (tests).
+    #[cfg(test)]
+    pub(in super::super) fn holds_unsaved(&self, key: &str) -> bool {
         self.0
             .lock()
             .unwrap_or_else(|lock| lock.into_inner())
-            .remove(key);
+            .get(key)
+            .is_some_and(|slot| slot.state().unsaved.is_some())
+    }
+
+    /// Forgets an account's slot (the account was removed): its access token and a refresh
+    /// token it held unsaved, which is returned (to be revoked). A renewal still under way
+    /// keeps nothing, and the account's next bearer starts from an empty slot.
+    pub fn forget(&self, key: &str) -> Option<Secret> {
+        let slot = self
+            .0
+            .lock()
+            .unwrap_or_else(|lock| lock.into_inner())
+            .remove(key)?;
+        let mut state = slot.state();
+        state.epoch += 1;
+        state.access = None;
+        state.unsaved.take()
     }
 }
 
@@ -173,6 +228,9 @@ struct Renewal<'a, S> {
 /// Keychain.
 pub struct OAuthBearer<'a, S> {
     slot: Arc<Slot>,
+    /// Whether this bearer (one per pass) has made sure no refresh token waits unsaved in the
+    /// slot, which it does before its first request.
+    checked: Arc<std::sync::atomic::AtomicBool>,
     /// The exact origins the access token is for. It is added to no request that goes elsewhere.
     resources: Vec<Origin>,
     /// `None`: the token of a sign-in that is not stored yet, which can't be renewed.
@@ -183,6 +241,7 @@ impl<S> Clone for OAuthBearer<'_, S> {
     fn clone(&self) -> Self {
         Self {
             slot: self.slot.clone(),
+            checked: self.checked.clone(),
             resources: self.resources.clone(),
             renewal: self.renewal.clone(),
         }
@@ -208,6 +267,7 @@ impl<'a, S: SecretStore> OAuthBearer<'a, S> {
     ) -> Self {
         Self {
             slot: cache.slot(secret_id),
+            checked: Arc::default(),
             resources,
             renewal: Some(Arc::new(Renewal {
                 network,
@@ -226,43 +286,105 @@ impl<'a, S: SecretStore> OAuthBearer<'a, S> {
         slot.hold(tokens.access.clone(), tokens.expires_in);
         Self {
             slot,
+            checked: Arc::default(),
             resources,
             renewal: None,
         }
     }
 
-    /// Gets a new access token from the token endpoint. A refresh token that came with it
-    /// replaces the stored one before the access token is used.
-    async fn renew(renewal: &Renewal<'a, S>) -> Result<(Secret, Option<Duration>), ProviderError> {
-        // A Keychain that can't be read now is not a sign-in that was refused.
-        let stored = renewal
-            .secrets
-            .get(&renewal.secret_id)
-            .map(Secret::new)
-            .map_err(|_| ProviderError::Keychain)?;
+    /// Writes a refresh token the slot holds unsaved to the Keychain. Once written, the
+    /// Keychain's entry is the account's refresh token again.
+    fn save_unsaved(renewal: &Renewal<'a, S>, state: &mut State) -> Result<(), ProviderError> {
+        if let Some(unsaved) = &state.unsaved {
+            renewal
+                .secrets
+                .set(&renewal.secret_id, unsaved.expose())
+                .map_err(|_| ProviderError::Keychain)?;
+            state.unsaved = None;
+        }
+        Ok(())
+    }
+
+    /// Gets a new access token from the token endpoint, in the slot's epoch `epoch`, and holds
+    /// it. A refresh token that came with it replaces the stored one before the access token is
+    /// used; if the Keychain refuses it, the slot keeps it and the request fails. A renewal
+    /// whose epoch ended meanwhile (the account was signed in again or removed) keeps nothing
+    /// and fails as a refused sign-in.
+    async fn renew(
+        renewal: &Renewal<'a, S>,
+        slot: &Slot,
+        epoch: u64,
+    ) -> Result<(Secret, u64), ProviderError> {
+        // Read under the slot's lock, so the token sent is the one of this epoch.
+        let stored = {
+            let mut state = slot.state();
+            if state.epoch != epoch {
+                return Err(ProviderError::Auth);
+            }
+            Self::save_unsaved(renewal, &mut state)?;
+            // A Keychain that can't be read now is not a sign-in that was refused.
+            renewal
+                .secrets
+                .get(&renewal.secret_id)
+                .map(Secret::new)
+                .map_err(|_| ProviderError::Keychain)?
+        };
         let granted = token::refresh(&renewal.network, &renewal.config, &renewal.client, &stored)
             .await
-            .map_err(|error| match error {
-                TokenError::InvalidGrant => ProviderError::Auth,
-                TokenError::ClientRefused => {
-                    ProviderError::Setup(SetupProblem::ClientRefused, CLIENT_REFUSED)
+            .map_err(|error| {
+                // A numbered code the service's settings give a meaning decides first.
+                let code = match error {
+                    TokenError::InvalidGrant(code)
+                    | TokenError::ClientRefused(code)
+                    | TokenError::Refused(code) => code,
+                    _ => None,
+                };
+                if let Some(refusal) = renewal
+                    .config
+                    .service_code(code)
+                    .and_then(|known| known.on_renewal)
+                {
+                    return match refusal {
+                        RenewalRefusal::Auth => ProviderError::Auth,
+                        RenewalRefusal::Setup(problem, sentence) => {
+                            ProviderError::Setup(problem, sentence)
+                        }
+                    };
                 }
-                TokenError::Busy(retry_after) => ProviderError::Busy { retry_after },
-                TokenError::Refused | TokenError::Unreachable | TokenError::NotAllowed => {
-                    ProviderError::Unavailable("the sign-in service gave no new token".into())
+                match error {
+                    TokenError::InvalidGrant(_) => ProviderError::Auth,
+                    TokenError::ClientRefused(_) => {
+                        ProviderError::Setup(SetupProblem::ClientRefused, CLIENT_REFUSED)
+                    }
+                    TokenError::Busy(retry_after) => ProviderError::Busy { retry_after },
+                    TokenError::Refused(_) | TokenError::Unreachable | TokenError::NotAllowed => {
+                        ProviderError::Unavailable("the sign-in service gave no new token".into())
+                    }
                 }
             })?;
+        // Decided under the slot's lock, so a sign-in again either comes before (and this
+        // renewal keeps nothing) or after (and replaces what this one kept).
+        let mut state = slot.state();
+        if state.epoch != epoch {
+            return Err(ProviderError::Auth);
+        }
         if let Some(rotated) = &granted.refresh
             && *rotated != stored
         {
             // The old one may be dead from now on: the new one is kept before anything is done
-            // with the access token. If it can't be kept, the pass stops here.
-            renewal
+            // with the access token. If the Keychain refuses it, it stays in the slot, and the
+            // pass stops here.
+            if renewal
                 .secrets
                 .set(&renewal.secret_id, rotated.expose())
-                .map_err(|_| ProviderError::Keychain)?;
+                .is_err()
+            {
+                state.unsaved = Some(rotated.clone());
+                return Err(ProviderError::Keychain);
+            }
         }
-        Ok((granted.access, granted.expires_in))
+        let number = state.hold(granted.access.clone(), granted.expires_in);
+        Ok((granted.access, number))
     }
 
     /// The access token to use and its number. With `refused`, the token of that number is not
@@ -287,10 +409,10 @@ impl<'a, S: SecretStore> OAuthBearer<'a, S> {
                 } else {
                     state.renewing = true;
                     state.attempt += 1;
-                    Ok((Renewing(&self.slot), state.attempt))
+                    Ok((Renewing(&self.slot), state.attempt, state.epoch))
                 }
             };
-            let (renewing, attempt) = match turn {
+            let (renewing, attempt, epoch) = match turn {
                 Ok(turn) => turn,
                 Err((attempt, waiter)) => {
                     std::future::poll_fn(|context| {
@@ -320,9 +442,8 @@ impl<'a, S: SecretStore> OAuthBearer<'a, S> {
             let Some(renewal) = &self.renewal else {
                 return Err(ProviderError::Auth);
             };
-            match Self::renew(renewal).await {
-                Ok((token, life)) => {
-                    let generation = self.slot.hold(token.clone(), life);
+            match Self::renew(renewal, &self.slot, epoch).await {
+                Ok((token, generation)) => {
                     drop(renewing);
                     return Ok((token, generation));
                 }
@@ -346,6 +467,14 @@ impl<S: SecretStore> Authorizer for OAuthBearer<'_, S> {
             return Err(ProviderError::Rejected(
                 "the calendar server points to a different site".into(),
             ));
+        }
+        // The first request of a pass stores a refresh token that waits unsaved, or fails.
+        if let Some(renewal) = &self.renewal
+            && !self.checked.load(std::sync::atomic::Ordering::SeqCst)
+        {
+            Self::save_unsaved(renewal, &mut self.slot.state())?;
+            self.checked
+                .store(true, std::sync::atomic::Ordering::SeqCst);
         }
         let (token, generation) = self.token(None).await?;
         let mut value = HeaderValue::from_str(&format!("Bearer {}", token.expose()))
@@ -419,6 +548,7 @@ mod tests {
         }
         let bearer = OAuthBearer::<MemorySecrets> {
             slot: slot.clone(),
+            checked: Arc::default(),
             resources: Vec::new(),
             renewal: None,
         };

@@ -117,6 +117,31 @@ at once). Any other failure (unreachable, a setup problem, a refusal) does not h
 pass back at all. A person's pass that fails is counted like any other, so the next wait is
 longer.
 
+### A change the service can't take
+
+A change refused with `ProviderError::Unsendable` stays in `sync_outbox` with a marker:
+`next_attempt_at` is `UNSENDABLE_SENTINEL` (`9999-12-31T00:00:00Z`) and `last_error` holds
+`unsendable:<fingerprint>:<local fingerprint>:<sentence>`. Both fingerprints are short hashes,
+never text of the event: the first covers everything the refused attempt depended on (the
+event's planned state, its calendar, the link's state, remote id and version, and the read-only
+switches of the link and the calendar), the second only the event's own planned state. The
+marker is written with its log line in one transaction (`PlannerService::sync_push_unsendable`),
+so it survives the 5000-line cap of the log and a restart.
+
+A marked entry is woken (its `next_attempt_at` cleared, its `last_error` kept) when anything the
+first fingerprint covers is no longer what it was: at the start of every push
+(`sync_wake_unsendable`), after a complete listing of its calendar (`sync_wake_unsendable_in`),
+when the server removes the item of a new event, and when a local event is moved into a
+calendar. Until then, `sync_outbound_accounts` and `EventSyncInfo` already count such a change
+as queued again (they compare the fingerprint and write nothing), so an edit wakes the app's
+scheduler as any other does. That catches an edit in
+the editor, through MCP or the CLI, one written straight into the database, a change pulled from
+the server, a calendar switched to read-only and back, and a new version on the server. A woken
+change is tried once more; if it is refused again the log gets a new line only when the event
+itself or the sentence changed, so a calendar that moves does not fill the log with the same
+refusal. `EventSyncInfo::unsendable` carries the sentence (and `pending` is false while it is
+set); the app counts such events per account.
+
 The engine does not schedule anything. The app decides when to run a pass, and must run **at
 most one pass per account at a time**. `PlannerService::sync_has_outbound_work()` says whether
 a pass would have something to send now.
@@ -278,6 +303,7 @@ An event Mosaic can't safely write is read-only: the planner refuses to change i
 | `detached_occurrence` | An edited occurrence whose series is not in the calendar (an invitation to one meeting of a series). |
 | `cancelled`, `malformed`, `unreadable` | Not shown, or shown as far as it could be read. |
 | `conditional_writes_refused` | The server refused a conditional write of this event although it had not changed there (see [Conflicts](#conflicts)). Until the event has another version on the server. |
+| `series_times_fixed` | **A partial lock.** A series with skipped or edited occurrences on a service that would drop them if the series' times changed. Only its start, end, all-day flag, zone and repeat rule are locked (also "this and following", which changes the rule); title, notes, place, meeting link, single occurrences, archiving and Trash stay free. No shipped provider reports it yet; see below. |
 
 So an event is writable when it has no attendees and either no organizer or the account itself
 as organizer, repeats in a way Mosaic models, and is in a writable calendar.
@@ -285,6 +311,27 @@ as organizer, repeats in a way Mosaic models, and is in a writable calendar.
 The account's own addresses come from the server (`calendar-user-address-set`) plus the user
 name when it is an e-mail address. A reason this Mosaic doesn't know (written by a newer one)
 still means read-only.
+
+**The partial lock.** `ReadOnlyReason::blocks_everything()` is false for `series_times_fixed`
+only, and every place that asks "read-only?" asks it:
+
+| Where | What it does with `series_times_fixed` |
+| --- | --- |
+| The planner's update (`ensure_writable_change`, after the write, comparing the stored forms) | Refuses a change to the start, end, all-day flag, zone or rule with "the times and repetition of this series can't be changed in Mosaic: …"; anything else goes through. |
+| Archive, Trash, restoring from the archive or Trash | Allowed. |
+| Skipping, editing or restoring one occurrence | Allowed. |
+| "This and following" (`Cut::at`, `ensure_times_writable`) | Refused: it changes the rule. |
+| Restoring a conflict record (`sync_restore_conflict`) | Refused when the kept version's times differ from the series' now; allowed otherwise. |
+| Moving into a calendar (`sync_move_event_to_calendar`) | Refused, as for every synced event. |
+| CLI and MCP planner tools | Through the planner: the same refusal, no tool changed. |
+| Pull (`reconcile_series`, `reconcile_gone`) and the deletion guard's list | Count the event as writable: a pending title edit survives a new version, an edited event removed on the server is created again. |
+| Planning a push (`sync_plan_push`) | A change to the times that got past the planner (an older Mosaic, a direct database write) is undone in the same transaction that read it, the person's whole version is kept as a `read_only_local_change` conflict record, and the rest is sent. |
+| The app (`SyncEventView.times_only`) | Says the lock covers the times only; the editor and the grid lock those fields. |
+
+An older Mosaic reads `series_times_fixed` as a reason it doesn't know, which is read-only
+altogether: the safe side. A title or other edit of such a series still waiting to be sent is
+put back at its next pass and kept as a `read_only_local_change` conflict record, to restore in
+this version (see [Known limits](#known-limits)).
 
 ### Pull-only by default
 
@@ -432,6 +479,29 @@ pub trait SyncProvider: Sync {
   - `SecretMissing`: the Keychain confirmed the account's secret is not in it. Only the
     stand-in provider of [Secrets](#secrets) returns it; the account waits for credentials
     with the error's sentence, and no failure is counted.
+  - `Unsendable(sentence)`: the service can't take this change as it is (a rule of its own,
+    say a repetition it can't express), and sending it again unchanged would be refused
+    again. `encode` may return it before anything is sent, and `create`, `update` and
+    `delete` after the service refused. Nothing of the change is sent; the event is
+    **marked** in its queue entry and left out of every pass until it changes; the pass and
+    the account go on as if it had not been queued (no failure counted, no wait, no
+    `create_refused`). The sentence is the provider's own fixed text and is shown to the
+    person; it never carries what the event says. See
+    [A change the service can't take](#a-change-the-service-cant-take).
+- `encode` may send **less** than `current` on purpose, when the service needs the rest in a
+  later request (a series before its skipped and edited occurrences, say): `decode` of the
+  payload must then read as what the payload makes the server hold. After the read-back, when
+  the item reads as sent but less than the event (compared as `SeriesState`, so an epic, a
+  colour or participants never count), the engine asks `encode` once more, over the item and
+  without sending it, whether another send would add to it
+  (`ReconcileMode::more_to_send`). If so, the event stays as it is in Mosaic and queued, with
+  the server's version as its base, and the next pass sends the rest as an ordinary update. If
+  not (all a provider can carry was sent, as with a CalDAV zone an all-day date can't hold),
+  the item is taken as it reads, as always. A follow-up send that leaves the server where it
+  started while Mosaic still has more marks the event as one the service can't take, with
+  `SENT_IN_PART` ("Mosaic couldn't send all of this change"): never sent again unchanged, never
+  dropped silently. A part a provider can never carry must be refused with `Unsendable`, not
+  left out.
 - `calendar_addresses(calendar)` gives the addresses that count as the account's own in one
   calendar only. The engine adds them to `own_addresses` when it reads that calendar's items.
 - `decode` reports why a series is read-only (`RemoteSeries::read_only`). The scheduling rules
@@ -621,6 +691,8 @@ a provider; what differs between providers is an `OAuthConfig`:
 | `authorization_parameters` | Extra parameters of the provider (Google: `access_type=offline`, `prompt=consent`). |
 | `client_secret` | `Required`, `Optional` or `Never` (then none is sent). |
 | `redirect_path` | The path of the loopback redirect. |
+| `scope_resource` | Optional. The resource the scopes are named under. With it, a granted scope counts as a required one when the two are equal ignoring ASCII case once that prefix is taken off either (a service whose answer names `Calendars.ReadWrite` for `https://graph.microsoft.com/Calendars.ReadWrite`). Without it (Google) only the exact name counts. |
+| `service_codes`, `description_code_prefix` | Optional (empty and `None` for Google). The service's own numbered error codes Mosaic knows (`ServiceCode { code, sentence, on_renewal }`), and what a redirect's `error_description` starts with before such a number. A known code with a sentence ends a sign-in with that fixed sentence (`SignInError::Service`); `on_renewal` says what a failed renewal with it means (`Auth` or `Setup`). |
 
 **The client is the owner's own.** No client id ships with Mosaic. `OAuthClient { id, secret }`
 comes from what the owner enters, or from the JSON file the provider lets them download
@@ -650,7 +722,10 @@ comes from what the owner enters, or from the JSON file the provider lets them d
 - Only one request ends the sign-in: a `GET` on the redirect path, with exactly one `Host`
   header that reads `127.0.0.1:<port>`, and exactly one `state` that equals the sign-in's
   (compared without stopping at the first difference). With a `code` the sign-in goes on; with
-  `error=access_denied` it ends as refused, with another `error` as failed. The state works
+  `error=access_denied` it ends as refused, with another `error` as failed. Where the
+  service sets `description_code_prefix`, only that prefix and at most ten digits right after
+  it are read from `error_description`, nothing else of it, and a known code gives its
+  sentence. The state works
   once: the port closes with the first request that carries it.
 - Once that request is accepted, the sign-in's result is what it brought: the time cannot
   run out while the browser is being told "You can close this window", however long the
@@ -673,7 +748,9 @@ that must be within `origins` and pass the network rules (public addresses only)
 read up to 64 KB and never logged; of an error only the `error` code is looked at:
 `invalid_grant` (the code or refresh token is no good), `invalid_client` and
 `unauthorized_client` (the client id or secret was refused), 429 and 503 (busy, with
-`Retry-After`). Revoking sends the token in the form body, never in the address.
+`Retry-After`). A service's numbered code is read from the first number of `error_codes` only
+(`error_codes` in any other shape is no code, and the `error` is read as usual); the
+description is never read. Revoking sends the token in the form body, never in the address.
 
 **Signing requests** (`OAuthBearer`, an `Authorizer` like `BasicAuth`):
 
@@ -694,9 +771,24 @@ read up to 64 KB and never logged; of an error only the `error` code is looked a
   renew independently; each then holds its own access token, which a provider allows.
 - **A refresh token the service replaces** (rotation) is written to the Keychain **before**
   the new access token is used. If that write fails, the request and the pass fail with
-  `ProviderError::Keychain`, the new tokens are dropped, and the Keychain keeps the old entry.
-  If the service has by then withdrawn the old refresh token, the next renewal answers
-  `invalid_grant` and the account asks to be signed in again, which is the way out.
+  `ProviderError::Keychain`, the new access token is not used, and the new refresh token is
+  **kept in the account's slot of `TokenCache::shared()`** (memory only) for the life of the
+  process, since the service may already have withdrawn the old one. Every later renewal,
+  and the first request of every pass, writes it to the Keychain first; until that works
+  they fail with `Keychain` again and nothing is sent to the token endpoint. Once written,
+  renewals read the Keychain again. The slot is shared by the account's passes, signing in
+  again and removing it. If Mosaic quits with the token still unsaved, the Keychain holds the
+  replaced one: the next renewal answers `invalid_grant` and the account asks to be signed in
+  again, which is the way out (accepted).
+- **Signing in again and removing an account start a new epoch of its slot** before anything
+  is written (`TokenCache::replace`, `TokenCache::forget`). A renewal that started in an
+  earlier epoch keeps nothing of its answer (no Keychain write, nothing in the slot) and its
+  request fails as a refused sign-in, so it can't put back a token that signing in again
+  replaced or removing deleted. Signing in again takes the new tokens into the slot only after
+  its Keychain write succeeded; removing an account deletes the slot and revokes the token the
+  slot kept unsaved, if any, in place of the Keychain's. A new account has a new secret id
+  and so an empty slot. The app also never runs a sign-in again alongside a pass of the same
+  account (it is refused as "syncing right now"), so the epoch is a backstop.
 - `invalid_grant` on a renewal is `Auth` at once: nothing is tried again until the person
   signs in. A refused client is `Setup(client_refused)`. A busy or unreachable token endpoint
   stops the pass like a busy calendar server.
@@ -1027,7 +1119,7 @@ Everything is in the vault's `.mosaic/planner.sqlite3`, in tables of sync's own:
 | `sync_accounts` | Accounts: provider (`caldav`, `google`), name, settings JSON, status (`active`, `needs_credentials`, `needs_setup`, `disabled`), failure count, wait-until, last result. |
 | `sync_calendars` | Calendars: remote id, name, colour, switches, cursor, last result, held-back deletions and their approval. |
 | `sync_links` | One row per remote series: calendar, UID, event id, remote id, version, payload, base, state (`synced`, `pending_create`, `gone`), read-only reason. |
-| `sync_outbox` | The outbound queue: event id, attempts, last error, next attempt. For a new event the server refuses, `attempts` is the count of refusals running (see [Google's calendars](#googles-calendars)). |
+| `sync_outbox` | The outbound queue: event id, attempts, last error, next attempt. For a new event the server refuses, `attempts` is the count of refusals running (see [Google's calendars](#googles-calendars)). A change the service can't take is marked in the entry itself (see [A change the service can't take](#a-change-the-service-cant-take)). |
 | `sync_conflicts` | Versions that sync replaced. Open ones are kept until restored or dismissed; of the resolved ones the newest 200 (`SYNC_RESOLVED_CONFLICT_LIMIT`). |
 | `sync_log` | The newest 5000 entries (`SYNC_LOG_LIMIT`): every write to the server (`push_create`, `push_update`, `push_delete`, with `ok`, `failed` or `conflict`), every change or deletion pulled into an existing event (`pull_update`, `pull_delete`, `pull_restore`), every `conflict` and `guard` decision, and account and calendar failures, each with event title, event time and result. Events merely added from the server are not logged (a first import would push everything else out). No addresses, no user names, no secrets. |
 
@@ -1053,7 +1145,9 @@ sync and to read sync data, and otherwise behaves like a Mosaic from before sync
 
 Google accounts added no table and no column: an account's provider and settings were already
 free-form, "cannot read changes" is worked out from the log, and the planner's version is
-still 7. The one change to a table is the list of statuses `sync_accounts` allows, which now
+still 7. A change the service can't take is marked in columns `sync_outbox` already had; see
+[Known limits](#known-limits) for what an older Mosaic does with the marker and with
+`series_times_fixed`. The one change to a table is the list of statuses `sync_accounts` allows, which now
 includes `needs_setup`. No released Mosaic has created that table, so there is no vault with
 the shorter list outside a development build of this branch, and nothing migrates the table
 (`CREATE TABLE IF NOT EXISTS` leaves an existing one as it is). In such a vault a Google
@@ -1246,6 +1340,20 @@ picked up by the timer, not by an edit.
 ## Known limits
 
 Things that are known, decided and not done, with the reason.
+
+- **A vault opened in a Mosaic from before these markers.** No shipped provider refuses a
+  change as one it can't take, or reports `series_times_fixed`, yet, so no vault has either
+  today. Once one does, an older Mosaic that opens the vault:
+  - shows an event whose change the service couldn't take as "A change made in Mosaic is
+    waiting to be sent", for good: it reads the marker as a retry planned for the year 9999,
+    and it has no `unsendable` to say otherwise;
+  - never sends any further edit made to that event in it: its triggers add a queue entry only
+    when there is none, so the entry stays marked;
+  - loses nothing: when the vault is next opened in this version, the event's changed state
+    wakes the entry and the change is tried again;
+  - treats a series whose times are fixed as read-only altogether, and puts back a queued edit
+    of it, title included, at its next pass, keeping it as a `read_only_local_change` conflict
+    record to restore here.
 
 - **Servers whose ETags `If-Match` doesn't accept** (weak ETags in listings). Their events can
   be read but not changed: the first edit of each is refused, put back, kept as a conflict
@@ -1517,14 +1625,34 @@ host's tests pins it.
   to "Mosaic only" or to a writable synced calendar; a local event (as a whole series, never
   one occurrence) can be moved into one; an event that is synced shows its calendar and
   stays in it. A read-only event opens with "This event can't be changed here because …"
-  (the core's reason), its fields disabled and no Save or Archive; dragging or resizing it in
-  the grid, or deleting it from its context menu, is refused with the same sentence before
+  (the core's reason), its fields disabled and no Save or Archive; in Week view it has no
+  resize handles, and dragging it in the grid, resizing it from the keyboard, or deleting it
+  from its context menu, is refused with the same sentence before
   anything is sent (the planner allows archiving a read-only event, so a delete that was
   only refused at the Trash would leave it archived). In "Archived local events…" such an
   event can be restored from the archive, but has no Delete, and none can be restored from
   Deleted; the row says why. Those are all the ways the UI changes an event: the editor's
   Save and Archive, the grid's move, resize and Delete, and the archive's two buttons. An event whose create
   the server refused for good says so (`create_refused`); changing it sends it again.
+- **A series whose times are fixed** (`SyncEventView.times_only`, reason `series_times_fixed`):
+  the editor says "The times and repetition of this series can't be changed here because …",
+  disables All day, the start and end fields, Repeat, Every, Repeat until and "This and
+  following", and saves the series with its stored times, so a title edit can't read as a
+  change to them. One occurrence ("This occurrence") opens with every field free. In the grid,
+  the series itself has no resize handles and dragging it is refused ("… can't be moved here because …");
+  moving or resizing one of its occurrences, Delete and the archive's buttons work as for any
+  event.
+- **A change the service can't take** (`SyncEventView.unsendable`): the editor says "The
+  calendar service can't take this change, so none of it was sent: … Change the event again to
+  retry."; the account card counts such events ("1 change <kind> can't take was not sent …",
+  with the kind's name, from `SyncAccountView.unsendable`; no shipped kind refuses this way
+  yet); in Week and Month view the event carries a small
+  crossed-out cloud and its spoken name ends with "Not sent: the calendar service can't take
+  this change" (`EventMarks`, in the lazily loaded calendar view). All three go once the marker
+  is woken.
+- **How an account signs in** comes from its kind in the host's list (`sign_in`: `password` or
+  `browser`), not from its name: "Needs you to sign in again", Reconnect through the browser
+  and the remove dialog's wording follow it, so a second browser kind needs no change here.
 - **Recent sync activity**: the log, on request.
 
 ### Decisions that were open

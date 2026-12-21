@@ -65,7 +65,7 @@ export type MockSyncCalendar = SyncCalendarView & {
    *  every event it would delete is one of them, as the core's approval does. */
   approved: string[];
 };
-export type MockSyncAccount = Omit<SyncAccountView, "calendars" | "running" | "needs_client"> & {
+export type MockSyncAccount = Omit<SyncAccountView, "calendars" | "running" | "needs_client" | "unsendable"> & {
   calendars: MockSyncCalendar[];
   /** Whether "the Keychain" has the account's password or sign-in. The mock keeps no secret, only this. */
   secret: boolean;
@@ -85,6 +85,8 @@ export type MockSyncLink = {
   read_only: ReadOnlyReason | null;
   pending: boolean;
   create_refused: boolean;
+  /** The service can't take the change made in Mosaic (the core's queue-entry marker): its sentence. */
+  unsendable: string | null;
   seen: string | null;
 };
 /** One vault's calendar accounts, as the planner database keeps them. */

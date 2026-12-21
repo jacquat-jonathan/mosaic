@@ -1,12 +1,276 @@
 //! Whatever two people do to the same few events, in whatever order, and whenever the passes
 //! happen to run: both sides end up the same, and no edit made in Mosaic disappears without
-//! having been sent or kept as a conflict.
+//! having been sent or kept as a conflict. One of the events repeats, and its occurrences are
+//! skipped and edited elsewhere too.
+//!
+//! The server side is reached through [`RemoteSide`], so a service with a fake of its own can
+//! run the same model; [`CalDavSide`] is the CalDAV server's.
 
-use super::fixtures::{on_day, values};
+use super::fixtures::{crlf, lines, on_day, values};
 use super::{Bench, actions, assert_writes_conditional, timed};
 use crate::calendar_sync::SyncMode;
+use crate::calendar_sync::testing::FakeCalDav;
+use chrono::{Duration, NaiveDate};
 use proptest::prelude::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// What someone does to the synced calendar elsewhere (a phone, the web), and what the server
+/// holds, by event identity. Days are days of April 2026; the repeating event repeats daily.
+pub(super) trait RemoteSide {
+    /// Writes the event as a one-off on `day` with `title`, over what the server had for it.
+    fn put(&self, uid: &str, title: &str, day: u32);
+    /// Deletes the event. `false`: the server has no such event.
+    fn remove(&self, uid: &str) -> bool;
+    /// Gives the `n`-th occurrence (from 0) of a repeating event another title. `false`: no
+    /// such event, or it doesn't repeat that often.
+    fn edit_occurrence(&self, uid: &str, n: u32, title: &str) -> bool;
+    /// Skips the `n`-th occurrence of a repeating event. `false` as for `edit_occurrence`.
+    fn delete_occurrence(&self, uid: &str, n: u32) -> bool;
+    fn has(&self, uid: &str) -> bool;
+    /// Every occurrence the server's events show: title and day.
+    fn state(&self) -> BTreeSet<(String, u32)>;
+}
+
+/// The CalDAV server's calendar `work` as a [`RemoteSide`].
+pub(super) struct CalDavSide<'a>(pub &'a FakeCalDav);
+
+impl CalDavSide<'_> {
+    fn find(&self, uid: &str) -> Option<(String, String)> {
+        self.0
+            .data(|data| data.events("work"))
+            .into_iter()
+            .find(|(_, body)| values(body, "UID").first().map(String::as_str) == Some(uid))
+    }
+
+    /// Rewrites the occurrence `n` of a daily series: `title` gives it that title, `None` skips it.
+    fn occurrence(&self, uid: &str, n: u32, title: Option<&str>) -> bool {
+        let Some((name, body)) = self.find(uid) else {
+            return false;
+        };
+        let mut item = Item::read(&body);
+        let Some(master) = item.master() else {
+            return false;
+        };
+        let Some(count) = daily_count(&item.events[master]) else {
+            return false;
+        };
+        if n >= count {
+            return false;
+        }
+        let (start_head, start) = item.property(master, "DTSTART").unwrap();
+        let (end_head, end) = item.property(master, "DTEND").unwrap();
+        let at = |value: &str| format!("{}{}", shifted(&value[..8], n), &value[8..]);
+        let (recurrence, params) = (at(&start), &start_head["DTSTART".len()..]);
+        item.events.retain(|event| {
+            property(event, "RECURRENCE-ID").is_none_or(|(_, value)| value != recurrence)
+        });
+        let master = item.master().unwrap();
+        // Skipped or edited: never both, as a server keeps it.
+        item.events[master].retain(|line| {
+            !(line.starts_with("EXDATE") && line.split_once(':').unwrap().1 == recurrence)
+        });
+        match title {
+            Some(title) => item.events.push(vec![
+                "BEGIN:VEVENT".into(),
+                format!("UID:{uid}"),
+                "DTSTAMP:20260101T000000Z".into(),
+                format!("RECURRENCE-ID{params}:{recurrence}"),
+                format!("DTSTART{params}:{recurrence}"),
+                format!("DTEND{}:{}", &end_head["DTEND".len()..], at(&end)),
+                format!("SUMMARY:{title}"),
+                "END:VEVENT".into(),
+            ]),
+            None => {
+                let event = &mut item.events[master];
+                let rule = event
+                    .iter()
+                    .position(|line| line.starts_with("RRULE"))
+                    .unwrap();
+                event.insert(rule + 1, format!("EXDATE{params}:{recurrence}"));
+            }
+        }
+        self.0.put("work", &name, &item.write());
+        true
+    }
+}
+
+impl RemoteSide for CalDavSide<'_> {
+    fn put(&self, uid: &str, title: &str, day: u32) {
+        let name = self
+            .find(uid)
+            .map_or_else(|| format!("{uid}.ics"), |(name, _)| name);
+        self.0.put("work", &name, &on_day(uid, title, day));
+    }
+
+    fn remove(&self, uid: &str) -> bool {
+        self.find(uid)
+            .is_some_and(|(name, _)| self.0.remove("work", &name))
+    }
+
+    fn edit_occurrence(&self, uid: &str, n: u32, title: &str) -> bool {
+        self.occurrence(uid, n, Some(title))
+    }
+
+    fn delete_occurrence(&self, uid: &str, n: u32) -> bool {
+        self.occurrence(uid, n, None)
+    }
+
+    fn has(&self, uid: &str) -> bool {
+        self.find(uid).is_some()
+    }
+
+    fn state(&self) -> BTreeSet<(String, u32)> {
+        self.0
+            .data(|data| data.events("work"))
+            .into_iter()
+            .flat_map(|(_, body)| Item::read(&body).occurrences())
+            .collect()
+    }
+}
+
+/// An item's events, each as its unfolded lines from `BEGIN:VEVENT` to `END:VEVENT`; the rest
+/// of the item (zones included) is kept as it was.
+struct Item {
+    head: Vec<String>,
+    events: Vec<Vec<String>>,
+    tail: Vec<String>,
+}
+
+impl Item {
+    fn read(body: &str) -> Self {
+        let (mut head, mut events, mut tail) = (Vec::new(), Vec::<Vec<String>>::new(), Vec::new());
+        let mut inside = false;
+        for line in lines(body) {
+            if line == "BEGIN:VEVENT" {
+                inside = true;
+                events.push(Vec::new());
+            }
+            if inside {
+                events.last_mut().unwrap().push(line.clone());
+            } else if events.is_empty() {
+                head.push(line);
+            } else {
+                tail.push(line);
+            }
+            if inside && events.last().unwrap().last().map(String::as_str) == Some("END:VEVENT") {
+                inside = false;
+            }
+        }
+        Self { head, events, tail }
+    }
+
+    fn write(&self) -> String {
+        let all: Vec<&str> = self
+            .head
+            .iter()
+            .chain(self.events.iter().flatten())
+            .chain(&self.tail)
+            .map(String::as_str)
+            .collect();
+        crlf(&all.join("\n"))
+    }
+
+    fn master(&self) -> Option<usize> {
+        self.events
+            .iter()
+            .position(|event| property(event, "RECURRENCE-ID").is_none())
+    }
+
+    fn property(&self, event: usize, name: &str) -> Option<(String, String)> {
+        property(&self.events[event], name)
+    }
+
+    /// Title and day of every occurrence the item shows.
+    fn occurrences(&self) -> Vec<(String, u32)> {
+        let Some(master) = self.master() else {
+            return Vec::new();
+        };
+        let event = &self.events[master];
+        let title = property(event, "SUMMARY")
+            .map(|(_, value)| value)
+            .unwrap_or_default();
+        let (_, start) = property(event, "DTSTART").unwrap();
+        let Some(count) = daily_count(event) else {
+            assert!(
+                property(event, "RRULE").is_none(),
+                "a rule the model doesn't know"
+            );
+            return vec![(title, day(&start))];
+        };
+        let skipped: BTreeSet<String> = event
+            .iter()
+            .filter(|line| line.starts_with("EXDATE"))
+            .flat_map(|line| line.split_once(':').unwrap().1.split(','))
+            .map(|value| value[..8].to_string())
+            .collect();
+        let edited: BTreeMap<String, &Vec<String>> = self
+            .events
+            .iter()
+            .filter_map(|event| {
+                property(event, "RECURRENCE-ID").map(|(_, value)| (value[..8].to_string(), event))
+            })
+            .collect();
+        (0..count)
+            .filter_map(|n| {
+                let date = shifted(&start[..8], n);
+                if skipped.contains(&date) {
+                    return None;
+                }
+                Some(match edited.get(&date) {
+                    Some(child)
+                        if property(child, "STATUS").is_some_and(|(_, v)| v == "CANCELLED") =>
+                    {
+                        return None;
+                    }
+                    Some(child) => (
+                        property(child, "SUMMARY")
+                            .map(|(_, value)| value)
+                            .unwrap_or_default(),
+                        day(&property(child, "DTSTART").unwrap().1),
+                    ),
+                    None => (title.clone(), day(&date)),
+                })
+            })
+            .collect()
+    }
+}
+
+/// The head (name and parameters) and value of a property of one event.
+fn property(event: &[String], name: &str) -> Option<(String, String)> {
+    event.iter().find_map(|line| {
+        let (head, value) = line.split_once(':')?;
+        (head.split(';').next()? == name).then(|| (head.to_string(), value.to_string()))
+    })
+}
+
+/// The `COUNT` of a daily rule; `None` without one, or for any other rule.
+fn daily_count(event: &[String]) -> Option<u32> {
+    let (_, rule) = property(event, "RRULE")?;
+    let mut parts = rule.split(';');
+    (parts.next()? == "FREQ=DAILY").then_some(())?;
+    parts.find_map(|part| part.strip_prefix("COUNT=")?.parse().ok())
+}
+
+/// `date` (`YYYYMMDD`) `days` later.
+fn shifted(date: &str, days: u32) -> String {
+    let date = NaiveDate::parse_from_str(date, "%Y%m%d").unwrap();
+    (date + Duration::days(i64::from(days)))
+        .format("%Y%m%d")
+        .to_string()
+}
+
+fn day(value: &str) -> u32 {
+    value[6..8].parse().unwrap()
+}
+
+/// A daily event, three times from `day`.
+fn daily(uid: &str, title: &str, day: u32) -> String {
+    crlf(&format!(
+        "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Example//Test//EN\nBEGIN:VEVENT\nUID:{uid}\n\
+         DTSTAMP:20260101T000000Z\nDTSTART:202604{day:02}T100000Z\nDTEND:202604{day:02}T110000Z\n\
+         RRULE:FREQ=DAILY;COUNT=3\nSUMMARY:{title}\nEND:VEVENT\nEND:VCALENDAR"
+    ))
+}
 
 #[derive(Debug, Clone)]
 pub(super) enum Op {
@@ -19,6 +283,10 @@ pub(super) enum Op {
     RemoteEdit(usize, u32),
     RemoteDelete(usize),
     RemoteCreate(u32),
+    /// Someone elsewhere gives the `n`-th occurrence of a repeating event another title.
+    RemoteEditOccurrence(usize, u32),
+    /// Someone elsewhere skips the `n`-th occurrence of a repeating event.
+    RemoteDeleteOccurrence(usize, u32),
     Sync,
 }
 
@@ -31,6 +299,8 @@ pub(super) fn op() -> impl Strategy<Value = Op> {
         4 => (0..8usize, 1..28u32).prop_map(|(event, day)| Op::RemoteEdit(event, day)),
         2 => (0..8usize).prop_map(Op::RemoteDelete),
         1 => (1..28u32).prop_map(Op::RemoteCreate),
+        2 => (0..8usize, 0..3u32).prop_map(|(event, n)| Op::RemoteEditOccurrence(event, n)),
+        1 => (0..8usize, 0..3u32).prop_map(|(event, n)| Op::RemoteDeleteOccurrence(event, n)),
         3 => Just(Op::Sync),
     ]
 }
@@ -71,10 +341,12 @@ impl World {
         let mut uids = Vec::new();
         for index in 0..4 {
             let uid = format!("p{index}");
+            // The last one repeats.
+            let body = if index == 3 { daily } else { on_day };
             bench.server.put(
                 "work",
                 &format!("{uid}.ics"),
-                &on_day(&uid, &format!("P{index}"), 1 + index),
+                &body(&uid, &format!("P{index}"), 1 + index),
             );
             uids.push(uid);
         }
@@ -115,24 +387,18 @@ impl World {
         id.map(|id| self.bench.by_id(&id))
     }
 
-    /// Where the server keeps an identity, with its title and day.
-    fn remote(&self, uid: &str) -> Option<(String, String, u32)> {
-        self.bench
-            .server
-            .data(|data| data.events("work"))
-            .into_iter()
-            .find(|(_, body)| values(body, "UID") == [uid])
-            .map(|(name, body)| {
-                let (title, day) = remote_state(&body);
-                (name, title, day)
-            })
+    fn side(&self) -> CalDavSide<'_> {
+        CalDavSide(&self.bench.server)
     }
 
+    /// Marks the edits of `uid` that no pass has seen as replaced by their author; an edit of
+    /// one occurrence is filed as `uid#n`, and is replaced with its event too.
     fn replace(edits: &mut [Edit], uid: &str) {
-        for edit in edits
-            .iter_mut()
-            .filter(|edit| edit.uid == uid && !edit.passed)
-        {
+        let occurrence = format!("{uid}#");
+        for edit in edits.iter_mut().filter(|edit| {
+            (edit.uid == uid || (!uid.contains('#') && edit.uid.starts_with(&occurrence)))
+                && !edit.passed
+        }) {
             edit.replaced = true;
         }
     }
@@ -146,10 +412,14 @@ impl World {
                     return;
                 };
                 let title = format!("L{}", self.next());
+                // A repeating event gets a new title only: its occurrences stay where they are.
+                let repeats = local.recurrence_rule.is_some();
                 self.bench.edit(&local.id, |update| {
                     update.title.clone_from(&title);
-                    update.start_value = format!("2026-04-{day:02}T10:00:00Z");
-                    update.end_value = format!("2026-04-{day:02}T11:00:00Z");
+                    if !repeats {
+                        update.start_value = format!("2026-04-{day:02}T10:00:00Z");
+                        update.end_value = format!("2026-04-{day:02}T11:00:00Z");
+                    }
                 });
                 Self::replace(&mut self.local_edits, &uid);
                 self.local_edits.push(Edit::new(uid, title));
@@ -186,31 +456,42 @@ impl World {
             }
             Op::RemoteEdit(event, day) => {
                 let uid = self.uids[event % self.uids.len()].clone();
-                let Some((name, _, _)) = self.remote(&uid) else {
+                if !self.side().has(&uid) {
                     return;
-                };
+                }
                 let title = format!("R{}", self.next());
-                self.bench
-                    .server
-                    .put("work", &name, &on_day(&uid, &title, *day));
+                self.side().put(&uid, &title, *day);
                 Self::replace(&mut self.remote_edits, &uid);
                 self.remote_edits.push(Edit::new(uid, title));
             }
             Op::RemoteDelete(event) => {
                 let uid = self.uids[event % self.uids.len()].clone();
-                if let Some((name, _, _)) = self.remote(&uid) {
-                    self.bench.server.remove("work", &name);
+                if self.side().remove(&uid) {
                     Self::replace(&mut self.remote_edits, &uid);
                 }
             }
             Op::RemoteCreate(day) => {
                 let number = self.next();
                 let (uid, title) = (format!("r{number}"), format!("R{number}"));
-                self.bench
-                    .server
-                    .put("work", &format!("{uid}.ics"), &on_day(&uid, &title, *day));
+                self.side().put(&uid, &title, *day);
                 self.uids.push(uid.clone());
                 self.remote_edits.push(Edit::new(uid, title));
+            }
+            Op::RemoteEditOccurrence(event, n) => {
+                let uid = self.uids[event % self.uids.len()].clone();
+                let title = format!("R{}", self.counter + 1);
+                if self.side().edit_occurrence(&uid, *n, &title) {
+                    self.next();
+                    let key = format!("{uid}#{n}");
+                    Self::replace(&mut self.remote_edits, &key);
+                    self.remote_edits.push(Edit::new(key, title));
+                }
+            }
+            Op::RemoteDeleteOccurrence(event, n) => {
+                let uid = self.uids[event % self.uids.len()].clone();
+                if self.side().delete_occurrence(&uid, *n) {
+                    Self::replace(&mut self.remote_edits, &format!("{uid}#{n}"));
+                }
             }
             Op::Sync => self.pass(),
         }
@@ -271,33 +552,23 @@ impl World {
                 .into_iter()
                 .map(|event| event.title),
         );
+        self.shown
+            .extend(self.local_state().into_iter().map(|(title, _)| title));
     }
 
-    /// What Mosaic shows of the synced calendar: title and day of every event not in Trash.
+    /// What Mosaic shows of the synced calendar: title and day of every occurrence of every
+    /// event not in Trash.
     fn local_state(&self) -> BTreeSet<(String, u32)> {
         self.bench
-            .events()
+            .occurrences("2026-03-25", "2026-05-10")
             .into_iter()
-            .filter(|event| event.trashed_at.is_none())
-            .map(|event| (event.title, event.start_value[8..10].parse().unwrap()))
+            .map(|(title, start, _, _)| (title, start[8..10].parse().unwrap()))
             .collect()
     }
 
     fn remote_state(&self) -> BTreeSet<(String, u32)> {
-        self.bench
-            .server
-            .data(|data| data.events("work"))
-            .into_iter()
-            .map(|(_, body)| remote_state(&body))
-            .collect()
+        self.side().state()
     }
-}
-
-/// The title and day of an event as the server has it, whoever wrote it last.
-fn remote_state(body: &str) -> (String, u32) {
-    let title = values(body, "SUMMARY").remove(0);
-    let start = values(body, "DTSTART").remove(0);
-    (title, start[6..8].parse().unwrap())
 }
 
 pub(super) fn check(ops: &[Op]) -> Result<(), TestCaseError> {
@@ -423,6 +694,36 @@ pub(super) fn the_interleavings_that_matter_most_converge() {
             Sync,
         ],
         vec![RemoteDelete(2), Sync, LocalRestore(2), LocalEdit(2, 9)],
+        // The repeating event: occurrences skipped and edited elsewhere, before and after an
+        // edit in Mosaic, and the event deleted or rewritten as a one-off meanwhile.
+        vec![
+            RemoteEditOccurrence(3, 1),
+            RemoteDeleteOccurrence(3, 2),
+            Sync,
+        ],
+        vec![
+            LocalEdit(3, 5),
+            RemoteEditOccurrence(3, 0),
+            Sync,
+            RemoteDeleteOccurrence(3, 0),
+        ],
+        vec![
+            RemoteDeleteOccurrence(3, 1),
+            LocalTrash(3),
+            Sync,
+            LocalRestore(3),
+        ],
+        vec![
+            RemoteEditOccurrence(3, 2),
+            RemoteEdit(3, 9),
+            RemoteEditOccurrence(3, 1),
+        ],
+        vec![
+            RemoteEditOccurrence(3, 0),
+            Sync,
+            RemoteDelete(3),
+            LocalEdit(3, 4),
+        ],
         // An edit that went to the Trash with its event, on both sides, and that its author
         // wrote over after taking the event out again.
         vec![

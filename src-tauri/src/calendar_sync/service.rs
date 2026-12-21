@@ -23,8 +23,8 @@ use mosaic_core::calendar_sync::{
     google,
 };
 use mosaic_core::planner::{
-    CreateEvent, PlannerEvent, PlannerService, SyncAccount, SyncAccountStatus, SyncLogEntry,
-    UpdateEvent, VAULT_COPY,
+    CreateEvent, EventSyncInfo, PlannerEvent, PlannerService, SyncAccount, SyncAccountStatus,
+    SyncLogEntry, UpdateEvent, VAULT_COPY,
 };
 use std::collections::HashMap;
 use std::future::Future;
@@ -215,11 +215,31 @@ fn account(planner: &PlannerService, id: &str) -> CmdResult<SyncAccount> {
         .ok_or_else(|| Error::NotFound(format!("calendar account {id}")))
 }
 
+/// How many changes each account's service can't take, by account id: one read of the events'
+/// sync state for however many accounts are shown. A count is only shown on the card, so a read
+/// that fails counts none rather than hiding the accounts.
+fn unsendable_counts(planner: &PlannerService) -> HashMap<String, u32> {
+    counted(planner.sync_event_infos())
+}
+
+/// [`unsendable_counts`] of what reading the events' sync state gave.
+pub(crate) fn counted(infos: mosaic_core::Result<Vec<EventSyncInfo>>) -> HashMap<String, u32> {
+    let mut counts = HashMap::new();
+    for info in infos.unwrap_or_default() {
+        if info.unsendable.is_some() {
+            let count: &mut u32 = counts.entry(info.account_id).or_default();
+            *count = count.saturating_add(1);
+        }
+    }
+    counts
+}
+
 fn view<S: SecretStore>(
     planner: &PlannerService,
     backend: &Backend<S>,
     shared: &SyncShared,
     account: SyncAccount,
+    unsendable: &HashMap<String, u32>,
 ) -> CmdResult<SyncAccountView> {
     let calendars = planner.sync_calendars(Some(&account.id))?;
     let running = shared.running(&account.id);
@@ -230,8 +250,10 @@ fn view<S: SecretStore>(
             let client = backend.google_client_id().unwrap_or(config.client_id);
             !backend.google().has_client(&client)
         });
+    let unsendable = unsendable.get(&account.id).copied().unwrap_or(0);
     let mut view = SyncAccountView::new(account, calendars, running, Utc::now());
     view.needs_client = needs_client;
+    view.unsendable = unsendable;
     if let Some(error) = error {
         view.last_error = Some(error);
     }
@@ -244,10 +266,11 @@ pub(crate) fn overview<S: SecretStore>(
     backend: &Backend<S>,
     shared: &SyncShared,
 ) -> CmdResult<SyncOverview> {
+    let unsendable = unsendable_counts(planner);
     let accounts = planner
         .sync_accounts()?
         .into_iter()
-        .map(|account| view(planner, backend, shared, account))
+        .map(|account| view(planner, backend, shared, account, &unsendable))
         .collect::<CmdResult<Vec<_>>>()?;
     Ok(SyncOverview {
         kinds: kinds(),
@@ -541,7 +564,13 @@ pub(crate) fn connect_caldav<S: SecretStore>(
         backend.network.clone(),
         request,
     ))?;
-    view(planner, backend, shared, account)
+    view(
+        planner,
+        backend,
+        shared,
+        account,
+        &unsendable_counts(planner),
+    )
 }
 
 /// Saves a new password for a CalDAV account the server refused, and lets it sync again.
@@ -571,7 +600,13 @@ pub(crate) fn update_password<S: SecretStore>(
     ));
     drop(held);
     lock(&shared.errors).remove(account_id);
-    view(planner, backend, shared, updated?)
+    view(
+        planner,
+        backend,
+        shared,
+        updated?,
+        &unsendable_counts(planner),
+    )
 }
 
 /// Keeps the owner's Google OAuth client: from the file Google lets them download, or from the
@@ -683,7 +718,13 @@ pub(crate) fn sign_in_google<S: SecretStore>(
     let (account, _) = signed_in(backend, shared, browser, &client_id, |google, sign_in| {
         wait(google.connect(planner, sign_in, request))
     })?;
-    view(planner, backend, shared, account)
+    view(
+        planner,
+        backend,
+        shared,
+        account,
+        &unsendable_counts(planner),
+    )
 }
 
 /// Signs a Google account in again, keeping its calendars and events. Another Google account
@@ -711,7 +752,13 @@ pub(crate) fn reauthorize<S: SecretStore>(
     drop(held);
     let account = done?;
     lock(&shared.errors).remove(account_id);
-    view(planner, backend, shared, account)
+    view(
+        planner,
+        backend,
+        shared,
+        account,
+        &unsendable_counts(planner),
+    )
 }
 
 /// Switches a calendar on or off, or read-only in Mosaic.
@@ -761,10 +808,24 @@ pub(crate) fn set_account_enabled<S: SecretStore>(
         (false, _) => SyncAccountStatus::Disabled,
         (true, SyncAccountStatus::Disabled) => SyncAccountStatus::Active,
         // Not paused: there is nothing to resume, and a refused sign-in stays refused.
-        (true, _) => return view(planner, backend, shared, account),
+        (true, _) => {
+            return view(
+                planner,
+                backend,
+                shared,
+                account,
+                &unsendable_counts(planner),
+            );
+        }
     };
     let account = planner.sync_set_account_status(account_id, status, None)?;
-    view(planner, backend, shared, account)
+    view(
+        planner,
+        backend,
+        shared,
+        account,
+        &unsendable_counts(planner),
+    )
 }
 
 /// Removes an account from Mosaic: its events stay as local events, or go to Mosaic's Trash.

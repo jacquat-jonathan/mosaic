@@ -2,7 +2,7 @@ import { useId, useRef, useState, type CSSProperties, type HTMLAttributes, type 
 import { ChevronDown, ChevronRight, ArrowUp, ArrowDown, Plus, LockKeyhole } from "lucide-react";
 import { Badge, Button, IconButton, MenuButton } from "./components";
 import { dismissOnEscape, useDismissLayer } from "./dismiss";
-import { t } from "../i18n";
+import { t, tc } from "../i18n";
 
 type ColorStyle = CSSProperties & { "--mds-planning-color"?: string };
 const colorStyle = (color?: string): ColorStyle => ({ "--mds-planning-color": color ?? "var(--mds-accent)" });
@@ -517,7 +517,7 @@ export function TaskTray({
   children: ReactNode;
 }) {
   const id = useId();
-  const title = named ?? t("Open tasks");
+  const title = named ?? tc("heading of the tasks not done yet", "Open tasks");
   // The default title's own words; a given title is lower-cased into the sentence.
   const toggle =
     named === undefined

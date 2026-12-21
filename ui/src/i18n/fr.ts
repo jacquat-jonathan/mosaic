@@ -2069,7 +2069,8 @@ const catalogue = {
   "Open search in workspace": "Ouvrir la recherche dans l’espace de travail",
   "Open settings": "Ouvrir les réglages",
   "Open task board": "Ouvrir le Tableau des tâches",
-  "Open tasks": "Tâches ouvertes",
+  "command that opens the Tasks view\u0004Open tasks": "Ouvrir la vue Tâches",
+  "heading of the tasks not done yet\u0004Open tasks": "Tâches ouvertes",
   "Open tasks that aren't in the list yet, grouped by epic.":
     "Tâches ouvertes qui ne sont pas encore dans la liste, groupées par epic.",
   "Open template settings": "Ouvrir les réglages des modèles",

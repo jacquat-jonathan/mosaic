@@ -8,10 +8,17 @@ import "./calendarDialogs.css";
 import { sessionGeneration } from "../../state/vaultSession";
 
 export function EventArchiveDialog({
+  readOnly,
   onChange,
   onClose,
   returnFocusRef,
 }: {
+  /**
+   * Why a synced event can't be changed from Mosaic (the words after "because"), or nothing.
+   * Such an event can leave the archive, but can't be deleted or brought back from Deleted:
+   * both would change it in its calendar account.
+   */
+  readOnly?(event: PlannerEvent): string | null;
   onChange(): Promise<void>;
   onClose(): void;
   returnFocusRef?: RefObject<HTMLElement | null>;
@@ -126,31 +133,44 @@ export function EventArchiveDialog({
           <p className="mds-hint">No events here.</p>
         ) : (
           <ul className="calendar-archive-list" aria-label="Archived events">
-            {visible.map((item) => (
-              <li key={item.id}>
-                <div>
-                  <strong>{item.title}</strong>
-                  <p className="mds-hint">
-                    {item.all_day ? item.start_value : new Date(item.start_value).toLocaleString()}
-                  </p>
-                </div>
-                <Button
-                  disabled={busy}
-                  onClick={() => void run(() => api.restorePlannerEvent(item.id, item.revision, vaultGeneration))}
-                >
-                  Restore
-                </Button>
-                {view === "archive" && (
-                  <Button
-                    variant="danger"
-                    disabled={busy}
-                    onClick={() => void run(() => api.trashPlannerEvent(item.id, item.revision, vaultGeneration))}
-                  >
-                    Delete
-                  </Button>
-                )}
-              </li>
-            ))}
+            {visible.map((item) => {
+              const locked = readOnly?.(item) ?? null;
+              return (
+                <li key={item.id}>
+                  <div>
+                    <strong>{item.title}</strong>
+                    <p className="mds-hint">
+                      {item.all_day ? item.start_value : new Date(item.start_value).toLocaleString()}
+                    </p>
+                    {locked && (
+                      <p className="mds-hint">
+                        {view === "trash"
+                          ? `Can't be restored here because ${locked}.`
+                          : `Can't be deleted here because ${locked}.`}
+                      </p>
+                    )}
+                  </div>
+                  {/* Out of the archive is Mosaic's own business; out of Deleted would recreate it in the account. */}
+                  {!(locked && view === "trash") && (
+                    <Button
+                      disabled={busy}
+                      onClick={() => void run(() => api.restorePlannerEvent(item.id, item.revision, vaultGeneration))}
+                    >
+                      Restore
+                    </Button>
+                  )}
+                  {view === "archive" && !locked && (
+                    <Button
+                      variant="danger"
+                      disabled={busy}
+                      onClick={() => void run(() => api.trashPlannerEvent(item.id, item.revision, vaultGeneration))}
+                    >
+                      Delete
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </Dialog>

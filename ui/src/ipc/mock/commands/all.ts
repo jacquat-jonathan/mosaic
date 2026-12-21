@@ -7,6 +7,7 @@ import { eventsCommands } from "./events";
 import { agentsCommands } from "./agents";
 import { filesCommands } from "./files";
 import { appCommands } from "./app";
+import { calendarSyncCommands } from "./calendarSync";
 import { tagsCommands } from "./tags";
 import { replaceCommands } from "./replace";
 
@@ -18,6 +19,7 @@ export {
   agentsCommands,
   filesCommands,
   appCommands,
+  calendarSyncCommands,
   tagsCommands,
   replaceCommands,
 };
@@ -31,6 +33,7 @@ export const commandAreas = [
   agentsCommands,
   filesCommands,
   appCommands,
+  calendarSyncCommands,
   tagsCommands,
   replaceCommands,
 ];

@@ -15,6 +15,7 @@ import {
   agentsCommands,
   filesCommands,
   appCommands,
+  calendarSyncCommands,
   tagsCommands,
   replaceCommands,
 } from "./mock/commands/all";
@@ -39,6 +40,7 @@ const all: typeof commands = {
   ...agentsCommands,
   ...filesCommands,
   ...appCommands,
+  ...calendarSyncCommands,
   ...tagsCommands,
   ...replaceCommands,
 };

@@ -147,7 +147,7 @@ fn validate_event_range(
     normalize_range("event", all_day, start, end, timezone, true)
 }
 
-fn normalize_optional(value: Option<String>) -> Option<String> {
+pub(super) fn normalize_optional(value: Option<String>) -> Option<String> {
     value.and_then(|value| {
         let value = value.trim().to_string();
         (!value.is_empty()).then_some(value)
@@ -155,16 +155,16 @@ fn normalize_optional(value: Option<String>) -> Option<String> {
 }
 
 /// An event's validated columns, shared by every write.
-struct EventRow {
-    title: String,
-    start: String,
-    end: String,
-    timezone: String,
-    recurrence_rule: Option<String>,
-    participants_json: String,
+pub(super) struct EventRow {
+    pub(super) title: String,
+    pub(super) start: String,
+    pub(super) end: String,
+    pub(super) timezone: String,
+    pub(super) recurrence_rule: Option<String>,
+    pub(super) participants_json: String,
 }
 
-fn validated_event(
+pub(super) fn validated_event(
     tx: &Transaction<'_>,
     input: &CreateEvent,
     series_id: Option<&str>,
@@ -351,6 +351,7 @@ pub(super) fn update_event_in(
             "edit a replacement through its parent series occurrence".into(),
         ));
     }
+    super::sync_store::ensure_writable(tx, id)?;
     if let Some(epic_id) = input.epic_id.as_deref() {
         let exists: bool = tx
             .query_row(
@@ -712,6 +713,10 @@ impl PlannerStore {
                 "this is one occurrence of a series: cancel or edit it through the series".into(),
             ));
         }
+        // Archiving only hides an event in Mosaic; Trash deletes it, also in a synced calendar.
+        if action == "trashed" || (action == "restored" && before.trashed_at.is_some()) {
+            super::sync_store::ensure_writable(&tx, id)?;
+        }
         let at = now();
         match action {
             "archived" => {
@@ -781,6 +786,7 @@ impl PlannerStore {
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "events", series_id, expected_revision)?;
         let before = event_in(&tx, series_id)?;
+        super::sync_store::ensure_writable(&tx, series_id)?;
         if before.recurrence_rule.is_none() || !contains_occurrence(&before, occurrence_key)? {
             return Err(Error::Invalid(
                 "the requested occurrence does not belong to this series".into(),
@@ -825,6 +831,7 @@ impl PlannerStore {
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "events", series_id, expected_revision)?;
         let before = event_in(&tx, series_id)?;
+        super::sync_store::ensure_writable(&tx, series_id)?;
         let removed = tx
             .execute(
                 "DELETE FROM event_exceptions WHERE series_id = ?1 AND occurrence_key = ?2",
@@ -868,6 +875,7 @@ impl PlannerStore {
         let tx = super::write_transaction(&mut self.conn)?;
         expect_revision(&tx, "events", series_id, expected_revision)?;
         let series = event_in(&tx, series_id)?;
+        super::sync_store::ensure_writable(&tx, series_id)?;
         if series.recurrence_rule.is_none() || !contains_occurrence(&series, occurrence_key)? {
             return Err(Error::Invalid(
                 "the requested occurrence does not belong to this series".into(),

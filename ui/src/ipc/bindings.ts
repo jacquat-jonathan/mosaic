@@ -111,6 +111,67 @@ export const commands = {
 	removeCalendarSubscription: (id: string) => __TAURI_INVOKE<null>("remove_calendar_subscription", { id }),
 	refreshCalendarSubscriptions: (force: boolean) => __TAURI_INVOKE<SubscriptionView[]>("refresh_calendar_subscriptions", { force }),
 	calendarOverlayRange: (from: string, to: string, timezone: string) => __TAURI_INVOKE<OverlayRange>("calendar_overlay_range", { from, to, timezone }),
+	calendarSyncOverview: (generation: string) => __TAURI_INVOKE<SyncOverview>("calendar_sync_overview", { generation }),
+	calendarSyncConnectCaldav: (name: string, server: string, username: string, password: string, timezone: string, generation: string) => __TAURI_INVOKE<SyncAccountView>("calendar_sync_connect_caldav", { name, server, username, password, timezone, generation }),
+	calendarSyncUpdatePassword: (accountId: string, password: string, generation: string) => __TAURI_INVOKE<SyncAccountView>("calendar_sync_update_password", { accountId, password, generation }),
+	calendarSyncSaveGoogleClient: (file: string | null, clientId: string | null, clientSecret: string | null) => __TAURI_INVOKE<SyncGoogleClient>("calendar_sync_save_google_client", { file, clientId, clientSecret }),
+	calendarSyncForgetGoogleClient: () => __TAURI_INVOKE<SyncGoogleClient>("calendar_sync_forget_google_client"),
+	/**
+	 *  Opens the browser for a Google sign-in and waits for it: up to five minutes, or until
+	 *  `calendar_sync_cancel_sign_in`.
+	 */
+	calendarSyncSignInGoogle: (name: string, address: string, timezone: string, generation: string) => __TAURI_INVOKE<SyncAccountView>("calendar_sync_sign_in_google", { name, address, timezone, generation }),
+	calendarSyncCancelSignIn: () => __TAURI_INVOKE<void>("calendar_sync_cancel_sign_in"),
+	/**  Signs a Google account in again in the browser, and waits as `calendar_sync_sign_in_google`. */
+	calendarSyncReauthorize: (accountId: string, generation: string) => __TAURI_INVOKE<SyncAccountView>("calendar_sync_reauthorize", { accountId, generation }),
+	/**  What switching `calendar_ids` on would bring in. Changes nothing, here or on the server. */
+	calendarSyncPreview: (accountId: string, calendarIds: string[], generation: string) => __TAURI_INVOKE<SyncReport>("calendar_sync_preview", { accountId, calendarIds, generation }),
+	calendarSyncSetCalendar: (calendarId: string, enabled: boolean | null, readOnly: boolean | null, generation: string) => __TAURI_INVOKE<SyncCalendarView>("calendar_sync_set_calendar", { calendarId, enabled, readOnly, generation }),
+	/**
+	 *  Asks for a pass now: of one account, or of every account that is not paused. A person asks
+	 *  this, so the pass does not wait for the time Mosaic set itself after a failed pass; a wait
+	 *  the server asked for still holds (the overview says which it is, and until when).
+	 */
+	calendarSyncNow: (accountId: string | null, generation: string) => __TAURI_INVOKE<SyncRequested>("calendar_sync_now", { accountId, generation }),
+	/**
+	 *  Allows the deletions a pass held back, for the next pass. `at` and `deletions` are those of
+	 *  the report the person was shown (`needs_confirmation`); refused with `conflict` when that
+	 *  is no longer the one that waits.
+	 */
+	calendarSyncConfirmDeletions: (calendarId: string, at: string, deletions: number, generation: string) => __TAURI_INVOKE<SyncCalendarView>("calendar_sync_confirm_deletions", { calendarId, at, deletions, generation }),
+	calendarSyncRelistCalendar: (calendarId: string, generation: string) => __TAURI_INVOKE<SyncCalendarView>("calendar_sync_relist_calendar", { calendarId, generation }),
+	calendarSyncSetAccountEnabled: (accountId: string, enabled: boolean, generation: string) => __TAURI_INVOKE<SyncAccountView>("calendar_sync_set_account_enabled", { accountId, enabled, generation }),
+	calendarSyncRemoveAccount: (accountId: string, trashEvents: boolean, generation: string) => __TAURI_INVOKE<SyncAccountRemoved>("calendar_sync_remove_account", { accountId, trashEvents, generation }),
+	/**  The person chooses to sync calendars from this copy of the vault. */
+	calendarSyncAdoptVault: (generation: string) => __TAURI_INVOKE<null>("calendar_sync_adopt_vault", { generation }),
+	calendarSyncConflicts: (includeResolved: boolean, generation: string) => __TAURI_INVOKE<SyncConflictView[]>("calendar_sync_conflicts", { includeResolved, generation }),
+	calendarSyncRestoreConflict: (id: number, generation: string) => __TAURI_INVOKE<PlannerEvent>("calendar_sync_restore_conflict", { id, generation }),
+	calendarSyncDismissConflict: (id: number, generation: string) => __TAURI_INVOKE<null>("calendar_sync_dismiss_conflict", { id, generation }),
+	calendarSyncLog: (beforeId: number | null, limit: number, generation: string) => __TAURI_INVOKE<SyncLogEntry[]>("calendar_sync_log", { beforeId, limit, generation }),
+	/**  Which events are in a synced calendar, and which of them can't be changed here and why. */
+	calendarSyncEventInfos: (generation: string) => __TAURI_INVOKE<SyncEventView[]>("calendar_sync_event_infos", { generation }),
+	/**  A new event in a synced calendar: it is sent with the next pass. */
+	calendarSyncCreateEvent: (input: CreateEvent, calendarId: string, generation: string) => __TAURI_INVOKE<PlannerEvent>("calendar_sync_create_event", { input, calendarId, generation }),
+	/**
+	 *  Puts a local event into a synced calendar: it is sent with the next pass. `input`, when
+	 *  given, rewrites the event first, in the same transaction: both happen or neither, so a
+	 *  refused move leaves the event at the revision the editor holds.
+	 */
+	calendarSyncMoveEvent: (eventId: string, calendarId: string, input: {
+	expected_revision: number,
+	title: string,
+	description: string,
+	location: string,
+	meeting_url?: string | null,
+	participants: string[],
+	epic_id?: string | null,
+	color?: string | null,
+	all_day: boolean,
+	start_value: string,
+	end_value: string,
+	timezone: string,
+	recurrence_rule?: string | null,
+} | null, generation: string) => __TAURI_INVOKE<SyncEventView>("calendar_sync_move_event", { eventId, calendarId, input, generation }),
 	agents: () => __TAURI_INVOKE<Agent[]>("agents"),
 	mirrorAgents: (generation: string) => __TAURI_INVOKE<MirrorReport>("mirror_agents", { generation }),
 	chatCheck: () => __TAURI_INVOKE<ClaudeInfo>("chat_check"),
@@ -388,7 +449,7 @@ export const commands = {
 };
 
 /* Constants */
-export const MAIN_WINDOW_COMMANDS = ["open_vault","create_vault","forget_vault","open_note_window","close_note_windows","report_open_notes","rebuild_index","backup_choose_destination","backup_create","delete_paths","fix_links","link_mention","rename_tag","replace_in_files","undo_change","undo_operation","set_agent_rules","accept_proposal","reject_proposal","chat_send","chat_stop","tessera_run","tessera_run_on","tessera_cancel_waiting","tessera_stop","tessera_set_max_run_minutes","tessera_dismiss_notice","tessera_test_event","tessera_pause_all","tessera_pause_agent","tessera_set_max_chain_depth","set_vault_preferences","set_template_config","set_capture_shortcut","set_spellcheck_language","install_cli","write_claude_desktop_config","remove_claude_desktop_entry","test_mcp_connection","install_skill","remove_skill","check_updates","start_update","cancel_update","finish_update","dismiss_install_error","planner_restore_backup","planner_ical_import","planner_ical_export_file","planner_export_file","planner_set_column_limit","add_calendar_subscription","update_calendar_subscription","remove_calendar_subscription","refresh_calendar_subscriptions"] as const;
+export const MAIN_WINDOW_COMMANDS = ["open_vault","create_vault","forget_vault","open_note_window","close_note_windows","report_open_notes","rebuild_index","backup_choose_destination","backup_create","delete_paths","fix_links","link_mention","rename_tag","replace_in_files","undo_change","undo_operation","set_agent_rules","accept_proposal","reject_proposal","chat_send","chat_stop","tessera_run","tessera_run_on","tessera_cancel_waiting","tessera_stop","tessera_set_max_run_minutes","tessera_dismiss_notice","tessera_test_event","tessera_pause_all","tessera_pause_agent","tessera_set_max_chain_depth","set_vault_preferences","set_template_config","set_capture_shortcut","set_spellcheck_language","install_cli","write_claude_desktop_config","remove_claude_desktop_entry","test_mcp_connection","install_skill","remove_skill","check_updates","start_update","cancel_update","finish_update","dismiss_install_error","planner_restore_backup","planner_ical_import","planner_ical_export_file","planner_export_file","planner_set_column_limit","add_calendar_subscription","update_calendar_subscription","remove_calendar_subscription","refresh_calendar_subscriptions","calendar_sync_overview","calendar_sync_connect_caldav","calendar_sync_update_password","calendar_sync_save_google_client","calendar_sync_forget_google_client","calendar_sync_sign_in_google","calendar_sync_cancel_sign_in","calendar_sync_reauthorize","calendar_sync_preview","calendar_sync_set_calendar","calendar_sync_now","calendar_sync_confirm_deletions","calendar_sync_relist_calendar","calendar_sync_set_account_enabled","calendar_sync_remove_account","calendar_sync_adopt_vault","calendar_sync_conflicts","calendar_sync_restore_conflict","calendar_sync_dismiss_conflict","calendar_sync_log","calendar_sync_event_infos","calendar_sync_create_event","calendar_sync_move_event"] as const;
 
 export const MENU_COMMANDS = ["settings","check-updates","new-note","new-folder","daily-note","quick-capture","switcher","open-vault","create-vault","save","export-html","export-pdf","export-confluence","open-in-new-window","close-tab","search","destination-notes","destination-find","destination-ai","open-board","open-todo","calendar","graph","chat","palette","toggle-left","toggle-right","split-right","split-down","zoom-in","zoom-out","zoom-reset","turn-off-custom-css","feedback","shortcuts"] as const;
 
@@ -603,6 +664,16 @@ export type CalendarRange = {
 	workload: DayWorkload[],
 	/**  Events that exist but could not be shown in this range, and why. */
 	skipped?: SkippedEvent[],
+};
+
+export type CalendarSyncReport = {
+	calendar_id: string,
+	name: string,
+	/**  What the pass did (or, in a dry run, would do), without the events it left as they are. */
+	changes: SyncChange[],
+	/**  Deletions the pass held back; see [`SyncGuardTrip`]. */
+	needs_confirmation: SyncGuardTrip | null,
+	error: string | null,
 };
 
 export type CalendarWorkSession = {
@@ -1322,6 +1393,46 @@ export type RawRule = {
 	access: string,
 };
 
+/**  Why an event can't be changed in Mosaic. The app shows the reason; the planner refuses the edit. */
+export type ReadOnlyReason =
+/**  The server doesn't let this account write to the calendar. */
+"calendar_read_only_on_server" |
+/**  The calendar is switched to read-only in Mosaic. */
+"calendar_read_only_in_mosaic" |
+/**  Someone else organizes the event: a change would be overwritten or e-mailed. */
+"organizer_is_someone_else" |
+/**  The event has attendees and no organizer Mosaic can match to this account. */
+"has_attendees" |
+/**  This account organizes an event with attendees; changing it would e-mail them. */
+"organized_with_attendees" |
+/**  Extra dates (`RDATE`) that Mosaic's repeat rules can't hold. */
+"unsupported_recurrence_dates" |
+/**  A legacy exclusion rule (`EXRULE`). */
+"unsupported_exclusion_rule" |
+/**  A repeat rule Mosaic can't read, or more than one. */
+"unsupported_recurrence" |
+/**  An edited occurrence that covers every later one (`RANGE=THISANDFUTURE`). */
+"this_and_future_override" |
+/**  An edited occurrence the series doesn't have. */
+"override_without_occurrence" |
+/**  A time zone Mosaic couldn't identify. */
+"unknown_timezone" |
+/**  The remote item holds several events; Mosaic can't rewrite one without the others. */
+"multiple_events_in_resource" |
+/**  One occurrence of a series whose main event isn't in this calendar. */
+"detached_occurrence" |
+/**  The event is cancelled; Mosaic doesn't show it. */
+"cancelled" |
+/**  The remote item isn't well-formed enough to rewrite safely. */
+"malformed" |
+/**  Mosaic couldn't read the remote item at all. */
+"unreadable" |
+/**
+ *  The server refused a change although the event hadn't changed there: it doesn't accept
+ *  changes that are conditional on the event's version, and Mosaic sends no others.
+ */
+"conditional_writes_refused";
+
 export type RecentVault = {
 	root: string,
 	name: string,
@@ -1545,6 +1656,18 @@ export type ServerEntry = {
 	args: string[],
 };
 
+/**  What has to be set up outside Mosaic before an account can sync. */
+export type SetupProblem =
+/**
+ *  The service's calendar API is not switched on for the project the sign-in client
+ *  belongs to.
+ */
+"api_not_enabled" |
+/**  The sign-in doesn't include access to calendars. */
+"access_not_granted" |
+/**  The service no longer accepts the client id or secret. */
+"client_refused";
+
 /**  A note related to another one, with the reasons it was ranked. */
 export type SimilarNote = {
 	path: string,
@@ -1613,6 +1736,301 @@ export type SubscriptionView = {
 	last_error: string | null,
 	has_cache: boolean,
 };
+
+/**  A kind of calendar account the app can connect. The list is data: a new kind is a new entry. */
+export type SyncAccountKind = {
+	/**  The provider's name in the core (`caldav`, `google`). */
+	id: string,
+	name: string,
+	description: string,
+	sign_in: SyncSignIn,
+	presets: SyncServerPreset[],
+};
+
+/**  What removing an account did about the access it had. */
+export type SyncAccountRemoved = {
+	/**  A sentence to show when the service did not confirm that its access ended. */
+	notice: string | null,
+};
+
+export type SyncAccountStatus = "active" |
+/**
+ *  The server refused the stored credentials: nothing is sent until new ones are saved
+ *  (a new password, or signing in again).
+ */
+"needs_credentials" |
+/**
+ *  Something outside Mosaic has to be set up first (`status_detail` says what). Passes
+ *  are still tried, further and further apart; the first one that works makes the account
+ *  active again.
+ */
+"needs_setup" |
+/**  Switched off by the person. */
+"disabled";
+
+export type SyncAccountView = {
+	id: string,
+	/**  The [`SyncAccountKind::id`] it was connected as. */
+	kind: string,
+	name: string,
+	/**  Who the account is, as the owner entered it: the user name, or the Google address. */
+	user: string,
+	status: SyncAccountStatus,
+	/**  A sentence to show with the status, where the core has one. */
+	status_detail: string | null,
+	last_sync_at: string | null,
+	last_error: string | null,
+	/**
+	 *  No pass is made by itself before this time (earlier ones failed, or the server asked
+	 *  to wait).
+	 */
+	retry_at: string | null,
+	/**
+	 *  `retry_at` is a wait the server asked for: "Sync now" waits for it too. Otherwise it is
+	 *  Mosaic's own wait after a failed pass, which "Sync now" does not wait for.
+	 */
+	retry_asked_by_server: boolean,
+	/**
+	 *  "Sync now" ("Try now") asks the server no sooner than this: `retry_at` when the server
+	 *  asked to wait, a minute after a failure where the server said it is busy without saying
+	 *  how long, otherwise nothing (it asks at once).
+	 */
+	person_retry_at: string | null,
+	/**  A pass of this account is running now. */
+	running: boolean,
+	/**
+	 *  The account waits to be signed in again, and the Google sign-in client that needs is
+	 *  not in the Keychain: the client is set up first.
+	 */
+	needs_client: boolean,
+	calendars: SyncCalendarView[],
+};
+
+/**  What a pass did with one event, for the report and the dry run. */
+export type SyncAction =
+/**  A remote event was added to Mosaic. */
+"pull_create" |
+/**  A remote change was written to Mosaic. */
+"pull_update" |
+/**  An event gone from the server went to Mosaic's Trash. */
+"pull_delete" |
+/**  An event came back from Trash because the server has it (again). */
+"pull_restore" |
+/**  Nothing to do, or only bookkeeping. */
+"unchanged" |
+/**  The server's version replaced a different one in Mosaic, which was kept as a conflict. */
+"conflict" |
+/**  The event changed in Mosaic and was deleted on the server: it is kept and sent again. */
+"kept_for_recreate" |
+/**  Nothing is shown in Mosaic for this remote event. */
+"hidden" | "push_create" | "push_update" | "push_delete";
+
+export type SyncCalendarView = {
+	id: string,
+	account_id: string,
+	name: string,
+	color: string | null,
+	enabled: boolean,
+	server_read_only: boolean,
+	user_read_only: boolean,
+	/**  The account no longer lists this calendar. */
+	missing: boolean,
+	last_sync_at: string | null,
+	last_error: string | null,
+	/**  Deletions a pass held back until the person confirms them. */
+	needs_confirmation: SyncGuardTrip | null,
+	events: number,
+	cannot_read_changes: boolean,
+};
+
+export type SyncChange = {
+	action: SyncAction,
+	title: string,
+	event_id: string | null,
+	/**  When the event starts, as the planner stores it. */
+	event_time: string | null,
+	conflict: SyncConflictKind | null,
+	/**
+	 *  An event with this identity was imported from a file before: the remote one is added
+	 *  next to it.
+	 */
+	duplicate_of: string | null,
+};
+
+export type SyncConflictKind =
+/**  Changed in Mosaic and on the server since the last sync. */
+"both_changed" |
+/**  Trashed in Mosaic, changed on the server: the event came back. */
+"local_deleted_remote_changed" |
+/**  Changed in Mosaic although it is read-only there: the change was undone. */
+"read_only_local_change" |
+/**  The server stored something other than what Mosaic sent. */
+"server_changed_pushed_event";
+
+/**  What an event that sync replaced looked like in Mosaic. */
+export type SyncConflictView = {
+	id: number,
+	occurred_at: string,
+	account_id: string,
+	calendar_id: string,
+	event_id: string,
+	/**  The event's title now. */
+	title: string,
+	kind: SyncConflictKind,
+	/**
+	 *  What Mosaic had: title, start and end as the planner stores them, and whether it was in
+	 *  the Trash.
+	 */
+	local_title: string,
+	local_start: string,
+	local_end: string,
+	local_all_day: boolean,
+	local_deleted: boolean,
+	resolved_at: string | null,
+	/**  `restored` or `dismissed`. */
+	resolution: string | null,
+};
+
+export type SyncDirection =
+/**  Events the server no longer has would go to Mosaic's Trash. */
+"pull" |
+/**  Events trashed in Mosaic would be deleted on the server. */
+"push";
+
+/**  Where an event is synced, and whether it can be changed in Mosaic. */
+export type SyncEventView = {
+	event_id: string,
+	calendar_id: string,
+	account_id: string,
+	state: SyncLinkState,
+	read_only: ReadOnlyReason | null,
+	/**  The core's words for `read_only`, to finish "This event can't be changed here because …". */
+	read_only_explanation: string | null,
+	/**  A change made in Mosaic is waiting to be sent. */
+	pending: boolean,
+	/**
+	 *  The calendar refused this new event and has none like it: it is in Mosaic only until it
+	 *  is changed.
+	 */
+	create_refused: boolean,
+};
+
+/**
+ *  The owner's Google OAuth client, as far as the webview may know it: its id (which is not a
+ *  secret) and whether its secret is in the Keychain.
+ */
+export type SyncGoogleClient = {
+	client_id: string | null,
+	/**  The client's secret is stored: a sign-in can start. */
+	ready: boolean,
+};
+
+export type SyncGuardTrip = {
+	direction: SyncDirection,
+	deletions: number,
+	total: number,
+	at: string,
+	titles: string[],
+};
+
+export type SyncLinkState =
+/**  The event exists on both sides. */
+"synced" |
+/**  Made or moved here in Mosaic and not yet on the server. */
+"pending_create" |
+/**  Deleted on both sides; restoring it from Trash creates it on the server again. */
+"gone";
+
+export type SyncLogEntry = {
+	id: number,
+	at: string,
+	account_id: string | null,
+	calendar_id: string | null,
+	event_id: string | null,
+	title: string,
+	/**  When the event starts, as the planner stores it. */
+	event_time: string | null,
+	/**
+	 *  `push_create`, `push_update`, `push_delete`, `pull_update`, `pull_delete`, `pull_restore`,
+	 *  `conflict`, `guard`, `calendar`, `account`. Events that are merely added from the server
+	 *  are not logged: a first import would push everything else out of the log.
+	 */
+	action: string,
+	/**  `ok`, `failed`, `conflict`, `held`, `kept`. */
+	result: string,
+	detail: string | null,
+};
+
+/**  How a pass ended. */
+export type SyncOutcome = { kind: "completed" } |
+/**  The account is switched off. */
+{ kind: "disabled" } |
+/**  The server refused the sign-in: nothing is sent until new credentials are saved. */
+{ kind: "needs_credentials" } |
+/**
+ *  This vault is a copy of the one the account was connected in (restored from a backup, or
+ *  duplicated): nothing is synced here until the person chooses to
+ *  ([`PlannerService::sync_adopt_vault`]).
+ */
+{ kind: "vault_copy" } |
+/**
+ *  Something outside Mosaic has to be set up before the account can sync; `message` says
+ *  what. Nothing was concluded about any event. Passes are tried again, the next not
+ *  before `retry_at`, and the first that works ends this.
+ */
+{ kind: "needs_setup"; problem: SetupProblem; message: string; retry_at: string | null } |
+/**  Earlier passes failed or the server asked to wait: no pass before `until`. */
+{ kind: "waiting"; until: string } |
+/**  The pass stopped early. What was queued is still queued. */
+{ kind: "failed"; message: string; retry_at: string | null };
+
+export type SyncOverview = {
+	kinds: SyncAccountKind[],
+	accounts: SyncAccountView[],
+	/**
+	 *  This vault is a copy of the one its accounts were connected in: nothing syncs here until
+	 *  the person chooses to. `vault_copy_message` is the core's sentence for it.
+	 */
+	vault_copy: boolean,
+	vault_copy_message: string,
+	google_client: SyncGoogleClient,
+	/**  Versions of events that sync replaced and that the person has not restored or dismissed. */
+	open_conflicts: number,
+	/**  A sign-in is waiting for the browser. */
+	signing_in: boolean,
+};
+
+export type SyncReport = {
+	account_id: string,
+	dry_run: boolean,
+	outcome: SyncOutcome,
+	calendars: CalendarSyncReport[],
+};
+
+/**  What asking for a pass did. */
+export type SyncRequested = {
+	/**  Accounts a pass was started for. */
+	started: string[],
+	/**  Accounts whose running pass will be followed by one more. */
+	queued: string[],
+};
+
+/**  A server the add-account form can fill in. */
+export type SyncServerPreset = {
+	id: string,
+	name: string,
+	/**  Empty: the person enters their own server's address. */
+	server: string,
+	user_hint: string,
+	password_hint: string,
+};
+
+/**  How an account of a kind is signed in. */
+export type SyncSignIn =
+/**  A server address, a user name and an app password. */
+"password" |
+/**  A sign-in in the browser, with an OAuth client of the owner's own. */
+"browser";
 
 export type TagCount = {
 	tag: string,

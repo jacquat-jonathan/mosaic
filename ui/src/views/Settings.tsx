@@ -1,7 +1,8 @@
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import {
   ArrowRight,
   CalendarDays,
+  CalendarSync,
   FileStack,
   FolderOpen,
   Info,
@@ -27,6 +28,9 @@ import { ShortcutsSettings } from "./ShortcutsSettings";
 import { AboutSettings } from "./AboutSettings";
 import { ConnectAiSection } from "./ConnectAi";
 
+// Calendar accounts come with their own code and styles, loaded when the section is first opened.
+const CalendarAccounts = lazy(() => import("./calendarAccounts/CalendarAccounts"));
+
 type SectionInfo = { id: SettingsSection; label: string; icon: typeof Palette; description: string };
 
 const SECTION_GROUPS: { label: string; sections: SectionInfo[] }[] = [
@@ -47,6 +51,12 @@ const SECTION_GROUPS: { label: string; sections: SectionInfo[] }[] = [
         label: "Calendar & note links",
         icon: CalendarDays,
         description: "Week start and link style.",
+      },
+      {
+        id: "accounts",
+        label: "Calendar accounts",
+        icon: CalendarSync,
+        description: "Two-way sync with iCloud, Fastmail, Nextcloud, Google and other calendars.",
       },
     ],
   },
@@ -145,6 +155,17 @@ export function Settings() {
               {section === "vault" && <VaultFoldersSettings />}
               {section === "templates" && <TemplatesSettings />}
               {section === "calendar" && <CalendarLinksSettings />}
+              {section === "accounts" && (
+                <Suspense
+                  fallback={
+                    <p className="mds-hint" role="status">
+                      Loading calendar accounts…
+                    </p>
+                  }
+                >
+                  <CalendarAccounts />
+                </Suspense>
+              )}
               {section === "workspace" && <WorkspaceSettings />}
               {section === "ai" && <ConnectAiSection />}
               {section === "shortcuts" && <ShortcutsSettings />}
@@ -165,6 +186,8 @@ const SETTING_WORDS: Partial<Record<SettingsSection, string>> = {
     "agents daily notes enable disable file name format folder template new notes attachments folder colors creation discovery current root fixed missing create folder hidden files dotfiles dot .claude .github backup back up export recovery copy encrypt encrypted passphrase password",
   templates: "templates defaults folder assignments rules starters preview",
   calendar: "week starts monday sunday new link syntax wiki markdown open note links new tab",
+  accounts:
+    "calendar accounts sync two-way CalDAV iCloud Fastmail Nextcloud Google sign in app password reconnect conflicts deletions read-only",
   workspace:
     "startup destination restore previous plan today specific note sidebar context panel visibility default width left bar rail icons order reorder hide show buttons customize",
   shortcuts: "keyboard shortcuts bindings",

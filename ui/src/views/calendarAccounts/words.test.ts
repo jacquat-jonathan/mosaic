@@ -1,0 +1,176 @@
+import { expect, test } from "vitest";
+import type { SyncAccountView, SyncCalendarView, SyncConflictView } from "../../ipc/calendarSync";
+import {
+  accountStatus,
+  additions,
+  calendarStatus,
+  conflictReason,
+  eventTime,
+  guardAction,
+  guardSentence,
+  sentence,
+  when,
+} from "./words";
+
+const account = (over: Partial<SyncAccountView> = {}): SyncAccountView => ({
+  id: "a",
+  kind: "caldav",
+  name: "iCloud",
+  user: "ada@example.com",
+  status: "active",
+  status_detail: null,
+  last_sync_at: null,
+  last_error: null,
+  retry_at: null,
+  retry_asked_by_server: false,
+  person_retry_at: null,
+  running: false,
+  needs_client: false,
+  calendars: [],
+  ...over,
+});
+const calendar = (over: Partial<SyncCalendarView> = {}): SyncCalendarView => ({
+  id: "c",
+  account_id: "a",
+  name: "Personal",
+  color: null,
+  enabled: true,
+  server_read_only: false,
+  user_read_only: false,
+  missing: false,
+  last_sync_at: "2026-11-02T09:00:00Z",
+  last_error: null,
+  needs_confirmation: null,
+  events: 1,
+  cannot_read_changes: false,
+  ...over,
+});
+
+test("a sentence from the core is shown as a sentence", () => {
+  expect(sentence("the calendar server refused the sign-in")).toBe("The calendar server refused the sign-in.");
+  expect(sentence("  Already one. ")).toBe("Already one.");
+  expect(sentence("is it?")).toBe("Is it?");
+  expect(sentence(" ")).toBe("");
+});
+
+test("times are written for the person, and what isn't a time is left as it is", () => {
+  expect(when(null)).toBe("");
+  expect(when("not a time")).toBe("not a time");
+  expect(when("2026-11-02T09:00:00Z")).toMatch(/2026/);
+  expect(eventTime(null)).toBe("");
+  expect(eventTime("2026-11-02")).toMatch(/2026/);
+  expect(eventTime("2026-11-02")).not.toMatch(/:/);
+  expect(eventTime("2026-11-02T09:00:00Z")).toMatch(/:/);
+});
+
+test("an account's state is said in a few words with what to expect", () => {
+  expect(accountStatus(account({ running: true }))).toEqual({ label: "Syncing…", detail: "", tone: "neutral" });
+  expect(accountStatus(account({ status: "disabled" })).label).toBe("Paused");
+  expect(accountStatus(account({ status: "needs_credentials" }))).toMatchObject({
+    label: "Needs your password",
+    detail: "The calendar server refused the sign-in. Nothing is sent until you reconnect.",
+    tone: "warning",
+  });
+  expect(
+    accountStatus(account({ status: "needs_credentials", kind: "google", status_detail: "the sign-in has ended" })),
+  ).toMatchObject({ label: "Needs you to sign in again", detail: "The sign-in has ended." });
+  expect(accountStatus(account({ status: "needs_setup", status_detail: "enable the CalDAV API" }))).toMatchObject({
+    label: "Waiting for setup",
+    detail: "Enable the CalDAV API. Mosaic tries again by itself.",
+  });
+  expect(
+    accountStatus(account({ status: "needs_setup", status_detail: null, retry_at: "2026-11-02T09:00:00Z" })).detail,
+  ).toMatch(/^Mosaic tries again by itself at .*2026.*; Try now tries at once\.$/);
+  expect(accountStatus(account({ last_error: "no answer" }))).toMatchObject({
+    label: "Last sync failed",
+    detail: "No answer.",
+    tone: "error",
+  });
+  expect(accountStatus(account({ last_error: "no answer", retry_at: "2026-11-02T09:00:00Z" })).detail).toMatch(
+    /^No answer\. Mosaic tries again by itself at .*; Sync now tries at once\.$/,
+  );
+  // A wait the server asked for is the one "Sync now" does not cut short, and the card says so.
+  const asked = { retry_at: "2026-11-02T09:00:00Z", retry_asked_by_server: true };
+  expect(
+    accountStatus(account({ last_error: "the calendar server is busy and asked Mosaic to wait", ...asked })).detail,
+  ).toMatch(
+    /^The calendar server is busy and asked Mosaic to wait\. The server asked Mosaic to wait: it tries again at .*, and Sync now does not try sooner\.$/,
+  );
+  expect(accountStatus(account({ status: "needs_setup", status_detail: "enable it", ...asked })).detail).toMatch(
+    /^Enable it\. The server asked Mosaic to wait: it tries again at .*, and Try now does not try sooner\.$/,
+  );
+  // The server said it is busy without saying how long: "Sync now" waits a minute after that.
+  const busy = { last_error: "the calendar server is busy", retry_at: "2026-11-02T09:04:00.000Z" };
+  expect(accountStatus(account({ ...busy, person_retry_at: "2026-11-02T09:01:00.000Z" })).detail).toMatch(
+    /^The calendar server is busy\. Mosaic tries again by itself at .*; Sync now tries from .*, a minute after the server said it was busy\.$/,
+  );
+  expect(accountStatus(account({ ...busy, person_retry_at: busy.retry_at })).detail).toMatch(
+    /^The calendar server is busy\. Mosaic tries again by itself at .*, and Sync now does not try sooner\.$/,
+  );
+  expect(accountStatus(account({ last_sync_at: "2026-11-02T09:00:00Z" })).label).toBe("Up to date");
+  expect(accountStatus(account())).toMatchObject({ label: "Not synced yet" });
+});
+
+test("an account whose calendar waits for a decision is not called up to date", () => {
+  const trip = { direction: "pull" as const, deletions: 3, total: 3, at: "", titles: [] };
+  const synced = { last_sync_at: "2026-11-02T09:00:00Z" };
+  expect(accountStatus(account({ ...synced, calendars: [calendar({ needs_confirmation: trip })] }))).toMatchObject({
+    label: "Waiting for you",
+    tone: "warning",
+  });
+  expect(accountStatus(account({ ...synced, calendars: [calendar({ cannot_read_changes: true })] })).label).toBe(
+    "Waiting for you",
+  );
+  // A calendar that is switched off, or gone from the account, asks nothing.
+  expect(
+    accountStatus(
+      account({
+        ...synced,
+        calendars: [
+          calendar({ enabled: false, needs_confirmation: trip }),
+          calendar({ missing: true, cannot_read_changes: true }),
+        ],
+      }),
+    ).label,
+  ).toBe("Up to date");
+  // What stops the whole account is said first.
+  expect(
+    accountStatus(account({ status: "needs_credentials", calendars: [calendar({ needs_confirmation: trip })] })).label,
+  ).toBe("Needs your password");
+});
+
+test("a calendar's state is one sentence, the most pressing first", () => {
+  const trip = { direction: "pull" as const, deletions: 3, total: 3, at: "", titles: [] };
+  expect(calendarStatus(calendar({ missing: true, needs_confirmation: trip }))).toMatch(/no longer has this calendar/);
+  expect(calendarStatus(calendar({ enabled: false, last_error: "x" }))).toBe("Not synced.");
+  expect(calendarStatus(calendar({ needs_confirmation: trip, cannot_read_changes: true }))).toMatch(/Waiting for you/);
+  expect(calendarStatus(calendar({ cannot_read_changes: true, last_error: "x" }))).toMatch(/won't say what changed/);
+  expect(calendarStatus(calendar({ last_error: "no answer" }))).toBe("Last sync failed: No answer.");
+  expect(calendarStatus(calendar({ last_sync_at: null }))).toBe("Waiting for its first sync.");
+  expect(calendarStatus(calendar())).toMatch(/^1 event · synced /);
+  expect(calendarStatus(calendar({ events: 2 }))).toMatch(/^2 events · synced /);
+});
+
+test("held deletions say how many, of which calendar, and in which direction", () => {
+  const pull = { direction: "pull" as const, deletions: 1, total: 3, at: "", titles: [] },
+    push = { direction: "push" as const, deletions: 12, total: 40, at: "", titles: [] };
+  expect(guardSentence(pull, "Work")).toBe(
+    "The calendar account no longer has 1 of the 3 events in “Work”. Syncing would move them to Mosaic's Trash.",
+  );
+  expect(guardSentence(push, "Work")).toBe(
+    "12 of the 40 events in “Work” are in Mosaic's Trash. Syncing would delete them from the calendar account.",
+  );
+  expect(guardAction(pull)).toBe("Move 1 event to Trash");
+  expect(guardAction(push)).toBe("Delete 12 events from the account");
+});
+
+test("each kind of replaced version has its reason, and a first pass its count", () => {
+  const reason = (kind: string) => conflictReason({ kind } as SyncConflictView);
+  expect(reason("both_changed")).toMatch(/changed in Mosaic and in the calendar account/);
+  expect(reason("local_deleted_remote_changed")).toMatch(/came back/);
+  expect(reason("read_only_local_change")).toMatch(/can't be changed from Mosaic/);
+  expect(reason("server_rewrote")).toMatch(/stored something other than what Mosaic sent/);
+  expect(additions(0)).toBe("Nothing would be added: Mosaic already has its events.");
+  expect(additions(1)).toBe("1 event would be added to Mosaic.");
+  expect(additions(4)).toBe("4 events would be added to Mosaic.");
+});

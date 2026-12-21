@@ -29,6 +29,7 @@ Updater tests use fixture Ed25519 keys to reject unsigned/modified/wrong-key man
 | Note windows and the menu (macOS only) | Host tests on Tauri's test runtime (registry, quit gate, which window may call what) and the lock discipline of `menu.rs` on Linux; the journey moves one note to a window and closes it | The checks under [Note windows, backups and the spell checker](#note-windows-backups-and-the-spell-checker-by-hand) |
 | Encrypted backups | Core, CLI, host and mock tests; the save dialog itself is not driven natively | The same section |
 | Spell checker language | The fallback decision is tested with a stand-in spell checker; `NSSpellChecker` itself only compiles in this job | The same section |
+| Calendar accounts (Keychain, browser sign-in) | Core and host tests with an in-process server, an in-memory Keychain and the mock; `/usr/bin/security` and the browser are only reached on a Mac | [Calendar accounts, by hand](#calendar-accounts-by-hand), after the real-account checklist in [CALENDAR_SYNC.md](CALENDAR_SYNC.md#first-run-against-a-real-account) |
 
 The asset journey calls the application `fileUrl` helper rather than hardcoding a protocol, so it exercises the session protocol when merged with 06. The integrated baseline offers partial planner availability, covered by adapter tests; the native corruption/recovery cases still require the scenarios in the matrix. Session/asset revocation is in the main baseline (`src-tauri/src/assets.rs`), but the native journey does not yet exercise old-URL rejection or HTML relative assets; add those scenarios to the smoke run. CLI/MCP and ordinary UI coverage continue independently.
 
@@ -98,6 +99,9 @@ Backups:
 13. Quit the app (⌘Q) while a backup of a large vault is running from Settings: nothing named
     `.mosaic-backup-*` is left in `$TMPDIR` or beside the destination.
 14. Restore the encrypted backup with `mosaic backup restore` into an empty folder and open it.
+    If the vault had a calendar account (see [Calendar accounts](#calendar-accounts-by-hand)), Settings › Calendar accounts in
+    the restored vault lists it with **Sync from this copy**, and nothing is sent until you
+    choose it.
 
 Spell checker:
 
@@ -110,6 +114,37 @@ Spell checker:
     the app: Settings › Editor & files says the Mac doesn't offer that language, the setting is
     back on Automatic, and spelling is checked in the language the Mac detects rather than in
     the last language set.
+
+## Calendar accounts, by hand
+
+What only a Mac's Keychain and browser can show. These need a calendar account that doesn't
+matter: do steps 1 to 4 of [First run against a real account](CALENDAR_SYNC.md#first-run-against-a-real-account)
+first (an iCloud or Fastmail test calendar with an app-specific password is enough; for Google
+also the extra steps there).
+
+17. **Keychain**: lock the login keychain (Keychain Access › File › Lock Keychain "login") and
+    choose **Sync now**, then **Cancel** at the unlock prompt. The account must show **Last sync
+    failed** with "The account's sign-in couldn't be read from or saved in the Keychain",
+    **not** Needs your password; unlock and Sync now again after a minute: it syncs. Then
+    delete the account's entry (`calsync-<id>` under `com.mosaic.calendar-subscription`) in
+    Keychain Access and Sync now: it must show **Needs your password**. In Terminal,
+    `security find-generic-password -s com.mosaic.calendar-subscription -a nothing-here -w;
+    echo $?` must print 44 (the exit status Mosaic reads as "not there"; see
+    [Secrets](CALENDAR_SYNC.md#secrets)).
+18. **A note window beside the Calendar**: open a note in a window of its own, then in the main
+    window open the Calendar, Sync now, and edit and delete a synced event. The note window
+    keeps working (type, save, follow a link) and no message starting "not allowed:" appears in
+    either window: calendar accounts are the main window's alone (`src-tauri/src/surface.rs`).
+19. **Quitting during a sync**: choose Sync now on an account with many events and quit with ⌘Q
+    at once, with a note window open that has unsaved text. The note is saved, the app quits
+    without waiting for the sync, and at the next launch nothing is doubled on either side.
+20. **A missing entry and a locked Keychain, left alone**: with the account showing **Needs
+    your password** (its entry deleted, as in step 17), lock the login keychain and leave Mosaic
+    open for 35 minutes. Such an account stays on the timer, so Mosaic runs `security` for it
+    every 15 minutes. Note whether macOS asks to unlock the keychain each time (an unlock prompt
+    every 15 minutes would need a change: it is not known whether a read of a missing entry in a
+    locked keychain asks). Either way, **Recent sync activity** must show no new line for those
+    passes and the account's text must not change.
 
 ## Local reference validation
 

@@ -1,7 +1,7 @@
 // Vault switching: what one vault owns, put aside and brought back when another opens, and the
 // empty world tests reset to.
 
-import { M, DEFAULT_ROOT } from "./state";
+import { M, DEFAULT_ROOT, newMockSync } from "./state";
 import { cancelEcho } from "./events";
 import { files, dirs } from "./files";
 import { resetNoteWindows } from "./noteWindows";
@@ -37,6 +37,7 @@ function vaultState() {
     workflowApprovals: [...M.workflowApprovals],
     tesseraPausedAgents: [...M.tesseraPausedAgents],
     tesseraPaused: M.tesseraPaused,
+    sync: M.sync,
   };
 }
 type VaultState = ReturnType<typeof vaultState>;
@@ -86,6 +87,7 @@ export function switchVault(root: string) {
   refillMap(M.workflowApprovals, next?.workflowApprovals ?? []);
   refill(M.tesseraPausedAgents, next?.tesseraPausedAgents ?? []);
   M.tesseraPaused = next?.tesseraPaused ?? false;
+  M.sync = next?.sync ?? newMockSync();
   M.mockRoot = root;
 }
 
@@ -120,6 +122,13 @@ export function resetMock() {
   M.operation = null;
   M.chatRuns = 0;
   M.mockCalendarSubscriptions.length = 0;
+  M.sync = newMockSync();
+  M.syncGoogleClient = null;
+  M.syncGoogleClientSecret = false;
+  M.syncSignIn?.cancel();
+  M.syncSignIn = null;
+  M.syncHoldSignIn = false;
+  M.syncHoldPass = false;
   M.tesseraRuns.length = 0;
   M.waitingSubjects.clear();
   M.tesseraPausedAgents.length = 0;

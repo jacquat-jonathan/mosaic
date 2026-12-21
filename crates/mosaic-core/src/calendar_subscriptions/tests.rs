@@ -1645,3 +1645,28 @@ fn keychain_secrets_go_to_the_security_tool_on_stdin_as_hex() {
     assert!(keychain_add_command("bad id", "x").is_err());
     assert!(keychain_add_command("", "x").is_err());
 }
+
+#[test]
+fn only_errsec_item_not_found_counts_as_a_missing_keychain_entry() {
+    // `security` exits with the low byte of the OSStatus it failed with.
+    let exit = |status: i32| status & 0xff;
+    assert_eq!(exit(-25300), ITEM_NOT_FOUND_EXIT); // errSecItemNotFound
+    for other in [-25308, -128, -25293, -25294, -25295] {
+        // Interaction not allowed, cancelled, auth failed, no such keychain, invalid keychain.
+        assert_ne!(exit(other), ITEM_NOT_FOUND_EXIT);
+    }
+}
+
+#[test]
+fn a_secret_store_tells_a_missing_secret_from_a_read_that_failed() {
+    let secrets = super::testing::MemorySecrets::default();
+    secrets.set("a", "value").unwrap();
+    assert_eq!(secrets.find("a").unwrap().as_deref(), Some("value"));
+    assert_eq!(secrets.find("b").unwrap(), None);
+    assert!(secrets.get("b").is_err());
+    secrets.fail_reads(true);
+    assert!(secrets.find("a").is_err());
+    assert!(secrets.find("b").is_err());
+    secrets.fail_reads(false);
+    assert_eq!(secrets.get("a").unwrap(), "value");
+}

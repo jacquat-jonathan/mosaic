@@ -125,7 +125,15 @@ pub fn local_timezone() -> String {
 /// Where feed URLs are kept, by credential id. Feed URLs often embed a private token.
 pub trait SecretStore: Sync {
     fn set(&self, id: &str, value: &str) -> Result<()>;
-    fn get(&self, id: &str) -> Result<String>;
+    /// The secret stored for `id`. `Ok(None)` only when the store confirmed that nothing is
+    /// stored for it; `Err` when it couldn't be read (locked, the read was refused or couldn't
+    /// start), which says nothing about whether it is there.
+    fn find(&self, id: &str) -> Result<Option<String>>;
+    /// [`SecretStore::find`], with a secret that is not there as an error too.
+    fn get(&self, id: &str) -> Result<String> {
+        self.find(id)?
+            .ok_or_else(|| Error::Invalid("the secret is not in the Keychain".into()))
+    }
     /// Best effort: a missing secret is not an error.
     fn delete(&self, id: &str);
 }
@@ -139,8 +147,8 @@ impl SecretStore for Keychain {
         keychain::set(id, value)
     }
 
-    fn get(&self, id: &str) -> Result<String> {
-        keychain::get(id)
+    fn find(&self, id: &str) -> Result<Option<String>> {
+        keychain::find(id)
     }
 
     fn delete(&self, id: &str) {
@@ -174,6 +182,14 @@ fn keychain_add_command(id: &str, value: &str) -> Result<String> {
     ))
 }
 
+/// The exit status of `security find-generic-password` when the Keychain has no such entry.
+/// `security` exits with the low byte of the failure's `OSStatus`; `errSecItemNotFound` is
+/// -25300, whose low byte is 44. Every other failure (`errSecInteractionNotAllowed` -25308 → 36,
+/// `errSecUserCanceled` -128 → 128, `errSecAuthFailed` -25293 → 51, a locked or missing
+/// keychain) exits otherwise and is a read that failed, not a missing entry.
+#[cfg(any(target_os = "macos", test))]
+const ITEM_NOT_FOUND_EXIT: i32 = 44;
+
 #[cfg(target_os = "macos")]
 mod keychain {
     use super::{KEYCHAIN_SERVICE as SERVICE, keychain_add_command};
@@ -201,7 +217,7 @@ mod keychain {
         let status = child.wait().map_err(access)?;
         written?;
         // Interactive mode doesn't report a failed command in its exit status: read it back.
-        if status.success() && get(id).is_ok_and(|stored| stored == value) {
+        if status.success() && find(id).is_ok_and(|stored| stored.as_deref() == Some(value)) {
             Ok(())
         } else {
             Err(Error::Invalid(
@@ -210,18 +226,21 @@ mod keychain {
         }
     }
 
-    pub(super) fn get(id: &str) -> Result<String> {
+    pub(super) fn find(id: &str) -> Result<Option<String>> {
         let output = Command::new("/usr/bin/security")
             .args(["find-generic-password", "-s", SERVICE, "-a", id, "-w"])
             .output()
             .map_err(|error| Error::Invalid(format!("could not access Keychain: {error}")))?;
+        if output.status.code() == Some(super::ITEM_NOT_FOUND_EXIT) {
+            return Ok(None);
+        }
         if !output.status.success() {
-            return Err(Error::Invalid(
-                "calendar subscription secret is missing from Keychain".into(),
-            ));
+            // Locked, interaction not allowed, the unlock prompt cancelled: the entry may well
+            // be there.
+            return Err(Error::Invalid("could not read the Keychain".into()));
         }
         String::from_utf8(output.stdout)
-            .map(|value| value.trim().to_string())
+            .map(|value| Some(value.trim().to_string()))
             .map_err(|_| Error::Invalid("calendar subscription secret is invalid".into()))
     }
 
@@ -242,7 +261,7 @@ mod keychain {
         ))
     }
 
-    pub(super) fn get(_id: &str) -> Result<String> {
+    pub(super) fn find(_id: &str) -> Result<Option<String>> {
         Err(Error::Invalid(
             "calendar subscriptions currently require macOS Keychain".into(),
         ))
@@ -1148,7 +1167,7 @@ fn url_hash(url: &Url) -> String {
 // Downloads a feed with `client`, following calendar web pages to the one feed they link to.
 /// Which addresses a feed may be fetched from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Addresses {
+pub(crate) enum Addresses {
     /// Only public internet addresses: a feed link (or a page or redirect it leads to) must not
     /// make Mosaic probe the computer itself or the local network.
     Public,
@@ -1212,7 +1231,7 @@ fn reachable_ip(ip: std::net::IpAddr, addresses: Addresses) -> bool {
 
 /// Resolves `url`'s host (on a short-lived thread: name lookup blocks) and refuses it unless
 /// every address it has is allowed. The error never says what the host is or answered.
-async fn ensure_reachable(url: &Url, addresses: Addresses) -> Result<()> {
+pub(crate) async fn ensure_reachable(url: &Url, addresses: Addresses) -> Result<()> {
     use std::future::poll_fn;
     use std::net::ToSocketAddrs;
     use std::sync::Mutex as StdMutex;

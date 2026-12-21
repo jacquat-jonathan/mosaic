@@ -4,6 +4,7 @@
 // page that makes one fails in the UI's tests.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./api";
+import { calendarSync } from "./calendarSync";
 import { MAIN_WINDOW_COMMANDS, OWN_NOTE_COMMANDS } from "./bindings";
 import { forgetRequests, mockInvoke, refusedRequests, requestedCommands, resetMock } from "./mock";
 import { setWindowKindForTests, type WindowKind } from "../noteWindow";
@@ -52,6 +53,24 @@ describe("a note window", () => {
     await expect(api.removeAll(["Other.md"])).rejects.toMatchObject({ code: "denied" });
     await expect(api.undoOperation(1)).rejects.toMatchObject({ code: "denied" });
     await expect(api.openNoteWindow("Other.md")).rejects.toMatchObject({ code: "denied" });
+  });
+
+  test("reaches no calendar account, not even to read one", async () => {
+    const sync = MAIN_WINDOW_COMMANDS.filter((command) => command.startsWith("calendar_sync_"));
+    expect(sync).toHaveLength(23);
+    const calls: [string, () => Promise<unknown>][] = [
+      ["calendar_sync_overview", () => calendarSync.overview()],
+      ["calendar_sync_event_infos", () => calendarSync.eventInfos()],
+      ["calendar_sync_now", () => calendarSync.now()],
+      ["calendar_sync_confirm_deletions", () => calendarSync.confirmDeletions("c", "x", 1)],
+      ["calendar_sync_remove_account", () => calendarSync.removeAccount("a", false)],
+      ["calendar_sync_move_event", () => calendarSync.moveEvent("e", "c")],
+      ["calendar_sync_adopt_vault", () => calendarSync.adoptVault()],
+    ];
+    for (const [command, call] of calls)
+      await expect(call(), command).rejects.toEqual(denied(`${command} belongs to the main window`));
+    // The planner's own reads stay open to it.
+    await expect(api.plannerSummary()).resolves.toBeDefined();
   });
 
   test("reads the whole vault, and makes new notes", async () => {

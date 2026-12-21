@@ -37,7 +37,9 @@ mosaic backup restore /backup/full /path/to/recovered --apply --include-private-
 This can include deleted note versions, proposals, private workflow answers/transcripts, bookmarks,
 and agents' access rules. The flag is not encryption. Encrypt the bundle with `--encrypt` (below),
 or store it on encrypted storage with appropriate access controls.
-Mosaic does not export passwords, feed URLs, or Keychain references. Notes/history themselves can
+Mosaic does not export passwords, feed URLs, or Keychain references, with one exception: the
+planner snapshot of a vault with calendar sync accounts names those accounts (see the table),
+never their passwords. Notes/history themselves can
 contain secrets written by their author; there is no content redaction. Bundles initially have a
 private staging-directory mode; preserve that protection when copying them elsewhere.
 
@@ -49,6 +51,7 @@ private staging-directory mode; preserve that protection when copying them elsew
 | Agent rules, bookmarks, scheduler state/transcripts | Excluded (workflows start paused) | Known per-vault JSON files | Restored under fresh identity; workflows paused, unfinished runs marked interrupted. Without restored rules, the vault shows a banner until the person sets or keeps its folder rules for AI |
 | Vault preferences and template configuration | Excluded | Only this vault's entries | Installed for destination without changing source/global settings; HTML preview script and internet permissions are reset |
 | Calendar subscriptions | Count/reconnection notice only | Same | Re-add subscriptions explicitly; credentials and feed URLs excluded |
+| Calendar sync accounts (tables in the planner database, when the vault has any) | Included with the planner: server address, user name, synced events with their original iCalendar text, queue and log. No password | Same | Listed in the restored vault, but nothing is synced there until the person chooses to sync from that copy; see [CALENDAR_SYNC.md](CALENDAR_SYNC.md#copies-of-a-vault) |
 | Search indexes, calendar caches, SQLite journal/SHM files | Excluded | Excluded | Derived index rebuilt in memory during validation and rebuilt normally on open |
 | Source vault ID, old planner migration backup, unknown `.mosaic` files, Git metadata | Excluded | Excluded | Fresh identity, no accidental history sharing |
 | Global app settings, recent-vault list, UI layout, installed agents/tools | Excluded | Excluded | Keep destination machine settings |
@@ -56,7 +59,10 @@ private staging-directory mode; preserve that protection when copying them elsew
 Absent Application Support state produces a warning, not invented history. Legacy external state
 that has never been migrated into the per-vault identity location is not silently imported by backup;
 open it with Mosaic first if that state is needed. Moving the original vault preserves its identity;
-restoring always behaves as a **copy**, even when the original no longer exists.
+restoring always behaves as a **copy**, even when the original no longer exists and the bundle is
+restored to the folder the original was in: every restore writes a new vault id. For calendar sync
+accounts this means the restored vault sends and deletes nothing until the person chooses **Sync
+from this copy** in Settings › Calendar accounts.
 
 Folder rules for AI live in Application Support, so they don't travel inside the vault. A Finder
 duplicate starts with its original's rules (recognised by the `.mosaic` folder's device and inode

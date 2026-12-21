@@ -13,7 +13,10 @@ export interface LanguageModule {
 export type Loaders = Partial<Record<ShownLanguage, () => Promise<LanguageModule>>>;
 
 /** One lazily loaded chunk per language. The pseudo-locale exists in development builds only. */
-export const LOADERS: Loaders = import.meta.env.DEV ? { pseudo: () => import("./pseudo") } : {};
+export const LOADERS: Loaders = {
+  fr: () => import("./fr"),
+  ...(import.meta.env.DEV ? { pseudo: () => import("./pseudo") } : {}),
+};
 
 export type LoadResult = { language: ShownLanguage; failed: null } | { language: "en"; failed: ShownLanguage };
 

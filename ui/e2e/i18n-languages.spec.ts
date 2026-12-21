@@ -42,6 +42,16 @@ const LANGUAGES: Language[] = [
     tags: pseudoPlural("{count} tag", "{count} tags"),
     refused: pseudoText("The calendar server refused the sign-in. Nothing is sent until you reconnect."),
   },
+  {
+    id: "fr",
+    lang: "fr",
+    settings: "Réglages",
+    calendarAccounts: "Comptes de calendrier",
+    month: "novembre 2026",
+    // French uses "one" for 0 and 1.
+    tags: (count) => `${count} ${count < 2 ? "tag" : "tags"}`,
+    refused: "Le serveur de calendrier a refusé la connexion. Rien n’est envoyé tant que vous ne vous reconnectez pas.",
+  },
 ];
 
 /** Fixed-width controls: their text must fit without the layout growing to hold it. */

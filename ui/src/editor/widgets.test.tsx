@@ -98,6 +98,15 @@ test("small widgets render, compare and dispatch their interactions", async () =
   checkbox.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
   expect(taskView.dispatch).toHaveBeenCalledWith({ changes: { from: 9, to: 10, insert: "x" } });
   expect(new CheckboxWidget(true).eq(new CheckboxWidget(true))).toBe(true);
+  // Named after its task; typing in the task renames the same box, a changed state draws a new one.
+  expect(checkbox.getAttribute("aria-label")).toBe("Done");
+  const named = new CheckboxWidget(false, "Buy milk");
+  const box = named.toDOM(taskView);
+  expect(box.getAttribute("aria-label")).toBe("Done: Buy milk");
+  expect(named.eq(new CheckboxWidget(false, "Buy oat milk"))).toBe(false);
+  expect(new CheckboxWidget(false, "Buy oat milk").updateDOM(box)).toBe(true);
+  expect(box.getAttribute("aria-label")).toBe("Done: Buy oat milk");
+  expect(new CheckboxWidget(true, "Buy oat milk").updateDOM(box)).toBe(false);
 });
 
 test("note and canvas embeds cover resolved, missing and failed content", async () => {

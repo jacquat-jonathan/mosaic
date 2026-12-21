@@ -263,11 +263,14 @@ function ConversationView({ id, root }: { id: string; root: string | null }) {
         </Notice>
       ) : (
         <>
+          {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
+          {/** biome-ignore lint/a11y/useKeyWithClickEvents: a11y baseline */}
           <div
             className="chat-list mds-transcript"
             ref={list}
             role="region"
             aria-label="Chat transcript"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline
             tabIndex={0}
             onScroll={() => {
               const el = list.current;

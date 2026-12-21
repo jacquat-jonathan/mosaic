@@ -78,7 +78,7 @@ elsewhere off it. So each Chrome shard runs its share of that folder against the
 server with one worker, then its share of every other spec (`--grep-invert '^chrome flows/'`)
 against a plain dev server with three workers. Running the other specs
 instrumented, as before, produced the same maps at a fraction of the speed. The **E2E WebKit**
-shards run every spec without instrumentation: it slows every test, and on the scarce macOS
+shards run every spec except the Chrome-only accessibility scan (`ui/e2e/a11y.spec.ts`) without instrumentation: it slows every test, and on the scarce macOS
 runners it would mostly repeat Chrome's maps. Maps are keyed by absolute checkout paths (`/Users/runner/work/...`
 on macOS, `/home/runner/work/...` on Linux), so `coverage report` still first runs
 `scripts/rebase-coverage-maps.py` to key every map by this checkout's `ui/src`, for maps
@@ -123,6 +123,105 @@ worker counts again or adding lanes. Diagnose trace evidence before increasing r
 Playwright's `fullyParallel` makes `--shard` split by test rather than by file. By file, shard 1
 of 2 held 151 tests and shard 2 held 91, and shard 1 decided each run's length. Compare
 **CI feedback** durations against runs from before that change, not against the baseline above.
+
+## Accessibility checks
+
+Biome's accessibility rules are named one by one in `ui/biome.json`, never through a preset, so a
+rule a later Biome adds stays off until it is reviewed. Every rule is `error` except two that stay
+off on purpose:
+
+- **useSemanticElements**: its fixes swap correct ARIA roles for `<fieldset>`, `<section>`,
+  `<output>`, `<hr>` or `<table>`, and each swap changes rendering or form semantics.
+- **noAutofocus**: each use focuses the first field of a dialog or editor the person just opened,
+  which is the recommended pattern; the rule's `<dialog>` exception cannot see dialogs built from
+  components.
+
+A violation that is right for the app is suppressed inline with the reason
+`a11y permanent: <why>`; there are four (a sample link in the theme preview, the history listbox,
+and the media viewer's audio and video, which play the person's own files and have no captions).
+
+Five rules had violations when they were turned on: noNoninteractiveElementInteractions,
+noStaticElementInteractions, noNoninteractiveTabindex, useKeyWithClickEvents and
+useFocusableInteractive. Fixing them changes focus behaviour or rendering, so each existing
+violation is suppressed inline with the reason `a11y baseline`, and `ui/a11y-baseline.json` records
+the count per file and rule. `scripts/tests/a11y-baseline.test.mjs` (run by `check-ui.sh`) requires
+the comments to match the record exactly: a new violation fails, and so does a fixed one until its
+count is lowered, so one file's fix cannot pay for another's new violation. The count only holds
+if nothing else hides a finding, so the same test also fails on:
+
+- a suppression of the whole `lint` or `lint/a11y` group, in any comment form Biome accepts
+  (`//`, `/* */`, JSX, after code, several categories before the colon, a block comment spread
+  over several lines);
+- `biome-ignore-all`, `-start` or `-end` naming an a11y rule or group;
+- an a11y suppression with any reason other than `a11y baseline` or a `a11y permanent: <why>`
+  listed in the test, or naming a rule that is off;
+- an a11y suppression Biome reports as unused (its finding was fixed): Biome only warns about
+  those and `biome ci` passes, so the test runs `biome lint` itself and refuses them;
+- `ui/biome.json` not naming exactly the 36 rules that are on, each at `error`, with no options but
+  the one listed in the test (`noLabelWithoutControl` counts `CalendarDateInput` as an input), since
+  an option can narrow a rule; naming either of the two rules that stay off; or the installed Biome
+  having an a11y rule the test does not list (read from Biome's own schema), so a rule a newer Biome
+  adds is reviewed before it is left off;
+- any setting that can switch linting off for a rule, a language or a path: an a11y `preset` or
+  `recommended`, a rules preset other than `recommended`, `linter.enabled` not `true`,
+  `linter.includes`/`domains`, `javascript.linter`, `files` options other than `includes`, a
+  `files.includes` exclusion beyond the WebAssembly files and the generated `bindings.ts`, and
+  top-level `overrides`, `extends`, `root`, `vcs` or other languages;
+- a second Biome config file in or above `ui/`, or a `check:biome` script other than `biome ci .`.
+
+It counts comments, not findings: fixing one finding and adding another of the same rule in the
+same file nets to zero, and that is accepted.
+To regenerate the record after a large rewrite, drop the `a11y baseline` comments, run
+`biome lint --only=a11y/<rule> --suppress --reason="a11y baseline" src e2e` from `ui/` for each of
+the five rules, then `biome format --write`, and rebuild the record from the comments.
+
+`ui/e2e/a11y.spec.ts` scans 49 states of the mock app (main views, menus, dialogs, every Settings
+section, Calendar accounts with its dialogs) with axe's WCAG 2.0-2.2 A and AA rules, in the **E2E
+Chrome** shards only (the `webkit` project ignores it). Every rule must pass except the entries in
+`axe.allowed` of `ui/a11y-baseline.json`: per state, a rule, a selector every failing element must
+match, and the exact number of failing elements, so a new element failing it, or a fixed one, fails
+the test until the entry is updated (the selector is tested on the element axe names, with
+`Element.matches`). They cover `nested-interactive` and `label-content-name-mismatch`.
+
+`nested-interactive` is allowed on two kinds of element:
+
+- **Workspace tabs** (`[role=tab]`, every state): each tab holds its own pin and close buttons.
+- **Calendar items** (`.planner-timed-item`, in `calendar-week`, `event-editor`,
+  `work-session-editor` and `calendar-synced-event`): an event or work session in Week view is a
+  `role="button"` block that opens its editor, and it holds two `role="button"` resize handles, one
+  per edge, which Tab reaches after the block and which move that edge by 15 minutes with ↑ and ↓.
+  Taking the handles out of the block means a positioned wrapper per item that takes over the
+  block's geometry, hover and focus styling, new selectors in the calendar's stylesheet, and a new
+  way to tell a press on a handle from the start of a drag; it is left for the next change to the
+  calendar grid. What a screen-reader user meets today: Tab stops on the block, then on each handle,
+  and each is announced with its own name ("Resize Design review end in 15 minute steps"); but a
+  button's content is presentational, so reading the block in browse mode or with VoiceOver's item
+  navigation may not offer the handles as separate controls. The end can also be moved from the
+  block itself with ⇧⌥↑ and ⇧⌥↓. An event of a synced calendar that opens read-only keeps its
+  handles (and the finding); using one says why the event can't be changed.
+
+`label-content-name-mismatch` is allowed on buttons whose spoken name differs from their visible
+text, such as shortcut keys; renaming them changes what tests and screen-reader users call them,
+so it is separate work.
+
+The three rules that depend on fonts, colour and layout
+(`color-contrast`, `target-size`, `scrollable-region-focusable`) never fail: each state is scanned
+for them in light and dark, and the test attaches the difference from
+`ui/e2e/a11y-layout.recorded.json` (annotation `layout a11y`). `A11Y_RECORD=1` with one worker lists
+every state's problems instead of failing and rewrites that record (then run `biome format --write`
+on it).
+
+What these checks do not cover:
+
+- No screen reader is run: neither VoiceOver nor any other reads the app in CI, so what is
+  announced, and in what order, is checked only through names, roles and states.
+- axe runs in Chrome only, on the 49 recorded states of the mock app; WebKit (the engine the app
+  ships in) and screens outside those states are not scanned.
+- Colour contrast, target size and scrollable regions are reported, never failed.
+- The known findings stay: the Biome baseline (`a11y baseline` suppressions) and the `axe.allowed`
+  entries above are real problems held at their count, not fixed.
+- Static lint and axe see markup, not behaviour: focus order, focus return and keyboard traps are
+  checked only where an E2E spec walks them.
 
 ## Integration with other architecture PRs
 

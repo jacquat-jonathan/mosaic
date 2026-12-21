@@ -30,7 +30,9 @@ function mediaProblem(element: HTMLMediaElement | null): string {
 /** Focus goes to the player unless the person is typing or working in a dialog. */
 function focusIsFree(): boolean {
   const active = document.activeElement;
-  return !active?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]');
+  return !active?.closest(
+    'input, textarea, select, [contenteditable]:not([contenteditable="false"]), dialog, [role="dialog"]',
+  );
 }
 
 export function MediaViewer({ path, kind }: { path: string; kind: "audio" | "video" }) {
@@ -112,6 +114,7 @@ export function MediaViewer({ path, kind }: { path: string; kind: "audio" | "vid
         ) : !url ? (
           <Notice>Loading…</Notice>
         ) : kind === "audio" ? (
+          // biome-ignore lint/a11y/useMediaCaption: a11y permanent: the person's own media file; there is no caption track to attach.
           <audio
             key={`${root}:${path}:${retry}`}
             ref={(el) => {
@@ -128,6 +131,7 @@ export function MediaViewer({ path, kind }: { path: string; kind: "audio" | "vid
             onError={() => setFailure(mediaProblem(player.current))}
           />
         ) : (
+          // biome-ignore lint/a11y/useMediaCaption: a11y permanent: the person's own media file; there is no caption track to attach.
           <video
             key={`${root}:${path}:${retry}`}
             ref={(el) => {

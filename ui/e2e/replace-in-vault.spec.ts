@@ -137,7 +137,7 @@ test("a pattern puts groups back, a bad one says why, and a note that changed si
   await page.evaluate(
     async ([p, c]) => {
       await window.__mosaic.mockInvoke("write_file", { path: p, content: c, expectedHash: null });
-      const buttons = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')];
+      const buttons = [...document.querySelectorAll<HTMLButtonElement>('dialog button, [role="dialog"] button')];
       buttons.find((button) => button.textContent?.trim() === "Remove")!.click();
     },
     ["Replace/Log.txt", "quokka seen again\n"],

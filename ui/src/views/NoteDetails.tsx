@@ -241,6 +241,8 @@ export function NoteDetails({ path }: { path: string }) {
           <p className="mds-hint">Drag sibling sections to reorder. Use ⌥↑/⌥↓ from the keyboard.</p>
           <div ref={outline} className="outline">
             {headings.map((heading) => (
+              // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
+              // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
               <div
                 key={`${heading.line}:${heading.text}`}
                 className={`outline-row${dragLine === heading.line ? " dragging" : ""}${dropLine === heading.line ? " drop" : ""}`}

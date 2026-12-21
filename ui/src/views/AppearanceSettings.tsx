@@ -335,6 +335,7 @@ export function AppearanceSettings() {
         <h2>Meeting notes</h2>
         <p>
           Capture ideas, connect your{" "}
+          {/* biome-ignore lint/a11y/useValidAnchor: a11y permanent: the theme preview's sample of how a link looks, not a link. */}
           <a href="#" onClick={(event) => event.preventDefault()}>
             project notes
           </a>

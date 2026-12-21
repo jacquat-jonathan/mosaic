@@ -1,0 +1,345 @@
+{
+  "biome": {
+    "src/design-system/components.tsx": {
+      "noNoninteractiveElementInteractions": 2,
+      "noStaticElementInteractions": 2
+    },
+    "src/design-system/planning.tsx": {
+      "noNoninteractiveElementInteractions": 3,
+      "noNoninteractiveTabindex": 2,
+      "noStaticElementInteractions": 1
+    },
+    "src/editor/NoteToolbar.tsx": {
+      "noNoninteractiveElementInteractions": 1
+    },
+    "src/viewers/CsvEditor.tsx": {
+      "noNoninteractiveElementInteractions": 1
+    },
+    "src/viewers/ImageViewer.tsx": {
+      "noNoninteractiveElementInteractions": 1,
+      "noNoninteractiveTabindex": 1
+    },
+    "src/viewers/PdfViewer.tsx": {
+      "noNoninteractiveTabindex": 1
+    },
+    "src/viewers/RenderedSourceViewer.tsx": {
+      "noNoninteractiveElementInteractions": 1,
+      "noNoninteractiveTabindex": 1,
+      "noStaticElementInteractions": 1,
+      "useKeyWithClickEvents": 1
+    },
+    "src/viewers/canvas/CanvasEditor.tsx": {
+      "noNoninteractiveElementInteractions": 1,
+      "noStaticElementInteractions": 1
+    },
+    "src/viewers/canvas/DiagramEdge.tsx": {
+      "noStaticElementInteractions": 1
+    },
+    "src/viewers/canvas/ShapePalette.tsx": {
+      "noNoninteractiveElementInteractions": 1,
+      "noStaticElementInteractions": 1
+    },
+    "src/viewers/canvas/TaskCard.tsx": {
+      "noNoninteractiveElementInteractions": 1,
+      "noStaticElementInteractions": 1
+    },
+    "src/viewers/canvas/cards/FileCard.tsx": {
+      "noNoninteractiveElementInteractions": 1,
+      "noStaticElementInteractions": 1,
+      "useKeyWithClickEvents": 1
+    },
+    "src/viewers/canvas/cards/TextCard.tsx": {
+      "noNoninteractiveElementInteractions": 2,
+      "noStaticElementInteractions": 1,
+      "useKeyWithClickEvents": 1
+    },
+    "src/views/AboutSettings.tsx": {
+      "noNoninteractiveElementInteractions": 1,
+      "noNoninteractiveTabindex": 2,
+      "useKeyWithClickEvents": 1
+    },
+    "src/views/BookmarksPanel.tsx": {
+      "noNoninteractiveElementInteractions": 2,
+      "noStaticElementInteractions": 1
+    },
+    "src/views/ChatPanel.tsx": {
+      "noNoninteractiveElementInteractions": 1,
+      "noNoninteractiveTabindex": 1,
+      "useKeyWithClickEvents": 1
+    },
+    "src/views/ConnectAi.tsx": {
+      "noNoninteractiveTabindex": 1
+    },
+    "src/views/ContextMenu.tsx": {
+      "noNoninteractiveElementInteractions": 1,
+      "noStaticElementInteractions": 1
+    },
+    "src/views/FileTree.tsx": {
+      "useFocusableInteractive": 1,
+      "useKeyWithClickEvents": 1
+    },
+    "src/views/GraphView.tsx": {
+      "noStaticElementInteractions": 1
+    },
+    "src/views/NoteDetails.tsx": {
+      "noNoninteractiveElementInteractions": 1,
+      "noStaticElementInteractions": 1
+    },
+    "src/views/RailSettings.tsx": {
+      "noNoninteractiveElementInteractions": 2
+    },
+    "src/views/ReleaseHistory.tsx": {
+      "noNoninteractiveTabindex": 1
+    },
+    "src/views/ReplacePanel.tsx": {
+      "noNoninteractiveElementInteractions": 1
+    },
+    "src/views/ReviewModal.tsx": {
+      "noNoninteractiveElementInteractions": 1,
+      "noStaticElementInteractions": 1
+    },
+    "src/views/SearchPanel.tsx": {
+      "noNoninteractiveElementInteractions": 1
+    },
+    "src/views/Settings.tsx": {
+      "noNoninteractiveElementInteractions": 1
+    },
+    "src/views/Transcript.test.tsx": {
+      "noNoninteractiveElementInteractions": 1,
+      "noStaticElementInteractions": 1,
+      "useKeyWithClickEvents": 1
+    },
+    "src/views/UpdatePrompt.tsx": {
+      "noNoninteractiveTabindex": 1
+    },
+    "src/views/Workspace.tsx": {
+      "noNoninteractiveElementInteractions": 2,
+      "noStaticElementInteractions": 1
+    },
+    "src/views/planner/BoardView.tsx": {
+      "noNoninteractiveElementInteractions": 2,
+      "noNoninteractiveTabindex": 1
+    },
+    "src/views/planner/CalendarView.tsx": {
+      "noNoninteractiveElementInteractions": 1
+    },
+    "src/views/planner/MonthView.tsx": {
+      "useFocusableInteractive": 3
+    },
+    "src/views/planner/ReminderPicker.tsx": {
+      "noNoninteractiveElementInteractions": 1
+    },
+    "src/views/planner/TaskEditor.tsx": {
+      "noNoninteractiveElementInteractions": 1,
+      "noStaticElementInteractions": 1
+    },
+    "src/views/planner/TimelineView.tsx": {
+      "noNoninteractiveElementInteractions": 1,
+      "noStaticElementInteractions": 1,
+      "useKeyWithClickEvents": 1
+    },
+    "src/views/planner/TodoView.tsx": {
+      "noNoninteractiveElementInteractions": 3,
+      "noStaticElementInteractions": 1
+    },
+    "src/views/planner/UnscheduledTray.tsx": {
+      "noNoninteractiveElementInteractions": 1,
+      "noStaticElementInteractions": 1
+    },
+    "src/views/planner/WeekView.tsx": {
+      "useFocusableInteractive": 8
+    }
+  },
+  "axe": {
+    "allowed": {
+      "activity": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 2
+        }
+      },
+      "board": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "calendar-accounts": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "calendar-accounts-empty": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "calendar-accounts-password": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "calendar-month": {
+        "label-content-name-mismatch": {
+          "match": ".planner-month-cell",
+          "count": 1
+        },
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "calendar-synced-event": {
+        "label-content-name-mismatch": {
+          "match": ".planner-time-day, .planner-timed-item",
+          "count": 1
+        },
+        "nested-interactive": {
+          "match": ".planner-timed-item, [role=tab]",
+          "count": 4
+        }
+      },
+      "calendar-week": {
+        "label-content-name-mismatch": {
+          "match": ".planner-time-day, .planner-timed-item",
+          "count": 2
+        },
+        "nested-interactive": {
+          "match": ".planner-timed-item, [role=tab]",
+          "count": 3
+        }
+      },
+      "canvas": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 4
+        }
+      },
+      "chat": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 3
+        }
+      },
+      "editor-live": {
+        "label-content-name-mismatch": {
+          "match": "[title=\"Numbered list\"]",
+          "count": 1
+        },
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "editor-selection": {
+        "label-content-name-mismatch": {
+          "match": "[title=\"Numbered list\"]",
+          "count": 1
+        },
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "event-editor": {
+        "label-content-name-mismatch": {
+          "match": ".planner-time-day, .planner-timed-item",
+          "count": 2
+        },
+        "nested-interactive": {
+          "match": ".planner-timed-item, [role=tab]",
+          "count": 3
+        }
+      },
+      "graph": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "settings-about": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "settings-ai": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "settings-appearance": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "settings-calendar": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "settings-editor": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "settings-shortcuts": {
+        "label-content-name-mismatch": {
+          "match": ".shortcut-binding",
+          "count": 9
+        },
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "settings-templates": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "settings-vault": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "settings-workspace": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "shape-palette": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 4
+        }
+      },
+      "task-editor": {
+        "nested-interactive": {
+          "match": "[role=tab]",
+          "count": 1
+        }
+      },
+      "work-session-editor": {
+        "label-content-name-mismatch": {
+          "match": ".planner-time-day, .planner-timed-item",
+          "count": 2
+        },
+        "nested-interactive": {
+          "match": ".planner-timed-item, [role=tab]",
+          "count": 3
+        }
+      }
+    }
+  }
+}

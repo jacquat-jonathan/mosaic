@@ -855,11 +855,13 @@ function AvailableBoardView() {
             onOpen={(id) => choose(id)}
           />
         ) : (
+          // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
           <div
             ref={boardScrollRef}
             className="board-scroll"
             role="region"
             aria-label="Board lanes"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline
             tabIndex={0}
             onDragOverCapture={(event) => {
               // A card dragged to the edge scrolls too: a long column's far end is reached without dropping first.
@@ -1447,6 +1449,7 @@ function TaskCard({
       {nested.length > 0 && (
         <ul className="planner-subtasks">
           {nested.map((child) => (
+            // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
             <li
               key={child.id}
               style={{ paddingLeft: Math.max(0, child.parent_id === task.id ? 0 : 12) }}

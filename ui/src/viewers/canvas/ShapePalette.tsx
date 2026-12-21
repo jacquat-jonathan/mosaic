@@ -82,6 +82,8 @@ export function ShapePalette({
   );
   const title = kind === "stickers" ? "Stickers" : "Shapes and icons";
   return createPortal(
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
+    // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
     <div ref={ref} style={{ position: "fixed", zIndex: 70, ...position }} onKeyDown={dismissOnEscape}>
       <DesignSystemScope className="canvas-palette" role="dialog" aria-label={title}>
         <header>

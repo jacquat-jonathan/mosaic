@@ -660,6 +660,8 @@ function TreeRow({
   };
 
   return (
+    // biome-ignore lint/a11y/useFocusableInteractive: a11y baseline
+    // biome-ignore lint/a11y/useKeyWithClickEvents: a11y baseline
     <div
       className={`tree-row ${active ? "active" : ""} ${selected ? "selected" : ""} ${dropping ? "drop" : ""} ${hidden ? "hidden-entry" : ""}`}
       role="treeitem"

@@ -309,9 +309,10 @@ export function DestinationNavigation() {
         return (
           <div
             key={section.id}
-            role={hasTabs ? "tablist" : undefined}
-            aria-label={hasTabs ? section.title : undefined}
-            aria-orientation={hasTabs ? "vertical" : undefined}
+            // A tab list's name and orientation come with its role, never without it.
+            {...(hasTabs
+              ? { role: "tablist", "aria-label": section.title, "aria-orientation": "vertical" as const }
+              : {})}
             className="destination-group"
             data-rail-section={section.id}
           >

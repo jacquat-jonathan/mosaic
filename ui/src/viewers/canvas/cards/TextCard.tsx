@@ -209,6 +209,9 @@ export function TextCard({
     );
   }
   return (
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
+    // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
+    // biome-ignore lint/a11y/useKeyWithClickEvents: a11y baseline
     <div
       ref={shownRef}
       className="canvas-text md-render nowheel"
@@ -281,6 +284,7 @@ export function TimingCard({
     );
   }
   return (
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
     <svg
       className="timing-svg"
       viewBox={`0 0 ${width} ${height}`}

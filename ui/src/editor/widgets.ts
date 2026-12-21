@@ -564,17 +564,31 @@ export class BulletWidget extends WidgetType {
 }
 
 export class CheckboxWidget extends WidgetType {
-  constructor(readonly checked: boolean) {
+  /** `text` is the task's own text, so the box is named "Done: <task>" rather than one of many "Done". */
+  constructor(
+    readonly checked: boolean,
+    readonly text = "",
+  ) {
     super();
   }
   eq(o: CheckboxWidget) {
-    return o.checked === this.checked;
+    return o.checked === this.checked && o.text === this.text;
+  }
+  get label() {
+    return this.text ? `Done: ${this.text}` : "Done";
+  }
+  /** Typing in the task keeps its box and renames it; a box whose state changed is drawn again. */
+  updateDOM(dom: HTMLElement) {
+    if (!(dom instanceof HTMLInputElement) || dom.checked !== this.checked) return false;
+    dom.setAttribute("aria-label", this.label);
+    return true;
   }
   toDOM(view: EditorView) {
     const box = document.createElement("input");
     box.type = "checkbox";
     box.className = "cm-task";
     box.checked = this.checked;
+    box.setAttribute("aria-label", this.label);
     box.addEventListener("mousedown", (e) => e.preventDefault());
     box.addEventListener("click", (e) => {
       e.preventDefault();

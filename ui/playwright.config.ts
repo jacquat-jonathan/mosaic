@@ -23,7 +23,9 @@ export default defineConfig({
     { name: "chrome", use: { ...devices["Desktop Chrome"], channel: "chrome" } },
     // Mosaic uses WKWebView on macOS. Playwright WebKit is not identical, but catches the same
     // class of Safari/WebKit compatibility and layout mistakes much earlier than Chrome alone.
-    { name: "webkit", use: { ...devices["Desktop Safari"] } },
+    // The accessibility scan (e2e/a11y.spec.ts) runs in Chrome only: axe's results don't depend on
+    // the engine, and its baseline is recorded there.
+    { name: "webkit", use: { ...devices["Desktop Safari"] }, testIgnore: ["**/a11y.spec.ts"] },
   ],
   webServer: {
     command: "pnpm exec vite --port 1440 --strictPort",

@@ -86,6 +86,7 @@ export function Settings() {
   );
   return (
     <div className="settings-workspace">
+      {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
       <div className="settings" role="region" aria-label="Settings" onMouseDown={(e) => e.stopPropagation()}>
         <DesignSystemScope as="nav" className="settings-nav" aria-label="Settings sections">
           <h2>Settings</h2>

@@ -253,6 +253,7 @@ export function GraphView({ note }: { note: string | null }) {
         .join(" ");
       const label = n.missing ? `${n.title} (not created yet)` : n.title;
       return (
+        // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
         <g
           key={n.id}
           className={classes}

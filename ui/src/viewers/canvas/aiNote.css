@@ -1,0 +1,18 @@
+/* A card with a note for the AI: a small robot in its corner (left of the lock when both). */
+.canvas-ai-note {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 2;
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 4px;
+  color: var(--badge-fg);
+  background: var(--accent);
+}
+.canvas-lock ~ .canvas-ai-note {
+  right: 26px;
+}
+.canvas-host.presenting .canvas-ai-note {
+  display: none;
+}

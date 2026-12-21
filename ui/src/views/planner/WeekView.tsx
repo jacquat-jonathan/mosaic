@@ -432,11 +432,14 @@ export function WeekView({
   return (
     <>
       <div className="planner-week-wrap" ref={wrapRef} style={gridStyle} role="grid" aria-label={gridLabel}>
+        {/** biome-ignore lint/a11y/useFocusableInteractive: a11y baseline */}
         <div className="planner-week-head" ref={headRef} role="row">
+          {/** biome-ignore lint/a11y/useFocusableInteractive: a11y baseline */}
           <div role="columnheader" aria-label="Time" />
           {days.map((date) => {
             const day = isoDay(date);
             return (
+              // biome-ignore lint/a11y/useFocusableInteractive: a11y baseline
               <div
                 className={day === currentDay ? "today" : ""}
                 key={day}
@@ -449,7 +452,9 @@ export function WeekView({
             );
           })}
         </div>
+        {/** biome-ignore lint/a11y/useFocusableInteractive: a11y baseline */}
         <div className="planner-all-day" ref={allDayRef} role="row">
+          {/** biome-ignore lint/a11y/useFocusableInteractive: a11y baseline */}
           <div className="planner-time-label" role="rowheader">
             All day
           </div>
@@ -592,13 +597,16 @@ export function WeekView({
             );
           })}
         </div>
+        {/** biome-ignore lint/a11y/useFocusableInteractive: a11y baseline */}
         <div className="planner-time-scroll" role="row">
           {showNow && <div className="planner-now-line" aria-hidden="true" style={{ top: nowTop }} />}
+          {/** biome-ignore lint/a11y/useFocusableInteractive: a11y baseline */}
           <div className="planner-hours" role="rowheader" aria-label="Hours">
             {showNow && (
               <time
                 className="planner-now-label"
                 dateTime={now.toISOString()}
+                role="img"
                 aria-label={`Current time ${currentTime}`}
                 style={{ top: nowTop }}
               >
@@ -628,6 +636,7 @@ export function WeekView({
                       ? { start: displayRange.startHour, end: displayRange.endHour }
                       : null;
             return (
+              // biome-ignore lint/a11y/useFocusableInteractive: a11y baseline
               <div
                 className="planner-time-day"
                 key={day}

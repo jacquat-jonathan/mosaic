@@ -250,7 +250,7 @@ export function RunExamples() {
   const started = current.state !== "queued" && current.state !== "cancelled";
   return (
     <div className="ds-stack">
-      <div className="ds-status-specimens" aria-label="Workflow and run states">
+      <div className="ds-status-specimens" role="group" aria-label="Workflow and run states">
         {(
           [
             "ready",
@@ -362,7 +362,7 @@ export function ChatExample({ onAnnounce }: Announce) {
         <strong>Plan tomorrow</strong>
         <Badge>Sample chat</Badge>
       </header>
-      <div className="mds-transcript ds-chat-transcript" aria-label="Sample conversation">
+      <div className="mds-transcript ds-chat-transcript" role="group" aria-label="Sample conversation">
         <TranscriptMessage speaker="user">
           Summarize the next steps and suggest what to focus on tomorrow.
         </TranscriptMessage>

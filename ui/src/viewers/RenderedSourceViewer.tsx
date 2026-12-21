@@ -79,9 +79,13 @@ export function RenderedSourceViewer({
           aria-busy={rendering || undefined}
           role="region"
           aria-label={`${label} preview`}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline
           tabIndex={0}
         >
           {/* Links drawn by the renderer (DOT `URL` attributes) open the browser or the note, never in the window. */}
+          {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
+          {/** biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline */}
+          {/** biome-ignore lint/a11y/useKeyWithClickEvents: a11y baseline */}
           <div
             ref={host}
             className={error ? "rendered-host stale" : "rendered-host"}

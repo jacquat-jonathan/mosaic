@@ -57,9 +57,11 @@ export function ImageViewer({ path }: { path: string }) {
           className="image-viewer"
           role="region"
           aria-label={`Image preview: ${path}`}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline
           tabIndex={0}
           style={loaded ? undefined : { display: "none" }}
         >
+          {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline */}
           <img
             key={`${root}:${path}:${retry}`}
             src={url}

@@ -44,6 +44,8 @@ export function ContextMenu() {
   }, [menu, hide]);
   if (!menu) return null;
   return (
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a11y baseline
+    // biome-ignore lint/a11y/noStaticElementInteractions: a11y baseline
     <div ref={ref} onKeyDown={dismissOnEscape}>
       <DesignSystemScope>
         <MenuList key={`${menu.x},${menu.y}`} items={menu.items} x={menu.x} y={menu.y} onDone={hide} focusOnOpen />
@@ -165,8 +167,10 @@ function MenuList({
             <button
               key={i}
               type="button"
-              role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
-              aria-checked={item.checked}
+              // The role and its state go together, so aria-checked is never set on a plain menuitem.
+              {...(item.checked === undefined
+                ? { role: "menuitem" }
+                : { role: "menuitemcheckbox", "aria-checked": item.checked })}
               aria-haspopup={item.children ? "menu" : undefined}
               aria-expanded={item.children ? sub?.index === i : undefined}
               disabled={item.disabled}

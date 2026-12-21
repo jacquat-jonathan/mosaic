@@ -255,8 +255,8 @@ test("creates and promotes subtasks, reorders them, and archives the task", asyn
   );
   await user.click(screen.getByRole("button", { name: "Promote" }));
   await waitFor(() => expect(move).toHaveBeenCalledWith("task-1", expect.objectContaining({ parent_id: null }), ""));
-  await user.click(screen.getByRole("button", { name: "Move task earlier" }));
-  await user.click(screen.getByRole("button", { name: "Move task later" }));
+  await user.click(screen.getByRole("button", { name: "Move earlier" }));
+  await user.click(screen.getByRole("button", { name: "Move later" }));
   await waitFor(() => expect(move).toHaveBeenCalledTimes(3));
   // Each move starts from the revision the one before it wrote, and goes past exactly one neighbour.
   expect(move.mock.calls.map(([, input]) => [input.expected_revision, input.before_id])).toEqual([
@@ -578,7 +578,7 @@ describe("unsaved edits and a new revision", () => {
     ],
     [
       "Move later",
-      (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("button", { name: "Move task later" })),
+      (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("button", { name: "Move later" })),
     ],
   ])("%s saves the unsaved edits first and moves the saved revision", async (_name, act) => {
     const user = userEvent.setup();
@@ -1001,7 +1001,7 @@ describe("the reminder", () => {
     render(
       <TaskEditor task={task()} epics={[epic()]} tasks={[]} onChanged={changed} onClose={vi.fn()} onReload={vi.fn()} />,
     );
-    await pick(user, /^Set a reminder for Ship release$/, /^Tomorrow morning/);
+    await pick(user, /^Add reminder for Ship release$/, /^Tomorrow morning/);
     await waitFor(() => expect(remind).toHaveBeenCalledOnce());
     const [id, revision, at] = remind.mock.calls[0];
     expect([id, revision]).toEqual(["task-1", 3]);
@@ -1027,7 +1027,7 @@ describe("the reminder", () => {
     );
     await pick(user, /^Reminder: .*Change it$/, /^Remove reminder$/);
     await waitFor(() => expect(remind).toHaveBeenCalledWith("task-1", 3, null, ""));
-    expect(await screen.findByRole("button", { name: "Set a reminder for Ship release" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Add reminder for Ship release" })).toBeTruthy();
   });
 
   test("saves unsaved edits first and lands on the saved revision, while the Board reloads", async () => {
@@ -1041,7 +1041,7 @@ describe("the reminder", () => {
     const changed = vi.fn();
     render(<Board initial={task()} changed={changed} />);
     await user.type(screen.getByLabelText("Description"), " twice");
-    await pick(user, /^Set a reminder for Ship release$/, /^In 1 hour/);
+    await pick(user, /^Add reminder for Ship release$/, /^In 1 hour/);
     await waitFor(() => expect(remind).toHaveBeenCalledOnce());
     expect(update).toHaveBeenCalledWith(
       "task-1",
@@ -1073,7 +1073,7 @@ describe("the reminder", () => {
     const changed = vi.fn();
     render(<Board initial={task()} changed={changed} />);
     await user.type(screen.getByLabelText("Description"), " twice");
-    await pick(user, /^Set a reminder for Ship release$/, /^In 1 hour/);
+    await pick(user, /^Add reminder for Ship release$/, /^In 1 hour/);
     await waitFor(() => expect(remind).toHaveBeenCalledOnce());
     // The Board has shown the saved revision by the time the reminder fails.
     await waitFor(() => expect(changed).toHaveBeenCalledWith(expect.objectContaining({ revision: 4 })));
@@ -1081,7 +1081,7 @@ describe("the reminder", () => {
     expect(await screen.findByText(text)).toBeTruthy();
     expect(!!screen.queryByRole("button", { name: "Reload" })).toBe(conflict);
     expect(changed).toHaveBeenCalledOnce();
-    expect(screen.getByRole("button", { name: "Set a reminder for Ship release" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add reminder for Ship release" })).toBeTruthy();
   });
 });
 

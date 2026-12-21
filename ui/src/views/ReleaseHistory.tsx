@@ -98,6 +98,7 @@ function ReleaseHistoryDialog() {
           {error && <Notice tone="error">Release notes couldn't be loaded: {error}</Notice>}
           {!error && !shown && <Notice>Loading release notes…</Notice>}
           {shown && (
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: a11y baseline
             <section className="release-history-list" aria-label="Release notes by version" tabIndex={0}>
               {shown.length ? (
                 <ReleaseNotes

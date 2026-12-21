@@ -1,0 +1,26 @@
+[data-density="comfortable"] .tree-row {
+  height: 26px;
+  min-height: 26px;
+}
+[data-density="compact"] .tree-row {
+  height: 24px;
+  min-height: 24px;
+}
+.tree-row[data-folder-color] {
+  border-left: 3px solid;
+}
+.tree-row[data-folder-color="red"] {
+  border-color: var(--folder-red);
+}
+.tree-row[data-folder-color="orange"] {
+  border-color: var(--folder-orange);
+}
+.tree-row[data-folder-color="green"] {
+  border-color: var(--folder-green);
+}
+.tree-row[data-folder-color="blue"] {
+  border-color: var(--folder-blue);
+}
+.tree-row[data-folder-color="purple"] {
+  border-color: var(--folder-purple);
+}

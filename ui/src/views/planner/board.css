@@ -1,0 +1,128 @@
+.board-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.board-toolbar h1 {
+  margin-right: auto;
+}
+.board-toolbar input {
+  min-width: 160px;
+}
+.task-board {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.board-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: 12px;
+}
+.board-grid {
+  min-width: 1000px;
+}
+.board-headings,
+.board-lane {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(180px, 1fr));
+  gap: 10px;
+}
+.board-headings {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+}
+.board-headings h2 {
+  font-size: 14px;
+  display: flex;
+  justify-content: space-between;
+  padding: 12px;
+  background: var(--bg-side);
+  border-radius: 6px;
+}
+.board-group {
+  margin-bottom: 12px;
+}
+.board-group-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+  padding: 10px 12px;
+  background: var(--bg-side);
+  border: 1px solid var(--border);
+  border-radius: 6px 6px 0 0;
+}
+.board-column {
+  min-height: 72px;
+  padding: 8px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  background: var(--bg-side);
+}
+.board-column.drop-target {
+  outline: 2px solid var(--accent);
+}
+.board-card {
+  padding: 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.board-card[draggable="true"] {
+  cursor: grab;
+}
+.board-card.parent-task {
+  border-left: 3px solid var(--accent);
+}
+.board-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.board-card-actions button {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.board-card-actions select {
+  width: 100%;
+  font-size: 12px;
+}
+.planner-board-page {
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+.planner-board {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 16px;
+}
+.planner-board .board-toolbar {
+  flex: none;
+}
+.planner-board .board-toolbar select {
+  max-width: 180px;
+}
+.board-archived {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}

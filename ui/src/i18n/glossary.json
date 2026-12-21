@@ -61,7 +61,45 @@
   "identical": {
     "fr": [],
     "de": [],
-    "it": []
+    "it": [
+      "1 file\u0005{count} files",
+      "10 min",
+      "Account",
+      "App",
+      "Aurora",
+      "Backup",
+      "Canvas",
+      "Card",
+      "Chat",
+      "Epic",
+      "Epic: {title}",
+      "File",
+      "Idea",
+      "Kanban",
+      "Link",
+      "Palette",
+      "Passphrase",
+      "Query",
+      "Shell",
+      "Tag",
+      "Trigger",
+      "Vault",
+      "Web",
+      "Wikilink",
+      "Workflow",
+      "a sticker's name\u0004Bug",
+      "a sticker's name\u0004Idea",
+      "a sticker's name\u0004No",
+      "keyboard key\u0004esc",
+      "who made a planner change\u0004app",
+      "{count} byte\u0005{count} bytes",
+      "{estimate_minutes} min",
+      "{files} in <span>{path}</span>.",
+      "{next} px",
+      "{replacements} in {notes}",
+      "{size} KB",
+      "{value} px"
+    ]
   },
   "fixed": {
     "menu\u0004File": { "fr": "Fichier", "de": "Ablage", "it": "File" },
@@ -335,7 +373,7 @@
       "fr": { "word": "planificateur", "use": "planificateurs?" },
       "de": { "word": "Planer", "use": "*planer*" },
       "it": { "word": "pianificatore", "use": "pianificator[ei]" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": { "fr": [], "de": [], "it": ["Planner lifecycle view"] }
     },
     {
       "term": "task",
@@ -343,7 +381,7 @@
       "fr": { "word": "tâche", "use": "*tâches?" },
       "de": { "word": "Aufgabe", "use": "*aufgabe*", "forbid": ["tasks?"] },
       "it": { "word": "attività", "use": "*attività", "forbid": ["compit[oi]"] },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": { "fr": [], "de": [], "it": ["example query\u0004task:open tag:project"] }
     },
     {
       "term": "subtask",
@@ -403,7 +441,7 @@
       "fr": { "word": "statut", "use": "statuts?" },
       "de": { "word": "Status", "use": "*status*" },
       "it": { "word": "stato", "use": "stat[oi]" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": { "fr": [], "de": [], "it": ["query example\u0004tag:project status=active OR priority>2"] }
     },
     {
       "term": "due date",
@@ -669,7 +707,11 @@
         "forbid": ["lauf", "runs?"]
       },
       "it": { "word": "esecuzione, eseguire", "use": ["*esegu*", "*esecuzion*"] },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [],
+        "de": [],
+        "it": ["Bars run from the first planned work session (or the day the task was created) to the due date."]
+      }
     },
     {
       "term": "agent",
@@ -742,7 +784,7 @@
       "fr": { "word": "modification, modifier", "use": "*modifi*", "forbid": ["changements?"] },
       "de": { "word": "Änderung, ändern", "use": "*(ä|a)nder*" },
       "it": { "word": "modifica, modificare", "use": "*modific*" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": { "fr": [], "de": [], "it": ["Change anyway"] }
     },
     {
       "term": "chat",
@@ -811,7 +853,13 @@
       "fr": { "word": "espace de travail", "use": "espaces? de travail" },
       "de": { "word": "Arbeitsbereich", "use": "*arbeitsbereich*" },
       "it": { "word": "area di lavoro", "use": "are[ae] di lavoro" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": {
+        "fr": [],
+        "de": [],
+        "it": [
+          "If the page in your browser says that the app is blocked or not allowed (an administrator of a Google Workspace can do that), Google doesn't tell Mosaic. Press Cancel: the wait ends and nothing is connected."
+        ]
+      }
     },
     {
       "term": "keyboard shortcut",
@@ -876,7 +924,7 @@
       "fr": { "word": "onglet", "use": "onglets?" },
       "de": { "word": "Tab", "use": "*tab*" },
       "it": { "word": "scheda", "use": "sched[ae]" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": { "fr": [], "de": [], "it": ["delimiter\u0004tab", "keyboard key\u0004tab"] }
     },
     {
       "term": "window",
@@ -940,7 +988,14 @@
       "fr": { "word": "Retirer (Remove account: Supprimer le compte)", "use": "retir*", "forbid": ["supprim*"] },
       "de": { "word": "Entfernen", "use": "*entfern*" },
       "it": { "word": "Rimuovi", "use": ["rimuov*", "rimoss*"] },
-      "exempt": { "fr": ["Remove account"], "de": [], "it": [] }
+      "exempt": {
+        "fr": ["Remove account"],
+        "de": [],
+        "it": [
+          "Removing…",
+          "Under “Data access”, choose “Add or remove scopes” and add https://www.googleapis.com/auth/calendar. If the list doesn't offer it, paste it under “Manually add scopes”."
+        ]
+      }
     },
     {
       "term": "Discard",
@@ -1016,7 +1071,7 @@
       "fr": { "word": "Ouvrir", "use": ["ouvr*", "ouvert*"] },
       "de": { "word": "Öffnen", "use": ["*öffn*", "*offen*"] },
       "it": { "word": "Apri", "use": ["apr(i|e|o|a)*", "apert*"] },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": { "fr": [], "de": [], "it": ["example query\u0004task:open tag:project"] }
     },
     {
       "term": "Close",

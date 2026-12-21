@@ -9,11 +9,13 @@ import {
 } from "./languages";
 import { sanitize } from "../state/settings";
 
-test("English is the default and the only shipped language; System stays off", () => {
+test("English is the default, the previews follow it, and System stays off", () => {
   expect(SYSTEM_LANGUAGE_ENABLED).toBe(false);
   expect(DEFAULT_LANGUAGE).toBe("en");
   // The pseudo-locale is a development build's (tests run as one).
-  expect(LANGUAGES.map((l) => l.id)).toEqual(["en", "pseudo"]);
+  expect(LANGUAGES.map((l) => l.id)).toEqual(["en", "it", "pseudo"]);
+  expect(LANGUAGES.find((l) => l.id === "it")?.name).toBe("Italiano (anteprima)");
+  expect(isInterfaceLanguage("it")).toBe(true);
   expect(isInterfaceLanguage("en")).toBe(true);
   expect(isInterfaceLanguage("system")).toBe(false);
   expect(isInterfaceLanguage("fr")).toBe(false);
@@ -28,6 +30,7 @@ test("a stored choice this build doesn't offer reads as English", () => {
   expect(sanitize({ interfaceLanguage: "de" }).interfaceLanguage).toBe("en");
   expect(sanitize({ interfaceLanguage: 3 }).interfaceLanguage).toBe("en");
   expect(sanitize({ interfaceLanguage: "pseudo" }).interfaceLanguage).toBe("pseudo");
+  expect(sanitize({ interfaceLanguage: "it" }).interfaceLanguage).toBe("it");
 });
 
 test("English keeps each call's own locale; other languages take the Mac's region", () => {

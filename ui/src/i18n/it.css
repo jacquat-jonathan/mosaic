@@ -1,0 +1,2 @@
+/* Italian layout fixes, scoped with :lang(it) and design tokens only. None needed yet: the overflow
+   report (i18n-languages.spec.ts, Chromium and WebKit) found no Italian label wider than its control. */

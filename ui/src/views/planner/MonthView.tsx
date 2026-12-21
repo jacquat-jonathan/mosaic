@@ -49,7 +49,11 @@ type ContextTarget = ({ kind: "event"; event: EventOccurrence } | { kind: "sessi
   keyboard?: { item: HTMLElement; title: string; day: string };
 };
 type ContextItem = { kind: "event"; event: EventOccurrence } | { kind: "session"; session: PlannerWorkSession };
-type DragPreview = { day: string; targetDay: string; label: string; color: string } | null;
+/**
+ * `label` is the dragged item's own title (the person's text), or null for a task dragged without
+ * one, shown as "Work session". `task` marks a task being copied in, shown with "◷".
+ */
+type DragPreview = { day: string; targetDay: string; label: string | null; task?: true; color: string } | null;
 
 export function MonthView({
   days,
@@ -333,7 +337,8 @@ export function MonthView({
                       setDragPreview({
                         day: "",
                         targetDay: day,
-                        label: `◷ ${task?.label ?? t("Work session")}`,
+                        label: task?.label ?? null,
+                        task: true,
                         color: task?.color ?? "var(--accent)",
                       });
                       return;
@@ -389,7 +394,12 @@ export function MonthView({
                       className="planner-month-drop-preview"
                       style={{ "--preview-color": dragPreview.color } as CSSProperties}
                     >
-                      ↳ <span data-user-content>{dragPreview.label}</span>
+                      ↳ {dragPreview.task && "◷ "}
+                      {dragPreview.label === null ? (
+                        t("Work session")
+                      ) : (
+                        <span data-user-content>{dragPreview.label}</span>
+                      )}
                     </span>
                   )}
                   {entries.slice(0, 3).map((entry) =>

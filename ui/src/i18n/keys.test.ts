@@ -6,6 +6,8 @@ import { CONTEXT, PLURAL } from "./index";
 
 const { extract, extractFile, render, sharedPlurals, KEYS_FILE, LOCATIONS_FILE, fragmentProblem } = extractor;
 
+// It parses the whole tree with Babel (about 2.5 s alone, more beside other files): 30 s allows for a
+// loaded machine, as in hardcoded.test.ts.
 test("keys.ts and i18n-locations.json are up to date, and every call is a whole, checkable sentence", () => {
   const { keys, problems } = extract();
   expect(problems).toEqual([]);
@@ -13,7 +15,7 @@ test("keys.ts and i18n-locations.json are up to date, and every call is a whole,
   const hint = "out of date: run `pnpm --dir ui i18n:extract`";
   expect(readFileSync(KEYS_FILE, "utf8"), hint).toBe(keysTs);
   expect(readFileSync(LOCATIONS_FILE, "utf8"), hint).toBe(locationsJson);
-});
+}, 30_000);
 
 const read = (code: string) =>
   extractFile(`import { t, tn, tc, tnc, tx, msg, msgc } from "./i18n";\n${code}`, "src/sample.tsx") as {

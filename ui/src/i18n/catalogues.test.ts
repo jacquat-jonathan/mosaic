@@ -376,6 +376,32 @@ describe("the checks, on samples", () => {
     expect(unrefused).toEqual([]);
   });
 
+  test("every word the menu bar table of TRANSLATION.md forbids is held off by the item's fixed text", () => {
+    // That table has no "forbidden alternatives" column: its last column says "de *Datei* forbidden".
+    // Such an item is fixed word for word, so any other text, the forbidden one included, fails.
+    const doc = readFileSync(new URL("../../../docs/TRANSLATION.md", import.meta.url), "utf8");
+    const table = doc.slice(doc.indexOf("### macOS menu bar"), doc.indexOf("### Standard commands and buttons"));
+    const problems: string[] = [];
+    let rows = 0;
+    for (const line of table.split("\n").filter((row) => row.startsWith("|"))) {
+      const cells = line.split("|").map((cell) => cell.trim());
+      const note = cells.at(-2) ?? "";
+      for (const [, languages, word] of note.matchAll(/\b((?:fr|de|it)(?:\/(?:fr|de|it))*) \*([^*]+)\* forbidden/g)) {
+        rows++;
+        const items = (cells[1] ?? "").replace(/\*/g, "").split(" / ");
+        for (const language of (languages as string).split("/"))
+          for (const item of items) {
+            const fixed = GLOSSARY.fixed[`menu${CONTEXT}${item}`]?.[language];
+            if (fixed === undefined) problems.push(`menu “${item}”: no fixed ${language} text to hold off “${word}”`);
+            else if (compile(word as string).test(fixed))
+              problems.push(`menu “${item}”: ${language} “${fixed}” is “${word}”`);
+          }
+      }
+    }
+    expect(rows).toBeGreaterThanOrEqual(3);
+    expect(problems).toEqual([]);
+  });
+
   test("the glossary's fixed texts pass the glossary's own checks", () => {
     const problems: string[] = [];
     for (const [key, texts] of Object.entries(GLOSSARY.fixed))

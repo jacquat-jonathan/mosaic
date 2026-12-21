@@ -381,7 +381,7 @@ export function MonthView({
                       key={marker.task_id}
                       style={{ borderColor: marker.color ?? "var(--danger)" }}
                     >
-                      ◆ {marker.title}
+                      ◆ <span data-user-content>{marker.title}</span>
                     </span>
                   ))}
                   {dragPreview?.targetDay === day && dragPreview.day !== day && (
@@ -389,7 +389,7 @@ export function MonthView({
                       className="planner-month-drop-preview"
                       style={{ "--preview-color": dragPreview.color } as CSSProperties}
                     >
-                      ↳ {dragPreview.label}
+                      ↳ <span data-user-content>{dragPreview.label}</span>
                     </span>
                   )}
                   {entries.slice(0, 3).map((entry) =>
@@ -423,7 +423,7 @@ export function MonthView({
                           onEvent(entry.event.series_id, entry.event.occurrence_key);
                         }}
                       >
-                        {entry.label}
+                        <span data-user-content>{entry.label}</span>
                         <UnsentMark mark={eventMark(entry.event.series_id)} />
                       </button>
                     ) : entry.kind === "overlay" ? (
@@ -431,6 +431,8 @@ export function MonthView({
                         type="button"
                         className="planner-month-item read-only event-card"
                         title={`${entry.label} · ${entry.overlay.source_name}`}
+                        // The tooltip is the feed's own text: the event's title and the feed's name.
+                        data-user-label
                         style={{ borderColor: entry.color }}
                         key={entry.key}
                         tabIndex={tabIndex}
@@ -442,7 +444,7 @@ export function MonthView({
                           onOverlay(entry.overlay);
                         }}
                       >
-                        {entry.label}
+                        <span data-user-content>{entry.label}</span>
                         <SubscribedMark />
                       </button>
                     ) : (
@@ -476,7 +478,7 @@ export function MonthView({
                           }
                         }}
                       >
-                        {entry.label}
+                        <span data-user-content>{entry.label}</span>
                       </span>
                     ),
                   )}

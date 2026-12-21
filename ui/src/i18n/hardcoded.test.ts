@@ -60,11 +60,12 @@ const UNTRANSLATED = 10;
 /**
  * Every `data-user-label` element in ui/src: its tooltip is the person's (a path), so the
  * pseudo-locale run skips its `title`, and its `aria-label` when that repeats the element's own
- * `data-user-content` text. The four: a file tree row (FileTree's TreeRow), a file's or chat's tab
- * (Workspace's Tab), a search result's button (SearchPanel), a similar note's button (SimilarNotes).
+ * `data-user-content` text. The five: a file tree row (FileTree's TreeRow), a file's or chat's tab
+ * (Workspace's Tab), a search result's button (SearchPanel), a similar note's button (SimilarNotes),
+ * and a subscribed calendar's event in the month (MonthView), whose tooltip is the feed's title and name.
  * Change it in the same diff as one added or removed.
  */
-const USER_LABEL = 4;
+const USER_LABEL = 5;
 
 test("what the gate skips by path is exactly the listed files", () => {
   // Change these in the same diff as the lists in the scripts, so a reviewer sees each exclusion.

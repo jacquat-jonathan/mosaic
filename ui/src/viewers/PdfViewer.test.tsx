@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { useVault } from "../state/vault";
 const mocks = vi.hoisted(() => ({ fileUrl: vi.fn(), getDocument: vi.fn() }));
@@ -99,10 +99,11 @@ test("pages far from view give up their bitmap and keep their place", async () =
     mocks.getDocument.mockReturnValue({ promise: Promise.resolve(doc), destroy: vi.fn() });
     render(<PdfViewer path="long.pdf" />);
     const first = await screen.findByRole("img", { name: "Page 1" });
-    await act(async () => {});
+    // The canvas shows before its page is drawn (and jsdom gives it a default width), so wait for
+    // the first two pages to be drawn rather than for one tick.
+    await waitFor(() => expect(renderPage).toHaveBeenCalledTimes(2));
     const canvas = first as HTMLCanvasElement;
     expect(canvas.width).toBeGreaterThan(0);
-    expect(renderPage).toHaveBeenCalledTimes(2);
     const holder = canvas.parentElement!;
     const far = watchers.find((w) => w.margin === "2400px" && w.targets.includes(holder))!;
     const near = watchers.find((w) => w.margin === "600px" && w.targets.includes(holder))!;
@@ -122,6 +123,9 @@ test("pages far from view give up their bitmap and keep their place", async () =
     expect(renderPage).toHaveBeenCalledTimes(3);
     expect(holder.style.minHeight).toBe("");
   } finally {
+    // Unmount while the observers are still stubbed: a mounted page's pending effects would
+    // otherwise run after the stubs are gone.
+    cleanup();
     Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
     vi.unstubAllGlobals();
   }
@@ -161,6 +165,7 @@ test("an embed with a start page shows that page and the ones after it", async (
     render(<PdfViewer path="sample.pdf" maxPages={3} compact startPage={12} />);
     expect(await pages()).toEqual(["Page 10"]);
   } finally {
+    cleanup();
     vi.unstubAllGlobals();
   }
 });

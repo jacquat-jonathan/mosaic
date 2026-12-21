@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   cloneElement,
@@ -321,7 +322,10 @@ export function Dialog({
       typeof HTMLDialogElement.prototype.showModal === "function" &&
       typeof HTMLDialogElement.prototype.close === "function",
   );
-  useEffect(() => {
+  // A layout effect, so the dialog takes the page and the focus in the commit that shows it, and
+  // gives them back in the commit that removes it. A passive one ran a task later: in between,
+  // the focus was on the page and, without a native modal, the page was still hidden and inert.
+  useLayoutEffect(() => {
     const element = ref.current;
     if (!element || !open) return;
     const previousFocus = returnFocusRef?.current ?? document.activeElement;

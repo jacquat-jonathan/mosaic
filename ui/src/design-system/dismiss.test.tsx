@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { Button, Dialog, MenuButton } from "./components";
@@ -198,6 +198,60 @@ test("a confirmation over a dialog closes alone", () => {
   expect(closeOuter).not.toHaveBeenCalled();
   pressEscape(dialogNamed("Rename").querySelector("input")!);
   expect(closeOuter).toHaveBeenCalledOnce();
+});
+
+/** A dialog closed by the app; what the page looks like in the commit that removes it. */
+function ClosedByTheApp({ onRemoved }: { onRemoved(focus: Element | null, hidden: boolean): void }) {
+  const [open, setOpen] = useState(true);
+  const opener = useRef<HTMLButtonElement>(null);
+  // A parent's layout effect runs last in a commit, after every child's.
+  useLayoutEffect(() => {
+    if (!open) onRemoved(document.activeElement, !!opener.current?.closest("[aria-hidden]"));
+  }, [open, onRemoved]);
+  return (
+    <>
+      <button ref={opener} type="button">
+        Sign in
+      </button>
+      {open && (
+        <Dialog open title="Waiting" onClose={() => setOpen(false)} returnFocusRef={opener} actions={null}>
+          <Button onClick={() => setOpen(false)}>Signed in</Button>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+test("a dialog gives the page and the focus back in the commit that removes it", () => {
+  const removed = vi.fn();
+  render(<ClosedByTheApp onRemoved={removed} />);
+  const opener = screen.getByText("Sign in");
+  expect(opener.getAttribute("aria-hidden")).toBe("true");
+  click(screen.getByRole("button", { name: "Signed in" }));
+  expect(removed).toHaveBeenCalledExactlyOnceWith(opener, false);
+});
+
+function ConfirmOpenedLater() {
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <>
+      <Dialog
+        open
+        title="Rename"
+        onClose={() => {}}
+        actions={<Button onClick={() => setConfirm(true)}>Delete…</Button>}
+      />
+      {confirm && (
+        <Dialog open title="Delete it?" onClose={() => setConfirm(false)} actions={<Button>Delete</Button>} />
+      )}
+    </>
+  );
+}
+
+test("a confirmation opened over a dialog takes the focus from it", () => {
+  render(<ConfirmOpenedLater />);
+  click(screen.getByRole("button", { name: "Delete…" }));
+  expect(dialogNamed("Delete it?").contains(document.activeElement)).toBe(true);
 });
 
 test("content portalled out of an overlay counts as inside it", () => {

@@ -16,6 +16,7 @@ export type Loaders = Partial<Record<ShownLanguage, () => Promise<LanguageModule
 export const LOADERS: Loaders = {
   de: () => import("./de"),
   fr: () => import("./fr"),
+  it: () => import("./it"),
   ...(import.meta.env.DEV ? { pseudo: () => import("./pseudo") } : {}),
 };
 

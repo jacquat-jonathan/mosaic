@@ -174,7 +174,45 @@
       "{size} KB",
       "{value} px"
     ],
-    "it": []
+    "it": [
+      "1 file\u0005{count} files",
+      "10 min",
+      "Account",
+      "App",
+      "Aurora",
+      "Backup",
+      "Canvas",
+      "Card",
+      "Chat",
+      "Epic",
+      "Epic: {title}",
+      "File",
+      "Idea",
+      "Kanban",
+      "Link",
+      "Palette",
+      "Passphrase",
+      "Query",
+      "Shell",
+      "Tag",
+      "Trigger",
+      "Vault",
+      "Web",
+      "Wikilink",
+      "Workflow",
+      "a sticker's name\u0004Bug",
+      "a sticker's name\u0004Idea",
+      "a sticker's name\u0004No",
+      "keyboard key\u0004esc",
+      "who made a planner change\u0004app",
+      "{count} byte\u0005{count} bytes",
+      "{estimate_minutes} min",
+      "{files} in <span>{path}</span>.",
+      "{next} px",
+      "{replacements} in {notes}",
+      "{size} KB",
+      "{value} px"
+    ]
   },
   "fixed": {
     "menu\u0004File": { "fr": "Fichier", "de": "Ablage", "it": "File" },
@@ -471,7 +509,7 @@
       "fr": { "word": "planificateur", "use": "planificateurs?" },
       "de": { "word": "Planer", "use": "*planer*" },
       "it": { "word": "pianificatore", "use": "pianificator[ei]" },
-      "exempt": { "fr": [], "de": [], "it": [] }
+      "exempt": { "fr": [], "de": [], "it": ["Planner lifecycle view"] }
     },
     {
       "term": "task",
@@ -482,7 +520,7 @@
       "exempt": {
         "fr": ["example query\u0004task:open tag:project"],
         "de": ["example query\u0004task:open tag:project"],
-        "it": []
+        "it": ["example query\u0004task:open tag:project"]
       }
     },
     {
@@ -543,7 +581,11 @@
       "fr": { "word": "statut", "use": "statuts?" },
       "de": { "word": "Status", "use": "*status*" },
       "it": { "word": "stato", "use": "stat[oi]" },
-      "exempt": { "fr": ["query example\u0004tag:project status=active OR priority>2"], "de": [], "it": [] }
+      "exempt": {
+        "fr": ["query example\u0004tag:project status=active OR priority>2"],
+        "de": [],
+        "it": ["query example\u0004tag:project status=active OR priority>2"]
+      }
     },
     {
       "term": "due date",
@@ -615,7 +657,7 @@
       "en": "(?<!Google )calendars?",
       "fr": { "word": "calendrier", "use": "calendriers?", "forbid": ["(?<!Google )agendas?"] },
       "de": { "word": "Kalender", "use": "*kalender*" },
-      "it": { "word": "calendario", "use": "calendar[io]" },
+      "it": { "word": "calendario", "use": "calendar(io|i)" },
       "exempt": { "fr": [], "de": [], "it": [] }
     },
     {
@@ -786,7 +828,7 @@
       "en": "time ?zones?",
       "fr": { "word": "fuseau horaire", "use": "fuseaux? horaires?" },
       "de": { "word": "Zeitzone", "use": "*zeitzone*" },
-      "it": { "word": "fuso orario", "use": "fus[oi] orar[io]" },
+      "it": { "word": "fuso orario", "use": "fus[oi] orar(io|i)" },
       "exempt": { "fr": [], "de": [], "it": [] }
     },
     {
@@ -835,7 +877,7 @@
           "Bars run from the first planned work session (or the day the task was created) to the due date.",
           "Unknown \"run-on\" value: {values}. The rest of this workflow still works.\u0005Unknown \"run-on\" values: {values}. The rest of this workflow still works."
         ],
-        "it": []
+        "it": ["Bars run from the first planned work session (or the day the task was created) to the due date."]
       }
     },
     {
@@ -932,7 +974,7 @@
         "de": [
           "Outlook calendars start read-only in Mosaic. Mosaic's Outlook support has not yet been checked against a real Microsoft account. Leave this on until the checks in Connect a calendar › Outlook › Before Mosaic changes an Outlook calendar have passed."
         ],
-        "it": []
+        "it": ["Change anyway"]
       }
     },
     {
@@ -1001,7 +1043,7 @@
       "en": "workspaces?",
       "fr": { "word": "espace de travail", "use": "espaces? de travail" },
       "de": { "word": "Arbeitsbereich", "use": "*arbeitsbereich*" },
-      "it": { "word": "area di lavoro", "use": "aree? di lavoro" },
+      "it": { "word": "area di lavoro", "use": "are[ae] di lavoro" },
       "exempt": {
         "fr": [
           "If the page in your browser says that the app is blocked or not allowed (an administrator of a Google Workspace can do that), Google doesn't tell Mosaic. Press Cancel: the wait ends and nothing is connected."
@@ -1009,7 +1051,9 @@
         "de": [
           "If the page in your browser says that the app is blocked or not allowed (an administrator of a Google Workspace can do that), Google doesn't tell Mosaic. Press Cancel: the wait ends and nothing is connected."
         ],
-        "it": []
+        "it": [
+          "If the page in your browser says that the app is blocked or not allowed (an administrator of a Google Workspace can do that), Google doesn't tell Mosaic. Press Cancel: the wait ends and nothing is connected."
+        ]
       }
     },
     {
@@ -1196,7 +1240,10 @@
         "de": [
           "Under “Data access”, choose “Add or remove scopes” and add https://www.googleapis.com/auth/calendar. If the list doesn't offer it, paste it under “Manually add scopes”."
         ],
-        "it": []
+        "it": [
+          "Removing…",
+          "Under “Data access”, choose “Add or remove scopes” and add https://www.googleapis.com/auth/calendar. If the list doesn't offer it, paste it under “Manually add scopes”."
+        ]
       }
     },
     {
@@ -1283,7 +1330,7 @@
       "exempt": {
         "fr": ["example query\u0004task:open tag:project"],
         "de": ["example query\u0004task:open tag:project"],
-        "it": []
+        "it": ["example query\u0004task:open tag:project"]
       }
     },
     {

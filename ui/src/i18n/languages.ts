@@ -17,6 +17,7 @@ export const LANGUAGES: readonly { id: ShownLanguage; name: string }[] = [
   { id: "en", name: "English" },
   { id: "de", name: "Deutsch (Vorschau)" },
   { id: "fr", name: "Français (aperçu)" },
+  { id: "it", name: "Italiano (anteprima)" },
   ...(import.meta.env.DEV ? [{ id: "pseudo" as const, name: "Pseudo (development)" }] : []),
 ];
 

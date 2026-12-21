@@ -96,9 +96,10 @@ fn updated(event: &PlannerEvent, title: &str) -> UpdateEvent {
 
 const ICAL: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Mosaic//Golden//EN\r\nBEGIN:VEVENT\r\nUID:golden-1@mosaic.test\r\nDTSTAMP:20260301T000000Z\r\nDTSTART:20260305T090000Z\r\nDTEND:20260305T100000Z\r\nSUMMARY:Imported review\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
-/// Makes one entry of every kind of change the history shows, oldest first. Returns the store and
-/// the due date of the repeating task's next repeat, which depends on today.
-fn script() -> (PlannerStore, String) {
+/// Makes one entry of every kind of change the history shows, oldest first. No entry depends on
+/// the day the test runs: the only change that reads today is a repeat (the next due date is the
+/// first one after the later of the due date and today), so the repeating task is due in 2099.
+fn script() -> PlannerStore {
     let mut store = PlannerStore::in_memory().unwrap();
     let s = &mut store;
 
@@ -248,7 +249,7 @@ fn script() -> (PlannerStore, String) {
             title: "Water the plants".into(),
             description: String::new(),
             status: TaskStatus::New,
-            due_date: Some("2026-01-06".into()),
+            due_date: Some("2099-01-06".into()),
             estimate_minutes: None,
             recurrence_rule: Some("FREQ=WEEKLY".into()),
         })
@@ -274,6 +275,10 @@ fn script() -> (PlannerStore, String) {
         .find(|t| t.title == "Water the plants" && t.id != plants.id)
         .and_then(|t| t.due_date)
         .expect("the next repeat");
+    assert_eq!(
+        next_due, "2099-01-13",
+        "a week after the due date, whatever today is"
+    );
 
     // Events: a series edited, an occurrence cancelled, restored and edited, the series cut;
     // a single event archived, restored and trashed; one imported from a file.
@@ -344,12 +349,12 @@ fn script() -> (PlannerStore, String) {
     let keys: Vec<String> = preview.candidates.iter().map(|c| c.key.clone()).collect();
     s.import_ical(&preview, &keys, false).unwrap();
 
-    (store, next_due)
+    store
 }
 
-/// The entries as the fixture holds them: ids numbered in order of first appearance, the times of
-/// the changes and the next repeat's due date replaced, so the file is the same on every run.
-fn normalized(entries: &[ActivityEntry], next_due: &str) -> String {
+/// The entries as the fixture holds them: ids numbered in order of first appearance and the times of
+/// the changes replaced, so the file is the same on every run.
+fn normalized(entries: &[ActivityEntry]) -> String {
     let times: Vec<&str> = entries.iter().map(|e| e.occurred_at.as_str()).collect();
     let uuid = Regex::new(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").unwrap();
     let mut ids: HashMap<String, usize> = HashMap::new();
@@ -357,7 +362,6 @@ fn normalized(entries: &[ActivityEntry], next_due: &str) -> String {
     for time in times {
         text = text.replace(time, "<time>");
     }
-    text = text.replace(next_due, "<next-due>");
     let text = uuid.replace_all(&text, |found: &regex::Captures<'_>| {
         let next = ids.len() + 1;
         format!("<id-{}>", ids.entry(found[0].to_string()).or_insert(next))
@@ -367,7 +371,7 @@ fn normalized(entries: &[ActivityEntry], next_due: &str) -> String {
 
 #[test]
 fn activity_entries_stay_byte_for_byte_as_the_cli_mcp_and_app_read_them() {
-    let (store, next_due) = script();
+    let store = script();
     let mut entries = store.activity_page(None, None, None, 1000).unwrap();
     entries.reverse();
     for entry in &entries {
@@ -414,7 +418,7 @@ fn activity_entries_stay_byte_for_byte_as_the_cli_mcp_and_app_read_them() {
     let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(GOLDEN);
-    let now = normalized(&entries, &next_due);
+    let now = normalized(&entries);
     if std::env::var_os("MOSAIC_WRITE_GOLDEN").is_some() {
         std::fs::write(&golden, &now).unwrap();
     }

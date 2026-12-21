@@ -1746,7 +1746,7 @@
       "completed_at": null,
       "created_at": "<time>",
       "description": "",
-      "due_date": "2026-01-06",
+      "due_date": "2099-01-06",
       "epic_id": null,
       "estimate_minutes": null,
       "id": "<id-8>",
@@ -1804,7 +1804,7 @@
     "entity_id": "<id-10>",
     "occurred_at": "<time>",
     "action": "created",
-    "summary": "Created task \"Water the plants\" due <next-due>, the next repeat of task <id-8>",
+    "summary": "Created task \"Water the plants\" due 2099-01-13, the next repeat of task <id-8>",
     "source": "app",
     "actor": null,
     "reason": "task <id-8> repeats and was completed",
@@ -1816,7 +1816,7 @@
       "completed_at": null,
       "created_at": "<time>",
       "description": "",
-      "due_date": "<next-due>",
+      "due_date": "2099-01-13",
       "epic_id": null,
       "estimate_minutes": null,
       "id": "<id-10>",
@@ -1831,7 +1831,7 @@
       "trashed_at": null,
       "updated_at": "<time>"
     },
-    "text": "<time> | app | task <id-10> | created | Created task \"Water the plants\" due <next-due>, the next repeat of task <id-8> | reason: task <id-8> repeats and was completed"
+    "text": "<time> | app | task <id-10> | created | Created task \"Water the plants\" due 2099-01-13, the next repeat of task <id-8> | reason: task <id-8> repeats and was completed"
   },
   {
     "id": 38,
@@ -1901,7 +1901,7 @@
       "completed_at": null,
       "created_at": "<time>",
       "description": "",
-      "due_date": "2026-01-06",
+      "due_date": "2099-01-06",
       "epic_id": null,
       "estimate_minutes": null,
       "id": "<id-8>",
@@ -1922,7 +1922,7 @@
       "completed_at": "<time>",
       "created_at": "<time>",
       "description": "",
-      "due_date": "2026-01-06",
+      "due_date": "2099-01-06",
       "epic_id": null,
       "estimate_minutes": null,
       "id": "<id-8>",

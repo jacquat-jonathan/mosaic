@@ -387,15 +387,19 @@ export function HtmlViewer({ buffer }: { buffer: Buffer }) {
                 <Plus size={14} />
               </IconButton>
             </div>
-            <Button
-              className={scripts ? "warn-toggle on" : "warn-toggle"}
-              onClick={toggleScripts}
-              aria-pressed={scripts}
-              title="Override the vault setting for this page's current content until Mosaic quits. If the page changes, it asks again. Internet access is controlled separately."
-            >
-              {scripts ? <ShieldAlert size={14} /> : <ShieldCheck size={14} />}
-              {permission.label}
-            </Button>
+            {/* The script decision is keyed by the content hash: until it is known the toggle could
+                neither show a page override nor record one, so it is not offered. */}
+            {networkKey !== null && (
+              <Button
+                className={scripts ? "warn-toggle on" : "warn-toggle"}
+                onClick={toggleScripts}
+                aria-pressed={scripts}
+                title="Override the vault setting for this page's current content until Mosaic quits. If the page changes, it asks again. Internet access is controlled separately."
+              >
+                {scripts ? <ShieldAlert size={14} /> : <ShieldCheck size={14} />}
+                {permission.label}
+              </Button>
+            )}
             {contentHash !== null && requestedOrigins.length > 0 && (networkChoice !== undefined || vaultInternet) && (
               <Button
                 className={internetAllowed ? "warn-toggle on" : "warn-toggle"}

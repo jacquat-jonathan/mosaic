@@ -48,9 +48,15 @@ const LANGUAGES: Language[] = [
 const FIXED = [
   ".mds-segmented label",
   "[role=tab]",
+  "[role=toolbar] button",
+  ".mds-toolbar button",
+  ".board-toolbar button",
+  ".document-toolbar button",
   ".settings-nav button",
   ".settings-content .mds-button",
   ".planner-board-column header",
+  // The design system's dialogs are native <dialog> elements, which have no role attribute.
+  "dialog .mds-button",
   "[role=dialog] .mds-button",
 ].join(", ");
 
@@ -61,11 +67,17 @@ interface Overflow {
   has: number;
 }
 
-/** Fixed-width controls in sight whose text is wider than they are, by more than 2 px. */
-async function overflowing(page: Page, view: string, measured: Map<string, number>): Promise<Overflow[]> {
+/** Fixed-width controls in sight (inside `within`) whose text is wider than they are, by more than 2 px. */
+async function overflowing(
+  page: Page,
+  view: string,
+  measured: Map<string, number>,
+  within = ":root",
+): Promise<Overflow[]> {
   const { checked, found } = await page.evaluate(
-    ([selector, view]) => {
-      const shown = [...document.querySelectorAll<HTMLElement>(selector)].filter((element) =>
+    ([selector, view, within]) => {
+      const scope = document.querySelector(within);
+      const shown = [...(scope?.querySelectorAll<HTMLElement>(selector) ?? [])].filter((element) =>
         element.checkVisibility(),
       );
       return {
@@ -80,7 +92,7 @@ async function overflowing(page: Page, view: string, measured: Map<string, numbe
           })),
       };
     },
-    [FIXED, view] as const,
+    [FIXED, view, within] as const,
   );
   measured.set(view, checked);
   return found;
@@ -137,6 +149,11 @@ for (const language of LANGUAGES) {
     await expect(tags.first()).toBeVisible();
     await expect(page.getByText(language.tags(await tags.count()), { exact: true })).toBeVisible();
 
+    // A note, for the editor's toolbar.
+    await open(page, "Welcome.md");
+    await expect(page.locator(".note-toolbar")).toBeVisible();
+    found.push(...(await overflowing(page, "note editor", measured)));
+
     // The month, formatted in the language's locale.
     await open(page, "mosaic:calendar");
     const calendar = page.locator(".planner-calendar");
@@ -177,6 +194,17 @@ for (const language of LANGUAGES) {
     const card = page.locator(".calendar-account");
     await expect(card.locator(".calendar-account-status:not([lang])")).toHaveText([language.refused]);
     await expect(card.locator('[data-untranslated][lang="en"]')).toHaveText(["The sign-in has ended."]);
+
+    // A dialog: the account's first action, Reconnect, asks for the password again.
+    await card.locator(".calendar-account-actions .mds-button").first().click();
+    const dialog = page.locator("dialog[open]");
+    await expect(dialog.locator(".mds-button").first()).toBeVisible();
+    found.push(...(await overflowing(page, "reconnect dialog", measured, "dialog[open]")));
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    // Each kind of control was in sight at least once.
+    expect(measured.get("note editor")).toBeGreaterThan(0);
+    expect(measured.get("reconnect dialog")).toBeGreaterThan(0);
 
     await report(testInfo, language.id, measured, found);
   });

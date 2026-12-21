@@ -475,7 +475,7 @@
       "en": "(?<!Google )calendars?",
       "fr": { "word": "calendrier", "use": "calendriers?", "forbid": ["(?<!Google )agendas?"] },
       "de": { "word": "Kalender", "use": "*kalender*" },
-      "it": { "word": "calendario", "use": "calendar[io]" },
+      "it": { "word": "calendario", "use": "calendar(io|i)" },
       "exempt": { "fr": [], "de": [], "it": [] }
     },
     {
@@ -632,7 +632,7 @@
       "en": "time ?zones?",
       "fr": { "word": "fuseau horaire", "use": "fuseaux? horaires?" },
       "de": { "word": "Zeitzone", "use": "*zeitzone*" },
-      "it": { "word": "fuso orario", "use": "fus[oi] orar[io]" },
+      "it": { "word": "fuso orario", "use": "fus[oi] orar(io|i)" },
       "exempt": { "fr": [], "de": [], "it": [] }
     },
     {
@@ -810,7 +810,7 @@
       "en": "workspaces?",
       "fr": { "word": "espace de travail", "use": "espaces? de travail" },
       "de": { "word": "Arbeitsbereich", "use": "*arbeitsbereich*" },
-      "it": { "word": "area di lavoro", "use": "aree? di lavoro" },
+      "it": { "word": "area di lavoro", "use": "are[ae] di lavoro" },
       "exempt": { "fr": [], "de": [], "it": [] }
     },
     {

@@ -49,7 +49,11 @@ type ContextTarget = ({ kind: "event"; event: EventOccurrence } | { kind: "sessi
   keyboard?: { item: HTMLElement; title: string; day: string };
 };
 type ContextItem = { kind: "event"; event: EventOccurrence } | { kind: "session"; session: PlannerWorkSession };
-type DragPreview = { day: string; targetDay: string; label: string; color: string } | null;
+/**
+ * `label` is the dragged item's own title (the person's text), or null for a task dragged without
+ * one, shown as "Work session". `task` marks a task being copied in, shown with "◷".
+ */
+type DragPreview = { day: string; targetDay: string; label: string | null; task?: true; color: string } | null;
 
 export function MonthView({
   days,
@@ -333,7 +337,8 @@ export function MonthView({
                       setDragPreview({
                         day: "",
                         targetDay: day,
-                        label: `◷ ${task?.label ?? t("Work session")}`,
+                        label: task?.label ?? null,
+                        task: true,
                         color: task?.color ?? "var(--accent)",
                       });
                       return;
@@ -381,7 +386,7 @@ export function MonthView({
                       key={marker.task_id}
                       style={{ borderColor: marker.color ?? "var(--danger)" }}
                     >
-                      ◆ {marker.title}
+                      ◆ <span data-user-content>{marker.title}</span>
                     </span>
                   ))}
                   {dragPreview?.targetDay === day && dragPreview.day !== day && (
@@ -389,7 +394,12 @@ export function MonthView({
                       className="planner-month-drop-preview"
                       style={{ "--preview-color": dragPreview.color } as CSSProperties}
                     >
-                      ↳ {dragPreview.label}
+                      ↳ {dragPreview.task && "◷ "}
+                      {dragPreview.label === null ? (
+                        t("Work session")
+                      ) : (
+                        <span data-user-content>{dragPreview.label}</span>
+                      )}
                     </span>
                   )}
                   {entries.slice(0, 3).map((entry) =>
@@ -423,7 +433,7 @@ export function MonthView({
                           onEvent(entry.event.series_id, entry.event.occurrence_key);
                         }}
                       >
-                        {entry.label}
+                        <span data-user-content>{entry.label}</span>
                         <UnsentMark mark={eventMark(entry.event.series_id)} />
                       </button>
                     ) : entry.kind === "overlay" ? (
@@ -431,6 +441,8 @@ export function MonthView({
                         type="button"
                         className="planner-month-item read-only event-card"
                         title={`${entry.label} · ${entry.overlay.source_name}`}
+                        // The tooltip is the feed's own text: the event's title and the feed's name.
+                        data-user-label
                         style={{ borderColor: entry.color }}
                         key={entry.key}
                         tabIndex={tabIndex}
@@ -442,7 +454,7 @@ export function MonthView({
                           onOverlay(entry.overlay);
                         }}
                       >
-                        {entry.label}
+                        <span data-user-content>{entry.label}</span>
                         <SubscribedMark />
                       </button>
                     ) : (
@@ -476,7 +488,7 @@ export function MonthView({
                           }
                         }}
                       >
-                        {entry.label}
+                        <span data-user-content>{entry.label}</span>
                       </span>
                     ),
                   )}

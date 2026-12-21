@@ -441,7 +441,7 @@ fr and de buttons use the **infinitive**, it uses the **tu imperative** (address
 | Cancel | 27 | Annuler | Abbrechen | Annulla | de *Stornieren* |
 | Undo | 19 | Annuler | Widerrufen | Annulla | de *Rückgängig machen* (rückgängig is refused wherever the English says “Undo” with a capital, but a lower-case “undo” in a sentence may be rückgängig machen) |
 | Delete | 88 | Supprimer | Löschen | Elimina | it *Cancella* |
-| Remove | 58 | Retirer | Entfernen | Rimuovi | fr *Supprimer* when the English says Remove and nothing is destroyed. Exception: removing a calendar account uses *Supprimer* ("Remove account", "Remove account…", "Remove {name}?" and the button's busy label "Removing…", translated Suppression…). All four keys are used only in that dialog, so a new use of "Removing…" for anything else needs its own context |
+| Remove | 58 | Retirer | Entfernen | Rimuovi | fr *Supprimer* when the English says Remove and nothing is destroyed. Exception: removing a calendar account uses *Supprimer* ("Remove account", "Remove account…", "Remove {name}?" and the button's busy label "Removing…", translated Suppression…). All four keys are used only for removing a calendar account (the account menu's item and its confirmation dialog), so a new use of "Removing…" for anything else needs its own context |
 | Discard | 8 | Abandonner | Verwerfen | Scarta | |
 | Keep editing | 1 | Continuer à modifier | Weiter bearbeiten | Continua a modificare | |
 | Close | 33 | Fermer | Schließen | Chiudi | |

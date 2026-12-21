@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { Button, Dialog, MenuButton } from "./components";
@@ -302,21 +302,41 @@ function EditThenDiscard({ inside }: { inside: boolean }) {
 /**
  * The native modal as a browser has it, enough for focus: `showModal` puts the dialog on top and
  * focuses its first control, and nothing outside the topmost connected modal can take the focus.
+ * Observed in WebKit (replace-in-vault.spec.ts): after `close()` on a modal still in the page,
+ * `focus()` on an element added in the same commit was ignored until the style was updated. The
+ * exact rule is a guess; this models it as a style that is stale after `close()`, which refuses
+ * the focus to elements added since. Elements already rendered refresh it first, so the focus can
+ * still go back to an opener, as WebKit E2E showed it does.
  */
 function nativeModals() {
   const modals: HTMLDialogElement[] = [];
   const focus = HTMLElement.prototype.focus;
+  const computed = window.getComputedStyle;
   const prototype = HTMLDialogElement.prototype as Partial<HTMLDialogElement>;
+  let stale = false,
+    rendered = new WeakSet<Element>();
+  const updateStyle = () => {
+    stale = false;
+    rendered = new WeakSet(document.querySelectorAll("*"));
+  };
+  window.getComputedStyle = (element, pseudo) => {
+    updateStyle();
+    return computed(element, pseudo);
+  };
   prototype.showModal = function (this: HTMLDialogElement) {
     this.setAttribute("open", "");
     modals.push(this);
+    updateStyle();
     (this.querySelector<HTMLElement>("input, button:not(:disabled)") ?? this).focus();
   };
   prototype.close = function (this: HTMLDialogElement) {
     this.removeAttribute("open");
     modals.splice(modals.indexOf(this) >>> 0, 1);
+    if (this.isConnected) stale = true;
   };
   HTMLElement.prototype.focus = function (this: HTMLElement, options?: FocusOptions) {
+    if (rendered.has(this)) updateStyle();
+    else if (stale) return;
     const top = modals.filter((modal) => modal.isConnected).at(-1);
     if (!top || top.contains(this)) focus.call(this, options);
   };
@@ -324,6 +344,7 @@ function nativeModals() {
     delete prototype.showModal;
     delete prototype.close;
     HTMLElement.prototype.focus = focus;
+    window.getComputedStyle = computed;
   };
 }
 
@@ -367,6 +388,65 @@ describe.each([
     expect(container.getAttribute("aria-hidden")).toBeNull();
     expect(container.hasAttribute("inert")).toBe(false);
     expect(document.body.style.overflow).toBe("");
+  });
+});
+
+/** A field that takes the focus when it appears, as the search panel does. */
+function FindPanel() {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => input.current?.focus(), []);
+  return <input ref={input} aria-label="Find" />;
+}
+
+/** A command in a dialog that closes it and brings up the find panel where its opener was. */
+function FindFromADialog() {
+  const [open, setOpen] = useState(false),
+    [find, setFind] = useState(false);
+  return (
+    <>
+      {find ? (
+        <FindPanel />
+      ) : (
+        <button type="button" onClick={() => setOpen(true)}>
+          Commands
+        </button>
+      )}
+      {open && (
+        <Dialog
+          open
+          title="Commands"
+          onClose={() => setOpen(false)}
+          actions={
+            <Button
+              onClick={() => {
+                setOpen(false);
+                setFind(true);
+              }}
+            >
+              Find in notes
+            </Button>
+          }
+        />
+      )}
+    </>
+  );
+}
+
+describe.each([
+  ["without a native modal", inertProperty],
+  ["with a native modal", nativeModals],
+])("a dialog closed by an action that brings up a field, %s", (_, setUp) => {
+  let undo = () => {};
+  afterEach(() => undo());
+  test("leaves the focus in that field", () => {
+    undo = setUp();
+    render(<FindFromADialog />);
+    const opener = screen.getByRole("button", { name: "Commands" });
+    opener.focus();
+    click(opener);
+    click(screen.getByRole("button", { name: "Find in notes" }));
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Find" }));
   });
 });
 

@@ -433,8 +433,13 @@ export function Dialog({
       const top = openDialogs.at(-1) === entry;
       openDialogs.splice(openDialogs.indexOf(entry), 1);
       entry.closed = true;
-      if (nativeModal) element.close();
-      else {
+      if (nativeModal) {
+        element.close();
+        // Observed in WebKit (replace-in-vault.spec.ts): after close() here, focus() on an element
+        // added in the same commit was ignored until the style was updated. The exact rule is a
+        // guess: that such an element is judged by the style from while the dialog was modal.
+        void getComputedStyle(element).display;
+      } else {
         document.removeEventListener("focusin", keepFocus);
         element.removeAttribute("open");
         showPage(hidden);

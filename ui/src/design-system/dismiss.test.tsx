@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { Button, Dialog, MenuButton } from "./components";
 import { DismissScope, openDismissLayer, useDismissLayer, useDismissRegion } from "./dismiss";
 import { CalendarChooser } from "./planning";
@@ -204,7 +204,8 @@ test("a confirmation over a dialog closes alone", () => {
 function ClosedByTheApp({ onRemoved }: { onRemoved(focus: Element | null, hidden: boolean): void }) {
   const [open, setOpen] = useState(true);
   const opener = useRef<HTMLButtonElement>(null);
-  // A parent's layout effect runs last in a commit, after every child's.
+  // Runs in the layout phase of the commit that removes the dialog: after the dialog's layout
+  // cleanup (the mutation phase of the same commit), before any passive cleanup.
   useLayoutEffect(() => {
     if (!open) onRemoved(document.activeElement, !!opener.current?.closest("[aria-hidden]"));
   }, [open, onRemoved]);
@@ -252,6 +253,121 @@ test("a confirmation opened over a dialog takes the focus from it", () => {
   render(<ConfirmOpenedLater />);
   click(screen.getByRole("button", { name: "Delete…" }));
   expect(dialogNamed("Delete it?").contains(document.activeElement)).toBe(true);
+});
+
+/** A dialog opened from a button, a confirmation opened over it later, and one answer that closes both. */
+function EditThenDiscard({ inside }: { inside: boolean }) {
+  const [open, setOpen] = useState(false),
+    [confirm, setConfirm] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const confirmation = confirm && (
+    <Dialog
+      open
+      title="Discard the changes?"
+      onClose={() => setConfirm(false)}
+      actions={
+        <Button
+          onClick={() => {
+            setConfirm(false);
+            setOpen(false);
+          }}
+        >
+          Discard
+        </Button>
+      }
+    />
+  );
+  return (
+    <>
+      <button ref={opener} type="button" onClick={() => setOpen(true)}>
+        Edit
+      </button>
+      {open && (
+        <Dialog
+          open
+          title="Edit"
+          onClose={() => setOpen(false)}
+          returnFocusRef={opener}
+          actions={<Button onClick={() => setConfirm(true)}>Close…</Button>}
+        >
+          <input aria-label="Title" />
+          {inside && confirmation}
+        </Dialog>
+      )}
+      {!inside && confirmation}
+    </>
+  );
+}
+
+/**
+ * The native modal as a browser has it, enough for focus: `showModal` puts the dialog on top and
+ * focuses its first control, and nothing outside the topmost connected modal can take the focus.
+ */
+function nativeModals() {
+  const modals: HTMLDialogElement[] = [];
+  const focus = HTMLElement.prototype.focus;
+  const prototype = HTMLDialogElement.prototype as Partial<HTMLDialogElement>;
+  prototype.showModal = function (this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+    modals.push(this);
+    (this.querySelector<HTMLElement>("input, button:not(:disabled)") ?? this).focus();
+  };
+  prototype.close = function (this: HTMLDialogElement) {
+    this.removeAttribute("open");
+    modals.splice(modals.indexOf(this) >>> 0, 1);
+  };
+  HTMLElement.prototype.focus = function (this: HTMLElement, options?: FocusOptions) {
+    const top = modals.filter((modal) => modal.isConnected).at(-1);
+    if (!top || top.contains(this)) focus.call(this, options);
+  };
+  return () => {
+    delete prototype.showModal;
+    delete prototype.close;
+    HTMLElement.prototype.focus = focus;
+  };
+}
+
+/** jsdom has no `inert`; a reflecting property lets the fallback set it and the test read it. */
+function inertProperty() {
+  Object.defineProperty(HTMLElement.prototype, "inert", {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.hasAttribute("inert");
+    },
+    set(this: HTMLElement, value: boolean) {
+      this.toggleAttribute("inert", value);
+    },
+  });
+  return () => {
+    delete (HTMLElement.prototype as { inert?: boolean }).inert;
+  };
+}
+
+describe.each([
+  ["without a native modal", inertProperty],
+  ["with a native modal", nativeModals],
+])("a dialog and a confirmation over it, closed by one answer, %s", (_, setUp) => {
+  let undo = () => {};
+  afterEach(() => undo());
+  test.each([
+    ["beside the dialog", false],
+    ["inside the dialog", true],
+  ])("give the focus back to the dialog's opener and the whole page back, the confirmation %s", (_, inside) => {
+    undo = setUp();
+    const { container } = render(<EditThenDiscard inside={inside} />);
+    const opener = screen.getByRole("button", { name: "Edit" });
+    opener.focus();
+    click(opener);
+    click(screen.getByRole("button", { name: "Close…" }));
+    expect(dialogNamed("Discard the changes?").contains(document.activeElement)).toBe(true);
+    click(screen.getByRole("button", { name: "Discard" }));
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(container.querySelector("[aria-hidden], [inert]")).toBeNull();
+    expect(container.getAttribute("aria-hidden")).toBeNull();
+    expect(container.hasAttribute("inert")).toBe(false);
+    expect(document.body.style.overflow).toBe("");
+  });
 });
 
 test("content portalled out of an overlay counts as inside it", () => {

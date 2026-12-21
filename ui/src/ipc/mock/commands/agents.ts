@@ -5,7 +5,7 @@ import type { commands } from "../../bindings";
 import { M } from "../state";
 import { emit } from "../events";
 import { files, err, hash, write, checkGeneration, checkWorkflowGeneration } from "../files";
-import { track } from "../history";
+import { shownVersion, track } from "../history";
 import {
   pendingWorkflows,
   mockAgents,
@@ -348,9 +348,16 @@ export const agentsCommands = {
     return null;
   },
   aiActivity: async (_limit) => {
-    return M.versions
-      .filter((v) => (v.source === "agent" || v.source === "cli") && v.action !== "before")
-      .reverse()
-      .map(({ content: _c, ...v }) => v);
+    return (
+      M.versions
+        // Like the core: what agents and the CLI changed, and each operation (a tag rename) once, by
+        // its newest change.
+        .filter((v) => (v.source === "agent" || v.source === "cli" || v.operation) && v.action !== "before")
+        .filter(
+          (v, i, all) => !v.operation || !all.slice(i + 1).some((later) => later.operation?.id === v.operation?.id),
+        )
+        .reverse()
+        .map(shownVersion)
+    );
   },
 } satisfies Partial<typeof commands>;

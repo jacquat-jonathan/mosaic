@@ -22,6 +22,8 @@ import { ViewLoading } from "../views/ViewLoading";
 
 // The canvas editor and its diagram libraries are fetched when the first canvas is opened.
 const CanvasEditor = lazy(() => import("./canvas/CanvasEditor").then((m) => ({ default: m.CanvasEditor })));
+// The media viewer, when the first audio or video file is opened.
+const MediaViewer = lazy(() => import("./MediaViewer").then((m) => ({ default: m.MediaViewer })));
 
 /** Picks the viewer or editor for a file by its kind. */
 export function FileView({ path, paneId }: { path: string; paneId?: string }) {
@@ -145,6 +147,9 @@ function Viewer({ buffer }: { buffer: Buffer }) {
       return <ImageViewer path={buffer.path} />;
     case "pdf":
       return <PdfViewer path={buffer.path} />;
+    case "audio":
+    case "video":
+      return <MediaViewer path={buffer.path} kind={buffer.kind} />;
     case "other":
       return <Unsupported path={buffer.path} message="Mosaic has no viewer for this file type." />;
     default:

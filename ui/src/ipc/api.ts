@@ -2,7 +2,18 @@
 // (the dev server, Playwright, Vitest) use the in-memory mock vault when run in a plain browser; a
 // production build has no mock at all and, outside Tauri, shows an error (see `noBackend`).
 
-import type { IndexProgress, UpdateDone, Written, AgentRule, ChatEvent, RunSubject, Toolset } from "./types";
+import type {
+  IndexProgress,
+  UpdateDone,
+  Written,
+  AgentRule,
+  ChatEvent,
+  RunSubject,
+  TagFile,
+  Toolset,
+  ReplaceQuery,
+  ReplaceSelection,
+} from "./types";
 import { errorMessage, isCoreError } from "./types";
 import {
   assetGeneration,
@@ -148,12 +159,15 @@ export const api = {
   /** Rewrites the links an unfinished move left pointing at the old name. */
   fixLinks: (id: number, generation = sessionGeneration()) => cmd.fixLinks(id, generation),
   remove: (path: string, generation = sessionGeneration()) => cmd.deletePath(path, generation),
+  /** Moves several items to the Trash as one deletion (one Undo). */
+  removeAll: (paths: string[], generation = sessionGeneration()) => cmd.deletePaths(paths, generation),
   absolutePath: (path: string) => cmd.absolutePath(path),
   /** Drag-out to Finder (dragOut.ts): adds, restores and forgets the tree drag's files. */
   dragOutAttach: (paths: string[]) => cmd.dragOutAttach(paths),
   dragOutDetach: () => cmd.dragOutDetach(),
   dragOutEnd: () => cmd.dragOutEnd(),
-  search: (query: string, limit = 50) => cmd.search(query, limit),
+  /** `limit` hits after the first `offset` (at most `SEARCH_OFFSET_MAX`), best first. */
+  search: (query: string, limit = 50, offset = 0) => cmd.search(query, limit, offset),
   /** Notes matching a structured query (crates/mosaic-core/src/query.rs). */
   query: (query: string) => cmd.queryNotes(query),
   /** Whether Claude Code is installed (and where). */
@@ -402,6 +416,23 @@ export const api = {
   /** Every note and the links between notes, for the graph view. */
   linkGraph: () => cmd.linkGraph(),
   tags: () => cmd.tags(),
+  /** What renaming the tag `from` to `to` would change; nothing is written. */
+  previewTagRename: (from: string, to: string) => cmd.previewTagRename(from, to),
+  /** Renames a tag in every note. `files` are the preview's: a note that changed since is skipped. */
+  renameTag: (from: string, to: string, files: TagFile[], generation = sessionGeneration()) =>
+    cmd.renameTag(from, to, files, generation),
+  /** What a find and replace would change in the next batch of files after `after`; nothing is
+   *  written. `found` is how many changes the earlier batches listed. */
+  previewReplace: (query: ReplaceQuery, after: string | null = null, found = 0) =>
+    cmd.previewReplace(query, after, found),
+  /** Makes the chosen changes of a preview in a batch of files; one that changed since is skipped.
+   *  `operation` is what an earlier batch of the same replace returned. */
+  replaceInFiles: (
+    query: ReplaceQuery,
+    files: ReplaceSelection[],
+    operation: number | null = null,
+    generation = sessionGeneration(),
+  ) => cmd.replaceInFiles(query, files, operation, generation),
   aliases: () => cmd.aliases(),
   cliInfo: () => cmd.cliInfo(),
   installCli: () => cmd.installCli(),
@@ -433,6 +464,8 @@ export const api = {
     cmd.restoreVersion(path, id, expectedHash, generation),
   aiActivity: () => cmd.aiActivity(null),
   undoChange: (id: number, generation = sessionGeneration()) => cmd.undoChange(id, generation),
+  /** Undoes every change of one operation (a tag rename, a replace) together. */
+  undoOperation: (id: number, generation = sessionGeneration()) => cmd.undoOperation(id, generation),
   startUpdate: () => cmd.startUpdate(),
   cancelUpdate: () => cmd.cancelUpdate(),
   finishUpdate: () => cmd.finishUpdate(),

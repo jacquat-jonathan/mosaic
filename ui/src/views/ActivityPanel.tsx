@@ -1,10 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Eye, FilePenLine, FilePlus2, FileX2, FolderInput, History as HistoryIcon, Inbox, Undo2 } from "lucide-react";
+import {
+  Eye,
+  FilePenLine,
+  FilePlus2,
+  FileX2,
+  FolderInput,
+  History as HistoryIcon,
+  Inbox,
+  Layers,
+  Replace,
+  Tags,
+  Trash2,
+  Undo2,
+} from "lucide-react";
 import { Button, Notice } from "../design-system/components";
 import { ChangeRow } from "../design-system/patterns";
 import { api, onVaultChanged } from "../ipc/api";
 import { errorMessage, type Proposal, type Version } from "../ipc/types";
 import { useReview } from "../state/review";
+import { reloadClean, skippedText } from "../state/tagRename";
 import { ReviewModal, proposalWho } from "./ReviewModal";
 import { useUi } from "../state/ui";
 import { useVault } from "../state/vault";
@@ -14,6 +28,24 @@ import { what, who } from "./history";
 import { DesignSystemScope } from "./DesignSystemScope";
 import "../design-system/patterns.css";
 import "./activityPanel.css";
+
+/**
+ * How an operation's row looks and reads, from the summary the core gave it ("Renamed #a to #b",
+ * "Merged #a into #b", "Replaced “a” with “b”", "Removed “a”", "Moved 3 items to the Trash", each
+ * also as "Undid: …" or "Redid: …"; see `summary` in the core's api/tags.rs, replace.rs, api/trash.rs):
+ * its icon, what its changes are counted in, and what its Undo does. One it doesn't know is
+ * counted in changes.
+ */
+function operationLook(summary: string) {
+  const did = summary.replace(/^(Undid|Redid): /, "");
+  if (/^Moved .* to the Trash$/.test(did))
+    return { Icon: Trash2, one: "file", many: "files", undo: "Undo it for every file it moved" };
+  if (/^(Replaced|Removed) /.test(did))
+    return { Icon: Replace, one: "file", many: "files", undo: "Undo it in every file it changed" };
+  if (/^(Renamed|Merged) #/.test(did))
+    return { Icon: Tags, one: "note", many: "notes", undo: "Undo it in every note it changed" };
+  return { Icon: Layers, one: "change", many: "changes", undo: "Undo all of it" };
+}
 
 const noteName = (path: string) => path.split("/").pop()!.replace(/\.md$/, "");
 const folder = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
@@ -166,10 +198,13 @@ function Activity({ root, onHistory }: { root?: string; onHistory(version: Versi
   useEffect(() => {
     if (busy === null && undoOpener.current) {
       if (undoOpener.current.isConnected) {
+        // An undone change keeps focus on its row's history; an undone operation has none, and its
+        // undo is the newest entry: focus goes to the first thing in the list that can be pressed.
         const target = (undoOpener.current as HTMLButtonElement).disabled
-          ? undoOpener.current
+          ? (undoOpener.current
               .closest(".mds-change-row")
-              ?.querySelector<HTMLButtonElement>('button[aria-label="File history"]')
+              ?.querySelector<HTMLButtonElement>('button[aria-label="File history"]') ??
+            undoOpener.current.closest('[role="list"]')?.querySelector<HTMLButtonElement>("button:not(:disabled)"))
           : undoOpener.current;
         target?.focus({ preventScroll: true });
       }
@@ -183,8 +218,15 @@ function Activity({ root, onHistory }: { root?: string; onHistory(version: Versi
     setBusy(version.id);
     setProblem(null);
     try {
-      await api.undoChange(version.id);
+      // An operation (a tag rename, a replace, a move to the Trash) is undone whole.
+      const whole = version.operation ? await api.undoOperation(version.operation.id) : null;
+      if (!whole) await api.undoChange(version.id);
       if (!current()) return;
+      if (whole) {
+        reloadClean(whole.restored);
+        void useVault.getState().refresh();
+        if (whole.skipped.length) setProblem({ id: version.id, message: skippedText(whole.skipped) });
+      }
       setUndone((previous) => new Set(previous).add(version.id));
       await load();
     } catch (cause) {
@@ -219,13 +261,40 @@ function Activity({ root, onHistory }: { root?: string; onHistory(version: Versi
       {!items.length ? (
         <Notice>
           No changes by AI agents yet. When an agent (or the <code>mosaic</code> command) creates, edits, moves or
-          deletes a file, it shows up here, with one-click undo.
+          deletes a file, it shows up here, with one-click undo. So does a tag you rename across the vault.
         </Notice>
       ) : (
         <div role="list">
           {items.map((version) => {
             const gone = version.action === "deleted",
               Icon = changeIcon(version.action);
+            const operation = version.operation;
+            if (operation) {
+              const look = operationLook(operation.summary);
+              return (
+                <ChangeRow
+                  key={version.id}
+                  rowProps={{ role: "listitem" }}
+                  icon={<look.Icon size={16} aria-hidden="true" />}
+                  name={operation.summary}
+                  path=""
+                  actor={who(version)}
+                  action={`${operation.changes} ${operation.changes === 1 ? look.one : look.many}`}
+                  time={stamp(version.time)}
+                  notice={problem?.id === version.id && <Notice tone="error">{problem.message}</Notice>}
+                >
+                  <Button
+                    variant="secondary"
+                    disabled={busy !== null || undone.has(version.id)}
+                    title={undone.has(version.id) ? "Undone" : look.undo}
+                    onClick={(event) => void undo(version, event.currentTarget)}
+                  >
+                    <Undo2 aria-hidden="true" />
+                    {busy === version.id ? "Undoing…" : undone.has(version.id) ? "Undone" : "Undo"}
+                  </Button>
+                </ChangeRow>
+              );
+            }
             return (
               <ChangeRow
                 key={version.id}

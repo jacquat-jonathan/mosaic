@@ -22,6 +22,9 @@ const PRUNE_EVERY_MS: i64 = 24 * 3600 * 1000;
 pub const MAX_PROPOSAL_BYTES: usize = 64 * 1024 * 1024;
 /// Text files above this size get no history.
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
+/// How long the bytes of a binary file Mosaic moved to the Trash are kept to undo that (a deleted
+/// note's text follows the versions' own retention).
+const KEEP_DELETED_BYTES_DAYS: i64 = 7;
 
 /// Who made a change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -121,6 +124,44 @@ pub struct Version {
     /// continues that run's workflow chain from a note it created, however it created it.
     #[serde(skip)]
     pub run: Option<u64>,
+    /// The operation the change is part of, when it was one of several made together (a tag
+    /// renamed across the vault): `FileService::undo_operation` undoes them as one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation: Option<Operation>,
+}
+
+/// Several changes made together, undone together (see `Version::operation`).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct Operation {
+    pub id: i64,
+    /// What it did, for a list of changes: "Renamed #old to #new".
+    pub summary: String,
+    /// How many changes it made (the activity log lists it once, by its newest).
+    pub changes: usize,
+}
+
+thread_local! {
+    /// The operation whose changes this thread is recording (see `within_operation`).
+    static OPERATION: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+}
+
+/// The operation this thread is recording into, if any (see `within_operation`).
+pub(crate) fn current_operation() -> Option<i64> {
+    OPERATION.with(|op| op.get())
+}
+
+/// Runs `work`; every version this thread records meanwhile belongs to operation `id`. Per
+/// thread, so a save made by another request at the same moment stays out of it.
+pub(crate) fn within_operation<T>(id: i64, work: impl FnOnce() -> T) -> T {
+    struct Reset(Option<i64>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            OPERATION.with(|op| op.set(self.0));
+        }
+    }
+    let _reset = Reset(OPERATION.with(|op| op.replace(Some(id))));
+    work()
 }
 
 pub struct History {
@@ -350,6 +391,9 @@ impl History {
              CREATE TABLE IF NOT EXISTS renames (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, from_path TEXT NOT NULL, to_path TEXT NOT NULL,
                 sources TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER);
+             CREATE TABLE IF NOT EXISTS operations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, summary TEXT NOT NULL, detail TEXT,
+                time INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS maintenance (key TEXT PRIMARY KEY, value INTEGER NOT NULL);",
         )
         .map_err(sql_err)?;
@@ -374,6 +418,11 @@ impl History {
             // created (or recreated after a deletion) at a path. Older versions count as one file
             // per path (the backfill below, run until no version lacks one).
             ("versions", "lineage", "INTEGER"),
+            // After 1.2.0: the operation a change is part of (see `Operation`).
+            ("versions", "op", "INTEGER"),
+            // After 1.2.0: a binary file's bytes when Mosaic moved it to the Trash, so that can be
+            // undone (`record_deleted_bytes`). Text stays in `content`.
+            ("versions", "bytes", "BLOB"),
         ];
         let has = |table: &str, col: &str| -> Result<bool> {
             conn.query_row(
@@ -420,6 +469,11 @@ impl History {
             }
             tx.commit().map_err(sql_err)?;
         }
+        // Only an operation's changes are in it, so the activity log finds them without a scan.
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS versions_op ON versions(op) WHERE op IS NOT NULL",
+        )
+        .map_err(sql_err)?;
         let h = History {
             conn,
             run: None,
@@ -444,11 +498,18 @@ impl History {
             run: r
                 .get::<_, Option<i64>>(9)?
                 .and_then(|run| u64::try_from(run).ok()),
+            operation: match (r.get::<_, Option<i64>>(10)?, r.get(11)?) {
+                (Some(id), Some(summary)) => Some(Operation {
+                    id,
+                    summary,
+                    changes: r.get::<_, i64>(12)? as usize,
+                }),
+                _ => None,
+            },
         })
     }
 
-    const COLUMNS: &'static str =
-        "id, path, time, source, actor, action, hash, size, from_path, run";
+    const COLUMNS: &'static str = "id, path, time, source, actor, action, hash, size, from_path, run, op, (SELECT summary FROM operations WHERE operations.id = versions.op), (SELECT COUNT(*) FROM versions members WHERE members.op = versions.op)";
 
     /// The newest version of `path` that has content (not a rename marker).
     pub fn latest(&self, path: &str) -> Result<Option<Version>> {
@@ -540,6 +601,9 @@ impl History {
             if action == Action::Edited
                 && *source == Source::App
                 && v.source == "app"
+                // An operation's change stays its own version, so undoing it undoes only that.
+                && v.operation.is_none()
+                && OPERATION.with(|op| op.get()).is_none()
                 && (v.action == "edited" || v.action == "created")
                 && now_ms() - self.started(v.id)? < COALESCE_MS
                 && !self.is_pending_base(path, &v.hash)?
@@ -556,6 +620,60 @@ impl History {
         }
         self.insert(path, content, hash, source, actor, action, from)?;
         self.prune_path(path)
+    }
+
+    /// Records that Mosaic moved a binary file to the Trash, keeping its bytes (at most
+    /// `MAX_BYTES`) so the deletion can be undone (`bytes`).
+    pub fn record_deleted_bytes(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        source: &Source,
+        actor: Option<&str>,
+    ) -> Result<()> {
+        if bytes.len() > MAX_BYTES {
+            return Ok(());
+        }
+        let hash = crate::vault::hash_bytes(bytes);
+        self.insert(path, None, &hash, source, actor, Action::Deleted, None)?;
+        self.conn
+            .execute(
+                "UPDATE versions SET bytes = ?1, size = ?2 WHERE id = ?3",
+                params![bytes, bytes.len() as i64, self.conn.last_insert_rowid()],
+            )
+            .map_err(sql_err)?;
+        self.prune_path(path)
+    }
+
+    /// Records a change to a binary file, which history keeps no content of (its hash and size).
+    pub fn record_binary(
+        &self,
+        path: &str,
+        hash: &str,
+        size: usize,
+        source: &Source,
+        actor: Option<&str>,
+        action: Action,
+    ) -> Result<()> {
+        self.insert(path, None, hash, source, actor, action, None)?;
+        self.conn
+            .execute(
+                "UPDATE versions SET size = ?1 WHERE id = ?2",
+                params![size as i64, self.conn.last_insert_rowid()],
+            )
+            .map_err(sql_err)?;
+        self.prune_path(path)
+    }
+
+    /// The bytes kept with version `id` (a binary file Mosaic moved to the Trash), if still kept.
+    pub fn bytes(&self, id: i64) -> Result<Option<Vec<u8>>> {
+        self.conn
+            .query_row("SELECT bytes FROM versions WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(sql_err)
+            .map(Option::flatten)
     }
 
     /// Starts a write transaction (`BEGIN IMMEDIATE`: the write lock is taken first, so another
@@ -603,9 +721,10 @@ impl History {
         // A new file's lineage is its first version's id, set in the same statement.
         self.conn
             .execute(
-                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path, run, lineage) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-                    COALESCE(?11, (SELECT seq FROM sqlite_sequence WHERE name = 'versions'), 0) + (?11 IS NULL))",
-                params![path, now_ms(), source.as_str(), actor, action.as_str(), hash, content.map_or(0, |c| c.len() as i64), content, from, self.run.and_then(|run| i64::try_from(run).ok()), lineage],
+                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path, run, lineage, op) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                    COALESCE(?11, (SELECT seq FROM sqlite_sequence WHERE name = 'versions'), 0) + (?11 IS NULL), ?12)",
+                // A "before" version is the file as it was, not part of what the operation did.
+                params![path, now_ms(), source.as_str(), actor, action.as_str(), hash, content.map_or(0, |c| c.len() as i64), content, from, self.run.and_then(|run| i64::try_from(run).ok()), lineage, OPERATION.with(|op| op.get()).filter(|_| action != Action::Before)],
             )
             .map_err(sql_err)?;
         Ok(())
@@ -832,7 +951,91 @@ impl History {
             .map_err(sql_err)
     }
 
-    /// Changes made by agents and the command line, newest first: the AI activity log.
+    /// Starts an operation: several changes recorded together (see `within_operation`) and undone
+    /// together. `detail` is what else undoing it needs, as JSON.
+    pub fn begin_operation(&self, summary: &str, detail: &serde_json::Value) -> Result<i64> {
+        self.conn
+            .execute(
+                "INSERT INTO operations (summary, detail, time) VALUES (?1, ?2, ?3)",
+                params![summary, detail.to_string(), now_ms()],
+            )
+            .map_err(sql_err)?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Replaces what an operation keeps for its undo and for the calls that add to it.
+    pub fn set_operation_detail(&self, id: i64, detail: &serde_json::Value) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE operations SET detail = ?2 WHERE id = ?1",
+                params![id, detail.to_string()],
+            )
+            .map_err(sql_err)?;
+        Ok(())
+    }
+
+    /// Forgets an operation that changed nothing.
+    pub fn cancel_operation(&self, id: i64) -> Result<()> {
+        self.conn
+            .execute(
+                "DELETE FROM operations WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM versions WHERE op = ?1)",
+                [id],
+            )
+            .map_err(sql_err)?;
+        Ok(())
+    }
+
+    /// An operation's summary and detail.
+    pub fn operation(&self, id: i64) -> Result<Option<(Operation, serde_json::Value)>> {
+        self.conn
+            .query_row(
+                "SELECT summary, detail FROM operations WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?)),
+            )
+            .optional()
+            .map_err(sql_err)
+            .map(|found| {
+                found.map(|(summary, detail)| {
+                    let detail = detail
+                        .and_then(|d| serde_json::from_str(&d).ok())
+                        .unwrap_or_default();
+                    let changes = self
+                        .conn
+                        .query_row("SELECT COUNT(*) FROM versions WHERE op = ?1", [id], |r| {
+                            r.get::<_, i64>(0)
+                        })
+                        .unwrap_or(0) as usize;
+                    (
+                        Operation {
+                            id,
+                            summary,
+                            changes,
+                        },
+                        detail,
+                    )
+                })
+            })
+    }
+
+    /// The changes an operation made, oldest first.
+    pub fn operation_versions(&self, id: i64) -> Result<Vec<Version>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT {} FROM versions WHERE op = ?1 ORDER BY id",
+                Self::COLUMNS
+            ))
+            .map_err(sql_err)?;
+        stmt.query_map([id], Self::row)
+            .map_err(sql_err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(sql_err)
+    }
+
+    /// Changes made by agents and the command line, newest first: the AI activity log. An
+    /// operation is in it whoever made it, so it can be undone from there, and once: by its newest
+    /// change (`Operation::changes` says how many it made).
     pub fn activity(&self, limit: usize) -> Result<Vec<Version>> {
         self.activity_since(limit, None)
     }
@@ -842,7 +1045,7 @@ impl History {
         let mut stmt = self
             .conn
             .prepare_cached(&format!(
-                "SELECT {} FROM versions WHERE source IN ('agent', 'cli') AND action != 'before' AND (?2 IS NULL OR time >= ?2) ORDER BY id DESC LIMIT ?1",
+                "SELECT {} FROM versions WHERE (source IN ('agent', 'cli') OR op IS NOT NULL) AND action != 'before' AND (?2 IS NULL OR time >= ?2) AND (op IS NULL OR id = (SELECT MAX(members.id) FROM versions members WHERE members.op = versions.op)) ORDER BY id DESC LIMIT ?1",
                 Self::COLUMNS
             ))
             .map_err(sql_err)?;
@@ -890,6 +1093,12 @@ impl History {
             .map_err(sql_err)?;
         self.conn
             .execute(
+                "UPDATE versions SET bytes = NULL WHERE bytes IS NOT NULL AND time < ?1",
+                [now - KEEP_DELETED_BYTES_DAYS * 24 * 3600 * 1000],
+            )
+            .map_err(sql_err)?;
+        self.conn
+            .execute(
                 "UPDATE proposals SET content = NULL WHERE status != 'pending' AND decided < ?1 AND content IS NOT NULL",
                 [cutoff],
             )
@@ -897,6 +1106,12 @@ impl History {
         self.conn
             .execute(
                 "DELETE FROM renames WHERE finished IS NOT NULL AND finished < ?1",
+                [cutoff],
+            )
+            .map_err(sql_err)?;
+        self.conn
+            .execute(
+                "DELETE FROM operations WHERE time < ?1 AND NOT EXISTS (SELECT 1 FROM versions WHERE op = operations.id)",
                 [cutoff],
             )
             .map_err(sql_err)?;
@@ -959,6 +1174,7 @@ mod tests {
             let mut h = History::open_at(&db).unwrap();
             assert!(has(&h, "renames", "moved") && has(&h, "versions", "run"));
             assert!(has(&h, "versions", "started") && has(&h, "versions", "lineage"));
+            assert!(has(&h, "versions", "op"));
             let old = h.list("a.md", 5).unwrap()[0].clone();
             assert_eq!(old.run, None);
             assert_eq!(h.lineage_of(old.id).unwrap(), Some(old.id));
@@ -978,6 +1194,153 @@ mod tests {
         }
         let fresh = h();
         assert!(has(&fresh, "renames", "moved") && has(&fresh, "versions", "run"));
+    }
+
+    /// The history as Mosaic 1.2.0 leaves it: the first version's tables with every column added
+    /// up to that release, and one version in it.
+    fn history_written_by_1_2_0(db: &Path) {
+        Connection::open(db)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE versions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, time INTEGER NOT NULL,
+                    source TEXT NOT NULL, actor TEXT, action TEXT NOT NULL, hash TEXT NOT NULL,
+                    size INTEGER NOT NULL, content TEXT, from_path TEXT);
+                 CREATE INDEX versions_path ON versions(path, id);
+                 CREATE INDEX versions_source ON versions(source, id);
+                 CREATE TABLE proposals (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, action TEXT NOT NULL,
+                    base_hash TEXT, content TEXT, hash TEXT, source TEXT NOT NULL, actor TEXT,
+                    created INTEGER NOT NULL, updated INTEGER NOT NULL, status TEXT NOT NULL,
+                    reason TEXT, decided INTEGER);
+                 CREATE INDEX proposals_status ON proposals(status, path);
+                 CREATE TABLE renames (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, from_path TEXT NOT NULL, to_path TEXT NOT NULL,
+                    sources TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER);
+                 CREATE TABLE maintenance (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+                 ALTER TABLE proposals ADD COLUMN overwrote INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE proposals ADD COLUMN version_id INTEGER;
+                 ALTER TABLE proposals ADD COLUMN binary INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE proposals ADD COLUMN to_path TEXT;
+                 ALTER TABLE proposals ADD COLUMN update_links INTEGER NOT NULL DEFAULT 1;
+                 ALTER TABLE proposals ADD COLUMN owner TEXT;
+                 ALTER TABLE renames ADD COLUMN moved INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE versions ADD COLUMN run INTEGER;
+                 ALTER TABLE versions ADD COLUMN started INTEGER;
+                 ALTER TABLE versions ADD COLUMN lineage INTEGER;
+                 INSERT INTO versions (path, time, source, action, hash, size, content, lineage)
+                    VALUES ('a.md', 1, 'agent', 'edited', 'h1', 2, 'a1', 1);",
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_1_2_0_history_gains_operations_and_1_2_0_can_still_use_it_afterwards() {
+        let d = tempfile::tempdir().unwrap();
+        let db = d.path().join("history.db");
+        history_written_by_1_2_0(&db);
+        // This version opens it: the column and the table are added, what was there is kept.
+        let op = {
+            let h = History::open_at(&db).unwrap();
+            let old = h.list("a.md", 5).unwrap();
+            assert_eq!(old.len(), 1);
+            assert_eq!((old[0].hash.as_str(), &old[0].operation), ("h1", &None));
+            let op = h
+                .begin_operation("Renamed #old to #new", &serde_json::json!({}))
+                .unwrap();
+            within_operation(op, || {
+                h.record(
+                    "a.md",
+                    Some("a2"),
+                    "h2",
+                    &Source::Agent,
+                    None,
+                    Action::Edited,
+                    None,
+                )
+                .unwrap()
+            });
+            // A binary file moved to the Trash keeps its bytes in the column added after 1.2.0.
+            h.record_deleted_bytes("b.png", b"\x89PNG", &Source::App, None)
+                .unwrap();
+            op
+        };
+        // Mosaic 1.2.0 (the app put back, or an older `mosaic` command) opens the same file. It
+        // creates its tables only if missing, names the columns it reads and writes, and never
+        // counts them: these are its statements, word for word.
+        {
+            let old = Connection::open(&db).unwrap();
+            old.execute_batch(
+                "CREATE TABLE IF NOT EXISTS versions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, time INTEGER NOT NULL,
+                    source TEXT NOT NULL, actor TEXT, action TEXT NOT NULL, hash TEXT NOT NULL,
+                    size INTEGER NOT NULL, content TEXT, from_path TEXT);
+                 CREATE TABLE IF NOT EXISTS maintenance (key TEXT PRIMARY KEY, value INTEGER NOT NULL);",
+            )
+            .unwrap();
+            let known: i64 = old
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('versions') WHERE name IN ('run', 'started', 'lineage')",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(known, 3, "1.2.0 finds its columns and adds none");
+            // It never names `bytes`: the row it reads back for the trashed image is whole.
+            let (action, size): (String, i64) = old
+                .query_row(
+                    "SELECT id, path, time, source, actor, action, hash, size, from_path, run FROM versions WHERE path = ?1 ORDER BY id DESC LIMIT ?2",
+                    params!["b.png", 1],
+                    |r| Ok((r.get(5)?, r.get(7)?)),
+                )
+                .unwrap();
+            assert_eq!((action.as_str(), size), ("deleted", 4));
+            old.execute(
+                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path, run, lineage) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                    COALESCE(?11, (SELECT seq FROM sqlite_sequence WHERE name = 'versions'), 0) + (?11 IS NULL))",
+                params!["a.md", 3, "cli", None::<String>, "edited", "h3", 2, "a3", None::<String>, None::<i64>, 1],
+            )
+            .unwrap();
+            let listed: Vec<String> = old
+                .prepare(
+                    "SELECT id, path, time, source, actor, action, hash, size, from_path, run FROM versions WHERE source IN ('agent', 'cli') AND action != 'before' AND (?2 IS NULL OR time >= ?2) ORDER BY id DESC LIMIT ?1",
+                )
+                .unwrap()
+                .query_map(params![10, None::<i64>], |r| r.get(6))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            // It lists an operation's change like any other, and keeps it when it prunes.
+            assert_eq!(listed, ["h3", "h2", "h1"]);
+            old.execute(
+                "INSERT INTO versions (path, time, source, actor, action, hash, size, content, from_path, run, lineage) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                    COALESCE(?11, (SELECT seq FROM sqlite_sequence WHERE name = 'versions'), 0) + (?11 IS NULL))",
+                params!["c.png", 4, "cli", None::<String>, "created", "h4", 9, None::<String>, None::<String>, None::<i64>, None::<i64>],
+            )
+            .unwrap();
+            old.execute(
+                "DELETE FROM versions WHERE time < ?1 AND id NOT IN (SELECT MAX(id) FROM versions GROUP BY path)",
+                [2],
+            )
+            .unwrap();
+        }
+        // Back in this version: the operation is whole, and what 1.2.0 wrote belongs to none.
+        let h = History::open_at(&db).unwrap();
+        let (operation, _) = h.operation(op).unwrap().unwrap();
+        assert_eq!(operation.changes, 1);
+        let members = h.operation_versions(op).unwrap();
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0].hash, "h2");
+        let newest = &h.list("a.md", 1).unwrap()[0];
+        assert_eq!((newest.hash.as_str(), &newest.operation), ("h3", &None));
+        // The trashed image's bytes survived 1.2.0, and what 1.2.0 wrote has none.
+        let trashed = &h.list("b.png", 1).unwrap()[0];
+        assert_eq!(
+            h.bytes(trashed.id).unwrap().as_deref(),
+            Some(&b"\x89PNG"[..])
+        );
+        let created = &h.list("c.png", 1).unwrap()[0];
+        assert_eq!(h.bytes(created.id).unwrap(), None);
     }
 
     #[test]
@@ -1553,6 +1916,65 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("b.md", "deleted"), ("a.md", "edited")]
         );
+    }
+
+    #[test]
+    fn an_operations_changes_stay_apart_are_found_together_and_listed_once() {
+        let h = h();
+        let edit = |path: &str, text: &str| {
+            h.record(
+                path,
+                Some(text),
+                text,
+                &Source::App,
+                None,
+                Action::Edited,
+                None,
+            )
+            .unwrap()
+        };
+        edit("a.md", "a1");
+        let op = h
+            .begin_operation(
+                "Renamed #old to #new",
+                &serde_json::json!({ "bookmarks": [] }),
+            )
+            .unwrap();
+        within_operation(op, || {
+            // Not folded into the app's edit a moment ago: the operation's change is its own.
+            edit("a.md", "a2");
+            edit("b.md", "b2");
+            // The text kept from before a change is not something the operation did.
+            h.keep_before("c.md", "c1", "c1", &Source::App).unwrap();
+        });
+        // After it, an edit is not folded into the operation's either.
+        edit("b.md", "b3");
+        assert_eq!(h.list("a.md", 10).unwrap().len(), 2);
+        assert_eq!(h.list("b.md", 10).unwrap().len(), 2);
+
+        let members = h.operation_versions(op).unwrap();
+        let paths: Vec<&str> = members.iter().map(|v| v.path.as_str()).collect();
+        assert_eq!(paths, ["a.md", "b.md"]);
+        let (operation, detail) = h.operation(op).unwrap().unwrap();
+        assert_eq!(operation.summary, "Renamed #old to #new");
+        assert_eq!(operation.changes, 2);
+        assert_eq!(detail["bookmarks"], serde_json::json!([]));
+
+        // The activity log has the operation once, by its newest change, though the app made it;
+        // the app's other edits stay out.
+        let acts = h.activity(10).unwrap();
+        assert_eq!(acts.len(), 1, "{acts:?}");
+        assert_eq!(acts[0].path, "b.md");
+        assert_eq!(acts[0].operation, Some(operation));
+
+        // An operation that changed nothing is forgotten; one with changes is not.
+        let empty = h
+            .begin_operation("Renamed #x to #y", &serde_json::json!({}))
+            .unwrap();
+        h.cancel_operation(empty).unwrap();
+        h.cancel_operation(op).unwrap();
+        assert!(h.operation(empty).unwrap().is_none());
+        assert!(h.operation(op).unwrap().is_some());
     }
 
     #[test]

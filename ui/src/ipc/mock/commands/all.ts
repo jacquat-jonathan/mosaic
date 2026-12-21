@@ -7,8 +7,20 @@ import { eventsCommands } from "./events";
 import { agentsCommands } from "./agents";
 import { filesCommands } from "./files";
 import { appCommands } from "./app";
+import { tagsCommands } from "./tags";
+import { replaceCommands } from "./replace";
 
-export { indexCommands, plannerCommands, todosCommands, eventsCommands, agentsCommands, filesCommands, appCommands };
+export {
+  indexCommands,
+  plannerCommands,
+  todosCommands,
+  eventsCommands,
+  agentsCommands,
+  filesCommands,
+  appCommands,
+  tagsCommands,
+  replaceCommands,
+};
 
 /** Every area's commands, in the order the mock spreads them. */
 export const commandAreas = [
@@ -19,4 +31,6 @@ export const commandAreas = [
   agentsCommands,
   filesCommands,
   appCommands,
+  tagsCommands,
+  replaceCommands,
 ];

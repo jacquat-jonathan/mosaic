@@ -46,14 +46,18 @@ export function mockFrontmatter(content: string): { props: Record<string, unknow
 }
 
 /**
- * The inline #tags of a note's body, close to the core's parser: not in fenced code or inline code.
- * Simpler than core's: it still reads tags inside links (`[x](#y)`) and on `<!-- ai: … -->` lines,
- * keeps a byte order mark, and doesn't treat fences nested in list items as code.
+ * Where the inline #tags of a note's body are (each without its `#`), close to the core's parser:
+ * not in fenced code or inline code. Simpler than core's: it still reads tags inside links
+ * (`[x](#y)`) and on `<!-- ai: … -->` lines, keeps a byte order mark, and doesn't treat fences
+ * nested in list items as code.
  */
-function inlineTags(body: string): string[] {
-  const tags: string[] = [];
+function inlineTagRanges(body: string): [number, number][] {
+  const ranges: [number, number][] = [];
   let fence: string | null = null;
+  let offset = 0;
   for (const line of body.split("\n")) {
+    const at = offset;
+    offset += line.length + 1;
     const f = /^([ \t]*)(`{3,}|~{3,})/.exec(line);
     if (f && f[1].length <= 3) {
       if (fence === null) {
@@ -67,9 +71,26 @@ function inlineTags(body: string): string[] {
     }
     if (fence !== null) continue;
     const scan = line.replace(/(`+)[^`]*?\1/g, (code) => " ".repeat(code.length));
-    for (const m of scan.matchAll(TAG_RE)) tags.push(m[2]);
+    for (const m of scan.matchAll(TAG_RE)) {
+      const start = at + m.index + m[1].length + 1;
+      ranges.push([start, start + m[2].length]);
+    }
   }
-  return tags;
+  return ranges;
+}
+
+/**
+ * Where a note's tags are written, like the ranges the core's parser reports: its frontmatter (the
+ * YAML between the fences) and each inline #tag, without the `#`.
+ */
+export function mockTagRanges(content: string): { frontmatter: [number, number] | null; tags: [number, number][] } {
+  const fm = FRONTMATTER.exec(content);
+  const body = fm ? fm[0].length : 0;
+  const yaml = fm ? content.indexOf("\n") + 1 : 0;
+  return {
+    frontmatter: fm ? [yaml, yaml + (fm[1]?.length ?? 0)] : null,
+    tags: inlineTagRanges(content.slice(body)).map(([start, end]) => [start + body, end + body]),
+  };
 }
 
 /**
@@ -80,7 +101,7 @@ export function mockPropsAndTags(content: string): { props: Record<string, unkno
   const { props, body } = mockFrontmatter(content);
   const tags = uniqueTags([
     ...Object.entries(props).flatMap(([k, v]) => (k === "tags" || k === "tag" ? frontmatterStrings(v, true) : [])),
-    ...inlineTags(body),
+    ...inlineTagRanges(body).map(([start, end]) => body.slice(start, end)),
   ]);
   return { props, tags };
 }

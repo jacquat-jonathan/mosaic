@@ -1,0 +1,151 @@
+// Audio and video files, played by WebKit's own <audio>/<video> controls. Loaded only when such a
+// file is opened. The file is streamed through the asset protocol in ranges, never read into memory.
+
+import { ExternalLink, FolderOpen } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Button, Notice } from "../design-system/components";
+import { fileUrl, openInDefaultApp, revealInFinder } from "../ipc/api";
+import { mediaType } from "../ipc/kinds";
+import { errorMessage } from "../ipc/types";
+import { useVault } from "../state/vault";
+import { DesignSystemScope } from "../views/DesignSystemScope";
+import { keepMediaKeys, playOneAtATime, releaseMedia } from "./mediaPlayback";
+import "./documentStates.css";
+import "./MediaViewer.css";
+
+/** Why WebKit stopped, in words, from a MediaError code. */
+function mediaProblem(element: HTMLMediaElement | null): string {
+  switch (element?.error?.code) {
+    case 1:
+      return "Loading was stopped.";
+    case 2:
+      return "The file couldn't be read.";
+    case 3:
+      return "Its contents couldn't be decoded.";
+    default:
+      return "macOS can't play this format or codec.";
+  }
+}
+
+/** Focus goes to the player unless the person is typing or working in a dialog. */
+function focusIsFree(): boolean {
+  const active = document.activeElement;
+  return !active?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]');
+}
+
+export function MediaViewer({ path, kind }: { path: string; kind: "audio" | "video" }) {
+  const root = useVault((s) => s.vault?.root);
+  const name = path.split("/").pop() ?? path;
+  const [url, setUrl] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [refused, setRefused] = useState<string | null>(null);
+  const player = useRef<HTMLMediaElement | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let live = true;
+    setUrl(null);
+    setFailure(null);
+    const type = mediaType(path);
+    // A type WebKit says outright it can't play isn't fetched at all.
+    if (type && document.createElement(kind).canPlayType(type) === "") {
+      setFailure("macOS can't play this format.");
+      return;
+    }
+    void fileUrl(path).then(
+      (value) => {
+        if (live && useVault.getState().vault?.root === root) setUrl(value);
+      },
+      (cause) => {
+        if (live && useVault.getState().vault?.root === root) setFailure(errorMessage(cause));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [path, kind, root, retry]);
+  // The tab shows only while it is the pane's active one: switching tabs or closing this one
+  // unmounts the player, which stops playback and lets go of the file.
+  useEffect(() => {
+    const element = player.current;
+    if (!url || !element) return;
+    if (focusIsFree()) element.focus({ preventScroll: true });
+    return () => releaseMedia(element);
+  }, [url]);
+  useEffect(() => {
+    playOneAtATime();
+    return box.current ? keepMediaKeys(box.current) : undefined;
+  }, []);
+  const act = (run: (path: string) => Promise<void>) => {
+    setRefused(null);
+    void run(path).catch((cause) => setRefused(errorMessage(cause)));
+  };
+  const label = `${kind === "audio" ? "Audio" : "Video"}: ${name}`;
+  return (
+    <DesignSystemScope
+      className={`media-viewer media-viewer--${kind}`}
+      role="region"
+      aria-label={`Media file: ${name}`}
+    >
+      <div className="media-viewer-stage" ref={box}>
+        <h2 className="media-viewer-name">{name}</h2>
+        {failure ? (
+          <>
+            <Notice tone="error">
+              <strong>Mosaic can't play “{name}”.</strong> {failure}
+            </Notice>
+            <div className="document-state-actions">
+              <Button variant="secondary" onClick={() => act(openInDefaultApp)}>
+                <ExternalLink size={14} />
+                Open in default app
+              </Button>
+              <Button variant="secondary" onClick={() => act(revealInFinder)}>
+                <FolderOpen size={14} />
+                Show in Finder
+              </Button>
+              <Button variant="quiet" onClick={() => setRetry((n) => n + 1)}>
+                Try again
+              </Button>
+            </div>
+            {refused && <Notice tone="error">{refused}</Notice>}
+          </>
+        ) : !url ? (
+          <Notice>Loading…</Notice>
+        ) : kind === "audio" ? (
+          <audio
+            key={`${root}:${path}:${retry}`}
+            ref={(el) => {
+              player.current = el;
+            }}
+            className="media-viewer-player"
+            data-mosaic-player=""
+            src={url}
+            controls
+            // Focusable in WebKit too, where Tab skips media elements by default.
+            tabIndex={0}
+            preload="metadata"
+            aria-label={label}
+            onError={() => setFailure(mediaProblem(player.current))}
+          />
+        ) : (
+          <video
+            key={`${root}:${path}:${retry}`}
+            ref={(el) => {
+              player.current = el;
+            }}
+            className="media-viewer-player"
+            data-mosaic-player=""
+            src={url}
+            controls
+            // Focusable in WebKit too, where Tab skips media elements by default.
+            tabIndex={0}
+            preload="metadata"
+            playsInline
+            aria-label={label}
+            onError={() => setFailure(mediaProblem(player.current))}
+          />
+        )}
+      </div>
+    </DesignSystemScope>
+  );
+}

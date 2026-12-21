@@ -2,7 +2,7 @@
 
 import type { FileContent, TemplateConfig, TemplateRequest } from "../../types";
 import type { commands } from "../../bindings";
-import { kindOf } from "../../kinds";
+import { isMediaKind, isTextKind, kindOf } from "../../kinds";
 import { linkTextFor, parseWikiLink, resolveLink } from "../../../links";
 import { defaultTemplateConfig, inFolder, templateDefault } from "../../../templates";
 import { fillTemplate } from "../../../daily";
@@ -28,9 +28,10 @@ import {
   notInMock,
 } from "../files";
 import { mockInvoke } from "../invoke";
-import { track, keepBefore } from "../history";
+import { track, keepBefore, shownVersion, undoVersion } from "../history";
 import { mockDay } from "../days";
 import { vaultName } from "../vault";
+import { mockTrash } from "../trash";
 
 /** Like core's `VaultPreferences::patched` and `validate`: the patch applied to what's stored (or
  *  the defaults) must still be valid preferences, or nothing is saved. */
@@ -177,7 +178,7 @@ export const filesCommands = {
       size: content.length,
       mtime: 0,
       hash: hash(content),
-      content: ["image", "pdf"].includes(kind) ? null : content,
+      content: ["image", "pdf"].includes(kind) || isMediaKind(kind) ? null : content,
     };
     return out;
   },
@@ -189,7 +190,7 @@ export const filesCommands = {
       if (!f) throw err("not_found", `not found: ${p}`);
       if (f.unreadable) throw err("io", "Indexed file became a directory");
       const kind = kindOf(p);
-      const text = !["image", "pdf", "other"].includes(kind);
+      const text = isTextKind(kind);
       const out: FileContent = {
         path: p,
         kind,
@@ -482,27 +483,18 @@ export const filesCommands = {
   },
   deletePath: async (path, generation) => {
     checkGeneration(generation);
-    const a: Record<string, unknown> = { path };
-    {
-      const p = storedPath(norm(a.path));
-      if (!p) throw err("invalid_path", "cannot delete the vault root");
-      if (!exists(p)) throw err("not_found", `not found: ${p}`);
-      const under = (x: string) => x === p || x.startsWith(`${p}/`);
-      for (const k of [...files.keys()])
-        if (under(k)) {
-          track(k, "deleted", files.get(k)!.content);
-          files.delete(k);
-        }
-      for (const d of [...dirs]) if (under(d)) dirs.delete(d);
-      return null;
-    }
+    return mockTrash([path]);
+  },
+  deletePaths: async (paths, generation) => {
+    checkGeneration(generation);
+    return mockTrash(paths);
   },
   fileHistory: async (path) => {
     const a: Record<string, unknown> = { path };
     return M.versions
       .filter((v) => v.path === norm(a.path))
       .reverse()
-      .map(({ content: _c, ...v }) => v);
+      .map(shownVersion);
   },
   versionContent: async (id) => {
     const a: Record<string, unknown> = { id };
@@ -531,23 +523,7 @@ export const filesCommands = {
   },
   undoChange: async (id, generation) => {
     checkGeneration(generation);
-    const a: Record<string, unknown> = { id };
-    {
-      const v = M.versions.find((x) => x.id === a.id);
-      if (!v) throw err("not_found", "change not found");
-      const cur = files.get(v.path);
-      if (v.action === "created") files.delete(v.path);
-      else if (v.action === "deleted") write(v.path, v.content ?? "");
-      else {
-        if (cur && hash(cur.content) !== v.hash)
-          throw { code: "conflict", message: `${v.path} changed since`, current_hash: hash(cur.content) };
-        const prev = M.versions.filter((x) => x.path === v.path && x.id < v.id && x.content !== null).pop();
-        if (!prev) throw err("invalid", "no earlier version");
-        write(v.path, prev.content ?? "");
-        track(v.path, "restored", prev.content);
-      }
-      return v.path;
-    }
+    return undoVersion(id);
   },
   absolutePath: async (path) => {
     const a: Record<string, unknown> = { path };

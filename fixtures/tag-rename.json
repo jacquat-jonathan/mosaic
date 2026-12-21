@@ -1,0 +1,335 @@
+{
+  "about": "Renaming a tag in one note's text, for crates/mosaic-core/src/tags.rs and the browser mock (ui/src/ipc/mock/tagRename.ts). `result` is the note afterwards (null: unchanged) and `occurrences` how many tags took the new name or were taken out as repeats; `refused` notes carry the tag in a form that is left alone.",
+  "notes": [
+    {
+      "why": "an inline tag",
+      "from": "old",
+      "to": "new",
+      "text": "Work on #old today.\n",
+      "result": "Work on #new today.\n",
+      "occurrences": 1
+    },
+    {
+      "why": "a tag and the tags nested under it, not one that only starts the same",
+      "from": "project",
+      "to": "work",
+      "text": "#project and #project/alpha, not #projects\n",
+      "result": "#work and #work/alpha, not #projects\n",
+      "occurrences": 2
+    },
+    {
+      "why": "a nested tag alone leaves its parent and siblings",
+      "from": "project/alpha",
+      "to": "done",
+      "text": "#project #project/alpha #project/beta #project/alpha/x\n",
+      "result": "#project #done #project/beta #done/x\n",
+      "occurrences": 2
+    },
+    {
+      "why": "code, URLs, headings' marks and link targets are not tags",
+      "from": "old",
+      "to": "new",
+      "text": "# old\n\n```\n#old in a block\n```\n\nInline `#old`, https://x.y/page#old, https://x.y/#old and [[Note#old]], but #old.\n",
+      "result": "# old\n\n```\n#old in a block\n```\n\nInline `#old`, https://x.y/page#old, https://x.y/#old and [[Note#old]], but #new.\n",
+      "occurrences": 1
+    },
+    {
+      "why": "tags in a heading and in a task",
+      "from": "old",
+      "to": "new",
+      "text": "## Plan #old\n- [ ] do it #old\n",
+      "result": "## Plan #new\n- [ ] do it #new\n",
+      "occurrences": 2
+    },
+    {
+      "why": "the tag is matched whatever its case; what follows the renamed part stays as written",
+      "from": "old",
+      "to": "new",
+      "text": "#Old and #OLD/Sub\n",
+      "result": "#new and #new/Sub\n",
+      "occurrences": 2
+    },
+    {
+      "why": "a case-only rename respells",
+      "from": "project",
+      "to": "PROJECT",
+      "text": "#Project #project/Alpha #PROJECT\n",
+      "result": "#PROJECT #PROJECT/Alpha #PROJECT\n",
+      "occurrences": 2
+    },
+    {
+      "why": "onto its own nested tag: every tag moves once",
+      "from": "p",
+      "to": "p/archive",
+      "text": "#p #p/x #p/archive\n",
+      "result": "#p/archive #p/archive/x #p/archive/archive\n",
+      "occurrences": 3
+    },
+    {
+      "why": "frontmatter: a flow list",
+      "from": "old",
+      "to": "new",
+      "text": "---\ntags: [old, keep]\n---\nBody\n",
+      "result": "---\ntags: [new, keep]\n---\nBody\n",
+      "occurrences": 1
+    },
+    {
+      "why": "frontmatter: quoted items, with and without #",
+      "from": "old",
+      "to": "new",
+      "text": "---\ntags: [\"#old\", 'old/sub', \"keep\"]\n---\n",
+      "result": "---\ntags: [\"#new\", 'new/sub', \"keep\"]\n---\n",
+      "occurrences": 2
+    },
+    {
+      "why": "frontmatter: a flow list over several lines, a comment after it",
+      "from": "old",
+      "to": "new",
+      "text": "---\ntags: [\n  old,\n  keep\n] # mine\ntitle: old\n---\n",
+      "result": "---\ntags: [\n  new,\n  keep\n] # mine\ntitle: old\n---\n",
+      "occurrences": 1
+    },
+    {
+      "why": "frontmatter: one item per line",
+      "from": "old",
+      "to": "new",
+      "text": "---\ntags:\n  - old\n  - keep\n---\n",
+      "result": "---\ntags:\n  - new\n  - keep\n---\n",
+      "occurrences": 1
+    },
+    {
+      "why": "frontmatter: items at the margin, quoted, with a comment",
+      "from": "old",
+      "to": "new",
+      "text": "---\ntags:\n- \"old\" # main\n- keep\nother: 1\n---\n",
+      "result": "---\ntags:\n- \"new\" # main\n- keep\nother: 1\n---\n",
+      "occurrences": 1
+    },
+    {
+      "why": "frontmatter: one string of tags separated by commas",
+      "from": "old",
+      "to": "new",
+      "text": "---\ntags: old, keep\n---\n",
+      "result": "---\ntags: new, keep\n---\n",
+      "occurrences": 1
+    },
+    {
+      "why": "frontmatter: a quoted string of tags",
+      "from": "old",
+      "to": "new",
+      "text": "---\ntags: \"#old, keep, old/x\"\n---\n",
+      "result": "---\ntags: \"#new, keep, new/x\"\n---\n",
+      "occurrences": 2
+    },
+    {
+      "why": "frontmatter: the singular key, and a quoted key",
+      "from": "old",
+      "to": "new",
+      "text": "---\ntag: old\n\"tags\": [old/x]\n---\n",
+      "result": "---\ntag: new\n\"tags\": [new/x]\n---\n",
+      "occurrences": 2
+    },
+    {
+      "why": "frontmatter: a tag that can't be written inline is still found",
+      "from": "my tag",
+      "to": "mine",
+      "text": "---\ntags: [my tag, 2024, old]\n---\n",
+      "result": "---\ntags: [mine, 2024, old]\n---\n",
+      "occurrences": 1
+    },
+    {
+      "why": "frontmatter: a number is a tag too",
+      "from": "2024",
+      "to": "year",
+      "text": "---\ntags: [2024, old]\n---\n",
+      "result": "---\ntags: [year, old]\n---\n",
+      "occurrences": 1
+    },
+    {
+      "why": "only tags change: other properties, aliases and links keep the word",
+      "from": "old",
+      "to": "new",
+      "text": "---\ntitle: old\naliases: [old]\ntags: [old]\nold: old\n---\n[[old]] and #old\n",
+      "result": "---\ntitle: old\naliases: [old]\ntags: [new]\nold: old\n---\n[[old]] and #new\n",
+      "occurrences": 2
+    },
+    {
+      "why": "Windows line endings stay",
+      "from": "old",
+      "to": "new",
+      "text": "---\r\ntags:\r\n  - old\r\n  - keep\r\n---\r\nBody #old\r\n",
+      "result": "---\r\ntags:\r\n  - new\r\n  - keep\r\n---\r\nBody #new\r\n",
+      "occurrences": 2
+    },
+    {
+      "why": "merge: the note keeps one in a flow list",
+      "from": "a",
+      "to": "b",
+      "text": "---\ntags: [a, b, c]\n---\n",
+      "result": "---\ntags: [b, c]\n---\n",
+      "occurrences": 1
+    },
+    {
+      "why": "merge: the one already there stays where it is",
+      "from": "a",
+      "to": "b",
+      "text": "---\ntags: [b, c, a]\n---\n#a\n",
+      "result": "---\ntags: [b, c]\n---\n#b\n",
+      "occurrences": 2
+    },
+    {
+      "why": "merge: the only two items become one",
+      "from": "a",
+      "to": "b",
+      "text": "---\ntags: [a, B]\n---\n",
+      "result": "---\ntags: [b]\n---\n",
+      "occurrences": 1
+    },
+    {
+      "why": "merge: one item per line, the repeat's line goes",
+      "from": "a",
+      "to": "b",
+      "text": "---\ntags:\n  - b\n  - a\n  - c\n---\n",
+      "result": "---\ntags:\n  - b\n  - c\n---\n",
+      "occurrences": 1
+    },
+    {
+      "why": "merge: the repeat is the last line of the block",
+      "from": "a",
+      "to": "b",
+      "text": "---\ntags:\n  - a\n  - b\n---\n",
+      "result": "---\ntags:\n  - b\n---\n",
+      "occurrences": 1
+    },
+    {
+      "why": "merge: two repeats side by side at the end",
+      "from": "a",
+      "to": "b",
+      "text": "---\ntags:\n  - b\n  - a\n  - a/x\n  - b/x\n---\n",
+      "result": "---\ntags:\n  - b\n  - b/x\n---\n",
+      "occurrences": 2
+    },
+    {
+      "why": "merge: a string of tags",
+      "from": "a",
+      "to": "b",
+      "text": "---\ntags: a, b, c\n---\n",
+      "result": "---\ntags: b, c\n---\n",
+      "occurrences": 1
+    },
+    {
+      "why": "merge: across the two keys, the first written stays",
+      "from": "a",
+      "to": "b",
+      "text": "---\ntag: b\ntags: [a, c]\n---\n",
+      "result": "---\ntag: b\ntags: [c]\n---\n",
+      "occurrences": 1
+    },
+    {
+      "why": "merge onto the parent: nested tags move up",
+      "from": "p/a",
+      "to": "p",
+      "text": "---\ntags: [p, p/a, p/a/x]\n---\n#p/a\n",
+      "result": "---\ntags: [p, p/x]\n---\n#p\n",
+      "occurrences": 3
+    },
+    {
+      "why": "a repeat that was already there is not the rename's to remove",
+      "from": "old",
+      "to": "new",
+      "text": "---\ntags: [keep, keep, old]\n---\n",
+      "result": "---\ntags: [keep, keep, new]\n---\n",
+      "occurrences": 1
+    },
+    {
+      "why": "no such tag: nothing changes",
+      "from": "old",
+      "to": "new",
+      "text": "---\ntags: [other]\n---\n#others and `#old`\n",
+      "result": null
+    },
+    {
+      "why": "already spelled that way: nothing changes",
+      "from": "project",
+      "to": "Project",
+      "text": "#Project\n",
+      "result": null
+    },
+    {
+      "why": "a block of text as the tags value is not rewritten",
+      "from": "old",
+      "to": "new",
+      "text": "---\ntags: >\n  old, keep\n---\n",
+      "refused": true
+    },
+    {
+      "why": "a list with a comment inside is not rewritten",
+      "from": "old",
+      "to": "new",
+      "text": "---\ntags: [old, # was\n  keep]\n---\n",
+      "refused": true
+    }
+  ],
+  "names": [
+    {
+      "why": "a leading # and spaces go",
+      "name": " #new ",
+      "normal": "new",
+      "valid": true
+    },
+    {
+      "why": "nested",
+      "name": "area/work",
+      "normal": "area/work",
+      "valid": true
+    },
+    {
+      "why": "letters of any script, digits, _ and -",
+      "name": "été_1-2",
+      "normal": "été_1-2",
+      "valid": true
+    },
+    {
+      "why": "a space ends a tag",
+      "name": "two words",
+      "normal": "two words",
+      "valid": false
+    },
+    {
+      "why": "numbers only is not a tag",
+      "name": "123",
+      "normal": "123",
+      "valid": false
+    },
+    {
+      "why": "a dot ends a tag",
+      "name": "a.b",
+      "normal": "a.b",
+      "valid": false
+    },
+    {
+      "why": "an empty part",
+      "name": "a//b",
+      "normal": "a//b",
+      "valid": false
+    },
+    {
+      "why": "nothing before the slash",
+      "name": "/a",
+      "normal": "/a",
+      "valid": false
+    },
+    {
+      "why": "nothing after the slash",
+      "name": "a/",
+      "normal": "a/",
+      "valid": false
+    },
+    {
+      "why": "empty",
+      "name": " # ",
+      "normal": "",
+      "valid": false
+    }
+  ]
+}

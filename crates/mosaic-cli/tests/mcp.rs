@@ -190,17 +190,21 @@ fn fixture() -> tempfile::TempDir {
 
 /// The most bytes the tool list may put in a model's context: every tool's name, description and
 /// input schema as compact JSON. A client loads all of it into each session before the first
-/// question, so this is a ratchet. Measured at 93,820 for 115 tools (92,840 before the occurrence
-/// tools took `scope` for "this and following events"); the rest is headroom for small wording
-/// changes. (Raised from 91,600 for `read_files`, `read_file`'s `heading` and `lines`,
+/// question, so this is a ratchet. Measured at 97,604 for 119 tools; the rest is headroom for
+/// small wording changes. (Raised from 91,600 for `read_files`, `read_file`'s `heading` and `lines`,
 /// `search`'s `offset` and `vault_guide`'s `topic`: each saves a session far more than its schema
 /// costs, and `--tools` now lets a client list a third of this. Raised from 93,100 for
 /// `get_open_notes` and `open_in_app`, 1,067 bytes together: they let an agent act on "this note"
-/// and show its work, which no other tool does. Raised from 94,200 for `set_planner_column_limit`
-/// and the Board columns in `get_planner_summary`, 719 bytes together: the Board's WIP limits,
-/// which an agent can't read or set otherwise.) To go over it, trim descriptions elsewhere or raise it on purpose in the
+/// and show its work, which no other tool does. Raised from 94,200 by 720 for
+/// `set_planner_column_limit`, the Board columns in `get_planner_summary` and the occurrence tools'
+/// `scope` ("this and following events"): the Board's WIP limits, which an agent can't read or set
+/// otherwise. Raised by 1,600 for `rename_tag`, `undo_operation` and the `operation` of
+/// `list_ai_activity`, 1,617 bytes together: without them renaming a tag is a patch per note, and
+/// undoing it a call per note. Raised by 1,450 for `replace_in_files`, 1,452 bytes: without it a
+/// replace across the vault is a read and a patch per file, with no preview and no single undo.)
+/// To go over it, trim descriptions elsewhere or raise it on purpose in the
 /// same change, and say why. Annotations and titles are not counted: clients read them, models don't.
-const TOOL_LIST_BUDGET_BYTES: usize = 94_920;
+const TOOL_LIST_BUDGET_BYTES: usize = 97_970;
 
 #[test]
 fn the_tool_list_stays_within_its_context_budget() {
@@ -484,7 +488,7 @@ fn a_server_limited_to_some_tool_sets_offers_only_those() {
     // when a new tool changes a number here, check it went where it belongs, then update the
     // number and the sizes in the README.
     for (set, count) in [
-        ("notes", 53),
+        ("notes", 56),
         ("planner", 35),
         ("calendar", 23),
         ("workflows", 8),
@@ -3361,6 +3365,9 @@ fn links_index_and_task_tools_work_end_to_end() {
         "read_version",
         "list_ai_activity",
         "undo_change",
+        "rename_tag",
+        "undo_operation",
+        "replace_in_files",
     ] {
         assert!(names.contains(&expected), "missing tool {expected}");
     }
@@ -3563,6 +3570,283 @@ fn note_edits_and_undo_outside_may_change_become_proposals() {
     let (_, list) = c.call("list_proposals", json!({}));
     assert_eq!(list[0]["status"], "pending");
     assert_eq!(list[0]["id"], undone["review"]);
+}
+
+#[test]
+fn a_tag_is_renamed_in_every_note_and_the_rename_undone_as_one_step() {
+    let a = "---\ntags: [project, keep]\n---\n#project/alpha and `#project`\n";
+    let (_dir, root) = vault_with(&[
+        ("A.md", a),
+        ("B.md", "Inline #project.\n"),
+        ("C.md", "#work already, and #keep\n"),
+        ("Locked/D.md", "#project locked\n"),
+        ("Private/E.md", "#project private\n"),
+    ]);
+    agent_rules(
+        &root,
+        json!([
+            { "path": "Locked", "access": "read-only" },
+            { "path": "Private", "access": "hidden" }
+        ]),
+    );
+    let mut c = Client::start(&root);
+
+    // A dry run says what would happen and writes nothing: a merge, since #work is in use.
+    let (err, preview) = c.call(
+        "rename_tag",
+        json!({ "from": "#project", "to": "work", "dry_run": true }),
+    );
+    assert!(!err, "{preview}");
+    assert_eq!(preview["dry_run"], true);
+    assert_eq!(preview["merge"], true, "{preview}");
+    assert_eq!(preview["notes_with_target"], 1);
+    assert_eq!(preview["nested"], json!(["project/alpha"]));
+    assert_eq!(
+        preview["files"],
+        json!([{ "path": "A.md", "occurrences": 2 }, { "path": "B.md", "occurrences": 1 }])
+    );
+    assert_eq!(
+        (&preview["notes"], &preview["occurrences"]),
+        (&json!(2), &json!(3))
+    );
+    // A note the agent may only read is reported; one hidden from it is not named.
+    assert_eq!(preview["skipped"].as_array().unwrap().len(), 1, "{preview}");
+    assert_eq!(preview["skipped"][0]["path"], "Locked/D.md");
+    assert!(!preview.to_string().contains("Private"), "{preview}");
+    assert_eq!(read(&root, "A.md"), a);
+
+    let (err, renamed) = c.call("rename_tag", json!({ "from": "project", "to": "work" }));
+    assert!(!err, "{renamed}");
+    assert_eq!(renamed["changed"], json!(["A.md", "B.md"]));
+    assert_eq!(renamed["occurrences"], 3);
+    assert_eq!(renamed["skipped"][0]["path"], "Locked/D.md");
+    assert_eq!(
+        read(&root, "A.md"),
+        "---\ntags: [work, keep]\n---\n#work/alpha and `#project`\n"
+    );
+    assert_eq!(read(&root, "B.md"), "Inline #work.\n");
+    assert_eq!(read(&root, "Locked/D.md"), "#project locked\n");
+    assert_eq!(read(&root, "Private/E.md"), "#project private\n");
+
+    // The activity has the rename once, as one operation, and one call undoes all of it.
+    let operation = renamed["operation"].as_i64().expect("an operation id");
+    let (_, activity) = c.call("list_ai_activity", json!({}));
+    assert_eq!(activity.as_array().unwrap().len(), 1, "{activity}");
+    assert_eq!(
+        activity[0]["operation"],
+        json!({ "id": operation, "summary": "Merged #project into #work", "changes": 2 })
+    );
+    let (err, undone) = c.call("undo_operation", json!({ "id": operation }));
+    assert!(!err, "{undone}");
+    assert_eq!(undone["restored"], json!(["A.md", "B.md"]));
+    assert_eq!(read(&root, "A.md"), a);
+    assert_eq!(read(&root, "B.md"), "Inline #project.\n");
+
+    // A name that can't be a tag, a tag nobody uses and an unknown operation are refused.
+    let (err, refused) = c.call(
+        "rename_tag",
+        json!({ "from": "project", "to": "two words" }),
+    );
+    assert!(err && refused["code"] == "invalid", "{refused}");
+    let (err, refused) = c.call("rename_tag", json!({ "from": "nowhere", "to": "x" }));
+    assert!(err && refused["code"] == "not_found", "{refused}");
+    let (err, refused) = c.call("undo_operation", json!({ "id": 4242 }));
+    assert!(err && refused["code"] == "not_found", "{refused}");
+}
+
+/// A vault-wide replace answers with counts for everything and names for the first files only,
+/// says when it stopped at its limit, and keeps to a tag when given one.
+#[test]
+fn a_long_replace_result_is_cut_and_says_how_much_more_and_whether_it_stopped() {
+    let names: Vec<String> = (0..101).map(|i| format!("N{i:03}.md")).collect();
+    let body = "old\n".repeat(6);
+    let mut files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), body.as_str())).collect();
+    files.push(("Tagged.md", "---\ntags: [work/q3]\n---\nolder\n"));
+    let many = "word\n".repeat(5_001);
+    files.push(("Many.md", &many));
+    let (_dir, root) = vault_with(&files);
+    let mut c = Client::start(&root);
+
+    // Only notes with the tag (or one nested under it).
+    let (err, tagged) = c.call(
+        "replace_in_files",
+        json!({ "find": "older", "replace": "newer", "tag": "#work" }),
+    );
+    assert!(!err, "{tagged}");
+    assert_eq!(tagged["changed"], json!(["Tagged.md"]));
+    let (err, none) = c.call(
+        "replace_in_files",
+        json!({ "find": "old", "replace": "new", "tag": "work", "dry_run": true }),
+    );
+    assert!(!err, "{none}");
+    assert_eq!(
+        (&none["files"], &none["changes_more"]),
+        (&json!(0), &json!(0))
+    );
+
+    // A dry run: 50 files by name with 5 lines each, the rest counted.
+    let (err, preview) = c.call(
+        "replace_in_files",
+        json!({ "find": "old", "replace": "new", "dry_run": true }),
+    );
+    assert!(!err, "{preview}");
+    assert_eq!(
+        (&preview["replacements"], &preview["files"]),
+        (&json!(606), &json!(101))
+    );
+    assert_eq!(preview["changes"].as_array().unwrap().len(), 50);
+    assert_eq!(preview["changes_more"], 51);
+    assert_eq!(preview["changes"][0]["count"], 6);
+    assert_eq!(preview["changes"][0]["lines"].as_array().unwrap().len(), 5);
+    assert_eq!(preview["capped"], false);
+
+    // The run: every file changed, the first 100 by name.
+    let (err, replaced) = c.call(
+        "replace_in_files",
+        json!({ "find": "old", "replace": "new" }),
+    );
+    assert!(!err, "{replaced}");
+    assert_eq!(
+        (&replaced["replacements"], &replaced["files"]),
+        (&json!(606), &json!(101))
+    );
+    assert_eq!(replaced["changed"].as_array().unwrap().len(), 100);
+    assert_eq!(replaced["changed_more"], 1);
+    assert!(replaced["skipped_more"].is_null(), "{replaced}");
+    assert_eq!(read(&root, "N100.md"), "new\n".repeat(6));
+
+    // One call stops at 5000 replacements and says so, in the dry run and in the run.
+    for dry_run in [true, false] {
+        let (err, capped) = c.call(
+            "replace_in_files",
+            json!({ "find": "word", "replace": "w", "dry_run": dry_run }),
+        );
+        assert!(!err, "{capped}");
+        assert_eq!(
+            (&capped["replacements"], &capped["capped"]),
+            (&json!(5000), &json!(true)),
+            "dry_run {dry_run}"
+        );
+    }
+    let (_, rest) = c.call(
+        "replace_in_files",
+        json!({ "find": "word", "replace": "w" }),
+    );
+    assert_eq!(
+        (&rest["replacements"], &rest["capped"]),
+        (&json!(1), &json!(false)),
+        "{rest}"
+    );
+}
+
+#[test]
+fn text_is_replaced_across_the_vault_after_a_dry_run_and_undone_as_one_step() {
+    let a = "---\ntitle: old plan\n---\n# Old\n\n`old` code and [[old note]].\n";
+    let (_dir, root) = vault_with(&[
+        ("A.md", a),
+        ("Sub/B.txt", "plain old text\n"),
+        ("Sub/Board.canvas", "{\"nodes\":[{\"text\":\"old\"}]}"),
+        ("Locked/D.md", "old locked\n"),
+        ("Private/E.md", "old private\n"),
+        ("Drafts/F.md", "old draft\n"),
+    ]);
+    agent_rules(
+        &root,
+        json!([
+            { "path": "Locked", "access": "read-only" },
+            { "path": "Private", "access": "hidden" },
+            { "path": "Drafts", "access": "review" }
+        ]),
+    );
+    let mut c = Client::start(&root);
+
+    // A dry run lists every change with its line and writes nothing.
+    let (err, preview) = c.call(
+        "replace_in_files",
+        json!({ "find": "old", "replace": "new", "dry_run": true }),
+    );
+    assert!(!err, "{preview}");
+    assert_eq!(preview["dry_run"], true);
+    assert_eq!(
+        (&preview["replacements"], &preview["files"]),
+        (&json!(6), &json!(3)),
+        "{preview}"
+    );
+    assert_eq!(
+        preview["changes"][0],
+        json!({ "path": "A.md", "count": 4, "lines": [
+            "2: title: [-old-]{+new+} plan",
+            "4: # [-Old-]{+new+}",
+            "6: `[-old-]{+new+}` code and [[old note]].",
+            "6: `old` code and [[[-old-]{+new+} note]].",
+        ] })
+    );
+    // A file the agent may only read is reported; a hidden one is not named; a canvas is no text.
+    assert_eq!(preview["skipped"].as_array().unwrap().len(), 1, "{preview}");
+    assert_eq!(preview["skipped"][0]["path"], "Locked/D.md");
+    assert!(!preview.to_string().contains("Private"), "{preview}");
+    assert!(!preview.to_string().contains("canvas"), "{preview}");
+    assert_eq!(read(&root, "A.md"), a);
+
+    let (err, replaced) = c.call(
+        "replace_in_files",
+        json!({ "find": "old", "replace": "new" }),
+    );
+    assert!(!err, "{replaced}");
+    assert_eq!(replaced["changed"], json!(["A.md", "Sub/B.txt"]));
+    assert_eq!(replaced["replacements"], 5);
+    assert_eq!(replaced["skipped"][0]["path"], "Locked/D.md");
+    // A folder under review gets a proposal, and the answer says how to see it.
+    assert_eq!(replaced["proposed"][0]["path"], "Drafts/F.md");
+    assert!(replaced["proposed"][0]["review"].is_i64(), "{replaced}");
+    assert!(replaced["note"].is_string(), "{replaced}");
+    assert_eq!(
+        read(&root, "A.md"),
+        "---\ntitle: new plan\n---\n# new\n\n`new` code and [[new note]].\n"
+    );
+    assert_eq!(read(&root, "Sub/B.txt"), "plain new text\n");
+    assert_eq!(read(&root, "Locked/D.md"), "old locked\n");
+    assert_eq!(read(&root, "Private/E.md"), "old private\n");
+    assert_eq!(read(&root, "Drafts/F.md"), "old draft\n");
+    assert!(read(&root, "Sub/Board.canvas").contains("old"));
+
+    // One operation in the activity, and one call takes all of it back.
+    let operation = replaced["operation"].as_i64().expect("an operation id");
+    let (_, activity) = c.call("list_ai_activity", json!({}));
+    assert_eq!(
+        activity[0]["operation"],
+        json!({ "id": operation, "summary": "Replaced “old” with “new”", "changes": 2 })
+    );
+    let (err, undone) = c.call("undo_operation", json!({ "id": operation }));
+    assert!(!err, "{undone}");
+    assert_eq!(undone["restored"], json!(["A.md", "Sub/B.txt"]));
+    assert_eq!(read(&root, "A.md"), a);
+
+    // A pattern with groups, kept to one folder, with case and whole words.
+    let (err, replaced) = c.call(
+        "replace_in_files",
+        json!({
+            "find": "(plain) (OLD)", "replace": "$2 $1", "regex": true, "path": "Sub",
+            "whole_word": true
+        }),
+    );
+    assert!(!err, "{replaced}");
+    assert_eq!(read(&root, "Sub/B.txt"), "old plain text\n");
+    let (err, nothing) = c.call(
+        "replace_in_files",
+        json!({ "find": "OLD", "replace": "x", "match_case": true }),
+    );
+    assert!(!err && nothing["replacements"] == 0, "{nothing}");
+    assert!(nothing["operation"].is_null(), "{nothing}");
+
+    // A pattern that is no pattern, one that matches nothing at all, and no text are refused.
+    for (find, regex) in [("(", true), ("x*", true), ("", false)] {
+        let (err, refused) = c.call(
+            "replace_in_files",
+            json!({ "find": find, "replace": "y", "regex": regex, "dry_run": true }),
+        );
+        assert!(err && refused["code"] == "invalid", "{find}: {refused}");
+    }
 }
 
 #[test]
@@ -5154,4 +5438,29 @@ fn an_agent_sees_what_is_open_in_the_app_and_can_show_a_note_there() {
     assert!(
         notes.iter().any(|n| n == "get_open_notes") && notes.iter().any(|n| n == "open_in_app")
     );
+}
+
+#[test]
+fn an_agents_move_to_the_trash_is_undone_with_undo_operation() {
+    let (_dir, root) = vault_with(&[("Notes/A.md", "a\n"), ("Notes/Sub/B.md", "b\n")]);
+    let mut c = Client::start(&root);
+    let (err, deleted) = c.call("delete_file", json!({ "path": "Notes" }));
+    assert!(!err, "{deleted}");
+    assert!(!root.join("Notes").exists());
+    let operation = deleted["operation"].as_i64().expect("an operation id");
+    let (_, activity) = c.call("list_ai_activity", json!({}));
+    assert_eq!(
+        activity[0]["operation"],
+        json!({ "id": operation, "summary": "Moved “Notes” to the Trash", "changes": 2 })
+    );
+    let (err, undone) = c.call("undo_operation", json!({ "id": operation }));
+    assert!(!err, "{undone}");
+    assert_eq!(read(&root, "Notes/Sub/B.md"), "b\n");
+    // Something at the name again: refused, nothing changes.
+    let (err, deleted) = c.call("delete_file", json!({ "path": "Notes/A.md" }));
+    assert!(!err, "{deleted}");
+    std::fs::write(root.join("Notes/A.md"), "new\n").unwrap();
+    let (err, refused) = c.call("undo_operation", json!({ "id": deleted["operation"] }));
+    assert!(err && refused["code"] == "already_exists", "{refused}");
+    assert_eq!(read(&root, "Notes/A.md"), "new\n");
 }

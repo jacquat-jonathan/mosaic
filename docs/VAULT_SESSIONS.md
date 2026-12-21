@@ -33,10 +33,10 @@ window go through the same flush (`src-tauri/src/quit.rs`).
 Commands that change a vault (or read state the UI keeps per vault) take the activation's
 `generation` and are refused with `stale_session` in any other activation
 (`AppState::get_for`): `write_file`, `create_file`, `append_file`, `make_dir`, `rename_path`,
-`delete_path`, `copy_path`, `import_file` (`x-generation` header), `set_bookmarks`,
+`delete_path`, `delete_paths`, `copy_path`, `import_file` (`x-generation` header), `set_bookmarks`,
 `set_agent_rules`, `set_vault_preferences`, `set_template_config`, `create_note`,
 `link_mention`, `set_task`, `set_task_workflow`, `carry_over`, `mirror_agents`, `fix_links`,
-`restore_version`, `undo_change`, `accept_proposal`, `reject_proposal`, `index_health`,
+`restore_version`, `undo_change`, `undo_operation`, `rename_tag`, `replace_in_files`, `accept_proposal`, `reject_proposal`, `index_health`,
 `rebuild_index`, every `planner_*` command (reads included) and every workflow command:
 `tessera_status`, `tessera_transcript`, `tessera_pending_approvals`, `tessera_approve`,
 `tessera_run`, `tessera_run_on` (the activation the item was chosen in), `tessera_test_event`,

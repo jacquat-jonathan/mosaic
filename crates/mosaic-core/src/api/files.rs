@@ -210,7 +210,7 @@ impl FileService {
 
     /// The text a line edit builds on: in a folder under review, the agent's view (its pending
     /// proposal, as `read` shows it), so a second edit extends the proposal; else the disk.
-    fn text_to_edit(&self, norm: &str) -> Result<Option<(String, String)>> {
+    pub(super) fn text_to_edit(&self, norm: &str) -> Result<Option<(String, String)>> {
         if self.in_review(norm) {
             return Ok(self.effective(norm)?.map(|(t, h, _)| (t, h)));
         }
@@ -376,44 +376,14 @@ impl FileService {
         self.vault.mkdir(&self.vault.spelled(path)?)
     }
 
-    /// Moves a file or folder to the Trash. Under review, proposes the deletion instead and
-    /// returns the proposal's id.
+    /// Moves a file or folder to the Trash (see `trash`). Under review, proposes the deletion
+    /// instead and returns the proposal's id.
     pub fn delete(&self, path: &str) -> Result<Option<i64>> {
-        self.check_write(path)?;
-        let norm = self.vault.spelled(path)?;
-        if self.in_review(&norm) {
-            return self.propose_delete(&norm);
-        }
-        // Keep what's deleted (every text file, for a folder), so the deletion can be undone.
-        let files: Vec<String> = match self.vault.stat(&norm) {
-            Ok(e) if e.is_dir => self
-                .vault
-                .list(&norm, true)?
-                .into_iter()
-                .filter(|e| !e.is_dir)
-                .map(|e| e.path)
-                .collect(),
-            _ => vec![norm.clone()],
-        };
-        let kept: Vec<(String, String, String)> = files
-            .into_iter()
-            .filter_map(|p| self.history_text_of(&p).map(|(t, h)| (p, t, h)))
-            .collect();
-        self.vault.delete(&norm)?;
-        let actor = self.actor();
-        for (p, text, hash) in kept {
-            let _ = self.hist().record(
-                &p,
-                Some(&text),
-                &hash,
-                &self.source(),
-                actor.as_deref(),
-                Action::Deleted,
-                None,
-            );
-        }
-        self.reindex(&norm);
-        Ok(None)
+        Ok(self
+            .trash(&[path.to_string()])?
+            .proposed
+            .first()
+            .map(|p| p.review))
     }
 
     /// Moves several files and folders into `folder` (created if missing), keeping their names;
@@ -562,6 +532,26 @@ impl FileService {
     pub fn activity_since(&self, limit: usize, since: Option<i64>) -> Result<Vec<Version>> {
         let rules = self.rules()?;
         let mut list = self.hist().activity_since(limit, since)?;
+        // An operation is listed by its newest change. For a caller some notes are hidden from,
+        // that is the newest it may see, and only those are counted.
+        if rules.iter().any(|r| r.access == Access::Hidden) {
+            for v in &mut list {
+                let Some(mut operation) = v.operation.take() else {
+                    continue;
+                };
+                let mut seen: Vec<Version> = self
+                    .hist()
+                    .operation_versions(operation.id)?
+                    .into_iter()
+                    .filter(|member| Context::visible(&rules, &member.path))
+                    .collect();
+                operation.changes = seen.len();
+                if let Some(newest) = seen.pop() {
+                    *v = newest;
+                }
+                v.operation = Some(operation);
+            }
+        }
         list.retain(|v| Context::visible(&rules, &v.path));
         self.hide_origins(&mut list)?;
         Ok(list)
@@ -620,7 +610,7 @@ impl FileService {
         Ok(undone)
     }
 
-    fn undo_change(&self, id: i64) -> Result<Undone> {
+    pub(super) fn undo_change(&self, id: i64) -> Result<Undone> {
         let missing = || Error::NotFound(format!("change {id}"));
         let v = self.hist().get(id)?.ok_or_else(missing)?;
         // A hidden file's change reads as missing, before anything could reveal its state.
@@ -654,16 +644,10 @@ impl FileService {
                     review,
                 })
             }
-            "deleted" => {
-                if self.vault.stat(&v.path).is_ok() {
-                    return Err(Error::AlreadyExists(v.path));
-                }
-                let w = self.restore(&v.path, id, None)?;
-                Ok(Undone {
-                    path: v.path,
-                    review: w.review,
-                })
-            }
+            "deleted" => self.restore_deleted(&v).map(|u| Undone {
+                path: v.path.clone(),
+                review: u.review,
+            }),
             "renamed" => {
                 let from = v
                     .from_path

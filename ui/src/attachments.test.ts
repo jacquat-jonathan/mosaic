@@ -17,7 +17,9 @@ const entries = [
   entry("Map.canvas", "canvas"),
 ];
 
-test("quiet tree assets are images and PDFs, not ordinary source files", () => {
+test("quiet tree assets are images, PDFs, audio and video, not ordinary source files", () => {
+  expect(isQuietAttachment(entry("Media/memo.m4a", "audio"))).toBe(true);
+  expect(isQuietAttachment(entry("Media/clip.mp4", "video"))).toBe(true);
   expect(isQuietAttachment(entries[1])).toBe(true);
   expect(isQuietAttachment(entries[2])).toBe(true);
   expect(isQuietAttachment(entry("Makefile", "other"))).toBe(false);

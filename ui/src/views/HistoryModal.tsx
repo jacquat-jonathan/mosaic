@@ -98,7 +98,11 @@ function History({ path, focus, root }: { path: string; focus?: number; root?: s
           if (live) setContent(text);
         },
         (cause) => {
-          if (live) setContentError(errorMessage(cause));
+          if (!live) return;
+          // A version history keeps no text of (a binary file's, or one gone since it was listed)
+          // has nothing to compare or restore, like a version with no content.
+          if ((cause as { code?: string }).code === "not_found") setContent(null);
+          else setContentError(errorMessage(cause));
         },
       );
     return () => {
@@ -259,7 +263,7 @@ function History({ path, focus, root }: { path: string; focus?: number; root?: s
                   </Button>
                 </Notice>
               )}
-              {chosen && current !== undefined && (
+              {chosen && current !== undefined && content !== null && (
                 <p>
                   {current
                     ? "From this version to the file as it is now: red lines would come back, green lines would go."
@@ -279,7 +283,7 @@ function History({ path, focus, root }: { path: string; focus?: number; root?: s
               {chosen && !readError && !contentError && (current === undefined || content === undefined) && (
                 <Notice>Loading comparison…</Notice>
               )}
-              {chosen && content === null && <Notice>This version has no text content to compare.</Notice>}
+              {chosen && content === null && <Notice>This version has no text content to compare or restore.</Notice>}
             </div>
           </div>
         )}

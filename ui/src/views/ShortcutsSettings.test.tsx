@@ -16,6 +16,7 @@ it("lists the keys of the Calendar and the Board next to the file tree's", () =>
   expect(screen.getByRole("heading", { name: "In the Calendar" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "On the Board" })).toBeTruthy();
   expect(rows("File tree shortcuts")).toContainEqual(["Rename the selected file", "↵"]);
+  expect(rows("File tree shortcuts")).toContainEqual(["Undo the last move to the Trash", "⌘Z"]);
   const calendar = rows("Calendar shortcuts"),
     board = rows("Board shortcuts");
   expect(calendar).toContainEqual(["Move the focused event or work session a day earlier or later", "⌥← / ⌥→"]);

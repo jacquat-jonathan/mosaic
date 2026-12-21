@@ -117,3 +117,78 @@ test("serializes undo, announces conflicts and retains history as recovery", asy
   await waitFor(() => expect(within(row).getByRole("button", { name: "Undone" })).toHaveProperty("disabled", true));
   expect(document.activeElement).toBe(within(row).getByRole("button", { name: "File history" }));
 });
+
+test("an operation is one row, undone whole with one Undo, and says what it left", async () => {
+  const renamed: Version = {
+    ...version(7),
+    source: "app",
+    actor: null,
+    operation: { id: 3, summary: "Renamed #draft to #idea", changes: 12 },
+  };
+  const undid: Version = {
+    ...renamed,
+    id: 9,
+    operation: { id: 4, summary: "Undid: Renamed #draft to #idea", changes: 11 },
+  };
+  vi.spyOn(ipc.api, "aiActivity")
+    .mockResolvedValueOnce([renamed, version(1)])
+    .mockResolvedValue([undid, renamed]);
+  const undoOperation = vi.spyOn(ipc.api, "undoOperation").mockResolvedValue({
+    summary: "Renamed #draft to #idea",
+    restored: ["Notes/A.md"],
+    skipped: [{ path: "Notes/B.md", error: "it changed again since" }],
+    proposed: [],
+    bookmarks: 0,
+    operation: 4,
+  });
+  const undoChange = vi.spyOn(ipc.api, "undoChange");
+  const refresh = vi.spyOn(useVault.getState(), "refresh").mockResolvedValue();
+  render(<ActivityPanel />);
+  const row = (await screen.findByText("Renamed #draft to #idea")).closest(".mds-change-row")! as HTMLElement;
+  expect(row.textContent).toContain("You · 12 notes");
+  // The operation has no one file: no file to open, no single history.
+  expect(within(row).queryByRole("button", { name: "File history" })).toBeNull();
+  fireEvent.click(within(row).getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(within(row).getByRole("button", { name: "Undone" })).toHaveProperty("disabled", true));
+  expect(undoOperation).toHaveBeenCalledWith(3);
+  expect(undoChange).not.toHaveBeenCalled();
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("alert").textContent).toBe("1 note was left as it is: Notes/B.md (it changed again since).");
+  // The undo is the newest entry, and focus lands on it: pressing it does the rename again.
+  const again = screen.getByText("Undid: Renamed #draft to #idea").closest(".mds-change-row")! as HTMLElement;
+  expect(document.activeElement).toBe(within(again).getByRole("button", { name: "Undo" }));
+});
+
+test("each kind of operation has its own icon, count and Undo wording", async () => {
+  const operation = (id: number, summary: string, changes: number): Version => ({
+    ...version(id),
+    source: "app",
+    actor: null,
+    operation: { id, summary, changes },
+  });
+  vi.spyOn(ipc.api, "aiActivity").mockResolvedValue([
+    operation(1, "Renamed #draft to #idea", 2),
+    operation(2, "Merged #draft into #idea", 1),
+    operation(3, "Replaced “old” with “new”", 3),
+    operation(4, "Removed /o+ld/", 1),
+    operation(5, "Moved “Plan.md” to the Trash", 1),
+    operation(6, "Undid: Moved 3 items to the Trash", 4),
+    operation(7, "Redid: Replaced “old” with “new”", 2),
+    operation(8, "Something a newer Mosaic did", 5),
+  ]);
+  render(<ActivityPanel />);
+  const shows = async (summary: string, icon: string, count: string, undo: RegExp) => {
+    const row = (await screen.findByText(summary)).closest(".mds-change-row") as HTMLElement;
+    expect(row.querySelector(`svg.lucide-${icon}`), summary).not.toBeNull();
+    expect(row.textContent, summary).toContain(`You · ${count}`);
+    expect(within(row).getByRole("button", { name: "Undo" }).title, summary).toMatch(undo);
+  };
+  await shows("Renamed #draft to #idea", "tags", "2 notes", /every note/);
+  await shows("Merged #draft into #idea", "tags", "1 note", /every note/);
+  await shows("Replaced “old” with “new”", "replace", "3 files", /every file it changed/);
+  await shows("Removed /o+ld/", "replace", "1 file", /every file it changed/);
+  await shows("Moved “Plan.md” to the Trash", "trash-2", "1 file", /every file it moved/);
+  await shows("Undid: Moved 3 items to the Trash", "trash-2", "4 files", /every file it moved/);
+  await shows("Redid: Replaced “old” with “new”", "replace", "2 files", /every file it changed/);
+  await shows("Something a newer Mosaic did", "layers", "5 changes", /all of it/);
+});

@@ -21,9 +21,13 @@ mod tessera;
 mod update;
 mod window_state;
 
-use mosaic_core::api::{Mention, Outline, Renamed};
+use mosaic_core::api::{
+    Mention, OperationUndone, Outline, Renamed, ReplacePreview, ReplaceSelection, Replaced,
+    TagFile, TagRenamePreview, TagRenamed, Trashed,
+};
 use mosaic_core::history::{UnfinishedRename, Version};
 use mosaic_core::index::{Backlink, LinkGraph, SearchHit, TagCount};
+use mosaic_core::replace::ReplaceQuery;
 use mosaic_core::settings::{AgentRule, Settings};
 use mosaic_core::vault_state::VaultState;
 use mosaic_core::{Entry, Error, FileContent, Workspace, Written};
@@ -658,10 +662,22 @@ fn fix_links(state: State<AppState>, id: i64, generation: String) -> CmdResult<R
     state.get_for(&generation)?.files.fix_links(id)
 }
 
+/// Moves a file or folder to the Trash; `Trashed::operation` undoes it (`undo_operation`).
 #[tauri::command(async)]
 #[specta::specta]
-fn delete_path(state: State<AppState>, path: String, generation: String) -> CmdResult<()> {
-    state.get_for(&generation)?.files.delete(&path).map(|_| ())
+fn delete_path(state: State<AppState>, path: String, generation: String) -> CmdResult<Trashed> {
+    state.get_for(&generation)?.files.trash(&[path])
+}
+
+/// Moves several files and folders to the Trash as one deletion, undone at once.
+#[tauri::command(async)]
+#[specta::specta]
+fn delete_paths(
+    state: State<AppState>,
+    paths: Vec<String>,
+    generation: String,
+) -> CmdResult<Trashed> {
+    state.get_for(&generation)?.files.trash(&paths)
 }
 
 /// Opens the macOS print dialog for the window ("Save as PDF" is in it). The UI shows only the
@@ -779,8 +795,12 @@ fn search(
     state: State<AppState>,
     query: String,
     limit: Option<usize>,
+    offset: Option<usize>,
 ) -> CmdResult<Vec<SearchHit>> {
-    state.get()?.search(&query, limit.unwrap_or(50))
+    // A later page skips `offset` hits; past `SEARCH_OFFSET_MAX` the core asks for a narrower search.
+    state
+        .get()?
+        .search_page(&query, offset.unwrap_or(0), limit.unwrap_or(50))
 }
 
 #[tauri::command(async)]
@@ -941,6 +961,77 @@ fn link_graph(state: State<AppState>) -> CmdResult<LinkGraph> {
 #[specta::specta]
 fn tags(state: State<AppState>) -> CmdResult<Vec<TagCount>> {
     state.get()?.tags()
+}
+
+/// What renaming the tag `from` to `to` would change (see `FileService::preview_tag_rename`).
+#[tauri::command(async)]
+#[specta::specta]
+fn preview_tag_rename(
+    state: State<AppState>,
+    from: String,
+    to: String,
+) -> CmdResult<TagRenamePreview> {
+    state.get()?.files.preview_tag_rename(&from, &to)
+}
+
+/// Renames a tag in every note. `files` are the preview's: a note that changed since is skipped.
+#[tauri::command(async)]
+#[specta::specta]
+fn rename_tag(
+    state: State<AppState>,
+    from: String,
+    to: String,
+    files: Vec<TagFile>,
+    generation: String,
+) -> CmdResult<TagRenamed> {
+    state
+        .get_for(&generation)?
+        .files
+        .rename_tag(&from, &to, Some(&files))
+}
+
+/// What a find and replace would change in the next batch of files after `after` (see
+/// `FileService::preview_replace`). `found` is how many changes earlier batches listed.
+#[tauri::command(async)]
+#[specta::specta]
+fn preview_replace(
+    state: State<AppState>,
+    query: ReplaceQuery,
+    after: Option<String>,
+    found: usize,
+) -> CmdResult<ReplacePreview> {
+    state
+        .get()?
+        .files
+        .preview_replace(&query, after.as_deref(), found)
+}
+
+/// Makes the chosen changes of a preview in a batch of files. A file that changed since the
+/// preview is skipped. `operation` is what an earlier batch of the same replace returned.
+#[tauri::command(async)]
+#[specta::specta]
+fn replace_in_files(
+    state: State<AppState>,
+    query: ReplaceQuery,
+    files: Vec<ReplaceSelection>,
+    operation: Option<i64>,
+    generation: String,
+) -> CmdResult<Replaced> {
+    state
+        .get_for(&generation)?
+        .files
+        .replace_in_files(&query, &files, operation)
+}
+
+/// Undoes every change of one operation (a tag rename, a replace, a move to the Trash) together.
+#[tauri::command(async)]
+#[specta::specta]
+fn undo_operation(
+    state: State<AppState>,
+    id: i64,
+    generation: String,
+) -> CmdResult<OperationUndone> {
+    state.get_for(&generation)?.files.undo_operation(id)
 }
 
 #[tauri::command(async)]
@@ -1267,6 +1358,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             make_dir,
             rename_path,
             delete_path,
+            delete_paths,
             file_history,
             unlinked_mentions,
             similar_notes,
@@ -1278,6 +1370,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             restore_version,
             ai_activity,
             undo_change,
+            undo_operation,
             absolute_path,
             assets::asset_path,
             open_in_default_app,
@@ -1292,6 +1385,10 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             backlinks,
             link_graph,
             tags,
+            preview_tag_rename,
+            rename_tag,
+            preview_replace,
+            replace_in_files,
             aliases,
             outline,
             cli_info,

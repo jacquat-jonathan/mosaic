@@ -211,6 +211,33 @@ describe("storage format", () => {
     expect(result.attachments).toEqual(["pic.png", "chart 1.png"]);
   });
 
+  test("audio and video are attachment links, never images; a clip on the web stays a link", () => {
+    const resolve = (t: string, md: boolean) => (md && t === "Media/talk 1.mov" ? "Media/talk 1.mov" : null);
+    const md = "![[voice.m4a]] ![Talk|300](Media/talk%201.mov) ![](https://example.com/x.mp4)";
+    const result = toConfluence(md, "storage", { resolve });
+    expect(result.html).toContain(
+      '<ac:link><ri:attachment ri:filename="voice.m4a"/><ac:plain-text-link-body><![CDATA[voice.m4a]]>',
+    );
+    expect(result.html).toContain(
+      '<ac:link><ri:attachment ri:filename="talk 1.mov"/><ac:plain-text-link-body><![CDATA[Talk]]>',
+    );
+    expect(result.html).toContain('<a href="https://example.com/x.mp4">https://example.com/x.mp4</a>');
+    expect(result.html).not.toContain("ac:image");
+    expect(result.attachments).toEqual(["voice.m4a", "talk 1.mov"]);
+    expect(paste(md, resolve)).toContain("voice.m4a Talk");
+  });
+
+  test("a clip with any other scheme is text: no link, no image, no attachment", () => {
+    for (const href of ["javascript:alert(1)//a.mp3", "data:text/html,x//a.mov", "file:///Users/me/a.m4a"]) {
+      for (const format of ["storage", "paste"] as const) {
+        const result = toConfluence(`![clip](<${href}>) ![](<${href}>)`, format);
+        expect(result.html, href).not.toMatch(/href=|src=|ri:url|ri:attachment/);
+        expect(result.html, href).toContain("clip");
+        expect(result.attachments).toEqual([]);
+      }
+    }
+  });
+
   test("embedded notes are Include Page macros; other embeds link to their attachment", () => {
     const result = toConfluence("![[Meeting notes]]\n\nInline ![[Meeting notes]] and ![[Report.pdf]]", "storage");
     const include =

@@ -9,7 +9,6 @@ import {
   type ReactNode,
   type ReactElement,
   type RefObject,
-  type SelectHTMLAttributes,
 } from "react";
 import { ChevronDown, X } from "lucide-react";
 import { DismissScope, dismissOnEscape, isTopDismissLayer, useDismissLayer } from "./dismiss";
@@ -101,7 +100,7 @@ export function Select({
   className,
   children,
   ...props
-}: SelectHTMLAttributes<HTMLSelectElement> & {
+}: ComponentPropsWithRef<"select"> & {
   label: string;
 }) {
   const generated = useId();

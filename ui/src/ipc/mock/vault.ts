@@ -15,6 +15,8 @@ function vaultState() {
     hiddenFiles: [...M.hiddenFiles],
     versions: [...M.versions],
     nextVersion: M.nextVersion,
+    operations: [...M.operations],
+    nextOperation: M.nextOperation,
     proposals: [...M.proposals],
     bookmarks: [...M.bookmarks],
     agentRules: [...M.agentRules],
@@ -61,6 +63,8 @@ export function switchVault(root: string) {
   M.echoing = true;
   refill(M.versions, next?.versions ?? []);
   M.nextVersion = next?.nextVersion ?? 1;
+  refillMap(M.operations, next?.operations ?? []);
+  M.nextOperation = next?.nextOperation ?? 1;
   refill(M.proposals, next?.proposals ?? []);
   M.bookmarks = next?.bookmarks ?? [];
   M.agentRules = next?.agentRules ?? [];
@@ -109,6 +113,9 @@ export function resetMock() {
   M.agentRules = [];
   M.bookmarks = [];
   M.nextVersion = 1;
+  M.operations.clear();
+  M.nextOperation = 1;
+  M.operation = null;
   M.chatRuns = 0;
   M.mockCalendarSubscriptions.length = 0;
   M.tesseraRuns.length = 0;

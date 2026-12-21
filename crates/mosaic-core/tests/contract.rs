@@ -190,10 +190,11 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             Value::Null
         }
         "copy_path" => json!(ws.files.copy(&s("from").unwrap(), &s("to").unwrap())?),
-        "delete_path" => {
-            ws.files.delete(&path())?;
-            Value::Null
-        }
+        "delete_path" => json!(ws.files.trash(&[path()])?),
+        "delete_paths" => json!(
+            ws.files
+                .trash(&serde_json::from_value::<Vec<String>>(a["paths"].clone()).unwrap())?
+        ),
         // As the app's commands: hidden entries only while "Show hidden files" is on.
         "list_dir" => {
             let (dir, recursive) = (s("dir").unwrap(), a["recursive"].as_bool().unwrap());
@@ -271,8 +272,9 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
         "link_graph" => json!(ws.links.graph()?),
         "tags" => json!(ws.tags()?),
         "aliases" => json!(ws.aliases()?),
-        "search" => json!(ws.search(
+        "search" => json!(ws.search_page(
             &s("query").unwrap(),
+            a["offset"].as_u64().map_or(0, |n| n as usize),
             a["limit"].as_u64().map_or(50, |n| n as usize)
         )?),
         "render_template" => {
@@ -310,6 +312,36 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
         )?),
         "file_history" => json!(ws.files.history(&path(), 50)?),
         "undo_change" => json!(ws.files.undo(a["id"].as_i64().unwrap())?),
+        "undo_operation" => json!(ws.files.undo_operation(a["id"].as_i64().unwrap())?),
+        "preview_tag_rename" => json!(
+            ws.files
+                .preview_tag_rename(&s("from").unwrap(), &s("to").unwrap())?
+        ),
+        "rename_tag" => json!(
+            ws.files.rename_tag(
+                &s("from").unwrap(),
+                &s("to").unwrap(),
+                Some(
+                    &serde_json::from_value::<Vec<mosaic_core::api::TagFile>>(a["files"].clone())
+                        .unwrap()
+                )
+            )?
+        ),
+        "preview_replace" => json!(ws.files.preview_replace(
+            &serde_json::from_value(a["query"].clone()).unwrap(),
+            a["after"].as_str(),
+            a["found"].as_u64().unwrap_or(0) as usize,
+        )?),
+        "replace_in_files" => json!(
+            ws.files.replace_in_files(
+                &serde_json::from_value(a["query"].clone()).unwrap(),
+                &serde_json::from_value::<Vec<mosaic_core::api::ReplaceSelection>>(
+                    a["files"].clone()
+                )
+                .unwrap(),
+                a["operation"].as_i64(),
+            )?
+        ),
         "query_notes" => json!(ws.query(&s("query").unwrap())?),
         "import_file" => json!(
             ws.files.import(
@@ -446,6 +478,17 @@ fn the_core_follows_the_shared_command_scenarios() {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, content.as_str().unwrap()).unwrap();
         }
+        // Files too large to spell out: this many bytes of "x".
+        for (path, size) in scenario
+            .get("large_files")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+        {
+            let file = dir.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "x".repeat(size.as_u64().unwrap() as usize)).unwrap();
+        }
         let support = tempfile::tempdir().unwrap();
         let db = support.path().join("history.db");
         let open = || {
@@ -483,6 +526,13 @@ fn the_core_follows_the_shared_command_scenarios() {
                         .review
                         .unwrap_or_else(|| panic!("{at}: no proposal")),
                 );
+                continue;
+            }
+            // Another program deletes the file; the watcher tells the app.
+            if let Some(path) = step.get("external_delete") {
+                let path = path.as_str().unwrap();
+                std::fs::remove_file(dir.path().join(path)).unwrap();
+                app.refresh(path).unwrap();
                 continue;
             }
             if let Some(path) = step.get("external_directory") {

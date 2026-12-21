@@ -235,3 +235,31 @@ test("export keeps block-list properties, image widths, embedded sections and fr
   expect(html).toContain("☑ done");
   expect(html).not.toMatch(/<button|<input|<select/);
 });
+
+test("audio and video export as links to the file, never read into the page", async () => {
+  useVault.setState({
+    entries: ["Notes/Clips.md", "Media/clip.mp4", "Notes/voice memo.m4a"].map((path) => ({
+      path,
+      name: path.split("/").pop()!,
+      is_dir: false,
+      kind: null,
+      size: 1,
+      mtime: 1,
+    })),
+  });
+  useWorkspace.setState({
+    buffers: {
+      "Notes/Clips.md": buffer(
+        "Notes/Clips.md",
+        "![[clip.mp4|320]]\n\n![[voice memo.m4a]]\n\n![Talk](../Media/clip.mp4)\n",
+      ),
+    },
+  });
+  const html = await noteToHtml("Notes/Clips.md");
+  expect(html).toContain('<a class="md-media-link" href="../Media/clip.mp4">clip.mp4</a>');
+  expect(html).toContain('<a class="md-media-link" href="voice%20memo.m4a">voice memo.m4a</a>');
+  expect(html).toContain('<a class="md-media-link" href="../Media/clip.mp4">Talk</a>');
+  expect(html).not.toContain("<video");
+  expect(html).not.toContain("<audio");
+  expect(fileUrl).not.toHaveBeenCalled();
+});

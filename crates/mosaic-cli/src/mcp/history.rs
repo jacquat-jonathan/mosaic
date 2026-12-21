@@ -44,6 +44,14 @@ struct ChangeIdArg {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct OperationIdArg {
+    /// `operation` from rename_tag, replace_in_files or delete_file, or `operation.id` of a
+    /// change in list_ai_activity.
+    id: i64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct VersionIdArg {
     /// Version id from file_history or list_ai_activity.
     id: i64,
@@ -149,7 +157,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Changes made by AI agents and the command line, newest first, as the person sees them under AI activity: id, path, time (milliseconds since 1970), source (agent or cli), actor (the agent's name), action (created, edited, deleted, renamed, restored) and from_path for renames. With since (a local date like 2026-10-04, or an RFC 3339 time), only changes made at or after it. Undo one with undo_change.",
+        description = "Changes made by AI agents and the command line, newest first, as the person sees them under AI activity: id, path, time (milliseconds since 1970), source (agent or cli), actor (the agent's name), action (created, edited, deleted, renamed, restored), from_path for renames, and operation (id, summary, changes) on the newest of several changes made together, as by rename_tag (the app's own included): undo_operation undoes them all. With since (a local date like 2026-10-04, or an RFC 3339 time), only changes made at or after it. Undo one with undo_change.",
         annotations(
             title = "List AI activity",
             read_only_hint = true,
@@ -187,6 +195,26 @@ impl MosaicMcp {
         let undone = self.ws().files.undo_detailed(a.id).map_err(err)?;
         let mut v = serde_json::to_value(&undone).map_err(|e| e.to_string())?;
         if undone.review.is_some() {
+            v["note"] = REVIEW_NOTE.into();
+        }
+        ok(v)
+    }
+
+    #[tool(
+        description = "Undo every change of one operation together (a tag rename, a replace, a move to the Trash): each file goes back to how it was, a rename's saved searches too. Files that changed again since are skipped and reported. Folder permissions and review apply, as for undo_change. Returns operation, the undo's own id, which redoes it.",
+        annotations(
+            title = "Undo operation",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn undo_operation(&self, Parameters(a): Parameters<OperationIdArg>) -> ToolResult {
+        self.fresh();
+        let undone = self.ws().files.undo_operation(a.id).map_err(err)?;
+        let mut v = serde_json::to_value(&undone).map_err(|e| e.to_string())?;
+        if !undone.proposed.is_empty() {
             v["note"] = REVIEW_NOTE.into();
         }
         ok(v)

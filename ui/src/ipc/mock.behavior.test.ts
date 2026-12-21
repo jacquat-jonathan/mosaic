@@ -82,6 +82,18 @@ describe("browser mock file and query behavior", () => {
     await rejects("read_raw", { path: "Coverage/no.raw" }, "not_found");
     await rejects("unknown_command", {}, "invalid");
 
+    // Like core: a binary file's history has no text to show or restore, kept bytes or not; its
+    // move to the Trash is undone from the deletion's operation.
+    const trashed = await invoke<{ operation: number }>("delete_path", { path: "Coverage/pixel.png" });
+    const [deleted] = await invoke<{ id: number; action: string }[]>("file_history", { path: "Coverage/pixel.png" });
+    expect(deleted.action).toBe("deleted");
+    await rejects("version_content", { id: deleted.id }, "not_found");
+    await rejects("restore_version", { path: "Coverage/pixel.png", id: deleted.id, expectedHash: null }, "not_found");
+    await invoke("undo_operation", { id: trashed.operation });
+    const [restored] = await invoke<{ id: number; action: string }[]>("file_history", { path: "Coverage/pixel.png" });
+    expect(restored.action).toBe("restored");
+    await rejects("restore_version", { path: "Coverage/pixel.png", id: restored.id, expectedHash: null }, "not_found");
+
     await invoke("delete_path", { path: "Coverage/Nested" });
     await rejects("delete_path", { path: "Coverage/Nested" }, "not_found");
   });

@@ -1,9 +1,11 @@
+import { isMediaKind } from "./ipc/kinds";
 import type { Entry } from "./ipc/types";
 import { parseWikiLink, resolveLink, WIKI_RE } from "./links";
 import { decodeLinkUrl } from "./markdownSource";
 
 /** Binary assets that usually add noise beside notes in the ordinary file tree. */
-export const isQuietAttachment = (entry: Entry) => !entry.is_dir && (entry.kind === "image" || entry.kind === "pdf");
+export const isQuietAttachment = (entry: Entry) =>
+  !entry.is_dir && (entry.kind === "image" || entry.kind === "pdf" || isMediaKind(entry.kind));
 
 function localTarget(raw: string): string | null {
   const target = raw.trim().replace(/^<|>$/g, "");

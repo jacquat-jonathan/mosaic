@@ -29,6 +29,7 @@ import {
   CanvasEmbedWidget,
   CheckboxWidget,
   ImageWidget,
+  MediaWidget,
   LinkWidget,
   MathWidget,
   NoteEmbedWidget,
@@ -621,17 +622,19 @@ function buildInline(
     if (embed) {
       const kind = kindOf(resolved ?? link.target);
       const widget =
-        kind === "image"
-          ? new ImageWidget(resolved, link.target, embedWidth(link.alias), ctx, null, {
-              from,
-              to,
-              text: doc.sliceString(from, to),
-            })
-          : kind === "pdf" && resolved
-            ? pdfEmbed(resolved, pdfPage(link.heading))
-            : kind === "canvas" && resolved
-              ? new CanvasEmbedWidget(resolved, link.target, ctx)
-              : new NoteEmbedWidget(resolved, link.target, ctx);
+        kind === "audio" || kind === "video"
+          ? new MediaWidget(resolved, link.target.split("/").pop() ?? link.target, kind, embedWidth(link.alias), ctx)
+          : kind === "image"
+            ? new ImageWidget(resolved, link.target, embedWidth(link.alias), ctx, null, {
+                from,
+                to,
+                text: doc.sliceString(from, to),
+              })
+            : kind === "pdf" && resolved
+              ? pdfEmbed(resolved, pdfPage(link.heading))
+              : kind === "canvas" && resolved
+                ? new CanvasEmbedWidget(resolved, link.target, ctx)
+                : new NoteEmbedWidget(resolved, link.target, ctx);
       out.push(Decoration.replace({ widget }).range(from, to));
     } else {
       const target = m[2].split("|")[0];
@@ -727,6 +730,20 @@ function decorateImage(
   const raw = url ? doc.sliceString(url.from, url.to).replace(/^<|>$/g, "") : "";
   // A stray `%` (`50%.png`) must not throw here: that would switch off live preview for the whole note.
   const src = isExternal(raw) ? raw : markdownLinkPath(raw);
+  const media = kindOf(src.replace(/[?#].*$/, ""));
+  if (media === "audio" || media === "video") {
+    const name =
+      src
+        .replace(/[?#].*$/, "")
+        .split("/")
+        .pop() || src;
+    const width = embedWidth(alt.includes("|") ? alt : null);
+    const widget = isExternal(src)
+      ? new MediaWidget(null, name, media, width, ctx, src)
+      : new MediaWidget(resolve(src, true), name, media, width, ctx);
+    out.push(Decoration.replace({ widget }).range(node.from, node.to));
+    return;
+  }
   const widget = isExternal(src)
     ? new ImageWidget(null, alt, embedWidth(alt.includes("|") ? alt : null), ctx, src, {
         from: node.from,

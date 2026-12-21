@@ -23,7 +23,7 @@ import { Notice } from "../design-system/components";
 import { DesignSystemScope } from "../views/DesignSystemScope";
 import { countAiNotes } from "../aiNotes";
 import { aiNotesMayChange, aiNotesMenu } from "../editor/aiNotes";
-import { attachmentDir, importPastedImages, pastedImages } from "./paste";
+import { attachmentDir, importPastedImages, pastedMedia } from "./paste";
 import { LARGE_FILE_BYTES } from "./largeFile";
 import "./sourceControls.css";
 import "../editor/editorControls.css";
@@ -70,12 +70,13 @@ export function editorContextFor(path: string): EditorContext {
     fileUrl,
     readText: async (p) => (await api.read(p)).content ?? "",
     importPaste(dt) {
-      const images = pastedImages(dt);
-      if (!images.length) return null;
-      return importPastedImages(images, attachmentDir(path)).then(
+      const pasted = pastedMedia(dt);
+      if (!pasted.length) return null;
+      return importPastedImages(pasted, attachmentDir(path)).then(
         (paths) => embedsFor(paths, path),
         (e) => {
-          useVault.getState().setError(`Couldn't save the pasted image: ${errorMessage(e)}`);
+          const what = pasted.every((f) => f.type.startsWith("image/")) ? "image" : "file";
+          useVault.getState().setError(`Couldn't save the pasted ${what}: ${errorMessage(e)}`);
           return "";
         },
       );

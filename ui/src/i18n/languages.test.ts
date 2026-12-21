@@ -9,25 +9,29 @@ import {
 } from "./languages";
 import { sanitize } from "../state/settings";
 
-test("English is the default and French ships as a preview; System stays off", () => {
+test("English is the default, German and French ship as previews; System stays off", () => {
   expect(SYSTEM_LANGUAGE_ENABLED).toBe(false);
   expect(DEFAULT_LANGUAGE).toBe("en");
   // The pseudo-locale is a development build's (tests run as one).
-  expect(LANGUAGES.map((l) => l.id)).toEqual(["en", "fr", "pseudo"]);
+  expect(LANGUAGES.map((l) => l.id)).toEqual(["en", "de", "fr", "pseudo"]);
+  expect(LANGUAGES.find((l) => l.id === "de")?.name).toBe("Deutsch (Vorschau)");
   expect(LANGUAGES.find((l) => l.id === "fr")?.name).toBe("Français (aperçu)");
   expect(isInterfaceLanguage("en")).toBe(true);
+  expect(isInterfaceLanguage("de")).toBe(true);
   expect(isInterfaceLanguage("system")).toBe(false);
   expect(isInterfaceLanguage("fr")).toBe(true);
   expect(isInterfaceLanguage("es")).toBe(false);
   expect(resolveLanguage("system", ["fr-CH", "en"])).toBe("en");
   expect(resolveLanguage("fr")).toBe("fr");
+  expect(resolveLanguage("de")).toBe("de");
   expect(resolveLanguage("pseudo")).toBe("pseudo");
 });
 
 test("a stored choice this build doesn't offer reads as English", () => {
   expect(sanitize({}).interfaceLanguage).toBe("en");
   expect(sanitize({ interfaceLanguage: "system" }).interfaceLanguage).toBe("en");
-  expect(sanitize({ interfaceLanguage: "de" }).interfaceLanguage).toBe("en");
+  expect(sanitize({ interfaceLanguage: "es" }).interfaceLanguage).toBe("en");
+  expect(sanitize({ interfaceLanguage: "de" }).interfaceLanguage).toBe("de");
   expect(sanitize({ interfaceLanguage: 3 }).interfaceLanguage).toBe("en");
   expect(sanitize({ interfaceLanguage: "pseudo" }).interfaceLanguage).toBe("pseudo");
 });

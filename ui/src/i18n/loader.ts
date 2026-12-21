@@ -14,6 +14,7 @@ export type Loaders = Partial<Record<ShownLanguage, () => Promise<LanguageModule
 
 /** One lazily loaded chunk per language. The pseudo-locale exists in development builds only. */
 export const LOADERS: Loaders = {
+  de: () => import("./de"),
   fr: () => import("./fr"),
   ...(import.meta.env.DEV ? { pseudo: () => import("./pseudo") } : {}),
 };

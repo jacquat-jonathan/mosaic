@@ -1,0 +1,8 @@
+/* German layout fixes: loaded with the German catalogue only (docs/TRANSLATION.md). */
+
+/* The calendar's 54 px time gutter: "06 Uhr" and "Ganztägig" stay on one line. */
+:lang(de) .planner-hours > div,
+:lang(de) .planner-time-label {
+  padding-inline: 2px 4px;
+  white-space: nowrap;
+}

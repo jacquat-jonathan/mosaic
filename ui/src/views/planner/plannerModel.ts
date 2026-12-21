@@ -281,11 +281,16 @@ export function subtaskProgress(tasks: PlannerTask[], parentId: string): { done:
 /**
  * The tasks `task` still waits on, in its `blocked_by` order. A blocker that is done, archived or
  * deleted no longer holds it up, and neither does one missing from `tasks` (the Board lists only
- * active tasks, so an archived or deleted blocker is not there).
+ * active tasks, so an archived or deleted blocker is not there). A caller asking for many tasks passes
+ * the tasks by id, made once, instead of the list.
  */
-export function openBlockers(task: PlannerTask, tasks: PlannerTask[]): PlannerTask[] {
-  const byId = new Map(tasks.map((item) => [item.id, item]));
-  return (task.blocked_by ?? [])
+export function openBlockers(
+  task: PlannerTask,
+  tasks: PlannerTask[] | ReadonlyMap<string, PlannerTask>,
+): PlannerTask[] {
+  if (!task.blocked_by?.length) return [];
+  const byId = Array.isArray(tasks) ? new Map(tasks.map((item) => [item.id, item])) : tasks;
+  return task.blocked_by
     .map((id) => byId.get(id))
     .filter((item): item is PlannerTask => !!item && item.status !== "done" && !item.archived_at && !item.trashed_at);
 }

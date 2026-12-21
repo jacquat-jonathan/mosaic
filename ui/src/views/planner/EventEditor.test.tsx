@@ -220,6 +220,152 @@ describe("Entire series opened from a later occurrence", () => {
   });
 });
 
+describe("This and following events", () => {
+  const weekly: PlannerEvent = {
+    id: "standup",
+    series_id: null,
+    title: "Standup",
+    description: "Daily sync",
+    location: "",
+    meeting_url: null,
+    participants: [],
+    epic_id: null,
+    color: null,
+    all_day: false,
+    start_value: "2026-01-05T08:00:00Z",
+    end_value: "2026-01-05T08:30:00Z",
+    timezone: "Europe/Zurich",
+    recurrence_rule: "FREQ=WEEKLY;COUNT=20",
+    revision: 2,
+    created_at: "",
+    updated_at: "",
+    archived_at: null,
+    trashed_at: null,
+  };
+  const third: EventOccurrence = {
+    event_id: "standup",
+    series_id: "standup",
+    occurrence_key: "2026-01-19",
+    title: weekly.title,
+    description: weekly.description,
+    location: "",
+    meeting_url: null,
+    participants: [],
+    epic_id: null,
+    color: null,
+    all_day: false,
+    start_value: "2026-01-19T08:00:00Z",
+    end_value: "2026-01-19T08:30:00Z",
+    timezone: weekly.timezone,
+    recurring: true,
+  };
+
+  test("sits between the two other choices and is reached with the arrow keys", async () => {
+    render(<EventEditor {...props} occurrence={third} series={weekly} onDone={vi.fn()} />);
+    const choices = screen.getAllByRole("radio");
+    expect(choices.map((choice) => choice.closest("label")?.textContent?.trim())).toEqual([
+      "This occurrence",
+      "This and following events",
+      "Entire series",
+    ]);
+    expect(screen.getByRole("group", { name: "Edit" })).toBeTruthy();
+    expect(screen.queryByLabelText("Repeat")).toBeNull();
+    choices[0].focus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(screen.getByLabelText("This and following events")).toHaveProperty("checked", true);
+    expect(document.activeElement).toBe(screen.getByLabelText("This and following events"));
+    // The occurrence's own dates stay, and how the events repeat from here on can be changed.
+    expect((screen.getByLabelText("Start day") as HTMLInputElement).value).toBe("19/01/2026");
+    // A rule with a count is one the menu keeps as written.
+    expect(screen.getByLabelText("Repeat")).toHaveProperty("value", "custom");
+    expect(screen.getByRole("button", { name: "Delete this and following" })).toBeTruthy();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(screen.getByLabelText("Entire series")).toHaveProperty("checked", true);
+    expect(screen.getByRole("button", { name: "Archive" })).toBeTruthy();
+  });
+
+  test("saves the occurrence's new time with the series' rule, for it and the later ones", async () => {
+    const replace = vi.spyOn(api, "replacePlannerEventOccurrence").mockResolvedValue(weekly);
+    const update = vi.spyOn(api, "updatePlannerEvent").mockResolvedValue(weekly);
+    const done = vi.fn();
+    render(<EventEditor {...props} occurrence={third} series={weekly} onDone={done} />);
+    await userEvent.click(screen.getByLabelText("This and following events"));
+    fireEvent.change(screen.getByLabelText("Start time"), { target: { value: "14:00" } });
+    fireEvent.change(screen.getByLabelText("End time"), { target: { value: "14:30" } });
+    await userEvent.type(screen.getByLabelText("Location"), "Room 2");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(replace).toHaveBeenCalledWith(
+      "standup",
+      2,
+      "2026-01-19",
+      expect.objectContaining({
+        title: "Standup",
+        location: "Room 2",
+        start_value: "2026-01-19T14:00:00.000Z",
+        end_value: "2026-01-19T14:30:00.000Z",
+        timezone: "Europe/Zurich",
+        // Unchanged, so the planner continues the series' own count from here.
+        recurrence_rule: "FREQ=WEEKLY;COUNT=20",
+      }),
+      "",
+      "following",
+    );
+    expect(update).not.toHaveBeenCalled();
+    await waitFor(() => expect(done).toHaveBeenCalled());
+  });
+
+  test("a new repeat applies from the occurrence on", async () => {
+    const replace = vi.spyOn(api, "replacePlannerEventOccurrence").mockResolvedValue(weekly);
+    render(<EventEditor {...props} occurrence={third} series={weekly} onDone={vi.fn()} />);
+    await userEvent.click(screen.getByLabelText("This and following events"));
+    fireEvent.change(screen.getByLabelText("Every"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("Repeat until"), { target: { value: "2026-06-30" } });
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(replace).toHaveBeenCalledWith(
+      "standup",
+      2,
+      "2026-01-19",
+      expect.objectContaining({ recurrence_rule: "FREQ=WEEKLY;INTERVAL=2;UNTIL=20260630" }),
+      "",
+      "following",
+    );
+  });
+
+  test("deletes the occurrence and the later ones, not the series", async () => {
+    const cancel = vi.spyOn(api, "cancelPlannerEventOccurrence").mockResolvedValue(weekly);
+    const archive = vi.spyOn(api, "archivePlannerEvent").mockResolvedValue(weekly);
+    const done = vi.fn();
+    render(<EventEditor {...props} occurrence={third} series={weekly} onDone={done} />);
+    await userEvent.click(screen.getByLabelText("This and following events"));
+    await userEvent.click(screen.getByRole("button", { name: "Delete this and following" }));
+    expect(cancel).toHaveBeenCalledWith("standup", 2, "2026-01-19", "", "following");
+    expect(archive).not.toHaveBeenCalled();
+    await waitFor(() => expect(done).toHaveBeenCalled());
+
+    // One occurrence alone is still cancelled on its own.
+    cleanup();
+    cancel.mockClear();
+    render(<EventEditor {...props} occurrence={third} series={weekly} onDone={done} />);
+    await userEvent.click(screen.getByRole("button", { name: "Delete occurrence" }));
+    expect(cancel).toHaveBeenCalledWith("standup", 2, "2026-01-19", "");
+  });
+
+  test("an event that doesn't repeat has no such choice", () => {
+    const once = { ...weekly, recurrence_rule: null };
+    render(
+      <EventEditor
+        {...props}
+        occurrence={{ ...third, occurrence_key: "2026-01-05", recurring: false }}
+        series={once}
+        onDone={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByText("This and following events")).toBeNull();
+    expect(screen.getByRole("button", { name: "Archive" })).toBeTruthy();
+  });
+});
+
 const seriesOf = (overrides: Partial<PlannerEvent> = {}): PlannerEvent => ({
   id: "series",
   series_id: null,

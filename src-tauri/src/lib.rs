@@ -1156,6 +1156,8 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             days,
             carry_over,
             planner::planner_summary,
+            planner::planner_board_columns,
+            planner::planner_set_column_limit,
             planner::planner_activity,
             planner::planner_epics,
             planner::planner_tasks,

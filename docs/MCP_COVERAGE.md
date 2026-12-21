@@ -181,7 +181,7 @@ In this order (the numbering is the roadmap's, not the order). Each slice adds i
 rows below from `planned` to the tool names, adds tests, and updates the README list.
 
 1. **M2 Calendar (done).** Events (list, create, update, archive, restore, trash), recurring
-   occurrences (cancel, replace), work sessions (list, create, update, cancel), the calendar range,
+   occurrences (cancel, replace; one occurrence or it and every later one), work sessions (list, create, update, cancel), the calendar range,
    and iCal (preview, import, export as text).
 2. **M3 Planner rest (done).** Summary, activity feed, epic writes (create, update, archive, restore,
    trash), and export (backup content as returned JSON/CSV, paged).
@@ -293,6 +293,8 @@ names in Notes are proposals for the slice, not commitments.
 | `days` | `tasks_by_day` | |
 | `carry_over` | `carry_over` | |
 | `planner_summary` | `get_planner_summary` | |
+| `planner_board_columns` | `get_planner_summary` | its `columns`: each Board column's cards and work-in-progress limit |
+| `planner_set_column_limit` | `set_planner_column_limit` | null `limit` removes it |
 | `planner_activity` | `list_planner_activity` | also the planner-wide feed, newest first and paged; one task's whole history is `planner_task_history` |
 | `planner_epics` | `list_planner_epics` | |
 | `planner_tasks` | `list_planner_tasks`, `get_planner_task` | |
@@ -336,8 +338,8 @@ names in Notes are proposals for the slice, not commitments.
 | `planner_archive_event` | `archive_planner_event` |  |
 | `planner_restore_event` | `restore_planner_event` |  |
 | `planner_trash_event` | `trash_planner_event` |  |
-| `planner_cancel_event_occurrence` | `cancel_planner_event_occurrence` |  |
-| `planner_replace_event_occurrence` | `replace_planner_event_occurrence` |  |
+| `planner_cancel_event_occurrence` | `cancel_planner_event_occurrence` | `scope: "following"` ends the series before the occurrence |
+| `planner_replace_event_occurrence` | `replace_planner_event_occurrence` | `scope: "following"` continues as a new event |
 | `planner_ical_preview` | `preview_ical_import` |  |
 | `planner_ical_import` | `import_ical` | takes the `.ics` text and re-runs the preview; source `ics-file`, as in the app |
 | `planner_ical_export` | `export_ical` | returns the text |
@@ -582,6 +584,7 @@ several ids is refused as `invalid` (exit 1) and names them; one that fits none 
 | `resume_agents` | `mosaic call` (workflows are run and paused from the app) |
 | `run_agent` | `mosaic call` (workflows are run and paused from the app) |
 | `search` | `mosaic search` |
+| `set_planner_column_limit` | `mosaic board limit` |
 | `set_planner_task_reminder` | `mosaic call` (reminders are set in the app) |
 | `set_planner_todo_reminder` | `mosaic call` (reminders are set in the app) |
 | `set_task` | `mosaic call` (needs the path, line and text of a `mosaic query` row) |

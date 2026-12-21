@@ -148,6 +148,10 @@ describe("dependencies", () => {
       waiting = { ...task("waiting", null, null, "blocked"), blocked_by: ["archived", "finished", "gone", "open"] };
     const tasks = [open, finished, archived, waiting];
     expect(openBlockers(waiting, tasks).map((item) => item.id)).toEqual(["open"]);
+    // The Board asks for every card: it passes the tasks by id, made once.
+    const byId = new Map(tasks.map((item) => [item.id, item]));
+    expect(openBlockers(waiting, byId).map((item) => item.id)).toEqual(["open"]);
+    expect(openBlockers(open, byId)).toEqual([]);
     expect(tasksWaitingOn("open", tasks).map((item) => item.id)).toEqual(["waiting"]);
     const child = task("child", null, "open");
     expect(taskPath(child, tasks)).toBe("open › child");

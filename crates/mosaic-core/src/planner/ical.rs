@@ -5,7 +5,9 @@ use super::{
     store_revision,
 };
 use crate::error::{Error, Result};
-use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
+use chrono::{
+    DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc,
+};
 use chrono_tz::Tz;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -202,6 +204,19 @@ fn canonical_timezone(value: &str) -> Result<(Tz, String)> {
     Ok((parsed, canonical.to_string()))
 }
 
+/// An instant as the planner stores it. RFC 3339 has four-digit years, so an instant outside
+/// years 0–9999 (a local time at either end moved to UTC, or a very long duration) could be
+/// neither stored nor read back: it is refused like any other unreadable time.
+fn stored_instant(instant: DateTime<Utc>) -> Result<String> {
+    if !(0..=9999).contains(&instant.year()) {
+        return Err(Error::Invalid(format!(
+            "iCalendar time {} is out of range",
+            instant.format("%Y-%m-%d %H:%M")
+        )));
+    }
+    Ok(instant.to_rfc3339_opts(SecondsFormat::Millis, true))
+}
+
 fn datetime(
     value: &str,
     params: &[(&str, &str)],
@@ -228,11 +243,7 @@ fn datetime(
     if value.ends_with('Z') {
         let time = NaiveDateTime::parse_from_str(value.trim_end_matches('Z'), "%Y%m%dT%H%M%S")
             .map_err(|_| Error::Invalid(format!("invalid iCalendar UTC time {value:?}")))?;
-        return Ok((
-            false,
-            time.and_utc().to_rfc3339_opts(SecondsFormat::Millis, true),
-            timezone,
-        ));
+        return Ok((false, stored_instant(time.and_utc())?, timezone));
     }
     let time = NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S")
         .map_err(|_| Error::Invalid(format!("invalid iCalendar local time {value:?}")))?;
@@ -240,12 +251,7 @@ fn datetime(
         .from_local_datetime(&time)
         .earliest()
         .ok_or_else(|| Error::Invalid(format!("iCalendar time {value:?} does not exist")))?;
-    Ok((
-        false,
-        time.with_timezone(&Utc)
-            .to_rfc3339_opts(SecondsFormat::Millis, true),
-        timezone,
-    ))
+    Ok((false, stored_instant(time.with_timezone(&Utc))?, timezone))
 }
 
 fn occurrence_date(value: &str, series_timezone: &str) -> Result<String> {
@@ -341,6 +347,7 @@ fn end_after(start: &(bool, String, String), duration: IcalDuration) -> Result<S
         return NaiveDate::parse_from_str(&start.1, "%Y-%m-%d")
             .map_err(|_| invalid())?
             .checked_add_signed(Duration::days(duration.days))
+            .filter(|date| date.year() <= 9999)
             .map(|date| date.to_string())
             .ok_or_else(invalid);
     }
@@ -360,9 +367,7 @@ fn end_after(start: &(bool, String, String), duration: IcalDuration) -> Result<S
         .ok_or_else(invalid)?
         .checked_add_signed(Duration::seconds(duration.seconds))
         .ok_or_else(invalid)?;
-    Ok(end
-        .with_timezone(&Utc)
-        .to_rfc3339_opts(SecondsFormat::Millis, true))
+    stored_instant(end.with_timezone(&Utc)).map_err(|_| invalid())
 }
 
 fn read_ical_date(
@@ -532,20 +537,23 @@ fn parse_event(
     let rule = get("RRULE").map(|field| field.2.trim().to_string());
     let recurrence_rule = match super::recurrence::normalize_rule(rule).and_then(|rule| {
         if let Some(rule) = &rule {
-            let zone = start.2.parse::<Tz>().unwrap();
+            let zone = start
+                .2
+                .parse::<Tz>()
+                .expect("read_ical_date gives a zone canonical_timezone accepted, or UTC");
             let tz: rrule::Tz = zone.into();
             let date = if start.0 {
                 super::recurrence::local_datetime(
                     zone,
                     NaiveDate::parse_from_str(&start.1, "%Y-%m-%d")
-                        .unwrap()
+                        .expect("read_ical_date writes all-day starts as %Y-%m-%d")
                         .and_hms_opt(0, 0, 0)
                         .unwrap(),
                 )?
                 .with_timezone(&tz)
             } else {
                 DateTime::parse_from_rfc3339(&start.1)
-                    .unwrap()
+                    .map_err(|_| Error::Invalid(format!("invalid start {:?}", start.1)))?
                     .with_timezone(&tz)
             };
             super::recurrence::validated_rfc_rule(rule, date)?;
@@ -644,12 +652,16 @@ fn parse_event(
                     return Err(Error::Invalid("RDATE has a different date type".into()));
                 }
                 let mut event = result[0].clone();
+                let unreadable = || Error::Invalid("the event's own dates can't be read".into());
                 let duration = if event.event.all_day {
-                    NaiveDate::parse_from_str(&event.event.end_value, "%Y-%m-%d").unwrap()
-                        - NaiveDate::parse_from_str(&event.event.start_value, "%Y-%m-%d").unwrap()
+                    let date = |value: &str| {
+                        NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| unreadable())
+                    };
+                    date(&event.event.end_value)? - date(&event.event.start_value)?
                 } else {
-                    DateTime::parse_from_rfc3339(&event.event.end_value).unwrap()
-                        - DateTime::parse_from_rfc3339(&event.event.start_value).unwrap()
+                    let instant =
+                        |value: &str| DateTime::parse_from_rfc3339(value).map_err(|_| unreadable());
+                    instant(&event.event.end_value)? - instant(&event.event.start_value)?
                 };
                 event.event.end_value = match period {
                     Some(end) if end.starts_with('P') || end.starts_with('+') => {
@@ -720,7 +732,7 @@ fn utc_offset(value: &str) -> Option<i32> {
 /// custom zones such as Outlook's "Customized Time Zone" or `tzone://Microsoft/Utc`. A fixed
 /// offset of whole hours maps to `UTC` or an `Etc/GMT±N` zone. `None` when nothing matches.
 fn vtimezone_zone(block: &[String]) -> Option<String> {
-    use chrono::{Datelike as _, Offset as _};
+    use chrono::Offset as _;
     struct Observance {
         start: NaiveDateTime,
         from: i32,
@@ -787,12 +799,24 @@ fn vtimezone_zone(block: &[String]) -> Option<String> {
             )
             .parse::<rrule::RRuleSet>()
             .ok()?;
-            let utc = |at: NaiveDateTime| at.and_utc().with_timezone(&rrule::Tz::UTC);
-            let generated = set
-                .after(utc(window(year - 1)))
-                .before(utc(window(year + 2)))
-                .all(64);
-            local_onsets.extend(generated.dates.iter().map(|date| date.naive_utc()));
+            // Walk the rule step by step with a bound: the library would walk every step from
+            // DTSTART to the window, which for a sub-daily rule from year 0 never ends. Real
+            // zones change offset a few times a year.
+            let (after, before) = (window(year - 1), window(year + 2));
+            let mut generated = Vec::new();
+            for (steps, date) in (&set).into_iter().enumerate() {
+                let local = date.naive_utc();
+                if local >= before || generated.len() >= 64 {
+                    break;
+                }
+                if steps >= 100_000 {
+                    return None;
+                }
+                if local > after {
+                    generated.push(local);
+                }
+            }
+            local_onsets.extend(generated);
         }
         onsets.extend(local_onsets.into_iter().map(|local| {
             (
@@ -2547,3 +2571,7 @@ mod compatibility_tests {
         assert_eq!(color("none"), None);
     }
 }
+
+#[cfg(test)]
+#[path = "ical_hostile_tests.rs"]
+mod hostile_tests;

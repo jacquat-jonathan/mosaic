@@ -55,8 +55,12 @@ Links you click open in your browser.
 - **Plan:** an independent epic-swimlane Board and month/week/day Calendar. Drag planner cards between
   New, Blocked, In progress, In QA and Done, or see them as bars on a timeline with their dependencies;
   open an epic as a canvas of live task cards; schedule multiple work sessions, create recurring local
-  events, import/export `.ics`, and add read-only iCalendar overlays. Existing Markdown checkboxes stay
-  separate from planner tasks.
+  events (change or delete one occurrence, that one and the following ones, or the entire series),
+  import/export `.ics`, and add read-only iCalendar overlays. Existing Markdown checkboxes stay
+  separate from planner tasks. Each Board column can have a work-in-progress limit, shared by
+  everyone who opens the vault: its header shows `3 / 5`, and says **Full** or **Over limit**
+  (moving a card in is never blocked). Both work without a mouse: see
+  [Calendar and Board from the keyboard](#calendar-and-board-from-the-keyboard).
 - **AI workspace:** automatically saved chats per vault, model choices and attachments; manual,
   scheduled or note-created-event workflows with a guided setup, per-workflow models, allowed
   folders, pause controls, safe event chains and run details. Run a workflow on a note, selected text
@@ -78,6 +82,52 @@ Links you click open in your browser.
   tab lists what agents changed, with Undo.
 - **Safe editing:** deletes go to the macOS Trash; renames update links everywhere. When a file
   changes on disk while you're editing it, Mosaic asks you what to do instead of overwriting.
+
+### Calendar and Board from the keyboard
+
+Tab stops once on the Calendar's grid and once per Board column; the arrow keys move inside. Every
+keyboard move is announced to screen readers. The same tables are in **Settings › Shortcuts**
+(**Help › Keyboard Shortcuts**), where the ⌘ shortcuts of commands can also be changed.
+
+In the Calendar, with the focus in the grid:
+
+| Key | What it does |
+| --- | --- |
+| ← → ↑ ↓ | Move between days and hours; ↑ from the first hour reaches the all-day row |
+| Home / End | First or last hour of the day; Monday or Friday in Month view |
+| Page Up / Page Down | Four hours earlier or later; the previous or next month in Month view |
+| T | Go to today |
+| ↵ or N | New event at the focused hour. In Month view ↵ opens the day and N starts an event on it |
+| ⇧↑ / ⇧↓ | Stretch the selection before ↵, to set how long the event lasts |
+| Tab | Go from the focused day to its events and work sessions |
+
+On a focused event or work session:
+
+| Key | What it does |
+| --- | --- |
+| ⌥← / ⌥→ | Move it a day earlier or later |
+| ⌥↑ / ⌥↓ | Move it 15 minutes earlier or later; a week in Month view |
+| ⇧⌥↑ / ⇧⌥↓ | End it 15 minutes earlier or later (Week and Day view) |
+| ↵ | Open it |
+| ⌫ or Delete | Delete it, after asking |
+| Esc | Go back to its day or hour |
+
+One day of a repeating event moves alone, as when it is dragged. Subscribed calendars are read-only:
+their events can be focused and opened, and Mosaic says why they don't move.
+
+On the Board, with the focus on a card:
+
+| Key | What it does |
+| --- | --- |
+| ↑ ↓ | Previous or next card of the column, then of the epic above or below |
+| ← → | Nearest card of the column to the left or right |
+| Home / End | First or last card of the column |
+| ↵ or Space | Open the card |
+| ⌥↑ / ⌥↓ | Move the card up or down in its column |
+| ⌥← / ⌥→ | Move the card to the previous or next status |
+| ⇧⌥↑ / ⇧⌥↓ | Move the card to the epic above or below |
+| S | **Schedule…**: pick a day and time for a work session, as dragging the card into the Calendar does. Also in the card's menu, and on a task in the Calendar's **Open tasks** |
+| ⇧F10 | Open the card's menu |
 
 ## Install on a Mac
 
@@ -259,7 +309,8 @@ The server's tools (a test checks this list against the server):
   `move_planner_task`, `complete_planner_task`, `reopen_planner_task`, `archive_planner_task`,
   `restore_planner_task`, `trash_planner_task`, `set_planner_task_reminder`,
   `clear_planner_task_reminder`, `add_planner_task_dependency`, `remove_planner_task_dependency`
-  (one task waits on another), `export_planner` (the backup as JSON or CSV, returned in pages).
+  (one task waits on another), `set_planner_column_limit` (a Board column's work-in-progress limit;
+  `get_planner_summary` lists each column's cards and limit), `export_planner` (the backup as JSON or CSV, returned in pages).
 - To-do list (the person's list of what to do next, revision-safe): `list_planner_todos`,
   `add_planner_todo` (text or a Board task, optionally with a reminder), `update_planner_todo`,
   `complete_planner_todo`, `reopen_planner_todo`, `remove_planner_todo`, `move_planner_todo`,
@@ -267,7 +318,8 @@ The server's tools (a test checks this list against the server):
 - Calendar (revision-safe planner events and work sessions): `get_planner_calendar` (a range of days
   with recurrences expanded, work sessions and due Board tasks), `list_planner_events`,
   `create_planner_event`, `update_planner_event`, `archive_planner_event`, `restore_planner_event`,
-  `trash_planner_event`, `cancel_planner_event_occurrence`, `replace_planner_event_occurrence`,
+  `trash_planner_event`, `cancel_planner_event_occurrence`, `replace_planner_event_occurrence`
+  (one occurrence of a recurring event, or that one and every later one),
   `list_planner_work_sessions`, `create_planner_work_session`, `update_planner_work_session`,
   `cancel_planner_work_session`, `preview_ical_import`, `import_ical`, `export_ical` (returns the
   iCalendar text).
@@ -293,9 +345,9 @@ A test keeps them in step with the app's own list of tools that only read.
   `read_files` reads several files in one call, and `search` pages with `offset`.
 - *A connection can offer fewer tools.* A client loads the description of every tool it is offered
   into each session. `mosaic mcp --tools notes,planner` offers only those groups: `notes` (files,
-  links, history: 53 tools, about 35 KB of descriptions), `planner` (Board and to-dos: 34 tools,
-  31 KB), `calendar` (events, iCal, subscriptions: 23 tools, 24 KB) and `workflows` (8 tools, 5 KB),
-  against 115 tools and 93 KB for everything. The switches under **AI › Connections** add the flag
+  links, history: 53 tools, about 35 KB of descriptions), `planner` (Board and to-dos: 35 tools,
+  31 KB), `calendar` (events, iCal, subscriptions: 23 tools, 25 KB) and `workflows` (8 tools, 5 KB),
+  against 116 tools and 95 KB for everything. The switches under **AI › Connections** add the flag
   to the Claude Code command and to Claude Desktop's entry for you. `vault_guide` is always offered.
 
 Each agent in `Agents/` is also an MCP prompt (`/mosaic:<name>` in Claude Code), and notes are MCP
@@ -329,6 +381,7 @@ mosaic template render Meetings/Retro.md  # preview without creating a file
 mosaic note create Meetings/Retro.md      # create using its default; --template <path> or --blank to override
 mosaic board                              # the Board's open tasks by column; `board add "Write report" --due 2026-12-24`
 mosaic board done 1a2b3c4d                # ids can be shortened to their start; also: show, move, reopen, epics
+mosaic board limit in-progress 5          # a column's work-in-progress limit (`none` removes it); `mosaic board` shows `2/5`
 mosaic todo add Call the bank             # the to-do list; also: done, reopen, remove
 mosaic calendar                           # this week's events, scheduled work and due dates
 mosaic calendar add Dentist --start "2026-12-21 09:00"   # a date alone is an all-day event; `calendar export -o events.ics`

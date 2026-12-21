@@ -47,6 +47,7 @@ export type CreatePlannerWorkSession = B.CreateWorkSession;
 export type UpdatePlannerWorkSession = B.UpdateWorkSession;
 export type PlannerEvent = B.PlannerEvent;
 export type CreatePlannerEvent = B.CreateEvent;
+export type OccurrenceScope = B.OccurrenceScope;
 export type UpdatePlannerEvent = B.UpdateEvent;
 export type EventOccurrence = B.EventOccurrence;
 export type CalendarWorkSession = B.CalendarWorkSession;

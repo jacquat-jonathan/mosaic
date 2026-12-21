@@ -9,6 +9,11 @@ use mosaic_core::{Error, Vault, Workspace};
 use serde_json::{Value, json};
 
 /// Calls a command the way the app's Tauri command of that name does.
+/// Whether an occurrence command covers that occurrence and every later one.
+fn following(args: &Value) -> bool {
+    args["scope"] == "following"
+}
+
 fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
     let s = |k: &str| a[k].as_str().map(str::to_string);
     let path = || s("path").unwrap_or_default();
@@ -55,6 +60,11 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             ws.planner
                 .restore_task(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
         ),
+        "planner_board_columns" => json!(ws.planner.board_columns()?),
+        "planner_set_column_limit" => json!(ws.planner.set_column_limit(
+            serde_json::from_value(a["status"].clone()).unwrap(),
+            serde_json::from_value(a["limit"].clone()).unwrap()
+        )?),
         "planner_epics" => json!(ws.planner.epics(
             a["includeArchived"].as_bool().unwrap_or(false),
             a["includeTrashed"].as_bool().unwrap_or(false)
@@ -147,11 +157,27 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             ws.planner
                 .trash_event(&s("id").unwrap(), a["expectedRevision"].as_i64().unwrap())?
         ),
+        // As the app's commands: `scope` is "following" for that occurrence and every later one.
+        "planner_cancel_event_occurrence" if following(a) => {
+            json!(ws.planner.cancel_event_following(
+                &s("seriesId").unwrap(),
+                a["expectedRevision"].as_i64().unwrap(),
+                &s("occurrenceKey").unwrap()
+            )?)
+        }
         "planner_cancel_event_occurrence" => json!(ws.planner.cancel_event_occurrence(
             &s("seriesId").unwrap(),
             a["expectedRevision"].as_i64().unwrap(),
             &s("occurrenceKey").unwrap()
         )?),
+        "planner_replace_event_occurrence" if following(a) => {
+            json!(ws.planner.replace_event_following(
+                &s("seriesId").unwrap(),
+                a["expectedRevision"].as_i64().unwrap(),
+                &s("occurrenceKey").unwrap(),
+                serde_json::from_value(a["input"].clone()).unwrap()
+            )?)
+        }
         "planner_replace_event_occurrence" => json!(ws.planner.replace_event_occurrence(
             &s("seriesId").unwrap(),
             a["expectedRevision"].as_i64().unwrap(),

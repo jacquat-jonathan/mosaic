@@ -10,17 +10,19 @@
 use super::scheduler::{Asked, Scheduler, first_pass_done};
 use super::views::{
     SyncAccountRemoved, SyncAccountView, SyncCalendarView, SyncConflictView, SyncEventView,
-    SyncGoogleClient, SyncOverview, kinds,
+    SyncGoogleClient, SyncMicrosoftClient, SyncOverview, kinds,
 };
 use crate::CmdResult;
 use chrono::Utc;
 use mosaic_core::Error;
 use mosaic_core::calendar_subscriptions::SecretStore;
 use mosaic_core::calendar_sync::net::Network;
-use mosaic_core::calendar_sync::oauth::{Cancel, OAuthClient, Secret, SignInError, TokenCache};
+use mosaic_core::calendar_sync::oauth::{
+    Cancel, OAuthClient, PendingSignIn, Secret, SignInError, TokenCache,
+};
 use mosaic_core::calendar_sync::{
     AskedBy, NoSecret, SyncEngine, SyncMode, SyncOutcome, SyncProvider, SyncReport, caldav, engine,
-    google,
+    google, microsoft,
 };
 use mosaic_core::planner::{
     CreateEvent, EventSyncInfo, PlannerEvent, PlannerService, SyncAccount, SyncAccountStatus,
@@ -35,6 +37,9 @@ pub(crate) const BUSY: &str = "this account is syncing right now; try again in a
 /// The sentence for a second sign-in while one waits for the browser.
 pub(crate) const SIGN_IN_WAITING: &str =
     "a sign-in is already waiting in the browser; finish it or cancel it first";
+/// The sentence for signing in again, in the browser, an account that signs in with a password
+/// or is of a kind this Mosaic doesn't know.
+pub(crate) const NOT_IN_THE_BROWSER: &str = "this account doesn't sign in in the browser";
 pub(crate) const BROWSER_FAILED: &str = "Mosaic couldn't open your browser for the sign-in";
 /// Shown after removing a Google account when Google didn't confirm that the sign-in ended.
 pub(crate) const ACCESS_NOT_CONFIRMED: &str = "The account was removed from Mosaic, but Google didn't confirm that Mosaic's access ended. You can remove Mosaic's access in your Google account, under Security, in the list of third-party apps with access.";
@@ -43,6 +48,7 @@ pub(crate) const STOPPED: &str =
     "the last sync of this account stopped unexpectedly; Mosaic tries again by itself";
 const UNKNOWN_KIND: &str = "this version of Mosaic can't sync that kind of calendar account";
 const CLIENT_IN_USE: &str = "a Google account in this vault signs in with this OAuth client; remove that account first, or replace the client instead";
+const MICROSOFT_CLIENT_IN_USE: &str = "an Outlook account in this vault signs in with this app registration; remove that account first, or replace the registration instead";
 
 /// Runs a future to its end on the calling thread, which must not be one of the async
 /// runtime's own (commands call this inside `spawn_blocking`, passes on a thread of their own).
@@ -60,11 +66,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Where the id of the owner's Google OAuth client is kept. The id is not a secret (its secret
-/// is in the Keychain); it is the app's to remember, not a vault's.
+/// Where the id of the owner's Google OAuth client, and the client id and tenant of their
+/// Microsoft app registration, are kept. None of them is a secret (a Google client's secret is in
+/// the Keychain; a Microsoft registration has none); they are the app's to remember, not a
+/// vault's.
 pub(crate) trait ClientIds: Send + Sync {
     fn google(&self) -> Option<String>;
     fn set_google(&self, id: Option<&str>) -> CmdResult<()>;
+    /// The client id and the tenant.
+    fn microsoft(&self) -> Option<(String, String)>;
+    fn set_microsoft(&self, client: Option<(&str, &str)>) -> CmdResult<()>;
 }
 
 /// Opens an address in the system browser. The address of a sign-in goes here and nowhere else.
@@ -73,12 +84,13 @@ pub(crate) trait Browser {
     fn open(&self, address: &str) -> bool;
 }
 
-/// What reaching calendar services needs: the Keychain, the network, Google's addresses and
-/// this process's access tokens.
+/// What reaching calendar services needs: the Keychain, the network, Google's and Microsoft's
+/// addresses and this process's access tokens.
 pub(crate) struct Backend<S> {
     pub secrets: S,
     pub network: Network,
     pub google: google::Service,
+    pub microsoft: microsoft::Service,
     pub tokens: Arc<TokenCache>,
     pub client_ids: Box<dyn ClientIds>,
 }
@@ -99,6 +111,32 @@ impl<S: SecretStore> Backend<S> {
             .google()
             .filter(|id| !id.trim().is_empty())
             .ok_or_else(|| SignInError::MissingClient.into())
+    }
+
+    fn microsoft(&self) -> microsoft::Microsoft<'_, S> {
+        microsoft::Microsoft::with(
+            self.microsoft.clone(),
+            self.network.clone(),
+            &self.secrets,
+            self.tokens.clone(),
+        )
+    }
+
+    /// The registration a sign-in starts with: the one in the app's settings.
+    fn microsoft_client_id(&self) -> CmdResult<(String, String)> {
+        self.client_ids
+            .microsoft()
+            .filter(|(id, tenant)| !id.trim().is_empty() && !tenant.trim().is_empty())
+            .ok_or_else(|| invalid(microsoft::CLIENT_MISSING))
+    }
+
+    pub(crate) fn microsoft_client(&self) -> SyncMicrosoftClient {
+        let saved = self.client_ids.microsoft();
+        SyncMicrosoftClient {
+            ready: self.microsoft_client_id().is_ok(),
+            client_id: saved.as_ref().map(|(id, _)| id.clone()),
+            tenant: saved.map(|(_, tenant)| tenant),
+        }
     }
 
     pub(crate) fn google_client(&self) -> SyncGoogleClient {
@@ -286,6 +324,7 @@ pub(crate) fn overview<S: SecretStore>(
         vault_copy: !accounts.is_empty() && planner.sync_vault_is_copy()?,
         vault_copy_message: VAULT_COPY.to_string(),
         google_client: backend.google_client(),
+        microsoft_client: backend.microsoft_client(),
         open_conflicts: u32::try_from(planner.sync_conflicts(false)?.len()).unwrap_or(u32::MAX),
         signing_in: shared.signing_in(),
         accounts,
@@ -351,6 +390,12 @@ fn run<S: SecretStore>(
             run,
         ),
         google::PROVIDER => run_opened(planner, backend.google().open(account)?, &account.id, run),
+        microsoft::PROVIDER => run_opened(
+            planner,
+            backend.microsoft().open(account)?,
+            &account.id,
+            run,
+        ),
         _ => Err(invalid(UNKNOWN_KIND)),
     }
 }
@@ -663,6 +708,46 @@ pub(crate) fn forget_google_client<S: SecretStore>(
     Ok(backend.google_client())
 }
 
+/// Keeps the owner's Microsoft app registration: its client id (a GUID) and the tenant to sign in
+/// through. Neither is a secret, and nothing goes to the Keychain.
+pub(crate) fn save_microsoft_client<S: SecretStore>(
+    backend: &Backend<S>,
+    client_id: &str,
+    tenant: &str,
+) -> CmdResult<SyncMicrosoftClient> {
+    let id = microsoft::client_id(client_id).ok_or_else(|| {
+        invalid(if client_id.trim().is_empty() {
+            microsoft::CLIENT_MISSING
+        } else {
+            microsoft::CLIENT_ID_INVALID
+        })
+    })?;
+    let tenant = microsoft::tenant(tenant).ok_or_else(|| invalid(microsoft::TENANT_INVALID))?;
+    backend.client_ids.set_microsoft(Some((&id, &tenant)))?;
+    Ok(backend.microsoft_client())
+}
+
+/// Forgets the owner's Microsoft app registration. Refused while an account of the open vault
+/// signs in with that client id: signing it in again would need it.
+pub(crate) fn forget_microsoft_client<S: SecretStore>(
+    planner: Option<&PlannerService>,
+    backend: &Backend<S>,
+) -> CmdResult<SyncMicrosoftClient> {
+    let Some((id, _)) = backend.client_ids.microsoft() else {
+        return Ok(backend.microsoft_client());
+    };
+    if let Some(planner) = planner {
+        let in_use = planner.sync_accounts()?.iter().any(|account| {
+            microsoft::MicrosoftConfig::of(account).is_ok_and(|config| config.client_id == id)
+        });
+        if in_use {
+            return Err(invalid(MICROSOFT_CLIENT_IN_USE));
+        }
+    }
+    backend.client_ids.set_microsoft(None)?;
+    Ok(backend.microsoft_client())
+}
+
 /// Clears the waiting sign-in when the wait ends, however it ends.
 struct Waiting<'a>(&'a SyncShared);
 
@@ -672,25 +757,21 @@ impl Drop for Waiting<'_> {
     }
 }
 
-/// Starts a sign-in, opens the browser for it and hands it to `then`, which waits for the
-/// browser. One at a time; [`SyncShared::cancel_sign_in`] ends the wait.
-fn signed_in<S: SecretStore, T>(
-    backend: &Backend<S>,
+/// Starts a sign-in with `begin`, opens the browser for it and hands it to `then`, which waits
+/// for the browser. One at a time, whichever service it is for; [`SyncShared::cancel_sign_in`]
+/// ends the wait.
+fn signed_in<T>(
     shared: &SyncShared,
     browser: &dyn Browser,
-    client_id: &str,
-    then: impl FnOnce(
-        &google::Google<'_, S>,
-        mosaic_core::calendar_sync::oauth::PendingSignIn,
-    ) -> CmdResult<T>,
+    begin: impl FnOnce() -> CmdResult<PendingSignIn>,
+    then: impl FnOnce(PendingSignIn) -> CmdResult<T>,
 ) -> CmdResult<T> {
-    let google = backend.google();
     let sign_in = {
         let mut waiting = lock(&shared.sign_in);
         if waiting.is_some() {
             return Err(invalid(SIGN_IN_WAITING));
         }
-        let sign_in = google.begin_sign_in(client_id)?;
+        let sign_in = begin()?;
         *waiting = Some(sign_in.canceller());
         sign_in
     };
@@ -699,7 +780,7 @@ fn signed_in<S: SecretStore, T>(
         sign_in.canceller().cancel();
         return Err(invalid(BROWSER_FAILED));
     }
-    then(&google, sign_in)
+    then(sign_in)
 }
 
 /// Connects a Google account: opens the browser, waits for the person to agree there (five
@@ -724,9 +805,13 @@ pub(crate) fn sign_in_google<S: SecretStore>(
         request.name = address;
     }
     let client_id = backend.google_client_id()?;
-    let (account, _) = signed_in(backend, shared, browser, &client_id, |google, sign_in| {
-        wait(google.connect(planner, sign_in, request))
-    })?;
+    let google = backend.google();
+    let (account, _) = signed_in(
+        shared,
+        browser,
+        || google.begin_sign_in(&client_id),
+        |sign_in| wait(google.connect(planner, sign_in, request)),
+    )?;
     view(
         planner,
         backend,
@@ -736,8 +821,41 @@ pub(crate) fn sign_in_google<S: SecretStore>(
     )
 }
 
-/// Signs a Google account in again, keeping its calendars and events. Another Google account
-/// is refused by the core, and nothing changes then.
+/// Connects an Outlook account: opens the browser, waits for the person to sign in there (five
+/// minutes at most, or until cancelled), and stores the account with its calendars switched off.
+pub(crate) fn sign_in_microsoft<S: SecretStore>(
+    planner: &PlannerService,
+    backend: &Backend<S>,
+    shared: &SyncShared,
+    browser: &dyn Browser,
+    request: microsoft::ConnectRequest,
+) -> CmdResult<SyncAccountView> {
+    if planner.sync_vault_is_copy()? {
+        return Err(invalid(VAULT_COPY));
+    }
+    let mut request = request;
+    if request.name.trim().is_empty() {
+        request.name = "Outlook".into();
+    }
+    let (client_id, tenant) = backend.microsoft_client_id()?;
+    let microsoft = backend.microsoft();
+    let (account, _) = signed_in(
+        shared,
+        browser,
+        || microsoft.begin_sign_in(&client_id, &tenant),
+        |sign_in| wait(microsoft.connect(planner, sign_in, request)),
+    )?;
+    view(
+        planner,
+        backend,
+        shared,
+        account,
+        &unsendable_counts(planner),
+    )
+}
+
+/// Signs an account that signs in in the browser in again, keeping its calendars and events.
+/// Another person's account is refused by the core, and nothing changes then.
 pub(crate) fn reauthorize<S: SecretStore>(
     planner: &PlannerService,
     backend: &Backend<S>,
@@ -746,18 +864,56 @@ pub(crate) fn reauthorize<S: SecretStore>(
     account_id: &str,
 ) -> CmdResult<SyncAccountView> {
     let account = account(planner, account_id)?;
-    let config = google::GoogleConfig::of(&account)?;
+    // Which service, and the registration to sign in with. Google: the client in the app's
+    // settings (the newest); else the one the account signed in with. Microsoft: the account's
+    // own registration, with the tenant in the settings only when they hold that same
+    // registration; another one may be for another tenant, where this account can't sign in.
+    enum Service {
+        Google(String),
+        Microsoft(String, String),
+    }
+    let service = match account.provider.as_str() {
+        microsoft::PROVIDER => {
+            let config = microsoft::MicrosoftConfig::of(&account)?;
+            let (id, tenant) = backend
+                .microsoft_client_id()
+                .ok()
+                .filter(|(id, _)| id.eq_ignore_ascii_case(&config.client_id))
+                .unwrap_or((config.client_id, config.tenant));
+            Service::Microsoft(id, tenant)
+        }
+        google::PROVIDER => {
+            let config = google::GoogleConfig::of(&account)?;
+            Service::Google(backend.google_client_id().unwrap_or(config.client_id))
+        }
+        _ => return Err(invalid(NOT_IN_THE_BROWSER)),
+    };
     if planner.sync_vault_is_copy()? {
         return Err(invalid(VAULT_COPY));
     }
-    // The client in the app's settings (the newest); else the one the account signed in with.
-    let client_id = backend.google_client_id().unwrap_or(config.client_id);
     let Some(held) = shared.hold(account_id) else {
         return Err(invalid(BUSY));
     };
-    let done = signed_in(backend, shared, browser, &client_id, |google, sign_in| {
-        wait(google.reauthorize(planner, sign_in, account_id))
-    });
+    let done = match service {
+        Service::Google(client_id) => {
+            let google = backend.google();
+            signed_in(
+                shared,
+                browser,
+                || google.begin_sign_in(&client_id),
+                |sign_in| wait(google.reauthorize(planner, sign_in, account_id)),
+            )
+        }
+        Service::Microsoft(client_id, tenant) => {
+            let microsoft = backend.microsoft();
+            signed_in(
+                shared,
+                browser,
+                || microsoft.begin_sign_in(&client_id, &tenant),
+                |sign_in| wait(microsoft.reauthorize(planner, sign_in, account_id)),
+            )
+        }
+    };
     drop(held);
     let account = done?;
     lock(&shared.errors).remove(account_id);
@@ -857,6 +1013,10 @@ pub(crate) fn remove_account<S: SecretStore>(
             trash_events,
         ))
         .map(|confirmed| (!confirmed).then(|| ACCESS_NOT_CONFIRMED.to_string())),
+        microsoft::PROVIDER => backend
+            .microsoft()
+            .remove_account(planner, account_id, trash_events)
+            .map(|notice| Some(notice.to_string())),
         _ => engine::remove_account(planner, &backend.secrets, account_id, trash_events)
             .map(|()| None),
     };

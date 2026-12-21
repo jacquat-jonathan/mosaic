@@ -10,6 +10,8 @@ mod codec;
 mod compatibility;
 mod fixtures;
 mod google;
+mod microsoft;
+mod microsoft_codec;
 mod oauth;
 mod property;
 mod safety;

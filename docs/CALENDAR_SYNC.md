@@ -2,7 +2,7 @@
 
 Two-way sync between Mosaic's calendar and calendar accounts. This document describes what is
 built in `crates/mosaic-core` (the engine, the provider interface, the CalDAV provider, signing
-in with OAuth, the Google account type and the storage) and the rules it follows, and what
+in with OAuth, the Google and Outlook account types and the storage) and the rules it follows, and what
 the app builds on it: its commands, when it runs passes, and Settings › Calendar accounts (see
 [The app](#the-app)). The owner's guide is [Connect a calendar](CONNECT_A_CALENDAR.md).
 
@@ -10,7 +10,7 @@ the app builds on it: its commands, when it runs passes, and Settings › Calend
 sign-in service that run inside the test process. Before trusting it with a calendar that
 matters, follow [First run against a real account](#first-run-against-a-real-account). For
 Google, read [Google: what is assumed and not verified](#google-what-is-assumed-and-not-verified)
-first.
+first; for Outlook, [Outlook: what is assumed and not verified](#outlook-what-is-assumed-and-not-verified).
 
 | Part | Where |
 | --- | --- |
@@ -21,10 +21,12 @@ first.
 | Network rules, exact origins | `calendar_sync/net.rs` |
 | OAuth: the sign-in, the loopback listener, tokens, the bearer | `calendar_sync/oauth/` |
 | Google: its addresses, its dialect, connect, sign in again, remove | `calendar_sync/google.rs` |
+| Outlook: Graph's JSON, time zones, requests, cursor, reading, writing, connect, sign in again, remove | `calendar_sync/microsoft/` |
 | iCalendar items: reading, and rewriting without loss | `calendar_sync/ics.rs` |
 | Time zone definitions for items Mosaic writes | `calendar_sync/vtimezone.rs` |
 | Tables, reconciliation, the outbound queue | `planner/sync_store.rs`, `planner/sync_apply.rs` |
 | The in-process CalDAV server and sign-in service for tests | `calendar_sync/testing.rs` (tests, and the `test-support` feature) |
+| The in-process Microsoft sign-in service and Graph for tests | `calendar_sync/fake_graph.rs` (likewise) |
 | Tests | `calendar_sync/tests/` |
 | The app: commands, the Keychain, the browser, threads | `src-tauri/src/calendar_sync.rs` |
 | The app: when a pass runs | `src-tauri/src/calendar_sync/scheduler.rs` |
@@ -514,32 +516,11 @@ pub trait SyncProvider: Sync {
   the zone floating and all-day times are read in, fixed at connection so an item reads the
   same on every pass) and `own_addresses`. The rest is the provider's.
 
-### Notes for a Microsoft Graph provider (later)
+### Outlook fits it too
 
-Graph has no iCalendar and no ETag listing, and still fits:
-
-| Interface | Graph |
-| --- | --- |
-| calendar `remote_id` | calendar id |
-| item `remote_id` | the series master's event id |
-| `version` | `changeKey` (sent as `If-Match`) |
-| `payload` | the event JSON as Graph returned it, with its exceptions |
-| cursor | the `deltaLink` of `calendarView/delta` or `events/delta` |
-| `CursorInvalid` | 410 `syncStateNotFound` |
-| `decode` / `encode` | JSON to and from `SeriesState`; `encode` produces a PATCH body with only the changed fields |
-| `create` | POST with a `transactionId` derived from the UID, so a repeated create doesn't duplicate; return the new id |
-
-Points to settle there: Graph models exceptions as separate events (`seriesMasterId`), so the
-provider has to assemble a series before `decode` and split a change into several requests in
-`update`; the read-only rules map to `isOrganizer` and `attendees`; time zones are Windows
-names. None of this needs the engine to change. If `payload` as a string turns out too narrow,
-it can hold any provider-defined JSON.
-
-Signing in is already there for it: [Signing in with OAuth](#signing-in-with-oauth) is not
-tied to Google or to CalDAV. Microsoft's settings would be an `OAuthConfig` with a tenant in
-the two endpoint paths, `ClientSecret::Never` (a public client; then none is sent), no revoke
-endpoint, `offline_access` among the scopes, and its own exact origins. Its refresh tokens are
-replaced at every renewal, which `OAuthBearer` handles.
+Graph has no iCalendar and no ETag listing, and the interface needed no change for it beyond the
+seams named above: see [Outlook / Microsoft 365](#outlook--microsoft-365), and
+[The mapping](#the-mapping) for what each part of the interface is there.
 
 ## The CalDAV provider
 
@@ -1109,6 +1090,328 @@ calendar, and these on top:
    in again. Sign in with a **second** Google account: it must be refused. Sign in with the
    right one: your calendars and events must be as before.
 
+## Outlook / Microsoft 365
+
+Outlook.com and Microsoft 365 calendars, through Microsoft Graph v1.0 (`calendar_sync/microsoft/`).
+The provider is stored as `microsoft`; the app calls it "Outlook / Microsoft 365".
+
+**Nothing of it has met a real Microsoft account.** Every test talks to a fake Microsoft sign-in
+service and a fake Graph that run inside the test process (`calendar_sync/fake_graph.rs`).
+What Mosaic assumes about Microsoft is listed in
+[Outlook: what is assumed and not verified](#outlook-what-is-assumed-and-not-verified). Because
+of that, **every Outlook calendar starts read-only in Mosaic** (see
+[The first-run gate](#the-first-run-gate)).
+
+### The choice: Graph, with an app registration of the owner's own
+
+Outlook has no CalDAV, so the provider speaks Graph's JSON. Signing in is
+[OAuth](#signing-in-with-oauth) with a **public client**: there is no client secret, nothing of
+the client is in the Keychain, and the repository holds **no Microsoft client id**. The owner
+registers an app of their own in Microsoft Entra and enters its Application (client) ID in
+Settings, with the tenant to sign in to:
+
+| Tenant | Who can sign in |
+| --- | --- |
+| `common` | work, school and personal accounts |
+| `organizations` | work or school accounts |
+| `consumers` | personal accounts |
+| a tenant ID (GUID) or a domain | one organisation only ("One organisation" in the app) |
+
+Anything else is refused before an address is built (`microsoft::tenant`; a domain is labels of
+`[a-z0-9-]` with at least one dot). The client id must be a GUID (`microsoft::client_id`). Both
+are kept in the app's settings (`calendar_sync_microsoft_client_id`,
+`calendar_sync_microsoft_tenant`) and in each account's settings JSON; neither is a secret.
+
+### What the owner sets up in Microsoft Entra
+
+Written without access to the portal; the names may differ. The owner's guide has the same
+steps: [Connect a calendar › Outlook](CONNECT_A_CALENDAR.md#outlook-and-microsoft-365).
+
+1. At entra.microsoft.com: App registrations › New registration. Supported account types: any
+   organizational directory and personal Microsoft accounts (tenant `common`), or this
+   organizational directory only (then "One organisation" in Mosaic, with the Directory
+   (tenant) ID).
+2. Authentication › Add a platform › **Mobile and desktop applications** › custom redirect URI
+   `http://127.0.0.1`. If the portal refuses it, add it in the Manifest. If a sign-in later
+   says that a client secret is required, turn on "Allow public client flows". **Create no
+   client secret.**
+3. API permissions › Microsoft Graph › Delegated: `Calendars.ReadWrite`, `User.Read`,
+   `offline_access`.
+4. Copy the Application (client) ID into Mosaic, and for one organisation the tenant ID too.
+
+**At work**, two things may need an administrator: registering an app at all (often switched
+off for users, A21), and agreeing to the permissions (admin consent, A20). Microsoft most likely
+shows its own "Need admin approval" page and doesn't come back to Mosaic, so the wait for the
+browser says so beforehand and ends with Cancel or after five minutes. When Microsoft does come
+back with one of the codes below, its sentence is shown at once.
+
+### Connecting, signing in again, removing
+
+`Microsoft::begin_sign_in(client_id, tenant)` builds the sign-in at
+`https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize` with PKCE, `prompt=select_account`
+and the scopes `offline_access https://graph.microsoft.com/Calendars.ReadWrite
+https://graph.microsoft.com/User.Read` (the last two must be granted). The host opens it in the
+browser; the address is never sent to the webview or logged. `connect` then:
+
+1. waits for the browser and exchanges the code at `/token` (no secret is sent);
+2. checks the granted scopes and that a refresh token came;
+3. asks `GET /v1.0/me?$select=id,mail,userPrincipalName`;
+4. stores `MicrosoftConfig { user_id, address, tenant, client_id, default_timezone,
+   own_addresses }` (the address is `mail`, else the user principal name; both are own
+   addresses);
+5. puts the refresh token in the Keychain under `calsync-<account id>`, and in the account's
+   token slot;
+6. lists the calendars, all switched off.
+
+If anything after the sign-in fails, the account and its Keychain entry are removed again and
+the tokens dropped: nothing is left behind.
+
+**Signing in again** (`reauthorize`) uses the registration the account was connected with: with
+the tenant in Settings when Settings holds that same registration, else with the account's own
+tenant. Another registration in Settings is not used, since it may be for a tenant this account
+can't sign in to (AADSTS50020). `/me` is asked before anything is stored: the same
+`id` writes the Keychain entry, then replaces the slot, and the account is `active` with
+everything else as it was; another `id` is refused with "That is a different Microsoft account"
+and the new tokens are dropped. A `/me` or Keychain failure leaves the account, its stored
+sign-in and its slot as they were.
+
+**Every renewal returns a new refresh token** (A5). It is written to the Keychain before it is
+used; when the Keychain refuses, the token slot keeps it, the pass stops with `Keychain`, and
+later renewals and passes use it and retry the write. One renewal at a time runs per account and
+process, however many requests wait for it.
+
+**A sign-in missing from the Keychain** (another Mac, a restored copy) puts the account in
+`needs_credentials` with `google::SIGN_IN_MISSING`'s sentence, without a request; Reconnect
+signs in again.
+
+**Removing** an account deletes its rows and its Keychain entry and forgets its token slot. It
+sends nothing: Microsoft has no way for an app to end its own access (A26). The app always says
+so: "Mosaic forgot its sign-in. Microsoft has no way for an app to end its own access; to remove
+it, use your Microsoft account's privacy page (personal accounts) or My Apps (work or school)".
+The owner's guide names the pages (most likely `account.live.com/consent/Manage` for personal
+accounts and `myapps.microsoft.com` for work or school; not verified); the app doesn't.
+The registration stays in Settings until the owner forgets it, which is refused while an
+Outlook account of the vault uses it.
+
+### Where an Outlook account's requests go
+
+Two exact origins, nothing else, as for Google: `https://graph.microsoft.com` for Graph, and
+`https://login.microsoftonline.com` for the token endpoint (the browser opens `/authorize`).
+`GraphTransport` adds:
+
+- every Graph address starts with `/v1.0/`;
+- a paging or delta link from an answer (`@odata.nextLink`, `@odata.deltaLink`) and a stored
+  cursor are followed only when they are on Graph's origin under `/v1.0/`; anything else fails
+  the calendar and is not requested;
+- HTTPS only, public addresses only (the [Network](#network) rules), no redirects;
+- every request sends `Prefer: IdType="ImmutableId"`, `outlook.timezone="UTC"` and
+  `outlook.body-content-type="text"`;
+- answers over 10 MB are refused; a stored item over 2 MB reads as `unreadable`, a series of
+  more than 20 000 instances as `unsupported_recurrence`; a cursor keeps its occurrence map up
+  to 4 MB.
+
+### How Microsoft's refusals are read
+
+Sign-in refusals carry a number (`AADSTS<n>`), which is part of the sentence because an
+administrator needs it (A3):
+
+| Code(s) | Sentence | On a renewal |
+| --- | --- | --- |
+| 65001, 90094, 90095 | "Your organisation's administrator has to approve this app before you can sign in (AADSTSn). Ask them to grant admin consent for your app registration." | `Setup(access_not_granted)` |
+| 65004 | access was refused in the browser | |
+| 50194 | the registration is for one organisation only: choose "One organisation" | |
+| 700016 | Microsoft doesn't know this client id in that tenant | `Setup(client_refused)` |
+| 50020 | this account can't sign in with this registration | |
+| 7000218, 9002327 | add "Mobile and desktop applications" and allow public client flows | `Setup(client_refused)` |
+| 53003, 530003 | your organisation's access policies block this sign-in | `Setup(access_not_granted)` |
+| 700082, 50173, 50076, 50079 | | `Auth` (sign in again) |
+
+Graph's own error codes are read from `error.code` or `error.innerError.code` (`GRAPH_ERRORS`);
+the body is never kept. `ErrorServerBusy`, `ApplicationThrottled`, `MailboxConcurrency` and
+`ErrorTooManyObjectsOpened` wait (with `Retry-After` when sent); `ErrorIrresolvableConflict` and
+412 are a `Conflict`; `ErrorAccessDenied` and `Authorization_RequestDenied` are
+`Setup(access_not_granted)` ("Calendar access was not granted"); `MailboxNotEnabledForRESTAPI` is
+"This Microsoft account has no Outlook mailbox Mosaic can reach"; `SyncStateNotFound` and
+`SyncStateInvalid` (and 410) are `CursorInvalid`. A calendar that answers 404 or 403 to a read
+fails with "the calendar can't be read; it may have been deleted or is no longer shared" until
+the next calendar listing marks it missing (A30).
+
+### Outlook's calendars
+
+`GET /me/calendars?$select=id,name,hexColor,canEdit,owner`. A calendar is read-only on the
+server when `canEdit` is not `true` or its owner is another address: **calendars shared with the
+account are read-only**, and nothing of a shared calendar's owner counts as the account's own.
+
+### The mapping
+
+| Interface | Outlook |
+| --- | --- |
+| calendar `remote_id` | the calendar's immutable id |
+| item `remote_id` | the series master's or single event's immutable id |
+| identity (UID) | Mosaic's `MosaicUid` extended property; else Graph's `iCalUId` |
+| `version` | `<master changeKey>~<hash>~<horizon>`: the hash covers every instance (id, type, change key) and the skipped occurrences; `-` for a single event |
+| `payload` | JSON: the master as Graph answered it, the instances Graph listed up to the calendar's horizon, and the edited occurrences |
+| cursor | JSON: the delta link, the server time of the last change seen, the calendar's windows, and which series each occurrence id belongs to |
+
+**Fields.** Title, description (as text), place (`location`, else the first of `locations`),
+start, end, all-day and the zone are read and written. Mosaic keeps three extended properties of
+its own, in one fixed property set: `MosaicUid`, `MosaicMeetingUrl` (the meeting link) and
+`MosaicTimeZone`. Everything else of the event (reminders, categories, body formatting, ...) is
+left as it is: an update sends only the fields that changed.
+
+**Time zones** (`zones.rs`). Outlook names zones the Windows way, and one Windows name stands for
+several IANA zones. Mosaic writes the IANA name it used into `MosaicTimeZone` and reads it back
+while the event's Windows name is still that zone's; otherwise it maps the Windows name with
+CLDR's table. Two IANA zones with the same Windows name count as the same zone, so a write read
+back as a sibling zone is no change (A16).
+
+**Repetition.** Graph's `recurrence` is read into a rule; Mosaic expands the rule and matches
+**every** instance Graph lists (occurrences and exceptions) against its own expansion. If one
+doesn't match, the series is `unsupported_recurrence` (read-only), so a skipped occurrence is
+never derived from a rule that doesn't match. A skipped occurrence is one the expansion has and
+Graph doesn't list. `firstDayOfWeek` is always sent (`monday` without a `WKST`); `WKST=MO` and
+none read as equal (A28). An `UNTIL` is written as a date. A rule Outlook can't hold is refused
+before anything is sent ("Outlook can't repeat an event this way").
+
+**Read-only reasons.** The scheduling rules of [Read-only events](#read-only-events): an
+organizer that is not one of the account's addresses (or `isOrganizer: false` without one), and
+attendees. Also `cancelled`, `malformed`, `unreadable`, `unknown_timezone`, a calendar read-only
+on the server, and `series_times_fixed`: a series with edited or skipped occurrences, whose times
+and rule Mosaic doesn't change, because Outlook would drop the exceptions and bring the skipped
+occurrences back (A13). Its title, notes, place and link, its single occurrences and Trash stay
+open. Detached occurrences (an occurrence Graph lists without its master) are ignored.
+
+### Change detection
+
+Each calendar has fixed windows, set when it is listed completely (`cursor::windows`): its delta
+covers `[today − 90 days, today + 2 years]`, and a series' instances are listed up to
+`today + 5 years` (the **horizon**), to its first instant (00:00 UTC), where Mosaic's own
+expansion of the rule stops too. When the delta window ends less than a year ahead, the cursor
+is dropped and the next pass lists the calendar completely: about once a year.
+
+**A pass with a cursor** follows the calendar's `calendarView/delta` from its delta link
+(A10), asks `/events` for everything modified since the last change seen, minus 5 minutes, at any
+time (A11, A29), and fetches every item either named, whole: the master or single event, its
+instances up to the horizon, and its exceptions. Occurrences are mapped to their series by the
+cursor's occurrence map, or by a fresh lookup.
+
+**Without a cursor** (`Full`), the calendar is listed completely by `/events` (A9) and
+cross-checked against a fresh delta: a series the delta names that the listing lacks makes the
+listing `Incomplete` ("Outlook's list of the calendar's events left out an event it reported
+elsewhere; nothing was concluded"), so nothing is deleted from a list that can't be vouched for.
+At most 50 000 events per calendar, 50 per page, 32 MB of items per answer to the engine.
+
+**The located check.** Nothing is concluded deleted from a windowed answer. Every conclusion
+rests on the calendar's **anchor** for an event of the same type: once per calendar per pass,
+another event the pass has just seen in that calendar's delta or listing (or a known one) must
+answer `/calendar` with exactly that calendar's id (A31). The event under check never anchors
+its own calendar. With a passing anchor, an item counts as removed from a calendar **only**
+when:
+
+- (a) Graph answers 404 for it by id everywhere (`/me/events/{id}`);
+- (b) its `/me/events/{id}/calendar` answers an id that equals another calendar's id from this
+  pass's complete calendar list (moved to another calendar); or
+- (c) its `/calendar` answers 404 with `ErrorItemNotFound` (assumed for an event in Deleted
+  Items, A23),
+
+and as present only when `/calendar` answers exactly this calendar. A failed anchor makes every
+check in that calendar **inconclusive**, whatever `/calendar` answers; so does any other answer:
+that calendar fails for the pass with "Outlook answered in a way Mosaic doesn't recognise",
+nothing is concluded, and a check before a write never turns into `NotFound`. When no other
+known item of the needed type exists in the calendar, the calendar's complete `/events` id
+listing decides instead: present if it holds the item, removed if it doesn't.
+
+An item the pass didn't see in the calendar's own delta or listing (the series of a removed
+occurrence, every series read again after a removal the occurrence map doesn't know, and the
+engine's read-back after a write) is located this way before its content counts, because a
+calendar-scoped `GET` may answer for an event that is in another calendar or in Deleted Items
+(A23). A series with more instances up to the horizon than Mosaic reads is read-only
+(`unsupported_recurrence`), and no skipped occurrence is derived from the instances it got.
+
+### Writing
+
+Every decision that a change can't be sent (`Unsendable`) is taken by the codec **before any
+request**, so a provider error `Unsendable` from `create` or `update` means nothing was sent:
+a rule Outlook can't hold (including, until A32 is checked, a monthly series on the 29th, 30th
+or 31st and a yearly one on 29 February, created or changed in Mosaic), a change of the meeting
+link ("Outlook's meeting link can't be changed here"), a change beyond the horizon ("Outlook
+events can be changed in Mosaic up to five years ahead"), new times for a series whose times are
+fixed, or a change of an event Mosaic reads as read-only ("Mosaic can't change this event as
+Outlook holds it"; the engine plans none, so this is only a backstop).
+
+- **Every write is calendar-scoped and conditional**: `If-Match` with the item's `@odata.etag`.
+  Before an update or a delete, the item is located in its calendar and its version recomputed
+  with the stored version's own horizon: an item gone from the calendar is `NotFound` (nothing
+  is written into Deleted Items or another calendar), an item that changed is a `Conflict`, and
+  an inconclusive answer fails the calendar's queued writes for the pass.
+- **Create** first looks for an event with the same `MosaicUid` in the calendar (A8); one found
+  is a `Conflict` naming it. Otherwise it POSTs the whole event with Mosaic's properties and a
+  `transactionId` derived from the UID (A7). A **new** series is posted without its skipped and
+  edited occurrences; the engine's read-back sees that there is more to send, and the next pass
+  sends them as an update. A series **created again** (removed in Outlook while Mosaic had a
+  change of it) is read back with its instances right after the POST, and each skipped or
+  edited occurrence is deleted or patched, conditionally; if that stops half way, the next pass
+  finds the series by its UID and sends the rest.
+- **Update** sends a PATCH of the changed fields of the master, then the operations on single
+  occurrences (delete a skipped one, patch an edited one), each located by a fresh listing.
+- **Delete** of a series or single event: `DELETE` with `If-Match`, then the located check (A15).
+- A skipped occurrence can't be brought back through Graph (A25): an un-skip made in Mosaic is
+  not sent to Outlook.
+
+### The first-run gate
+
+In this first version, switching an Outlook calendar on in Settings (in the setup and on the
+card) also switches **Read-only in Mosaic** on (`sync_set_calendar(id, enabled: true,
+read_only: true)`), with the note: "Outlook calendars start read-only in Mosaic. Mosaic's
+Outlook support has not yet been checked against a real Microsoft account. Leave this on until
+the checks in Connect a calendar › Outlook › Before Mosaic changes an Outlook calendar have
+passed." The person can switch it off. It is in the app's interface only; account and calendar
+setup are app-only, so no other path switches a calendar on. It goes once the owner's first run
+(step 8 of [Outlook: first run additions](#outlook-first-run-additions)) has passed and A15, A18
+and A23 are marked verified.
+
+### Outlook: what is assumed and not verified
+
+Each assumption is data in `microsoft/` (`Service::microsoft()`, `GRAPH_ERRORS`, the AADSTS
+table, the `$select` and `Prefer` constants), so a correction is a changed line and its test.
+For anything not listed, the careful default applies: the pass stops, the account waits, and
+nothing is concluded. **All 32 are unverified.**
+
+| # | Assumed | If it is wrong | First run checks |
+| --- | --- | --- | --- |
+| A1 | Authorize and token are at `https://login.microsoftonline.com/{tenant}/oauth2/v2.0/...`; a public client sends no secret; PKCE S256 is accepted. | The sign-in fails at the exchange with a fixed sentence. | step 1 |
+| A2 | A "Mobile and desktop" redirect `http://127.0.0.1` matches any port. | AADSTS50011 in the browser, and the sign-in times out. | step 1 |
+| A3 | Token errors carry numeric `error_codes`; redirects carry an `error_description` starting `AADSTS<n>`; the codes mean what the table above says. | The generic sentence is shown. | steps 7, 10 |
+| A4 | `scope` names the granted scopes with or without the resource prefix, in any case, without `offline_access`. | The sign-in is refused as not granted. | step 1 |
+| A5 | Every renewal returns a new refresh token; the old one may stop working after use; refresh tokens end after about 90 days without use (700082). | The token slot handles both. | step 7 |
+| A6 | `PATCH` and `DELETE` honour `If-Match` with `@odata.etag`; a stale one gets 412 or 409 `ErrorIrresolvableConflict`. | The check before writing still catches everything but a race of milliseconds. | step 6 |
+| A7 | `transactionId` makes Graph refuse or merge a repeated POST for a while. | The `MosaicUid` lookup is what is relied on. | — |
+| A8 | Extended properties can be set on create, read with `$expand`, and filtered with `Any(...)` within a calendar. | Creates can't be made idempotent: stop at the first run. | step 3 |
+| A9 | The calendar's `/events` lists every master and single for all time; every series named by the delta baseline is in it. | `Full` is `Incomplete` (cross-check), so the pass fails safely rather than deleting. | step 9 |
+| A10 | `calendarView/delta` reports instance changes and removals in its window, pages, ends with a `deltaLink`, and expires with 410. | Changes arrive late (the filter and the rebuild still catch them), or calendars show "cannot read changes". | step 9 |
+| A11 | `$filter=lastModifiedDateTime ge ..` works on `/events`, and the field moves on every change of a master or single. | Changes outside the delta window wait for the yearly rebuild. | step 5 |
+| A12 | Unknown whether a master's `changeKey` moves when an occurrence is edited or deleted. | Only the cost of the fallback changes. | step 5 |
+| A13 | Changing a series' times or rule drops its exceptions and restores deleted occurrences. Mosaic never does it on such a series. | Nothing; the lock may just be stricter than needed. | — |
+| A14 | `outlook.timezone="UTC"` gives timed events in UTC and all-day events at midnight; `outlook.body-content-type="text"` converts the same way every time. | All-day events read as `malformed`, or descriptions show conflicts after writes. | steps 3, 4 |
+| A15 | `DELETE` and deletion in Outlook move an event to Deleted Items, where it still answers by its immutable id. | The located check also covers a hard delete (404). | step 8 |
+| A16 | `timeZone` on write accepts Windows names (and IANA names); CLDR maps the main zone; `MosaicTimeZone` round-trips. | A time edit reads back as another IANA name of the same Windows zone; compared as equal; no conflict. | step 3 |
+| A17 | 429 and 503 carry `Retry-After`; concurrent requests per mailbox are limited. | Mosaic's own waits apply. | — |
+| A18 | Immutable ids survive moves between calendars and to Deleted Items. | A moved event reads as deleted and new (which the located check expects anyway). | step 8 |
+| A19 | `/me` gives `id`, `mail` and `userPrincipalName` with `User.Read`; `id` is stable. | Connecting fails, or signing in again refuses the same account. | steps 2, 7 |
+| A20 | A tenant that requires admin consent shows its own page, or redirects with 65001/90094/90095. | Either way the person sees the admin-approval text. | step 10 |
+| A21 | Users may register apps in their tenant (often switched off at work); personal accounts can register one too. | The owner needs an administrator. | — |
+| A22 | Calendars expose `canEdit` and `hexColor`; holidays and birthdays are `canEdit: false`. | Writes to them are refused, per event. | step 3 |
+| A23 | `GET /me/events/{id}/calendar` returns the calendar the event is in, with the same id that `/me/calendars` lists under `IdType="ImmutableId"`. For an event in Deleted Items it answers 404 with `ErrorItemNotFound` (a guess, in one constant). `GET /me/events/{id}` answers 404 only for an event gone from the mailbox. A calendar-scoped `GET /me/calendars/{cal}/events/{id}` may or may not answer 404 for an event outside that calendar. | **Fails closed.** Another id form, 404 everywhere, 404 for one event type, or another listed calendar's id for every event makes the anchor fail, so the calendar fails each pass: nothing is deleted, nothing is created, and edits wait. A different 404 code makes removals inconclusive (the same). A calendar-scoped read that answers anyway changes nothing: what the pass didn't see in the calendar's own listing is located first. The only undetectable case, Graph naming another listed calendar wrongly for some events but not for the anchor, is for the first-run gate. | step 8 |
+| A24 | A client can't set `iCalUId`; Graph generates it. | If it can, the `MosaicUid` property is still used (harmless). | — |
+| A25 | A deleted occurrence can't be brought back through Graph. | Un-skipping could be supported later. | — |
+| A26 | Microsoft has no endpoint for an app to end its own grant (`revokeSignInSessions` ends every session of the user and is not used). | The removal notice is more pessimistic than needed. | step 7 |
+| A27 | Outlook doesn't show single-value extended properties. | The meeting link added in Mosaic may show somewhere; harmless. | step 3 |
+| A28 | `firstDayOfWeek` defaults to `sunday` when not sent, and `originalStart` of occurrences is the exact original start in UTC. | Covered by "every instance must match" (the series turns read-only rather than wrong). | steps 3, 5 |
+| A29 | Responses carry a `Date` header, and `lastModifiedDateTime` uses server time. | `since` falls back to the largest `lastModifiedDateTime` seen; the 5-minute overlap absorbs skew. | — |
+| A30 | A deleted or unshared calendar answers 404 or 403 on its delta, listing and instances, and disappears from `/me/calendars`. | It fails each pass with the sentence until the next calendar listing marks it missing. | step 11 |
+| A31 | An event the pass just saw in a calendar's delta or listing answers `/calendar` with that calendar (the anchor's premise), and `$top=1` on `/events` works. | The anchor fails and so does the calendar (safe; visible). | step 8 |
+| A32 | How Outlook repeats a monthly series on the 29th, 30th or 31st in a shorter month, and a yearly one on 29 February in other years (it may move them to the month's last day, where Mosaic skips the month). | Not relied on: Mosaic doesn't create or change such a series ("Outlook can't repeat an event this way"). One read from Outlook still reads; if Outlook lists an occurrence Mosaic's rule doesn't have, the series is read-only (`unsupported_recurrence`). | step 3 |
+
 ## Storage and compatibility
 
 Everything is in the vault's `.mosaic/planner.sqlite3`, in tables of sync's own:
@@ -1116,7 +1419,7 @@ Everything is in the vault's `.mosaic/planner.sqlite3`, in tables of sync's own:
 | Table | Holds |
 | --- | --- |
 | `sync_meta` | The sync schema version (1) and the vault id sync was set up in. |
-| `sync_accounts` | Accounts: provider (`caldav`, `google`), name, settings JSON, status (`active`, `needs_credentials`, `needs_setup`, `disabled`), failure count, wait-until, last result. |
+| `sync_accounts` | Accounts: provider (`caldav`, `google`, `microsoft`), name, settings JSON, status (`active`, `needs_credentials`, `needs_setup`, `disabled`), failure count, wait-until, last result. |
 | `sync_calendars` | Calendars: remote id, name, colour, switches, cursor, last result, held-back deletions and their approval. |
 | `sync_links` | One row per remote series: calendar, UID, event id, remote id, version, payload, base, state (`synced`, `pending_create`, `gone`), read-only reason. |
 | `sync_outbox` | The outbound queue: event id, attempts, last error, next attempt. For a new event the server refuses, `attempts` is the count of refusals running (see [Google's calendars](#googles-calendars)). A change the service can't take is marked in the entry itself (see [A change the service can't take](#a-change-the-service-cant-take)). |
@@ -1184,6 +1487,12 @@ A Google account has no password. Its refresh token is under the same name
 `calsync-oauth-google-<hash of the client id>`; access tokens are in memory only. See
 [Signing in with OAuth](#signing-in-with-oauth) for what is kept out of where, and its test.
 
+An Outlook account's refresh token is under the same name too. Its registration has no secret:
+the client id and tenant are in the app's settings and the account's settings JSON, and nothing
+of the client is in the Keychain. Access tokens are in memory only.
+`no_secret_of_an_outlook_sign_in_is_anywhere_but_the_keychain` scans the database, the log, the
+reports, errors and `Debug` output for every token, code and verifier of a sign-in.
+
 **A secret that is not in the Keychain** (the vault was opened on another Mac, or the entry was
 removed) is not a failed pass. `SecretStore::find` tells the two cases apart: `Ok(None)` only
 when the Keychain confirmed there is no such entry, `Err` when it couldn't be read (locked,
@@ -1245,7 +1554,9 @@ The CalDAV client follows the rules of calendar subscriptions and reuses their c
   a domain unrelated organisations register under (a country's second level such as `co.uk`,
   or a hosting domain such as `github.io`; a short built-in list, see
   [Known limits](#known-limits)). A Google account is stricter: two exact origins and nothing
-  else, see [Where a Google account's requests go](#where-a-google-accounts-requests-go).
+  else, see [Where a Google account's requests go](#where-a-google-accounts-requests-go). So is
+  an Outlook account: see
+  [Where an Outlook account's requests go](#where-an-outlook-accounts-requests-go).
 - The only connections Mosaic accepts are to the sign-in listener on `127.0.0.1`, while a
   sign-in is waiting for the browser.
 - Redirects are followed by hand, at most 5, for `GET`, `PROPFIND` and `REPORT` only, each hop
@@ -1255,7 +1566,7 @@ The CalDAV client follows the rules of calendar subscriptions and reuses their c
 
 ## API for the app
 
-Besides `SyncEngine`, the CalDAV functions and `Google`, on `PlannerService`:
+Besides `SyncEngine`, the CalDAV functions, `Google` and `Microsoft`, on `PlannerService`:
 
 | | |
 | --- | --- |
@@ -1323,10 +1634,27 @@ Sentences the core produces, to show as they are:
 `sync_has_outbound_work` counts `active` accounts only: an account that needs setting up is
 picked up by the timer, not by an edit.
 
+### For the app: Outlook accounts
+
+| Step | Call | Notes |
+| --- | --- | --- |
+| Enter the registration | `microsoft::client_id(text)`, `microsoft::tenant(text)` | Both validated; the app keeps them in its settings. Nothing goes to the Keychain. |
+| Start a sign-in | `Microsoft::begin_sign_in(client_id, tenant)` → `PendingSignIn` | As for Google: open `url()` in the system browser, never log or store it. |
+| Connect | `Microsoft::connect(planner, sign_in, ConnectRequest { name, default_timezone })` → account and calendars | Microsoft names the account (`/me`); there is no address to enter. |
+| Sign in again | `Microsoft::reauthorize(planner, sign_in, account_id)` | Refuses another Microsoft account. |
+| Sync | `Microsoft::open(&account)`, then the engine as for Google | `missing(&account)` says when the sign-in is not in the Keychain. |
+| Remove | `Microsoft::remove_account(planner, account_id, trash_events)` → the notice to show | Sends nothing (A26). |
+
+Sentences: `CLIENT_MISSING`, `CLIENT_ID_INVALID`, `TENANT_INVALID`, `DIFFERENT_ACCOUNT`,
+`REMOVED`, the AADSTS sentences of
+[How Microsoft's refusals are read](#how-microsofts-refusals-are-read), and those of a pass.
+
 ## What is not built
 
 - Any MCP tool or CLI command for sync: on purpose, see [The app](#the-app).
-- Microsoft Graph.
+- Outlook: national clouds (Microsoft's US government and China clouds), on-premises Exchange,
+  calendars shared with the account (they are read-only), and the owner-of-a-shared-calendar
+  rule.
 - Servers on the local network or over plain HTTP; client certificates; Digest authentication;
   DNS `SRV`/`TXT` discovery.
 - Editing events with attendees, also as their organizer; answering invitations.
@@ -1403,6 +1731,32 @@ Things that are known, decided and not done, with the reason.
 - **A refused write without a reason stops the pass** at a Google account and makes the event
   wait 15 minutes. An event Google refuses for good that way is tried again and again, at that
   pace, and each try costs the rest of that pass.
+- **Everything about Outlook is assumed**, and every Outlook calendar starts read-only in
+  Mosaic. See [Outlook: what is assumed and not verified](#outlook-what-is-assumed-and-not-verified).
+- **Outlook: a series with changed or skipped occurrences** (`series_times_fixed`) keeps its
+  times and repetition in Mosaic: change them in Outlook. Its title, notes, place, link, single
+  occurrences and Trash can be changed.
+- **Outlook: a skipped occurrence can't be brought back** (A25). One brought back in Mosaic is
+  not sent; Mosaic's version is kept under **Versions that sync replaced**, and the occurrence
+  shows as skipped again.
+- **Outlook: monthly series on the 29th, 30th or 31st, and yearly series on 29 February**, can't
+  be created or changed in Mosaic in an Outlook calendar until it is known how Outlook repeats
+  them in shorter months (A32): "Outlook can't repeat an event this way".
+- **Outlook: the occurrences of a new series** (skipped or edited ones) go out with the second
+  pass, not the first.
+- **Outlook: five years ahead.** A series' occurrences are read up to five years ahead, and a
+  change of an occurrence beyond that is refused ("Outlook events can be changed in Mosaic up to
+  five years ahead").
+- **Outlook: removals outside the delta window** (more than 90 days back or two years ahead) are
+  found by the "modified since" query when Outlook moves `lastModifiedDateTime` (A11); otherwise
+  they wait for the yearly complete listing.
+- **Outlook: the yearly complete listing** reports no conflict for an item only when nothing new
+  appears between the old and the new windows.
+- **Outlook: a Keychain failure across a restart.** A renewed refresh token the Keychain refused
+  is kept in memory and written later; if Mosaic quits before that, the next start needs a new
+  sign-in.
+- **Outlook: a Mosaic from before these markers** that opens the vault sees a change Outlook
+  couldn't take as a retry planned for the year 9999 and never re-arms it (see the first limit).
 
 ## First run against a real account
 
@@ -1466,6 +1820,49 @@ after a write (which would show up as `server_changed_pushed_event` conflicts), 
 limits, whether each accepts its own listed ETags in `If-Match`, and what each does with the
 `VTIMEZONE` Mosaic writes for a new event.
 
+## Outlook: first run additions
+
+Do these as well for Outlook, on a throwaway calendar, before relying on an Outlook calendar.
+Each names the assumptions it checks.
+
+1. Sign in with a personal account and with a work account (A1, A2, A4).
+2. Check that the stored account has your `/me` id and address (A19).
+3. Make a test calendar with a weekly series (every two weeks, Mon/Wed/Fri) running across a
+   clock change, with one moved and one deleted occurrence; an all-day event; an event in
+   `Europe/Zurich` (or any zone that is not the main one of its Windows zone); and an event
+   with an HTML body, a reminder and a category. Mosaic must derive exactly the one skipped
+   occurrence and show the right times, and no series may turn read-only for its repetition
+   without reason (A8, A14, A16, A22, A27, A28). Add a monthly series on the 31st and note on
+   which day Outlook puts it in a 30-day month and in February (A32).
+4. Retitle in Mosaic. In Outlook the body formatting, reminder and category are unchanged. Edit
+   the Zurich event's time in Mosaic: it reads back as Zurich, with no conflict (A14, A16).
+5. Edit and then delete one occurrence in Outlook. Mosaic shows both after the next pass (A11,
+   A12, A28).
+6. Change an event in Outlook, then in Mosaic before syncing: a conflict where Outlook's version
+   wins (A6).
+7. Remove the app's access in your account: Mosaic says "sign in again". Sign in as another
+   account: refused. Sign in as the right one: everything is as before (A3, A5, A19, A26).
+8. **The located check** (the gate: Outlook calendars stay read-only in Mosaic until this step
+   passes). On a test calendar switched writable for the purpose:
+   - after a pass, no calendar's line says "Last sync failed" with "Outlook answered in a way
+     Mosaic doesn't recognise", and the sync log (Recent sync activity) has no failed
+     `calendar` entry with it (the anchors passed: A23, A31);
+   - delete an event in Outlook: it arrives as deleted in Mosaic;
+   - move an event, and a repeating event, to another synced calendar in Outlook: each is in
+     one calendar only in Mosaic;
+   - edit in Mosaic an event you just deleted in Outlook: it is created again, not changed in
+     Deleted Items;
+   - look at Deleted Items in Outlook to confirm nothing was written there (A15, A18, A23).
+9. Count the calendar's events in Outlook and in Mosaic. Leave Mosaic closed for more than a
+   week, then sync: a complete listing that deletes nothing (A9, A10).
+10. A work tenant that needs admin approval shows the sentence (A20).
+11. Delete a test calendar in Outlook: Mosaic shows it as missing and its events stay (A30).
+12. Try to change the times of the series from step 3: refused with the reason. Its title can be
+    changed (A13).
+
+Then mark what passed as verified in the table above, in the same change that removes the
+first-run gate.
+
 ## The app
 
 Everything below is in `src-tauri/src/calendar_sync*` and `ui/src`. **None of it has run in
@@ -1474,7 +1871,7 @@ server and an in-memory Keychain, the UI's tests use the browser mock.
 
 ### Commands
 
-Twenty-three Tauri commands, all named `calendar_sync_*`, registered in one block of
+Twenty-six Tauri commands, all named `calendar_sync_*`, registered in one block of
 `src-tauri/src/lib.rs` and for the main window only: `src-tauri/src/surface.rs` lists every one
 of them, the reads too, among the main window's commands, so a note window or quick capture is
 refused each of them before it runs (a note window never shows the Calendar or Settings, so none
@@ -1488,12 +1885,13 @@ of its features needs one). Each is a few lines over
 | `calendar_sync_connect_caldav` | `caldav::connect`. The password comes in once and goes to the Keychain. Calendars come switched off. |
 | `calendar_sync_update_password` | `caldav::update_password` for an account that needs one (refused by the server, or not in this Mac's Keychain), then a pass. |
 | `calendar_sync_save_google_client`, `calendar_sync_forget_google_client` | The owner's OAuth client: `OAuthClient::from_file` or id and secret → `Google::save_client`; the id is kept in the app's settings (`calendar_sync_google_client_id`). Forgetting is refused while a Google account of the open vault uses it. |
-| `calendar_sync_sign_in_google`, `calendar_sync_cancel_sign_in`, `calendar_sync_reauthorize` | `begin_sign_in` → the host opens the address with the opener plugin's Rust API → `connect` or `reauthorize`. One sign-in at a time. |
+| `calendar_sync_save_microsoft_client`, `calendar_sync_forget_microsoft_client` | The owner's Microsoft app registration: client id and tenant, validated, kept in the app's settings (`calendar_sync_microsoft_client_id`, `calendar_sync_microsoft_tenant`). No secret. Forgetting is refused while an Outlook account of the open vault uses it. |
+| `calendar_sync_sign_in_google`, `calendar_sync_sign_in_microsoft`, `calendar_sync_cancel_sign_in`, `calendar_sync_reauthorize` | `begin_sign_in` → the host opens the address with the opener plugin's Rust API → `connect` or `reauthorize` (by the account's provider). One sign-in at a time, across Google and Microsoft. |
 | `calendar_sync_preview` | `SyncEngine::preview` for named calendars: what a first pass would bring in. Writes nothing. |
 | `calendar_sync_set_calendar` | On, off, read-only in Mosaic; asks for a pass when a calendar is switched on. |
 | `calendar_sync_now` | Asks the scheduler for a pass of one account or of all, as a person's: it does not wait for Mosaic's own wait after a failed pass. |
 | `calendar_sync_confirm_deletions`, `calendar_sync_relist_calendar` | The person's two decisions about a calendar; each asks for a pass. A confirmation carries the `at` and `deletions` of the report on the screen and is refused (`conflict`) when a pass has replaced it. When that happens while the dialog is open, or a confirmation is refused, the dialog stays where it is and shows the numbers that wait now (or that none wait) with focus on "Keep the events", and its Delete button ignores a click for a second after the numbers changed, so a click already on its way confirms nothing and lands on nothing else. |
-| `calendar_sync_set_account_enabled`, `calendar_sync_remove_account`, `calendar_sync_adopt_vault` | Pause or resume; remove (keep or trash its events; a notice when Google didn't confirm the end of access); sync from a copy of a vault. |
+| `calendar_sync_set_account_enabled`, `calendar_sync_remove_account`, `calendar_sync_adopt_vault` | Pause or resume; remove (keep or trash its events; a notice when Google didn't confirm the end of access, and always for Outlook, which has no way to end it); sync from a copy of a vault. |
 | `calendar_sync_conflicts`, `calendar_sync_restore_conflict`, `calendar_sync_dismiss_conflict`, `calendar_sync_log`, `calendar_sync_event_infos` | Reads and the two answers to a conflict record. |
 | `calendar_sync_create_event`, `calendar_sync_move_event` | `sync_create_event_in_calendar`, `sync_move_event_to_calendar`. The event editor sends its other edits with the move (`input`), so Save is one step: all of it, or nothing and the editor still holds the current revision. |
 
@@ -1509,7 +1907,7 @@ a read-only status. Connecting, signing in, removing, confirming deletions and l
 are a person's decisions, and a status tool alone did not earn its place in the tool list
 (119 tools, 97,773 of 97,970 bytes): its description would not fit without raising the
 budget, to answer a question the person sees in Settings.
-All twenty-three rows in [MCP_COVERAGE.md](MCP_COVERAGE.md) are exclusions.
+All twenty-six rows in [MCP_COVERAGE.md](MCP_COVERAGE.md) are exclusions.
 
 **Agents can't ask for a pass, but they cause one.** They keep working on events through the
 planner tools and the `mosaic` command. A synced event they edit or move to the Trash is

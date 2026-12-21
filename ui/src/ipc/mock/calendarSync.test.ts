@@ -9,6 +9,7 @@ import {
   ACCESS_NOT_CONFIRMED,
   CLIENT_MISSING,
   GUARD_CHANGED,
+  MICROSOFT_REMOVED,
   PASSWORD_MISSING,
   SIGN_IN_MISSING,
   SIGN_IN_WAITING,
@@ -66,6 +67,7 @@ describe("accounts", () => {
     expect(overview.kinds.map((kind) => [kind.id, kind.sign_in])).toEqual([
       ["caldav", "password"],
       ["google", "browser"],
+      ["microsoft", "browser"],
     ]);
     expect(overview.kinds[0].presets.map((preset) => preset.id)).toEqual(["icloud", "fastmail", "nextcloud", "other"]);
     expect(overview).toMatchObject({ vault_copy: false, open_conflicts: 0, signing_in: false });
@@ -181,7 +183,7 @@ describe("accounts", () => {
       status: "active",
       status_detail: null,
     });
-    await refuses(calendarSync.reauthorize(account.id), "invalid", /not a Google account/);
+    await refuses(calendarSync.reauthorize(account.id), "invalid", /doesn't sign in in the browser/);
   });
 
   test("pausing stops the passes and resuming runs one", async () => {
@@ -832,6 +834,77 @@ describe("Google accounts", () => {
     await hook("account", { id: account.id, set: { status_detail: "revoke-fails" } });
     expect(await calendarSync.removeAccount(account.id, false)).toEqual({ notice: ACCESS_NOT_CONFIRMED });
     await refuses(calendarSync.reauthorize(account.id), "not_found");
+  });
+});
+
+describe("Outlook accounts", () => {
+  const CLIENT_ID = "00000000-0000-4000-8000-00000000c1d0";
+  const signIn = (name = "") => calendarSync.signInMicrosoft({ name, timezone: "UTC" });
+
+  test("the app registration is a client id and a tenant, checked as the host checks them", async () => {
+    await refuses(
+      calendarSync.saveMicrosoftClient({ clientId: " ", tenant: "common" }),
+      "invalid",
+      /in Settings first/,
+    );
+    await refuses(calendarSync.saveMicrosoftClient({ clientId: "not-a-guid", tenant: "common" }), "invalid", /Entra/);
+    await refuses(
+      calendarSync.saveMicrosoftClient({ clientId: CLIENT_ID, tenant: "my tenant" }),
+      "invalid",
+      /tenant ID/,
+    );
+    expect(
+      await calendarSync.saveMicrosoftClient({ clientId: CLIENT_ID.toUpperCase(), tenant: " Contoso.Example " }),
+    ).toEqual({
+      client_id: CLIENT_ID,
+      tenant: "contoso.example",
+      ready: true,
+    });
+    expect((await calendarSync.overview()).microsoft_client).toEqual({
+      client_id: CLIENT_ID,
+      tenant: "contoso.example",
+      ready: true,
+    });
+    expect(await calendarSync.forgetMicrosoftClient()).toEqual({ client_id: null, tenant: null, ready: false });
+  });
+
+  test("signing in needs the registration, and Microsoft names the account", async () => {
+    await refuses(signIn(), "invalid", /in Settings first/);
+    await calendarSync.saveMicrosoftClient({ clientId: CLIENT_ID, tenant: "organizations" });
+    const account = await signIn();
+    expect(account).toMatchObject({
+      kind: "microsoft",
+      name: "Outlook",
+      user: "ada@contoso.example",
+      status: "active",
+    });
+    expect(account.calendars.map((item) => item.name)).toEqual(["Calendar", "Birthdays"]);
+    expect(account.calendars.every((item) => !item.enabled)).toBe(true);
+    await refuses(calendarSync.forgetMicrosoftClient(), "invalid", /remove that account first/);
+    await refuses(calendarSync.updatePassword(account.id, "x"), "invalid", /doesn't sign in with a password/);
+  });
+
+  test("a sign-in an administrator has to approve first is refused with Microsoft's number", async () => {
+    await calendarSync.saveMicrosoftClient({ clientId: CLIENT_ID, tenant: "organizations" });
+    await hook("admin_approval");
+    await refuses(signIn(), "invalid", /administrator has to approve this app.*AADSTS65001/);
+    expect((await calendarSync.overview()).accounts).toEqual([]);
+    await hook("admin_approval", { value: false });
+    expect(await signIn("Work")).toMatchObject({ name: "Work" });
+  });
+
+  test("a lost sign-in is asked for again, and removal says Microsoft keeps the access", async () => {
+    await calendarSync.saveMicrosoftClient({ clientId: CLIENT_ID, tenant: "common" });
+    const account = await signIn();
+    await hook("keychain_lost");
+    await calendarSync.now(account.id);
+    expect((await calendarSync.overview()).accounts[0]).toMatchObject({
+      status: "needs_credentials",
+      status_detail: SIGN_IN_MISSING,
+      needs_client: false,
+    });
+    expect(await calendarSync.reauthorize(account.id)).toMatchObject({ status: "active" });
+    expect(await calendarSync.removeAccount(account.id, false)).toEqual({ notice: MICROSOFT_REMOVED });
   });
 });
 

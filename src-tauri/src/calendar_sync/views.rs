@@ -3,7 +3,7 @@
 //! an account's stored settings (`SyncAccount::config`) and a calendar's address on the server
 //! (`SyncCalendar::remote_id`) stay in the host.
 
-use mosaic_core::calendar_sync::{ReadOnlyReason, google};
+use mosaic_core::calendar_sync::{ReadOnlyReason, google, microsoft};
 use mosaic_core::planner::{
     EventSyncInfo, SyncAccount, SyncAccountStatus, SyncCalendar, SyncConflict, SyncConflictKind,
     SyncGuardTrip, SyncLinkState,
@@ -99,6 +99,13 @@ pub(crate) fn kinds() -> Vec<SyncAccountKind> {
             sign_in: SyncSignIn::Browser,
             presets: Vec::new(),
         },
+        SyncAccountKind {
+            id: microsoft::PROVIDER.into(),
+            name: "Outlook / Microsoft 365".into(),
+            description: "Outlook.com and Microsoft 365 calendars, signed in in your browser with an app registration of your own".into(),
+            sign_in: SyncSignIn::Browser,
+            presets: Vec::new(),
+        },
     ]
 }
 
@@ -147,7 +154,8 @@ pub(crate) struct SyncAccountView {
     /// The [`SyncAccountKind::id`] it was connected as.
     pub kind: String,
     pub name: String,
-    /// Who the account is, as the owner entered it: the user name, or the Google address.
+    /// Who the account is: the user name the owner entered, the Google address, or the address
+    /// Microsoft named at sign-in.
     pub user: String,
     pub status: SyncAccountStatus,
     /// A sentence to show with the status, where the core has one.
@@ -190,11 +198,12 @@ impl SyncAccountView {
                 .unwrap_or_default()
                 .to_string()
         };
-        let user = if account.provider == google::PROVIDER {
-            text("address")
-        } else {
-            text("username")
-        };
+        let user =
+            if account.provider == google::PROVIDER || account.provider == microsoft::PROVIDER {
+                text("address")
+            } else {
+                text("username")
+            };
         let asked_by_server = mosaic_core::calendar_sync::server_asked_to_wait(&account);
         let person_retry_at = mosaic_core::calendar_sync::person_may_pass_at(&account)
             .filter(|until| *until > now)
@@ -235,6 +244,17 @@ pub(crate) struct SyncGoogleClient {
     pub ready: bool,
 }
 
+/// The owner's Microsoft app registration, as far as the webview may know it: its client id and
+/// tenant, neither of which is a secret. There is no client secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub(crate) struct SyncMicrosoftClient {
+    pub client_id: Option<String>,
+    /// `common`, `organizations`, `consumers`, or one organisation's tenant ID or domain.
+    pub tenant: Option<String>,
+    /// Both are set: a sign-in can start.
+    pub ready: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub(crate) struct SyncOverview {
     pub kinds: Vec<SyncAccountKind>,
@@ -244,6 +264,7 @@ pub(crate) struct SyncOverview {
     pub vault_copy: bool,
     pub vault_copy_message: String,
     pub google_client: SyncGoogleClient,
+    pub microsoft_client: SyncMicrosoftClient,
     /// Versions of events that sync replaced and that the person has not restored or dismissed.
     pub open_conflicts: u32,
     /// A sign-in is waiting for the browser.
@@ -344,7 +365,8 @@ impl From<EventSyncInfo> for SyncEventView {
 /// What removing an account did about the access it had.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub(crate) struct SyncAccountRemoved {
-    /// A sentence to show when the service did not confirm that its access ended.
+    /// A sentence to show when the service did not confirm that its access ended, or has no way
+    /// to end it (Microsoft).
     pub notice: Option<String>,
 }
 

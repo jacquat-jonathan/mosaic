@@ -1,4 +1,14 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { Button, Dialog, Notice, Select, TextArea, TextField } from "../../design-system/components";
 import {
   calendarSync,
@@ -10,7 +20,7 @@ import {
 import { errorMessage } from "../../ipc/types";
 import { DesignSystemScope } from "../DesignSystemScope";
 import { viewerZone } from "../planner/zonedTime";
-import { additions, eventTime, sentence } from "./words";
+import { OUTLOOK_READ_ONLY, additions, choiceOf, eventTime, sentence, tenantOf, type TenantChoice } from "./words";
 import { type MessageKey, msg, t, tc, tn } from "../../i18n";
 
 type Step =
@@ -18,8 +28,12 @@ type Step =
   | { at: "password"; kind: SyncAccountKind }
   | { at: "client" }
   | { at: "google" }
-  | { at: "waiting" }
+  | { at: "microsoft" }
+  | { at: "waiting"; via: "google" | "microsoft" }
   | { at: "calendars"; account: SyncAccountView; report: SyncReport | null; chosen: string[] };
+
+/** The Microsoft registration form and its Entra steps: a chunk of its own, loaded when chosen. */
+const MicrosoftSetup = lazy(() => import("./MicrosoftSetup"));
 
 /** What the owner sets up at Google, once (docs/CALENDAR_SYNC.md). */
 const GOOGLE_STEPS: MessageKey[] = [
@@ -80,6 +94,12 @@ export function AddAccountDialog({
     [clientFile, setClientFile] = useState(""),
     [clientId, setClientId] = useState(""),
     [clientSecret, setClientSecret] = useState("");
+  // The Microsoft app registration: as Settings has it, and as the form has it now.
+  const startTenant = choiceOf(overview.microsoft_client.tenant);
+  const [registration, setRegistration] = useState(overview.microsoft_client),
+    [microsoftId, setMicrosoftId] = useState(overview.microsoft_client.client_id ?? ""),
+    [tenantChoice, setTenantChoice] = useState<TenantChoice>(startTenant.choice),
+    [tenantId, setTenantId] = useState(startTenant.tenantId);
   useEffect(() => {
     live.current = true;
     return () => {
@@ -126,7 +146,8 @@ export function AddAccountDialog({
       setPreset(start?.id ?? "");
       setServer(start?.server ?? "");
       setStep({ at: "password", kind });
-    } else setStep({ at: clientReady ? "google" : "client" });
+    } else if (kind.id === "microsoft") setStep({ at: "microsoft" });
+    else setStep({ at: clientReady ? "google" : "client" });
   };
   const connectPassword = () => {
     const secret = password;
@@ -152,7 +173,7 @@ export function AddAccountDialog({
   };
   const signIn = () =>
     run(async () => {
-      setStep({ at: "waiting" });
+      setStep({ at: "waiting", via: "google" });
       waiting.current = true;
       try {
         const account = await calendarSync.signInGoogle({ name, address, timezone: viewerZone() });
@@ -164,9 +185,38 @@ export function AddAccountDialog({
         throw reason;
       }
     });
-  const switchOn = (chosen: string[]) =>
+  /** Saves the registration when the form changed it, then waits for the browser as for Google. */
+  const signInMicrosoft = () =>
     run(async () => {
-      for (const id of chosen) await calendarSync.setCalendar(id, { enabled: true });
+      const tenant = tenantOf(tenantChoice, tenantId);
+      if (
+        !registration.ready ||
+        registration.client_id !== microsoftId.trim().toLowerCase() ||
+        registration.tenant !== tenant.toLowerCase()
+      ) {
+        const saved = await calendarSync.saveMicrosoftClient({ clientId: microsoftId, tenant });
+        if (!live.current) return;
+        setRegistration(saved);
+        await onChanged();
+        if (!live.current) return;
+      }
+      setStep({ at: "waiting", via: "microsoft" });
+      waiting.current = true;
+      try {
+        const account = await calendarSync.signInMicrosoft({ name, timezone: viewerZone() });
+        waiting.current = false;
+        if (live.current) await connected(account);
+      } catch (reason) {
+        waiting.current = false;
+        if (live.current) setStep({ at: "microsoft" });
+        throw reason;
+      }
+    });
+  const switchOn = (account: SyncAccountView, chosen: string[]) =>
+    run(async () => {
+      // Outlook calendars start read-only in Mosaic until the owner's first run has passed.
+      const readOnly = account.kind === "microsoft" ? true : undefined;
+      for (const id of chosen) await calendarSync.setCalendar(id, { enabled: true, readOnly });
       await onChanged();
       if (live.current) onClose();
     });
@@ -177,7 +227,8 @@ export function AddAccountDialog({
     else if (step.at === "client")
       void saveClient(clientFile.trim() ? { file: clientFile } : { clientId, clientSecret });
     else if (step.at === "google") void signIn();
-    else if (step.at === "calendars") void switchOn(step.chosen);
+    else if (step.at === "microsoft") void signInMicrosoft();
+    else if (step.at === "calendars") void switchOn(step.account, step.chosen);
   };
   const back = (
     <Button
@@ -417,6 +468,66 @@ export function AddAccountDialog({
         </Button>
       </>
     );
+  } else if (step.at === "microsoft") {
+    title = t("Sign in with Microsoft");
+    description = t(
+      "Mosaic has no Microsoft app registration of its own. You make one, once, in Microsoft Entra, and give Mosaic its Application (client) ID. It has no secret.",
+    );
+    body = (
+      <Suspense
+        fallback={
+          <p className="mds-hint" role="status">
+            {t("Loading…")}
+          </p>
+        }
+      >
+        <MicrosoftSetup
+          clientId={microsoftId}
+          choice={tenantChoice}
+          tenantId={tenantId}
+          name={name}
+          busy={busy}
+          onClientId={setMicrosoftId}
+          onChoice={setTenantChoice}
+          onTenantId={setTenantId}
+          onName={setName}
+        />
+      </Suspense>
+    );
+    actions = (
+      <>
+        {cancel}
+        {back}
+        <Button
+          variant="primary"
+          type="submit"
+          form={form}
+          disabled={busy || !microsoftId.trim() || (tenantChoice === "one" && !tenantId.trim())}
+        >
+          {t("Sign in with Microsoft")}
+        </Button>
+      </>
+    );
+  } else if (step.at === "waiting" && step.via === "microsoft") {
+    title = t("Waiting for your browser");
+    description = t("Finish signing in on Microsoft's page, then come back here.");
+    body = (
+      <div className="calendar-account-waiting" role="status">
+        <p>{t("Mosaic waits up to five minutes and connects the account as soon as Microsoft sends you back.")}</p>
+        <p>
+          {t(
+            "If Microsoft says “Need admin approval”, your organisation's administrator has to approve the app first; Mosaic can't get past that page. Cancel ends the wait.",
+          )}
+        </p>
+      </div>
+    );
+    actions = (
+      // Keyed: unkeyed, React would reuse the previous step's first button, and `autoFocus`
+      // wouldn't move the focus off the one that was pressed and is gone.
+      <Button key="cancel-sign-in" variant="secondary" autoFocus onClick={() => void calendarSync.cancelSignIn()}>
+        {t("Cancel sign-in")}
+      </Button>
+    );
   } else if (step.at === "waiting") {
     title = t("Waiting for your browser");
     description = t("Finish signing in on Google's page, then come back here.");
@@ -431,7 +542,9 @@ export function AddAccountDialog({
       </div>
     );
     actions = (
-      <Button variant="secondary" autoFocus onClick={() => void calendarSync.cancelSignIn()}>
+      // Keyed: unkeyed, React would reuse the previous step's first button, and `autoFocus`
+      // wouldn't move the focus off the one that was pressed and is gone.
+      <Button key="cancel-sign-in" variant="secondary" autoFocus onClick={() => void calendarSync.cancelSignIn()}>
         {t("Cancel sign-in")}
       </Button>
     );
@@ -442,51 +555,54 @@ export function AddAccountDialog({
       name: account.name,
     });
     body = (
-      <ul className="calendar-account-preview" aria-label={t("Calendars of the account")}>
-        {account.calendars.map((calendar) => {
-          const changes = report?.calendars.find((item) => item.calendar_id === calendar.id)?.changes ?? null,
-            added = changes?.filter((change) => change.action === "pull_create") ?? [];
-          return (
-            <li key={calendar.id}>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={chosen.includes(calendar.id)}
-                  disabled={busy}
-                  onChange={(event) =>
-                    setStep({
-                      ...step,
-                      chosen: event.target.checked
-                        ? [...chosen, calendar.id]
-                        : chosen.filter((id) => id !== calendar.id),
-                    })
-                  }
-                />
-                <span>
-                  <strong>{calendar.name}</strong>
-                  {calendar.server_read_only && (
-                    <> {tc("after a calendar's name", "(read-only: this account can't change it)")}</>
-                  )}
-                </span>
-              </label>
-              <p className="mds-hint">{changes ? additions(added.length) : t("Mosaic couldn't look into it yet.")}</p>
-              {added.length > 0 && (
-                <ul className="calendar-account-preview-events">
-                  {added.slice(0, 5).map((change, index) => (
-                    <li key={`${change.title}:${change.event_time}:${index}`}>
-                      {change.title || tc("an event without a title", "(no title)")}
-                      <span className="mds-hint"> · {eventTime(change.event_time)}</span>
-                    </li>
-                  ))}
-                  {added.length > 5 && (
-                    <li className="mds-hint">{tn(added.length - 5, "and {count} more", "and {count} more")}</li>
-                  )}
-                </ul>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+      <>
+        {account.kind === "microsoft" && <p className="mds-hint">{t(OUTLOOK_READ_ONLY)}</p>}
+        <ul className="calendar-account-preview" aria-label={t("Calendars of the account")}>
+          {account.calendars.map((calendar) => {
+            const changes = report?.calendars.find((item) => item.calendar_id === calendar.id)?.changes ?? null,
+              added = changes?.filter((change) => change.action === "pull_create") ?? [];
+            return (
+              <li key={calendar.id}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={chosen.includes(calendar.id)}
+                    disabled={busy}
+                    onChange={(event) =>
+                      setStep({
+                        ...step,
+                        chosen: event.target.checked
+                          ? [...chosen, calendar.id]
+                          : chosen.filter((id) => id !== calendar.id),
+                      })
+                    }
+                  />
+                  <span>
+                    <strong>{calendar.name}</strong>
+                    {calendar.server_read_only && (
+                      <> {tc("after a calendar's name", "(read-only: this account can't change it)")}</>
+                    )}
+                  </span>
+                </label>
+                <p className="mds-hint">{changes ? additions(added.length) : t("Mosaic couldn't look into it yet.")}</p>
+                {added.length > 0 && (
+                  <ul className="calendar-account-preview-events">
+                    {added.slice(0, 5).map((change, index) => (
+                      <li key={`${change.title}:${change.event_time}:${index}`}>
+                        {change.title || tc("an event without a title", "(no title)")}
+                        <span className="mds-hint"> · {eventTime(change.event_time)}</span>
+                      </li>
+                    ))}
+                    {added.length > 5 && (
+                      <li className="mds-hint">{tn(added.length - 5, "and {count} more", "and {count} more")}</li>
+                    )}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </>
     );
     actions = (
       <>

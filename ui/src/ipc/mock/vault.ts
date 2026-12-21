@@ -125,6 +125,8 @@ export function resetMock() {
   M.sync = newMockSync();
   M.syncGoogleClient = null;
   M.syncGoogleClientSecret = false;
+  M.syncMicrosoftClient = null;
+  M.syncAdminApproval = false;
   M.syncSignIn?.cancel();
   M.syncSignIn = null;
   M.syncHoldSignIn = false;

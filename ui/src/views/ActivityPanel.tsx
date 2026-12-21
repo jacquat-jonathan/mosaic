@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Eye,
   FilePenLine,
@@ -221,7 +221,10 @@ function Activity({ root, onHistory }: { root?: string; onHistory(version: Versi
       off?.();
     };
   }, [load]);
-  useEffect(() => {
+  // In the commit that ends the undo, not after it: until then the pressed button is disabled
+  // (or the row the focus would go to is gone), so the focus would be nowhere for a moment, and
+  // whatever reads it as soon as the list shows the undo would find it on the page itself.
+  useLayoutEffect(() => {
     if (busy === null && undoOpener.current) {
       if (undoOpener.current.isConnected) {
         // An undone change keeps focus on its row's history; an undone operation has none, and its

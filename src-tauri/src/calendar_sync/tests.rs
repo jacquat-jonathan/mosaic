@@ -8,12 +8,15 @@ use super::views::SyncAccountView;
 use crate::CmdResult;
 use chrono::{DateTime, Duration, Utc};
 use mosaic_core::calendar_subscriptions::SecretStore;
+use mosaic_core::calendar_sync::fake_graph::{
+    FakeEntra, FakeGraph, GRAPH_HOST, GraphFault, LOGIN_HOST, ME_ID, ME_MAIL, MS_CLIENT_ID,
+};
 use mosaic_core::calendar_sync::oauth::TokenCache;
 use mosaic_core::calendar_sync::testing::{
     CLIENT_ID, CLIENT_SECRET, FakeCalDav, FakeOAuth, Fault, GOOGLE_CALDAV_HOST, GOOGLE_TOKEN_HOST,
     HOST, MemorySecrets, browse, planner_in,
 };
-use mosaic_core::calendar_sync::{SyncOutcome, caldav, google};
+use mosaic_core::calendar_sync::{SyncOutcome, caldav, google, microsoft};
 use mosaic_core::planner::{
     CreateEvent, GUARD_CHANGED, NewSyncAccount, PlannerService, SyncAccount, SyncAccountStatus,
     SyncCalendar, SyncDirection, UpdateEvent, VAULT_COPY,
@@ -26,7 +29,7 @@ const USER: &str = "owner@example.test";
 const PASSWORD: &str = "Zx9-app-specific-pw-Q7!";
 
 #[derive(Default)]
-struct Ids(Mutex<Option<String>>);
+struct Ids(Mutex<Option<String>>, Mutex<Option<(String, String)>>);
 
 impl ClientIds for Ids {
     fn google(&self) -> Option<String> {
@@ -35,6 +38,15 @@ impl ClientIds for Ids {
 
     fn set_google(&self, id: Option<&str>) -> CmdResult<()> {
         *self.0.lock().unwrap() = id.map(str::to_string);
+        Ok(())
+    }
+
+    fn microsoft(&self) -> Option<(String, String)> {
+        self.1.lock().unwrap().clone()
+    }
+
+    fn set_microsoft(&self, client: Option<(&str, &str)>) -> CmdResult<()> {
+        *self.1.lock().unwrap() = client.map(|(id, tenant)| (id.to_string(), tenant.to_string()));
         Ok(())
     }
 }
@@ -130,6 +142,10 @@ impl Bench {
                 &server.url(GOOGLE_CALDAV_HOST),
                 &format!("{sign_in}/authorize"),
                 &sign_in,
+            ),
+            microsoft: microsoft::Service::at(
+                &format!("http://{GRAPH_HOST}:9"),
+                &format!("http://{LOGIN_HOST}:9"),
             ),
             tokens: TokenCache::new(),
             client_ids: Box::new(Ids::default()),
@@ -574,7 +590,7 @@ fn without_an_account_nothing_is_asked_of_any_server() {
             .iter()
             .map(|kind| kind.id.as_str())
             .collect::<Vec<_>>(),
-        ["caldav", "google"]
+        ["caldav", "google", "microsoft"]
     );
     assert!(service::event_infos(bench.planner()).unwrap().is_empty());
     assert!(bench.server.requests().is_empty());
@@ -813,6 +829,7 @@ fn a_pass_or_a_dry_run_that_panics_leaves_the_account_free() {
         secrets: Breaks(&bench.backend.secrets),
         network: bench.server.network(),
         google: bench.backend.google.clone(),
+        microsoft: bench.backend.microsoft.clone(),
         tokens: TokenCache::new(),
         client_ids: Box::new(Ids::default()),
     };
@@ -1576,13 +1593,13 @@ fn an_account_of_a_kind_this_mosaic_does_not_know_is_shown_and_not_synced() {
     let account = bench
         .planner()
         .sync_add_account(NewSyncAccount {
-            provider: "microsoft".into(),
+            provider: "exchange-later".into(),
             name: "From a newer Mosaic".into(),
             config: serde_json::json!({ "address": "x@example.test" }),
         })
         .unwrap();
     let shown = bench.account(&account.id);
-    assert_eq!(shown.kind, "microsoft");
+    assert_eq!(shown.kind, "exchange-later");
     let ends = bench.sync(&account.id);
     assert_eq!(
         ends[0].report.as_ref().unwrap_err(),
@@ -2057,7 +2074,7 @@ fn a_password_account_is_not_signed_in_again_in_the_browser() {
             &browser,
             &account.id,
         )),
-        "this is not a Google account"
+        service::NOT_IN_THE_BROWSER
     );
     assert!(browser.opened.lock().unwrap().is_empty());
     assert!(!bench.shared.running(&account.id));
@@ -2330,4 +2347,509 @@ fn an_event_whose_series_times_are_fixed_is_shown_as_locked_in_its_times_only() 
     for reason in [None, Some(ReadOnlyReason::OrganizerIsSomeoneElse)] {
         assert!(!super::views::SyncEventView::from(info(reason)).times_only);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Outlook
+
+/// A browser that signs in to the fake Microsoft service, or refuses there with an AADSTS code.
+struct EntraBrowser {
+    graph: Arc<FakeGraph>,
+    refuse: Option<u32>,
+    opened: Arc<Mutex<Vec<String>>>,
+}
+
+impl Browser for EntraBrowser {
+    fn open(&self, address: &str) -> bool {
+        self.opened.lock().unwrap().push(address.to_string());
+        let (graph, refuse, address) = (self.graph.clone(), self.refuse, address.to_string());
+        std::thread::spawn(move || {
+            let back = match refuse {
+                None => graph.entra().consent(&address),
+                Some(code) => graph.entra().refuse(&address, "access_denied", code),
+            };
+            browse(&back, None);
+        });
+        true
+    }
+}
+
+/// A browser that is given a sign-in's address, for either service, and leaves the page open.
+#[derive(Default)]
+struct LeavesItOpen(Arc<Mutex<Vec<String>>>);
+
+impl Browser for LeavesItOpen {
+    fn open(&self, address: &str) -> bool {
+        self.0.lock().unwrap().push(address.to_string());
+        true
+    }
+}
+
+impl LeavesItOpen {
+    /// Waits until the page was opened.
+    fn opened(&self) {
+        let started = std::time::Instant::now();
+        while self.0.lock().unwrap().is_empty() {
+            assert!(started.elapsed() < std::time::Duration::from_secs(20));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
+/// A browser that signs in to the fake Microsoft service with whichever registration it is
+/// asked for: the token endpoint, not the page, refuses one it doesn't know.
+struct AnyRegistration {
+    graph: Arc<FakeGraph>,
+    opened: Arc<Mutex<Vec<String>>>,
+}
+
+impl Browser for AnyRegistration {
+    fn open(&self, address: &str) -> bool {
+        self.opened.lock().unwrap().push(address.to_string());
+        let (graph, address) = (self.graph.clone(), address.to_string());
+        std::thread::spawn(move || browse(&graph.entra().consent_as(&address), None));
+        true
+    }
+}
+
+/// A Mosaic with no account yet, and the fake Microsoft service with a calendar "Work" of one
+/// event.
+struct Outlook {
+    graph: Arc<FakeGraph>,
+    /// The fake service's id of "Work".
+    work: String,
+    planner: Arc<PlannerService>,
+    backend: Backend<MemorySecrets>,
+    shared: SyncShared,
+    _vault: tempfile::TempDir,
+}
+
+impl Outlook {
+    fn new() -> Self {
+        let graph = Arc::new(FakeGraph::start());
+        let work = graph.add_calendar("Work", true);
+        let day = (Utc::now() + Duration::days(10)).format("%Y-%m-%d");
+        graph.put_event(
+            &work,
+            serde_json::json!({
+                "subject": "Dentist",
+                "isAllDay": false,
+                "start": {"dateTime": format!("{day}T09:00:00"), "timeZone": "UTC"},
+                "end": {"dateTime": format!("{day}T10:00:00"), "timeZone": "UTC"},
+            }),
+        );
+        let vault = tempfile::tempdir().unwrap();
+        let backend = Backend {
+            secrets: MemorySecrets::default(),
+            network: graph.network(),
+            google: google::Service::at(
+                &format!("http://{GOOGLE_CALDAV_HOST}:9"),
+                &format!("http://{GOOGLE_TOKEN_HOST}:9/authorize"),
+                &format!("http://{GOOGLE_TOKEN_HOST}:9"),
+            ),
+            microsoft: microsoft::Service::at(&graph.url(GRAPH_HOST), &graph.entra().url()),
+            tokens: TokenCache::new(),
+            client_ids: Box::new(Ids::default()),
+        };
+        Self {
+            planner: Arc::new(planner_in(vault.path())),
+            graph,
+            work,
+            backend,
+            shared: SyncShared::default(),
+            _vault: vault,
+        }
+    }
+
+    fn browser(&self, refuse: Option<u32>) -> EntraBrowser {
+        EntraBrowser {
+            graph: self.graph.clone(),
+            refuse,
+            opened: Arc::default(),
+        }
+    }
+
+    fn request(&self) -> microsoft::ConnectRequest {
+        microsoft::ConnectRequest {
+            name: String::new(),
+            default_timezone: "Europe/Zurich".into(),
+        }
+    }
+
+    fn sign_in_as(&self, browser: &EntraBrowser) -> CmdResult<SyncAccountView> {
+        self.sign_in_as_with(browser)
+    }
+
+    fn sign_in_as_with(&self, browser: &dyn Browser) -> CmdResult<SyncAccountView> {
+        service::sign_in_microsoft(
+            &self.planner,
+            &self.backend,
+            &self.shared,
+            browser,
+            self.request(),
+        )
+    }
+
+    fn overview(&self) -> super::views::SyncOverview {
+        service::overview(&self.planner, &self.backend, &self.shared).unwrap()
+    }
+
+    fn sync(&self, account: &str) -> Vec<PassEnd> {
+        let ends = Mutex::new(Vec::new());
+        if self.shared.request(account) == Asked::Start {
+            service::run_started(
+                &self.planner,
+                &self.backend,
+                &self.shared,
+                account,
+                &|end| ends.lock().unwrap().push(end.clone()),
+            );
+        }
+        ends.into_inner().unwrap()
+    }
+}
+
+#[test]
+fn the_microsoft_registration_is_a_client_id_and_a_tenant_and_neither_is_a_secret() {
+    let outlook = Outlook::new();
+    let kind = outlook
+        .overview()
+        .kinds
+        .into_iter()
+        .find(|kind| kind.id == "microsoft")
+        .unwrap();
+    assert_eq!(kind.name, "Outlook / Microsoft 365");
+    assert_eq!(kind.sign_in, super::views::SyncSignIn::Browser);
+    let client = outlook.overview().microsoft_client;
+    assert_eq!(
+        (client.client_id, client.tenant, client.ready),
+        (None, None, false)
+    );
+    // Without one, a sign-in doesn't start.
+    assert_eq!(
+        message(outlook.sign_in_as(&outlook.browser(None))),
+        microsoft::CLIENT_MISSING
+    );
+    for (id, tenant, said) in [
+        ("", "common", microsoft::CLIENT_MISSING),
+        ("my app", "common", microsoft::CLIENT_ID_INVALID),
+        (MS_CLIENT_ID, "contoso", microsoft::TENANT_INVALID),
+        (MS_CLIENT_ID, "evil.test/x", microsoft::TENANT_INVALID),
+    ] {
+        assert_eq!(
+            message(service::save_microsoft_client(&outlook.backend, id, tenant)),
+            said
+        );
+    }
+    let saved = service::save_microsoft_client(
+        &outlook.backend,
+        &format!(" {} ", MS_CLIENT_ID.to_uppercase()),
+        " Organizations ",
+    )
+    .unwrap();
+    assert_eq!(saved.client_id.as_deref(), Some(MS_CLIENT_ID));
+    assert_eq!(saved.tenant.as_deref(), Some("organizations"));
+    assert!(saved.ready);
+    // Nothing went to the Keychain, and nothing was sent anywhere.
+    assert!(outlook.backend.secrets.all().is_empty());
+    assert!(outlook.graph.requests().is_empty() && outlook.graph.entra().requests().is_empty());
+    let forgotten =
+        service::forget_microsoft_client(Some(&outlook.planner), &outlook.backend).unwrap();
+    assert!(!forgotten.ready && forgotten.client_id.is_none());
+}
+
+#[test]
+fn an_outlook_account_is_connected_in_the_browser_and_nothing_of_the_sign_in_reaches_the_webview() {
+    let outlook = Outlook::new();
+    service::save_microsoft_client(&outlook.backend, MS_CLIENT_ID, "common").unwrap();
+    let browser = outlook.browser(None);
+    let account = outlook.sign_in_as(&browser).unwrap();
+    assert_eq!(
+        (
+            account.kind.as_str(),
+            account.name.as_str(),
+            account.user.as_str()
+        ),
+        ("microsoft", "Outlook", ME_MAIL)
+    );
+    assert!(account.calendars.iter().all(|calendar| !calendar.enabled));
+    assert!(!outlook.shared.signing_in());
+    service::set_calendar(&outlook.planner, &account.calendars[0].id, Some(true), None).unwrap();
+    let ends = outlook.sync(&account.id);
+    assert!(
+        ends.iter()
+            .all(|end| *outcome(end) == SyncOutcome::Completed)
+    );
+    assert_eq!(outlook.planner.events(false, false).unwrap().len(), 1);
+
+    // The webview is given nothing of the sign-in.
+    let opened = browser.opened.lock().unwrap().clone();
+    assert_eq!(opened.len(), 1);
+    let asked = FakeEntra::parameters(&opened[0]);
+    let sent = serde_json::to_string(&account).unwrap()
+        + &serde_json::to_string(&outlook.overview()).unwrap()
+        + &serde_json::to_string(&service::log(&outlook.planner, None, 200).unwrap()).unwrap()
+        + &serde_json::to_string(&service::event_infos(&outlook.planner).unwrap()).unwrap();
+    let mut secrets = outlook.graph.entra().secrets();
+    assert!(secrets.len() >= 3, "{secrets:?}");
+    // Nor the account's stored settings or the service's ids.
+    let stored = outlook
+        .planner
+        .sync_accounts()
+        .unwrap()
+        .into_iter()
+        .find(|stored| stored.id == account.id)
+        .unwrap();
+    let config = microsoft::MicrosoftConfig::of(&stored).unwrap();
+    assert_eq!(config.user_id, ME_ID);
+    secrets.extend([
+        config.user_id.clone(),
+        outlook.work.clone(),
+        asked["state"].clone(),
+        asked["code_challenge"].clone(),
+        asked["redirect_uri"].clone(),
+        opened[0].clone(),
+    ]);
+    for secret in &secrets {
+        assert!(
+            !sent.contains(secret.as_str()),
+            "the webview was given {secret}"
+        );
+    }
+    assert!(!sent.contains("/authorize"));
+
+    // The registration can't be forgotten while the account signs in with it.
+    assert!(
+        message(service::forget_microsoft_client(
+            Some(&outlook.planner),
+            &outlook.backend
+        ))
+        .contains("signs in with this app registration")
+    );
+
+    // Signing in again keeps it; another person is refused.
+    let again = service::reauthorize(
+        &outlook.planner,
+        &outlook.backend,
+        &outlook.shared,
+        &outlook.browser(None),
+        &account.id,
+    )
+    .unwrap();
+    assert_eq!(again.id, account.id);
+    outlook
+        .graph
+        .set_me("fake-user-0000-0002", "someone@fabrikam.test");
+    assert_eq!(
+        message(service::reauthorize(
+            &outlook.planner,
+            &outlook.backend,
+            &outlook.shared,
+            &outlook.browser(None),
+            &account.id,
+        )),
+        microsoft::DIFFERENT_ACCOUNT
+    );
+
+    // Removing it says that Microsoft keeps the access until the owner removes it.
+    let removed = service::remove_account(
+        &outlook.planner,
+        &outlook.backend,
+        &outlook.shared,
+        &account.id,
+        false,
+    )
+    .unwrap();
+    assert_eq!(removed.notice.as_deref(), Some(microsoft::REMOVED));
+    assert!(outlook.backend.secrets.all().is_empty());
+    assert!(outlook.overview().accounts.is_empty());
+}
+
+#[test]
+fn an_outlook_sign_in_refused_by_microsoft_says_why_and_leaves_nothing_behind() {
+    let outlook = Outlook::new();
+    service::save_microsoft_client(&outlook.backend, MS_CLIENT_ID, "organizations").unwrap();
+    assert_eq!(
+        message(outlook.sign_in_as(&outlook.browser(Some(65001)))),
+        "Your organisation's administrator has to approve this app before you can sign in (AADSTS65001). Ask them to grant admin consent for your app registration."
+    );
+    assert!(!outlook.shared.signing_in());
+    assert!(outlook.planner.sync_accounts().unwrap().is_empty());
+    assert!(outlook.backend.secrets.all().is_empty());
+    // A failing `/me` too.
+    outlook.graph.fail_next(
+        Some("GET"),
+        Some("/v1.0/me?"),
+        GraphFault::Status(500, None),
+    );
+    assert!(outlook.sign_in_as(&outlook.browser(None)).is_err());
+    assert!(outlook.planner.sync_accounts().unwrap().is_empty());
+    assert!(outlook.backend.secrets.all().is_empty());
+}
+
+#[test]
+fn an_account_of_a_kind_this_mosaic_does_not_know_cant_be_signed_in_again_and_goes_without_a_notice()
+ {
+    // A vault whose accounts were connected by a Mosaic with a provider this one doesn't have
+    // (one with Outlook, opened after it was taken out again, say).
+    let outlook = Outlook::new();
+    let account = outlook
+        .planner
+        .sync_add_account(NewSyncAccount {
+            provider: "exchange-later".into(),
+            name: "Elsewhere".into(),
+            config: serde_json::json!({ "address": "someone@example.test" }),
+        })
+        .unwrap();
+    let ends = outlook.sync(&account.id);
+    assert_eq!(ends.len(), 1);
+    assert_eq!(
+        ends[0].report.as_ref().unwrap_err(),
+        "this version of Mosaic can't sync that kind of calendar account"
+    );
+    assert!(outlook.graph.requests().is_empty());
+    assert_eq!(
+        message(service::reauthorize(
+            &outlook.planner,
+            &outlook.backend,
+            &outlook.shared,
+            &outlook.browser(None),
+            &account.id,
+        )),
+        service::NOT_IN_THE_BROWSER
+    );
+    // What the Keychain holds for it goes with it.
+    let secret = mosaic_core::calendar_sync::secret_id(&account.id);
+    outlook
+        .backend
+        .secrets
+        .set(&secret, "a stored secret")
+        .unwrap();
+    let removed = service::remove_account(
+        &outlook.planner,
+        &outlook.backend,
+        &outlook.shared,
+        &account.id,
+        false,
+    )
+    .unwrap();
+    assert_eq!(removed.notice, None);
+    assert!(outlook.planner.sync_accounts().unwrap().is_empty());
+    assert_eq!(outlook.backend.secrets.find(&secret).unwrap(), None);
+    assert!(outlook.backend.secrets.all().is_empty());
+}
+
+#[test]
+fn one_sign_in_waits_at_a_time_whether_it_is_for_google_or_microsoft() {
+    let outlook = Outlook::new();
+    service::save_microsoft_client(&outlook.backend, MS_CLIENT_ID, "common").unwrap();
+    service::save_google_client(&outlook.backend, Some(&client_file()), None, None).unwrap();
+    let keychain = outlook.backend.secrets.all();
+    let google = || google::ConnectRequest {
+        name: "Google".into(),
+        address: USER.into(),
+        default_timezone: "Europe/Zurich".into(),
+    };
+    let nothing_left = || {
+        assert!(!outlook.shared.signing_in());
+        assert!(outlook.planner.sync_accounts().unwrap().is_empty());
+    };
+    // A Google sign-in waits: one for Microsoft is refused, and opens nothing.
+    let waiting = LeavesItOpen::default();
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            service::sign_in_google(
+                &outlook.planner,
+                &outlook.backend,
+                &outlook.shared,
+                &waiting,
+                google(),
+            )
+        });
+        waiting.opened();
+        let second = outlook.browser(None);
+        assert_eq!(
+            message(outlook.sign_in_as(&second)),
+            service::SIGN_IN_WAITING
+        );
+        assert!(second.opened.lock().unwrap().is_empty());
+        assert!(outlook.shared.signing_in(), "the Google one still waits");
+        outlook.shared.cancel_sign_in();
+        assert_eq!(message(first.join().unwrap()), "the sign-in was cancelled");
+    });
+    nothing_left();
+    // A Microsoft sign-in waits: one for Google is refused, and Cancel ends the wait.
+    let waiting = LeavesItOpen::default();
+    std::thread::scope(|scope| {
+        let started = std::time::Instant::now();
+        let first = scope.spawn(|| outlook.sign_in_as_with(&waiting));
+        waiting.opened();
+        assert!(outlook.overview().signing_in);
+        let second = LeavesItOpen::default();
+        assert_eq!(
+            message(service::sign_in_google(
+                &outlook.planner,
+                &outlook.backend,
+                &outlook.shared,
+                &second,
+                google(),
+            )),
+            service::SIGN_IN_WAITING
+        );
+        assert!(second.0.lock().unwrap().is_empty());
+        assert!(outlook.shared.signing_in(), "the Microsoft one still waits");
+        outlook.shared.cancel_sign_in();
+        assert_eq!(message(first.join().unwrap()), "the sign-in was cancelled");
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    });
+    nothing_left();
+    // Neither left anything in the Keychain.
+    assert_eq!(outlook.backend.secrets.all(), keychain);
+    // And after both, a Microsoft sign-in works.
+    assert_eq!(
+        outlook.sign_in_as(&outlook.browser(None)).unwrap().kind,
+        "microsoft"
+    );
+}
+
+#[test]
+fn signing_in_again_uses_the_accounts_own_registration_when_the_settings_hold_another() {
+    let outlook = Outlook::new();
+    service::save_microsoft_client(&outlook.backend, MS_CLIENT_ID, "common").unwrap();
+    let account = outlook.sign_in_as(&outlook.browser(None)).unwrap();
+    let again = |outlook: &Outlook| {
+        let browser = AnyRegistration {
+            graph: outlook.graph.clone(),
+            opened: Arc::default(),
+        };
+        let signed = service::reauthorize(
+            &outlook.planner,
+            &outlook.backend,
+            &outlook.shared,
+            &browser,
+            &account.id,
+        );
+        let opened = browser.opened.lock().unwrap().clone();
+        assert_eq!(opened.len(), 1);
+        let url = reqwest::Url::parse(&opened[0]).unwrap();
+        let client = FakeEntra::parameters(&opened[0])["client_id"].clone();
+        (signed, client, url.path().to_string())
+    };
+    // Another registration, for a work tenant, saved since: the account keeps its own.
+    service::save_microsoft_client(
+        &outlook.backend,
+        "00000000-0000-4000-8000-0000000b0b0b",
+        "organizations",
+    )
+    .unwrap();
+    let (signed, client, path) = again(&outlook);
+    assert_eq!(signed.unwrap().id, account.id);
+    assert_eq!(client, MS_CLIENT_ID);
+    assert_eq!(path, "/common/oauth2/v2.0/authorize");
+    // Its own registration saved with another tenant: that tenant is used.
+    service::save_microsoft_client(&outlook.backend, MS_CLIENT_ID, "consumers").unwrap();
+    let (signed, client, path) = again(&outlook);
+    assert_eq!(signed.unwrap().id, account.id);
+    assert_eq!(client, MS_CLIENT_ID);
+    assert_eq!(path, "/consumers/oauth2/v2.0/authorize");
 }

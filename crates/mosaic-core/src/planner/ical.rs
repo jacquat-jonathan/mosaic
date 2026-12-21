@@ -2084,6 +2084,21 @@ pub(crate) fn sync_override_occurrence(
         .map(|(key, start, _)| (key, start))
 }
 
+/// Every occurrence of `series` whose day falls in `[from, to]`: its key, start and end, as the
+/// calendar shows them. A provider that lists occurrences itself compares them with these.
+pub(crate) fn sync_expand(
+    series: &PlannerEvent,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Result<Vec<(String, String, String)>> {
+    super::recurrence::expand(series, from, to)
+}
+
+/// The start of the occurrence of `series` whose key is `key`, if the series has it.
+pub(crate) fn sync_occurrence_start(series: &PlannerEvent, key: &str) -> Option<String> {
+    sync_override_occurrence(series, key).map(|(_, start)| start)
+}
+
 /// See [`exported_rule`].
 pub(crate) fn sync_exported_rule(event: &PlannerEvent, rule: &str) -> Result<String> {
     exported_rule(event, rule)

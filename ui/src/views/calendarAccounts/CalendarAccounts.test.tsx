@@ -78,7 +78,7 @@ describe("adding an account", () => {
     const dialog = await screen.findByRole("dialog", { name: "Add a calendar account" });
     // The kinds come from the host: one button each, the first focused.
     const kinds = within(dialog).getByRole("group", { name: "Kind of account" });
-    expect(within(kinds).getAllByRole("button")).toHaveLength(2);
+    expect(within(kinds).getAllByRole("button")).toHaveLength(3);
     await waitFor(() => expect(document.activeElement).toBe(within(kinds).getByRole("button", { name: /CalDAV/ })));
     await user.keyboard("{Enter}");
 
@@ -294,6 +294,8 @@ describe("adding an account", () => {
     await user.click(within(signIn).getByRole("button", { name: "Sign in with Google" }));
 
     const waiting = await screen.findByRole("dialog", { name: "Waiting for your browser" });
+    // The focus is on the one button there, not lost with the one that was pressed.
+    expect(document.activeElement).toBe(within(waiting).getByRole("button", { name: "Cancel sign-in" }));
     expect(within(waiting).getByRole("status").textContent).toMatch(/waits up to five minutes/);
     expect(within(waiting).getByRole("status").textContent).toMatch(/blocked or not allowed/);
     // Only Cancel is offered, and Escape does not close a wait.

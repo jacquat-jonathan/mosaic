@@ -925,6 +925,7 @@ describe("calendar accounts in the calendar", () => {
     vault_copy: false,
     vault_copy_message: "",
     google_client: { client_id: null, ready: false },
+    microsoft_client: { client_id: null, tenant: null, ready: false },
     open_conflicts: 0,
     signing_in: false,
     ...over,

@@ -18,12 +18,15 @@ pub mod caldav;
 pub mod engine;
 pub mod google;
 pub mod ics;
+pub mod microsoft;
 pub mod model;
 pub mod net;
 pub mod oauth;
 pub mod provider;
 mod vtimezone;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod fake_graph;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 

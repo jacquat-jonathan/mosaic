@@ -36,8 +36,8 @@ pub use ical::{
     ical_calendar_color, ical_warnings, overlay_occurrences, validate_ical,
 };
 pub(crate) use ical::{
-    SyncVevent, sync_escaped, sync_exported_rule, sync_folded, sync_local_datetime,
-    sync_occurrence_key, sync_override_occurrence, sync_vevents,
+    SyncVevent, sync_escaped, sync_expand, sync_exported_rule, sync_folded, sync_local_datetime,
+    sync_occurrence_key, sync_occurrence_start, sync_override_occurrence, sync_vevents,
 };
 pub use service::{PlannerService, PlannerUnavailable};
 #[cfg(test)]

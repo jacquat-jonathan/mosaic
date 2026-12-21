@@ -230,6 +230,15 @@ fn every_scenario_and_safety_test_runs_with_a_google_account_too() {
             "payloads of real servers for the codec, with no account in it",
         ),
         ("google.rs", "this file"),
+        (
+            "microsoft.rs",
+            "Outlook through Microsoft Graph against its own fake, a provider of its own; the \
+             model of property.rs runs there with Graph's side",
+        ),
+        (
+            "microsoft_codec.rs",
+            "reading and writing Graph's JSON, with no account in it",
+        ),
         ("mod.rs", "the bench; no tests"),
         (
             "oauth.rs",

@@ -57,7 +57,7 @@ describe("a note window", () => {
 
   test("reaches no calendar account, not even to read one", async () => {
     const sync = MAIN_WINDOW_COMMANDS.filter((command) => command.startsWith("calendar_sync_"));
-    expect(sync).toHaveLength(23);
+    expect(sync).toHaveLength(26);
     const calls: [string, () => Promise<unknown>][] = [
       ["calendar_sync_overview", () => calendarSync.overview()],
       ["calendar_sync_event_infos", () => calendarSync.eventInfos()],
@@ -66,6 +66,9 @@ describe("a note window", () => {
       ["calendar_sync_remove_account", () => calendarSync.removeAccount("a", false)],
       ["calendar_sync_move_event", () => calendarSync.moveEvent("e", "c")],
       ["calendar_sync_adopt_vault", () => calendarSync.adoptVault()],
+      ["calendar_sync_save_microsoft_client", () => calendarSync.saveMicrosoftClient({ clientId: "c", tenant: "t" })],
+      ["calendar_sync_forget_microsoft_client", () => calendarSync.forgetMicrosoftClient()],
+      ["calendar_sync_sign_in_microsoft", () => calendarSync.signInMicrosoft({ name: "", timezone: "UTC" })],
     ];
     for (const [command, call] of calls)
       await expect(call(), command).rejects.toEqual(denied(`${command} belongs to the main window`));

@@ -16,6 +16,7 @@ export type {
   SyncEventView,
   SyncGoogleClient,
   SyncGuardTrip,
+  SyncMicrosoftClient,
   SyncOverview,
   SyncReport,
   SyncServerPreset,
@@ -47,6 +48,13 @@ export const calendarSync = {
   /** Opens the browser and waits for the person there: up to five minutes, or until `cancelSignIn`. */
   signInGoogle: (account: { name: string; address: string; timezone: string }, generation = sessionGeneration()) =>
     cmd.calendarSyncSignInGoogle(account.name, account.address, account.timezone, generation),
+  /** The Application (client) ID of the owner's Entra app registration and the tenant to sign in to. */
+  saveMicrosoftClient: (client: { clientId: string; tenant: string }) =>
+    cmd.calendarSyncSaveMicrosoftClient(client.clientId, client.tenant),
+  forgetMicrosoftClient: () => cmd.calendarSyncForgetMicrosoftClient(),
+  /** Opens the browser and waits for the person there, as `signInGoogle`; Microsoft names the address. */
+  signInMicrosoft: (account: { name: string; timezone: string }, generation = sessionGeneration()) =>
+    cmd.calendarSyncSignInMicrosoft(account.name, account.timezone, generation),
   cancelSignIn: () => cmd.calendarSyncCancelSignIn(),
   reauthorize: (accountId: string, generation = sessionGeneration()) =>
     cmd.calendarSyncReauthorize(accountId, generation),

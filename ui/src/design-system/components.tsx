@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   cloneElement,
@@ -281,6 +282,60 @@ export function Tooltip({
   );
 }
 
+/** An open dialog: where it gives the focus back to, and the dialog it was opened over. */
+type OpenDialog = { element: HTMLElement; returnTo: Element | null; beneath: OpenDialog | null; closed: boolean };
+const openDialogs: OpenDialog[] = [];
+
+/**
+ * Gives the focus back for the topmost dialog, which has just closed. A target that went with the
+ * closing dialogs (a confirmation's "Close…" in the dialog that closed with it) passes the focus
+ * down to the target of the dialog beneath.
+ */
+function returnFocus(from: OpenDialog) {
+  const gone = (target: Element) => {
+    for (let at: OpenDialog | null = from; at; at = at.beneath)
+      if (at.closed && at.element.contains(target)) return true;
+    return false;
+  };
+  for (let at: OpenDialog | null = from; at; at = at.beneath) {
+    const target = at.returnTo;
+    if (target instanceof HTMLElement && target.isConnected && !gone(target)) {
+      target.focus({ preventScroll: true });
+      return;
+    }
+  }
+}
+
+// What the open dialogs without a native modal hide of the page, counted: the page ends as it was
+// before the first of them opened, whatever order they close in.
+const pageHidden = new Map<HTMLElement, { ariaHidden: string | null; inert: boolean; holds: number }>();
+const scroll = { overflow: "", holds: 0 };
+
+function hidePage(nodes: HTMLElement[]) {
+  for (const node of nodes) {
+    let held = pageHidden.get(node);
+    if (!held)
+      pageHidden.set(node, (held = { ariaHidden: node.getAttribute("aria-hidden"), inert: node.inert, holds: 0 }));
+    held.holds++;
+    node.setAttribute("aria-hidden", "true");
+    if ("inert" in node) node.inert = true;
+  }
+  if (scroll.holds++ === 0) scroll.overflow = document.body.style.overflow;
+  document.body.style.overflow = "hidden";
+}
+
+function showPage(nodes: HTMLElement[]) {
+  for (const node of nodes) {
+    const held = pageHidden.get(node);
+    if (!held || --held.holds > 0) continue;
+    pageHidden.delete(node);
+    if (held.ariaHidden === null) node.removeAttribute("aria-hidden");
+    else node.setAttribute("aria-hidden", held.ariaHidden);
+    if ("inert" in node) node.inert = held.inert;
+  }
+  if (--scroll.holds === 0) document.body.style.overflow = scroll.overflow;
+}
+
 export function Dialog({
   open,
   title,
@@ -321,10 +376,19 @@ export function Dialog({
       typeof HTMLDialogElement.prototype.showModal === "function" &&
       typeof HTMLDialogElement.prototype.close === "function",
   );
-  useEffect(() => {
+  // A layout effect, so the dialog takes the page and the focus in the commit that shows it, and
+  // gives them back in the commit that removes it. A passive one ran a task later: in between,
+  // the focus was on the page and, without a native modal, the page was still hidden and inert.
+  useLayoutEffect(() => {
     const element = ref.current;
     if (!element || !open) return;
-    const previousFocus = returnFocusRef?.current ?? document.activeElement;
+    const entry: OpenDialog = {
+      element,
+      returnTo: returnFocusRef?.current ?? document.activeElement,
+      beneath: openDialogs.at(-1) ?? null,
+      closed: false,
+    };
+    openDialogs.push(entry);
     const available = () =>
       [
         ...element.querySelectorAll<HTMLElement>(
@@ -338,8 +402,7 @@ export function Dialog({
         : (available()[0] ?? element)
       ).focus({ preventScroll: true });
     };
-    const hidden: { node: HTMLElement; ariaHidden: string | null; inert: boolean }[] = [];
-    const previousOverflow = document.body.style.overflow;
+    const hidden: HTMLElement[] = [];
     const keepFocus = (event: FocusEvent) => {
       // Only the topmost dialog holds focus; a confirmation over this one takes it.
       if (!element.contains(event.target as Node) && isTopDismissLayer(layer)) focusInside();
@@ -349,39 +412,39 @@ export function Dialog({
       initialFocusRef?.current?.focus({ preventScroll: true });
     } else {
       element.setAttribute("open", "");
-      // Hide every sibling branch along the modal's ancestor path, preserving prior state.
+      // Hide every sibling branch along the modal's ancestor path.
       for (let branch: Element | null = element; branch?.parentElement; branch = branch.parentElement) {
-        for (const sibling of branch.parentElement.children) {
+        for (const sibling of branch.parentElement.children)
           if (
-            sibling === branch ||
-            !(sibling instanceof HTMLElement) ||
-            ["SCRIPT", "STYLE", "LINK"].includes(sibling.tagName)
+            sibling !== branch &&
+            sibling instanceof HTMLElement &&
+            !["SCRIPT", "STYLE", "LINK"].includes(sibling.tagName)
           )
-            continue;
-          hidden.push({ node: sibling, ariaHidden: sibling.getAttribute("aria-hidden"), inert: sibling.inert });
-          sibling.setAttribute("aria-hidden", "true");
-          if ("inert" in sibling) sibling.inert = true;
-        }
+            hidden.push(sibling);
         if (branch.parentElement === document.body) break;
       }
-      document.body.style.overflow = "hidden";
+      hidePage(hidden);
       document.addEventListener("focusin", keepFocus);
       focusInside();
     }
     return () => {
-      if (nativeModal) element.close();
-      else {
+      // A dialog and a confirmation over it can close in one commit, in either order. Only the one
+      // on top gives the focus back; one beneath it leaves that to the confirmation, closing next.
+      const top = openDialogs.at(-1) === entry;
+      openDialogs.splice(openDialogs.indexOf(entry), 1);
+      entry.closed = true;
+      if (nativeModal) {
+        element.close();
+        // Observed in WebKit (replace-in-vault.spec.ts): after close() here, focus() on an element
+        // added in the same commit was ignored until the style was updated. The exact rule is a
+        // guess: that such an element is judged by the style from while the dialog was modal.
+        void getComputedStyle(element).display;
+      } else {
         document.removeEventListener("focusin", keepFocus);
         element.removeAttribute("open");
-        document.body.style.overflow = previousOverflow;
-        for (const { node, ariaHidden, inert } of hidden) {
-          if (ariaHidden === null) node.removeAttribute("aria-hidden");
-          else node.setAttribute("aria-hidden", ariaHidden);
-          if ("inert" in node) node.inert = inert;
-        }
+        showPage(hidden);
       }
-      if (previousFocus instanceof HTMLElement && previousFocus.isConnected)
-        previousFocus.focus({ preventScroll: true });
+      if (top) returnFocus(entry);
     };
   }, [open, returnFocusRef, initialFocusRef, nativeModal, layer]);
   const dialog = (

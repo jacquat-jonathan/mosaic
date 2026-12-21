@@ -121,8 +121,18 @@ export const commands = {
 	 *  `calendar_sync_cancel_sign_in`.
 	 */
 	calendarSyncSignInGoogle: (name: string, address: string, timezone: string, generation: string) => __TAURI_INVOKE<SyncAccountView>("calendar_sync_sign_in_google", { name, address, timezone, generation }),
+	calendarSyncSaveMicrosoftClient: (clientId: string, tenant: string) => __TAURI_INVOKE<SyncMicrosoftClient>("calendar_sync_save_microsoft_client", { clientId, tenant }),
+	calendarSyncForgetMicrosoftClient: () => __TAURI_INVOKE<SyncMicrosoftClient>("calendar_sync_forget_microsoft_client"),
+	/**
+	 *  Opens the browser for a Microsoft sign-in and waits for it: up to five minutes, or until
+	 *  `calendar_sync_cancel_sign_in`.
+	 */
+	calendarSyncSignInMicrosoft: (name: string, timezone: string, generation: string) => __TAURI_INVOKE<SyncAccountView>("calendar_sync_sign_in_microsoft", { name, timezone, generation }),
 	calendarSyncCancelSignIn: () => __TAURI_INVOKE<void>("calendar_sync_cancel_sign_in"),
-	/**  Signs a Google account in again in the browser, and waits as `calendar_sync_sign_in_google`. */
+	/**
+	 *  Signs a Google or Outlook account in again in the browser, and waits as
+	 *  `calendar_sync_sign_in_google`.
+	 */
 	calendarSyncReauthorize: (accountId: string, generation: string) => __TAURI_INVOKE<SyncAccountView>("calendar_sync_reauthorize", { accountId, generation }),
 	/**  What switching `calendar_ids` on would bring in. Changes nothing, here or on the server. */
 	calendarSyncPreview: (accountId: string, calendarIds: string[], generation: string) => __TAURI_INVOKE<SyncReport>("calendar_sync_preview", { accountId, calendarIds, generation }),
@@ -460,7 +470,7 @@ export const commands = {
 };
 
 /* Constants */
-export const MAIN_WINDOW_COMMANDS = ["open_vault","create_vault","forget_vault","open_note_window","close_note_windows","report_open_notes","rebuild_index","backup_choose_destination","backup_create","delete_paths","fix_links","link_mention","rename_tag","replace_in_files","undo_change","undo_operation","set_agent_rules","accept_proposal","reject_proposal","chat_send","chat_stop","tessera_run","tessera_run_on","tessera_cancel_waiting","tessera_stop","tessera_set_max_run_minutes","tessera_dismiss_notice","tessera_test_event","tessera_pause_all","tessera_pause_agent","tessera_set_max_chain_depth","set_vault_preferences","set_template_config","set_capture_shortcut","set_spellcheck_language","set_interface_language","set_menu_texts","install_cli","write_claude_desktop_config","remove_claude_desktop_entry","test_mcp_connection","install_skill","remove_skill","check_updates","start_update","cancel_update","finish_update","dismiss_install_error","planner_restore_backup","planner_ical_import","planner_ical_export_file","planner_export_file","planner_set_column_limit","add_calendar_subscription","update_calendar_subscription","remove_calendar_subscription","refresh_calendar_subscriptions","calendar_sync_overview","calendar_sync_connect_caldav","calendar_sync_update_password","calendar_sync_save_google_client","calendar_sync_forget_google_client","calendar_sync_sign_in_google","calendar_sync_cancel_sign_in","calendar_sync_reauthorize","calendar_sync_preview","calendar_sync_set_calendar","calendar_sync_now","calendar_sync_confirm_deletions","calendar_sync_relist_calendar","calendar_sync_set_account_enabled","calendar_sync_remove_account","calendar_sync_adopt_vault","calendar_sync_conflicts","calendar_sync_restore_conflict","calendar_sync_dismiss_conflict","calendar_sync_log","calendar_sync_event_infos","calendar_sync_create_event","calendar_sync_move_event"] as const;
+export const MAIN_WINDOW_COMMANDS = ["open_vault","create_vault","forget_vault","open_note_window","close_note_windows","report_open_notes","rebuild_index","backup_choose_destination","backup_create","delete_paths","fix_links","link_mention","rename_tag","replace_in_files","undo_change","undo_operation","set_agent_rules","accept_proposal","reject_proposal","chat_send","chat_stop","tessera_run","tessera_run_on","tessera_cancel_waiting","tessera_stop","tessera_set_max_run_minutes","tessera_dismiss_notice","tessera_test_event","tessera_pause_all","tessera_pause_agent","tessera_set_max_chain_depth","set_vault_preferences","set_template_config","set_capture_shortcut","set_spellcheck_language","set_interface_language","set_menu_texts","install_cli","write_claude_desktop_config","remove_claude_desktop_entry","test_mcp_connection","install_skill","remove_skill","check_updates","start_update","cancel_update","finish_update","dismiss_install_error","planner_restore_backup","planner_ical_import","planner_ical_export_file","planner_export_file","planner_set_column_limit","add_calendar_subscription","update_calendar_subscription","remove_calendar_subscription","refresh_calendar_subscriptions","calendar_sync_overview","calendar_sync_connect_caldav","calendar_sync_update_password","calendar_sync_save_google_client","calendar_sync_forget_google_client","calendar_sync_sign_in_google","calendar_sync_save_microsoft_client","calendar_sync_forget_microsoft_client","calendar_sync_sign_in_microsoft","calendar_sync_cancel_sign_in","calendar_sync_reauthorize","calendar_sync_preview","calendar_sync_set_calendar","calendar_sync_now","calendar_sync_confirm_deletions","calendar_sync_relist_calendar","calendar_sync_set_account_enabled","calendar_sync_remove_account","calendar_sync_adopt_vault","calendar_sync_conflicts","calendar_sync_restore_conflict","calendar_sync_dismiss_conflict","calendar_sync_log","calendar_sync_event_infos","calendar_sync_create_event","calendar_sync_move_event"] as const;
 
 export const MENU_COMMANDS = ["settings","check-updates","new-note","new-folder","daily-note","quick-capture","switcher","open-vault","create-vault","save","export-html","export-pdf","export-confluence","open-in-new-window","close-tab","search","destination-notes","destination-find","destination-ai","open-board","open-todo","calendar","graph","chat","palette","toggle-left","toggle-right","split-right","split-down","zoom-in","zoom-out","zoom-reset","turn-off-custom-css","feedback","shortcuts"] as const;
 
@@ -1769,7 +1779,10 @@ export type SyncAccountKind = {
 
 /**  What removing an account did about the access it had. */
 export type SyncAccountRemoved = {
-	/**  A sentence to show when the service did not confirm that its access ended. */
+	/**
+	 *  A sentence to show when the service did not confirm that its access ended, or has no way
+	 *  to end it (Microsoft).
+	 */
 	notice: string | null,
 };
 
@@ -1793,7 +1806,10 @@ export type SyncAccountView = {
 	/**  The [`SyncAccountKind::id`] it was connected as. */
 	kind: string,
 	name: string,
-	/**  Who the account is, as the owner entered it: the user name, or the Google address. */
+	/**
+	 *  Who the account is: the user name the owner entered, the Google address, or the address
+	 *  Microsoft named at sign-in.
+	 */
 	user: string,
 	status: SyncAccountStatus,
 	/**  A sentence to show with the status, where the core has one. */
@@ -1997,6 +2013,18 @@ export type SyncLogEntry = {
 	detail: string | null,
 };
 
+/**
+ *  The owner's Microsoft app registration, as far as the webview may know it: its client id and
+ *  tenant, neither of which is a secret. There is no client secret.
+ */
+export type SyncMicrosoftClient = {
+	client_id: string | null,
+	/**  `common`, `organizations`, `consumers`, or one organisation's tenant ID or domain. */
+	tenant: string | null,
+	/**  Both are set: a sign-in can start. */
+	ready: boolean,
+};
+
 /**  How a pass ended. */
 export type SyncOutcome = { kind: "completed" } |
 /**  The account is switched off. */
@@ -2030,6 +2058,7 @@ export type SyncOverview = {
 	vault_copy: boolean,
 	vault_copy_message: string,
 	google_client: SyncGoogleClient,
+	microsoft_client: SyncMicrosoftClient,
 	/**  Versions of events that sync replaced and that the person has not restored or dismissed. */
 	open_conflicts: number,
 	/**  A sign-in is waiting for the browser. */

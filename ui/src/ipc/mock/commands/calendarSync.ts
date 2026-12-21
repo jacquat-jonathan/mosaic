@@ -2,7 +2,7 @@
 // with the mock's own calendar servers. A sign-in completes without a browser.
 
 import type { CreatePlannerEvent, PlannerEvent } from "../../types";
-import type { commands, SyncAccountView, SyncGoogleClient } from "../../bindings";
+import type { commands, SyncAccountView, SyncGoogleClient, SyncMicrosoftClient } from "../../bindings";
 import { M } from "../state";
 import { err, checkGeneration } from "../files";
 import { eventFields, nextPlannerId, plannerChanged, plannerNow, plannerRecord } from "../planner";
@@ -10,6 +10,7 @@ import { mockUpdateEvent } from "./events";
 import {
   ACCESS_NOT_CONFIRMED,
   GUARD_CHANGED,
+  MICROSOFT_REMOVED,
   SIGN_IN_WAITING,
   SYNC_KINDS,
   VAULT_COPY,
@@ -17,6 +18,7 @@ import {
   calendarView,
   eventView,
   googleClientReady,
+  microsoftClientReady,
   mockSyncConnect,
   mockSyncEditable,
   mockSyncEdited,
@@ -35,6 +37,35 @@ const MISSING_CLIENT = "enter the OAuth client id and secret in Settings first";
 const WRONG_PASSWORD = "wrong";
 
 const googleClient = (): SyncGoogleClient => ({ client_id: M.syncGoogleClient, ready: googleClientReady() });
+
+/** The core's sentences for an app registration it can't use (`microsoft::CLIENT_*`, `TENANT_INVALID`). */
+const MICROSOFT_CLIENT_MISSING = "enter the Application (client) ID of your app registration in Settings first";
+const MICROSOFT_CLIENT_INVALID = "enter the Application (client) ID of your app registration in Microsoft Entra";
+const MICROSOFT_TENANT_INVALID = "enter common, organizations, consumers, or your organisation's tenant ID or domain";
+/** What Microsoft says when an administrator has to approve the app first (`AADSTS65001`). */
+const MICROSOFT_ADMIN_APPROVAL =
+  "Your organisation's administrator has to approve this app before you can sign in (AADSTS65001). Ask them to grant admin consent for your app registration.";
+/** The address the mock's Microsoft names at sign-in. */
+const MICROSOFT_USER = "ada@contoso.example";
+
+const microsoftClient = (): SyncMicrosoftClient => ({
+  client_id: M.syncMicrosoftClient?.client_id ?? null,
+  tenant: M.syncMicrosoftClient?.tenant ?? null,
+  ready: microsoftClientReady(),
+});
+
+/** `microsoft::guid`: eight, four, four, four and twelve hex digits, in lower case. */
+const guid = (text: string) => {
+  const value = text.trim().toLowerCase();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value) ? value : null;
+};
+
+/** `microsoft::tenant`: one of the three Microsoft names, a GUID, or a domain. */
+const tenantOf = (text: string) => {
+  const value = text.trim().toLowerCase();
+  const domain = value.includes(".") && value.split(".").every((label) => /^[a-z0-9-]+$/.test(label));
+  return ["common", "organizations", "consumers"].includes(value) || guid(value) || domain ? value : null;
+};
 
 /** Waits for the "browser" when the test hook holds sign-ins; else the person agreed at once. */
 function browser(): Promise<void> {
@@ -63,6 +94,7 @@ export const calendarSyncCommands = {
       vault_copy: M.sync.vaultCopy && M.sync.accounts.length > 0,
       vault_copy_message: VAULT_COPY,
       google_client: googleClient(),
+      microsoft_client: microsoftClient(),
       open_conflicts: M.sync.conflicts.filter((conflict) => !conflict.resolved_at).length,
       signing_in: !!M.syncSignIn,
     };
@@ -136,18 +168,50 @@ export const calendarSyncCommands = {
     syncChanged();
     return accountView(account);
   },
+  calendarSyncSaveMicrosoftClient: async (clientId, tenant) => {
+    const id = guid(clientId);
+    if (!id) throw err("invalid", clientId.trim() ? MICROSOFT_CLIENT_INVALID : MICROSOFT_CLIENT_MISSING);
+    const kept = tenantOf(tenant);
+    if (!kept) throw err("invalid", MICROSOFT_TENANT_INVALID);
+    M.syncMicrosoftClient = { client_id: id, tenant: kept };
+    syncChanged();
+    return microsoftClient();
+  },
+  calendarSyncForgetMicrosoftClient: async () => {
+    if (M.syncMicrosoftClient && M.sync.accounts.some((account) => account.kind === "microsoft"))
+      throw err(
+        "invalid",
+        "an Outlook account in this vault signs in with this app registration; remove that account first, or replace the registration instead",
+      );
+    M.syncMicrosoftClient = null;
+    syncChanged();
+    return microsoftClient();
+  },
+  calendarSyncSignInMicrosoft: async (name, _timezone, generation) => {
+    checkGeneration(generation);
+    if (M.sync.vaultCopy) throw err("invalid", VAULT_COPY);
+    if (!microsoftClientReady()) throw err("invalid", MICROSOFT_CLIENT_MISSING);
+    await browser();
+    if (M.syncAdminApproval) throw err("invalid", MICROSOFT_ADMIN_APPROVAL);
+    const account = mockSyncConnect("microsoft", name.trim() || "Outlook", MICROSOFT_USER);
+    syncChanged();
+    return accountView(account);
+  },
   calendarSyncCancelSignIn: async () => {
     M.syncSignIn?.cancel();
   },
   calendarSyncReauthorize: async (accountId, generation) => {
     checkGeneration(generation);
     const account = syncAccount(accountId);
-    if (account.kind !== "google") throw err("invalid", "this is not a Google account");
+    if (account.kind !== "google" && account.kind !== "microsoft")
+      throw err("invalid", "this account doesn't sign in in the browser");
     if (M.sync.vaultCopy) throw err("invalid", VAULT_COPY);
     mockSyncFree(account);
-    // A sign-in can't start without the client's secret: the browser is not opened.
-    if (!googleClientReady()) throw err("invalid", MISSING_CLIENT);
+    // A sign-in can't start without the client: the browser is not opened.
+    if (account.kind === "google" && !googleClientReady()) throw err("invalid", MISSING_CLIENT);
+    // An Outlook account signs in with the registration it was connected with if Settings has none.
     await browser();
+    if (account.kind === "microsoft" && M.syncAdminApproval) throw err("invalid", MICROSOFT_ADMIN_APPROVAL);
     Object.assign(account, {
       status: "active",
       status_detail: null,
@@ -241,6 +305,8 @@ export const calendarSyncCommands = {
     plannerChanged([]);
     syncChanged();
     // The mock's Google confirms the end of the sign-in unless the account says it doesn't.
+    // Microsoft has no way for an app to end its own access: the notice says where to do it.
+    if (account.kind === "microsoft") return { notice: MICROSOFT_REMOVED };
     return {
       notice: account.kind === "google" && account.status_detail === "revoke-fails" ? ACCESS_NOT_CONFIRMED : null,
     };

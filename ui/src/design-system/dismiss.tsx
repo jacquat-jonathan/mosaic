@@ -9,6 +9,7 @@ import {
   type RefObject,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -200,7 +201,9 @@ export function useDismissLayer({
     escape: () => latest.current.escapes,
     dismiss: (reason, event) => latest.current.onDismiss(reason, event),
   }));
-  useEffect(() => {
+  // In the commit that shows the overlay: a dialog moves the focus into itself in that commit, and
+  // the dialog beneath decides whether to keep the focus by which layer is on top.
+  useLayoutEffect(() => {
     if (!open) return;
     entry.parent = parent;
     entry.modal = modal;

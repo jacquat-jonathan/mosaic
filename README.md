@@ -19,7 +19,7 @@ goes online only in these cases:
   to the window, and downloads each calendar you subscribed to once that calendar's refresh interval
   (30 minutes unless you change it) has passed.
 - **Calendar accounts:** only if you connect one. Mosaic then talks to that account's calendar
-  server (and, for Google, to Google's sign-in service) shortly after it starts, every 15 minutes,
+  server (and, for Google or Outlook, to Google's or Microsoft's sign-in service) shortly after it starts, every 15 minutes,
   and a few seconds after you change a synced event. A server that asks Mosaic to wait is left alone
   until then.
 - **Claude:** chats and workflows run Claude Code, which uses its own connection to Anthropic.
@@ -75,8 +75,9 @@ Links you click open in your browser.
   (moving a card in is never blocked). Both work without a mouse: see
   [Calendar and Board from the keyboard](#calendar-and-board-from-the-keyboard).
 - **Calendar accounts (two-way sync):** connect iCloud, Fastmail, Nextcloud or another CalDAV
-  server with an app password, or Google Calendar with a sign-in in your browser, in
-  **Settings › Calendar accounts**. You see what a first sync would bring in before anything is
+  server with an app password, or Google Calendar or Outlook / Microsoft 365 with a sign-in in your
+  browser, in **Settings › Calendar accounts**. Outlook calendars start read-only in Mosaic until
+  the first-run checks have passed. You see what a first sync would bring in before anything is
   imported, and choose which calendars sync. Changes go both ways; events with guests or organized
   by someone else stay read-only, and a sync that would delete a large part of a calendar stops and
   asks first. Passwords and sign-ins stay in this Mac's Keychain, so a vault opened on another Mac

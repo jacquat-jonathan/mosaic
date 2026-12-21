@@ -435,9 +435,9 @@ export function Dialog({
       entry.closed = true;
       if (nativeModal) {
         element.close();
-        // WebKit keeps the style it had while the dialog was modal until the next style update, and
-        // judges an element added since (a panel the dialog's action brought up) from it: inert, so
-        // that element's focus() did nothing. The style is brought up to date at once.
+        // Observed in WebKit (replace-in-vault.spec.ts): after close() here, focus() on an element
+        // added in the same commit was ignored until the style was updated. The exact rule is a
+        // guess: that such an element is judged by the style from while the dialog was modal.
         void getComputedStyle(element).display;
       } else {
         document.removeEventListener("focusin", keepFocus);

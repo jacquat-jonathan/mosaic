@@ -302,10 +302,11 @@ function EditThenDiscard({ inside }: { inside: boolean }) {
 /**
  * The native modal as a browser has it, enough for focus: `showModal` puts the dialog on top and
  * focuses its first control, and nothing outside the topmost connected modal can take the focus.
- * As WebKit does (replace-in-vault in WebKit on macOS and Linux): after `close()` the page's style
- * is out of date until the next style update. `focus()` updates it first on an element that was
- * already rendered, but judges an element added since from the old style, where the page was
- * inert, and refuses it.
+ * Observed in WebKit (replace-in-vault.spec.ts): after `close()` on a modal still in the page,
+ * `focus()` on an element added in the same commit was ignored until the style was updated. The
+ * exact rule is a guess; this models it as a style that is stale after `close()`, which refuses
+ * the focus to elements added since. Elements already rendered refresh it first, so the focus can
+ * still go back to an opener, as WebKit E2E showed it does.
  */
 function nativeModals() {
   const modals: HTMLDialogElement[] = [];

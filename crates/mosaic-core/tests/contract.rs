@@ -304,6 +304,7 @@ fn call(ws: &Workspace, cmd: &str, a: &Value) -> Result<Value, Error> {
             ws.planner
                 .calendar_range(&s("from").unwrap(), &s("to").unwrap())?
         ),
+        "daily_note" => json!(ws.daily_note(&s("day").unwrap())?),
         "days" => json!(ws.days(&s("from").unwrap(), &s("to").unwrap(), &s("today").unwrap())?),
         "carry_over" => json!(ws.carry_over(
             &s("day").unwrap(),

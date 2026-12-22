@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "../ipc/api";
-import { usePlanning } from "../state/planning";
 import { useVault } from "../state/vault";
 import { useWorkspace } from "../state/workspace";
 import { SpecialView } from "./SpecialView";
@@ -31,7 +30,6 @@ vi.mock("./GraphView", () => ({ GraphView: ({ note }: { note: string | null }) =
 
 beforeEach(() => {
   useVault.setState({ revision: 0 });
-  usePlanning.setState({ views: [{ id: "mine", title: "My planning", query: "task:open tag:mine" }] });
 });
 
 afterEach(() => {
@@ -76,56 +74,30 @@ test("routes every workspace kind to its surface", async () => {
   }
 });
 
-test("queries task views, toggles tasks and opens their notes", async () => {
+test("a query tab lists the notes it finds and opens them", async () => {
   const query = vi.spyOn(api, "query").mockResolvedValue({
     columns: ["status"],
     total: 2,
-    rows: [
-      {
-        path: "Projects/Plan.md",
-        title: "Plan",
-        modified: 1,
-        tags: [],
-        props: {},
-        task: { workflow: "", line: 3, text: "Ship", status: "open", mark: " ", depth: 0, parent: null, due: null },
-      },
-    ],
+    rows: [{ path: "Projects/Plan.md", title: "Plan", modified: 1, tags: [], props: { status: "active" } }],
   });
-  const setTask = vi
-    .spyOn(api, "setTask")
-    .mockResolvedValue({ path: "Projects/Plan.md", hash: "updated", review: null });
   const open = vi.spyOn(useWorkspace.getState(), "open").mockResolvedValue();
-  render(<SpecialView path="mosaic:query/task%3Aopen" />);
+  render(<SpecialView path="mosaic:query/tag%3Aproject" />);
   expect(await screen.findByText("2 results · showing 1")).toBeTruthy();
-  await userEvent.click(screen.getByRole("checkbox", { name: "Ship" }));
-  await waitFor(() => expect(setTask).toHaveBeenCalledWith("Projects/Plan.md", 3, "Ship", true));
   await userEvent.click(screen.getByRole("button", { name: "Plan" }));
   expect(open).toHaveBeenCalledWith("Projects/Plan.md", { newTab: true });
-  expect(query).toHaveBeenCalledWith("task:open");
+  expect(query).toHaveBeenCalledWith("tag:project");
 });
 
-test("covers saved, overdue, project, generic and empty task queries", async () => {
-  vi.spyOn(api, "query").mockResolvedValue({ columns: [], rows: [], total: 0 });
-  for (const [path, heading, expectedQuery] of [
-    ["mosaic:planning/mine", "My planning", "task:open tag:mine"],
-    ["mosaic:overdue", "Overdue", "task:open due<today sort:due limit:1000"],
-    ["mosaic:projects", "Project tasks", "task:open tag:project sort:due limit:1000"],
-    ["mosaic:tasks", "Tasks", "task:open sort:due limit:1000"],
-  ]) {
-    const view = render(<SpecialView path={path} />);
-    expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
-    expect(await screen.findByText(/No tasks match this view/)).toBeTruthy();
-    expect(api.query).toHaveBeenCalledWith(expectedQuery);
-    view.unmount();
-  }
-
-  const view = render(<SpecialView path="mosaic:planning/missing" />);
+test("a query tab says when it finds nothing, has no query, or fails", async () => {
+  const query = vi.spyOn(api, "query").mockResolvedValue({ columns: [], rows: [], total: 0 });
+  const empty = render(<SpecialView path="mosaic:query/tag%3Anone" />);
+  expect(await screen.findByText("No notes match this view.")).toBeTruthy();
+  empty.unmount();
+  const missing = render(<SpecialView path="mosaic:query" />);
   expect(await screen.findByText("This saved view is unavailable.")).toBeTruthy();
-  view.unmount();
-
-  vi.restoreAllMocks();
-  vi.spyOn(api, "query").mockRejectedValue(new Error("query failed"));
-  render(<SpecialView path="mosaic:tasks" />);
+  missing.unmount();
+  query.mockRejectedValue(new Error("query failed"));
+  render(<SpecialView path="mosaic:query/tag%3Aproject" />);
   expect(await screen.findByText("query failed")).toBeTruthy();
 });
 

@@ -343,8 +343,8 @@ The server's tools (a test checks this list against the server):
 <!-- mcp-tools:start -->
 - Guide and settings: `vault_guide`, `get_vault_preferences`, `set_vault_preferences` (folder
   colors included), `get_agent_rules` (read only), `list_agents`.
-- Read: `list_files`, `read_file` (whole, one section or a range of lines), `read_files` (several
-  at once), `outline`, `search`, `query` (notes by tag, frontmatter field, date or links), `get_backlinks`, `list_tags`, `render` (a PNG of a canvas, so the agent can check
+- Read: `list_files`, `get_daily_note`, `read_file` (whole, one section or a range of lines),
+  `read_files` (several at once), `outline`, `search`, `query` (notes by tag, frontmatter field, date or links), `get_backlinks`, `list_tags`, `render` (a PNG of a canvas, so the agent can check
   what it drew).
 - Write: `create_file`, `edit_file`, `patch_file`, `append_to_file`, `rename`, `move_files`,
   `copy_file`, `delete_file`, `create_folder`, `import_file`, `rename_tag` (a tag renamed in every
@@ -409,9 +409,9 @@ A test keeps them in step with the app's own list of tools that only read.
   `read_files` reads several files in one call, and `search` pages with `offset`.
 - *A connection can offer fewer tools.* A client loads the description of every tool it is offered
   into each session. `mosaic mcp --tools notes,planner` offers only those groups: `notes` (files,
-  links, history: 56 tools, about 38 KB of descriptions), `planner` (Board and to-dos: 35 tools,
+  links, history: 57 tools, about 38 KB of descriptions), `planner` (Board and to-dos: 35 tools,
   31 KB), `calendar` (events, iCal, subscriptions: 23 tools, 25 KB) and `workflows` (8 tools, 5 KB),
-  against 119 tools and 98 KB for everything. The switches under **AI › Connections** add the flag
+  against 120 tools and 98 KB for everything. The switches under **AI › Connections** add the flag
   to the Claude Code command and to Claude Desktop's entry for you. `vault_guide` is always offered.
 
 Each agent in `Agents/` is also an MCP prompt (`/mosaic:<name>` in Claude Code), and notes are MCP

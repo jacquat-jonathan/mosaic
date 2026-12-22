@@ -155,6 +155,11 @@ impl Workspace {
         Ok(self.daily_notes()?.remove(&day).unwrap_or_default())
     }
 
+    /// The daily note of `day` (`2026-10-04`) that the caller may see, if there is one.
+    pub fn daily_note(&self, day: &str) -> Result<Option<String>> {
+        Ok(self.daily_notes_of(date(day)?)?.into_iter().next())
+    }
+
     /// Each day from `from` to `to` (inclusive, at most 62 days) with its tasks, and the dated tasks
     /// overdue on `today`.
     pub fn days(&self, from: &str, to: &str, today: &str) -> Result<Days> {
@@ -497,6 +502,22 @@ mod tests {
         assert_eq!(overdue, ["Old 📅 2026-09-30"]);
         assert!(w.days("2026-10-05", "2026-10-01", "2026-10-04").is_err());
         assert!(w.days("2026-01-01", "2026-12-31", "2026-10-04").is_err());
+    }
+
+    #[test]
+    fn a_days_note_is_found_and_the_daily_folder_wins() {
+        let (_d, w) = ws(&[
+            ("A/2026-10-03.md", "Shorter path.\n"),
+            ("Daily/2026-10-03.md", "- [ ] Report\n"),
+            ("Archive/Old/2026-10-02.md", "Longer path.\n"),
+            ("Notes/2026-10-02.md", "Shorter path.\n"),
+            ("Notes/2026-10-04 meeting.md", "Not a daily note.\n"),
+        ]);
+        let note = |day| w.daily_note(day).unwrap();
+        assert_eq!(note("2026-10-03").as_deref(), Some("Daily/2026-10-03.md"));
+        assert_eq!(note("2026-10-02").as_deref(), Some("Notes/2026-10-02.md"));
+        assert_eq!(note("2026-10-04"), None);
+        assert!(w.daily_note("tomorrow").is_err());
     }
 
     #[test]

@@ -9,7 +9,7 @@ import { M, DEFAULT_ROOT } from "../state";
 import { mockSession, emit } from "../events";
 import { files, storedPath, err, norm, hash, write, checkGeneration, fileEntries, notInMock } from "../files";
 import { track } from "../history";
-import { mockWorkflow, mockCarryOver, mockDays } from "../days";
+import { mockWorkflow, mockCarryOver, mockDailyNote, mockDays } from "../days";
 import { frontmatterStrings, mockFrontmatter, mockPropsAndTags, mockQuery } from "../query";
 import { vaultName, switchVault } from "../vault";
 
@@ -78,6 +78,7 @@ export const indexCommands = {
       return { path, hash: hash(files.get(path)!.content) };
     }
   },
+  dailyNote: async (day) => mockDailyNote(day),
   days: async (from, to, today) => {
     const a: Record<string, unknown> = { from, to, today };
     return mockDays(a.from as string, a.to as string, a.today as string);

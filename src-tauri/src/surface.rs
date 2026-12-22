@@ -156,6 +156,7 @@ pub(crate) const ANY: &[&str] = &[
     // Reads.
     "index_health",
     "query_notes",
+    "daily_note",
     "days",
     "planner_summary",
     "planner_board_columns",

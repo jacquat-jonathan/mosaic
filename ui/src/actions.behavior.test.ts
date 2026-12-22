@@ -374,22 +374,19 @@ describe("workspace and system actions", () => {
 });
 
 describe("daily notes, diagrams and imports", () => {
-  it("opens existing daily notes and creates missing notes with templates and carry-over errors", async () => {
+  it("opens existing daily notes and creates missing notes from templates", async () => {
     useVaultPreferences.setState({ value: { ...DEFAULT_VAULT_PREFS, daily_notes_enabled: true } });
     const open = vi.fn().mockResolvedValue(undefined);
     const setError = vi.fn();
     useWorkspace.setState({ open });
     useVault.setState({ setError, entries: [fileEntry("Daily/2026-10-28.md")] });
-    vi.spyOn(api, "days").mockResolvedValue({
-      days: [{ date: "2026-10-28", note: "Daily/2026-10-28.md", tasks: [] }],
-      overdue: [],
-    });
+    vi.spyOn(api, "dailyNote").mockResolvedValue("Daily/2026-10-28.md");
     const create = vi.spyOn(api, "create").mockResolvedValue({ path: "x", hash: "h" });
     await openDailyNote(new Date("2026-10-28T12:00:00Z"), { newTab: true });
     expect(open).toHaveBeenCalledWith("Daily/2026-10-28.md", { newTab: true });
     expect(create).not.toHaveBeenCalled();
 
-    vi.spyOn(api, "days").mockResolvedValue({ days: [{ date: "2030-01-02", note: null, tasks: [] }], overdue: [] });
+    vi.spyOn(api, "dailyNote").mockResolvedValue(null);
     vi.spyOn(api, "read").mockResolvedValue({
       path: "Templates/Daily.md",
       kind: "markdown",

@@ -13,6 +13,7 @@ export const commands = {
 	queryNotes: (query: string) => __TAURI_INVOKE<QueryResult_Serialize>("query_notes", { query }),
 	setTask: (path: string, line: number, text: string, done: boolean, generation: string) => __TAURI_INVOKE<Written_Serialize>("set_task", { path, line, text, done, generation }),
 	setTaskWorkflow: (path: string, line: number, text: string, expectedState: string, next: string, generation: string) => __TAURI_INVOKE<Written_Serialize>("set_task_workflow", { path, line, text, expectedState, next, generation }),
+	dailyNote: (day: string) => __TAURI_INVOKE<string | null>("daily_note", { day }),
 	days: (from: string, to: string, today: string) => __TAURI_INVOKE<Days>("days", { from, to, today }),
 	carryOver: (day: string, path: string | null, newNote: string | null, generation: string) => __TAURI_INVOKE<CarryOver>("carry_over", { day, path, newNote, generation }),
 	plannerSummary: (generation: string) => __TAURI_INVOKE<PlannerSummary>("planner_summary", { generation }),

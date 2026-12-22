@@ -747,7 +747,6 @@ const catalogue = {
   Cost: "Coût",
   "Could not load this view": "Impossible de charger cette vue",
   "Could not save search “{query}”: {error}": "Impossible d’enregistrer la recherche « {query} » : {error}",
-  "Could not update task": "Impossible de mettre à jour la tâche",
   "Couldn't compare this file: {error}": "Impossible de comparer ce fichier : {error}",
   "Couldn't copy for Confluence: {error}": "Impossible de copier pour Confluence : {error}",
   "Couldn't copy image: {error}": "Impossible de copier l’image : {error}",
@@ -1033,7 +1032,6 @@ const catalogue = {
   Ember: "Braise",
   Empty: "Vide",
   "Empty note": "Note vide",
-  "Empty task": "Tâche vide",
   "Enable daily notes": "Activer les notes du jour",
   "Encrypt with a passphrase": "Chiffrer avec une phrase secrète",
   "Encrypted backup saved.": "Sauvegarde chiffrée enregistrée.",
@@ -1782,7 +1780,6 @@ const catalogue = {
     "La déplacer vers une autre epic en fait une tâche de premier niveau.",
   "Moving {from} to {to} didn't finish: some links may still point to the old name.":
     "Le déplacement de {from} vers {to} n’est pas allé jusqu’au bout : certains liens pointent peut-être encore vers l’ancien nom.",
-  "My project": "Mon projet",
   "My theme": "Mon thème",
   "My vault": "Mon coffre",
   "My week": "Ma semaine",
@@ -1897,6 +1894,8 @@ const catalogue = {
   "No other notes link here yet.": "Aucune autre note n’a encore de lien vers celle-ci.",
   "No other notes mention this one without a link.": "Aucune autre note ne mentionne celle-ci sans lien.",
   "No output recorded.": "Aucune sortie enregistrée.",
+  "Tasks due this day": "Tâches à échéance ce jour",
+  "No tasks due this day.": "Aucune tâche à échéance ce jour.",
   "No overdue tasks.": "Aucune tâche en retard.",
   "No pending reviews": "Aucune vérification en attente",
   "No planner tasks yet. Use New task or add one inside an epic.":
@@ -1917,7 +1916,6 @@ const catalogue = {
   "No tags yet. Add #tags to your notes.": "Aucun tag pour l’instant. Ajoutez des #tags à vos notes.",
   "No task matches your search or filters.": "Aucune tâche ne correspond à votre recherche ou à vos filtres.",
   "No tasks": "Aucune tâche",
-  "No tasks match this view.": "Aucune tâche ne correspond à cette vue.",
   "No tasks with a due date or planned work sessions match.":
     "Aucune tâche avec une échéance ou des sessions de travail planifiées ne correspond.",
   "No update to download": "Aucune mise à jour à télécharger",
@@ -2063,13 +2061,11 @@ const catalogue = {
     "Ouvrez des notes dans des onglets et divisez les sous-fenêtres avec ⌘\\ pour les comparer côte à côte.",
   "Open notifications": "Ouvrir les notifications",
   "Open on Board": "Ouvrir sur le Tableau",
-  "Open overdue": "Ouvrir la vue En retard",
   "Open run log": "Ouvrir le journal d’exécution",
   "Open runs": "Ouvrir les exécutions",
   "Open search in workspace": "Ouvrir la recherche dans l’espace de travail",
   "Open settings": "Ouvrir les réglages",
   "Open task board": "Ouvrir le Tableau des tâches",
-  "command that opens the Tasks view\u0004Open tasks": "Ouvrir la vue Tâches",
   "heading of the tasks not done yet\u0004Open tasks": "Tâches ouvertes",
   "Open tasks that aren't in the list yet, grouped by epic.":
     "Tâches ouvertes qui ne sont pas encore dans la liste, groupées par epic.",
@@ -2173,11 +2169,8 @@ const catalogue = {
   "Planner lifecycle view": "Vue du cycle de vie du planificateur",
   "Planner unavailable. Your notes remain available. {message}":
     "Planificateur indisponible. Vos notes restent disponibles. {message}",
-  Planning: "Planification",
   "Planning template": "Modèle de planification",
   "Planning template in use": "Modèle de planification utilisé",
-  "Planning view": "Vue de planification",
-  "Planning view name": "Nom de la vue de planification",
   "Preferred width {count} pixel\u0005Preferred width {count} pixels": {
     one: "Largeur préférée : {count} pixel",
     other: "Largeur préférée : {count} pixels",
@@ -2208,7 +2201,6 @@ const catalogue = {
   Produces: "Produit",
   "Project registrations live in that project's shared <code>.mcp.json</code>; check with your team before removing it.":
     "Les inscriptions de projet se trouvent dans le fichier partagé <code>.mcp.json</code> de ce projet ; consultez votre équipe avant de la retirer.",
-  "Project tasks": "Tâches du projet",
   Projects: "Projets",
   Promote: "Promouvoir",
   "Promote and move": "Promouvoir et déplacer",
@@ -2635,7 +2627,6 @@ const catalogue = {
   "Saving HTML preview policy…": "Enregistrement de la règle des aperçus HTML…",
   "Saving folder rules…": "Enregistrement des règles de dossier…",
   "Saving startup note…": "Enregistrement de la note de démarrage…",
-  "Saving task…": "Enregistrement de la tâche…",
   "Saving the workflow time limit…": "Enregistrement de la durée maximale des workflows…",
   "Saving vault preferences…": "Enregistrement des réglages du coffre…",
   "Saving workflow chain depth…": "Enregistrement de la profondeur des chaînes de workflows…",
@@ -2977,8 +2968,6 @@ const catalogue = {
   "Task due soon": "Tâche bientôt à échéance",
   "Task no longer available": "Tâche indisponible",
   "Task not found": "Tâche introuvable",
-  "Task query": "Requête de tâches",
-  Tasks: "Tâches",
   "Teaches Claude Code how to work in a vault: the rules that prevent damage, and Mosaic's guide by topic, read only when the work needs it. Until Claude uses it, it costs a session one line. It works with the connection above, or with the <code>mosaic</code> command alone.":
     "Apprend à Claude Code à travailler dans un coffre : les règles qui évitent les dégâts, et le guide de Mosaic par thème, lu seulement quand le travail l’exige. Tant que Claude ne l’utilise pas, il ne coûte qu’une ligne par session. Il fonctionne avec la connexion ci-dessus, ou avec la seule commande <code>mosaic</code>.",
   "Team calendar": "Calendrier d’équipe",
@@ -3350,7 +3339,6 @@ const catalogue = {
   "Undo this change": "Annuler cette modification",
   "Undoing…": "Annulation…",
   Undone: "Annulée",
-  "Unfinished tasks weren't carried over: {error}": "Les tâches non terminées n’ont pas été reportées : {error}",
   'Unknown "run-on" value: {values}. The rest of this workflow still works.\u0005Unknown "run-on" values: {values}. The rest of this workflow still works.':
     {
       one: "Valeur « run-on » inconnue : {values}. Le reste de ce workflow s’exécute normalement.",
@@ -3763,7 +3751,6 @@ const catalogue = {
   "duration\u0004{seconds}s": "{seconds} s",
   "event archive view\u0004Archive": "Archivés",
   "event archive view\u0004Deleted": "Supprimés",
-  "example query\u0004task:open tag:project": "task:open tag:projet",
   "example reason\u0004e.g. keep the old wording": "par ex. garder l’ancienne formulation",
   "file history\u0004as it was before": "tel qu’il était avant",
   "file history\u0004changed outside Mosaic": "modifié en dehors de Mosaic",
@@ -3922,7 +3909,6 @@ const catalogue = {
   "task status\u0004In QA": "En QA",
   "task status\u0004In progress": "En cours",
   "task status\u0004New": "Nouvelle",
-  "task without text\u0004(empty task)": "(tâche vide)",
   "tasks that wait on this one\u0004Blocks": "Bloque",
   "templates problem\u0004choose a Templates folder.": "choisissez un dossier de modèles.",
   "templates problem\u0004choose a different destination folder for each default.":
@@ -4085,7 +4071,6 @@ const catalogue = {
   },
   "{count} notifications, {unread} unread": "{count} notifications, {unread} non lues",
   "{count} on the Board, limit {limit}": "{count} sur le Tableau, limite {limit}",
-  "{count} open tasks\u0005{count} open tasks": { one: "{count} tâche ouverte", other: "{count} tâches ouvertes" },
   "{count} page\u0005{count} pages": { one: "{count} page", other: "{count} pages" },
   "{count} pending change\u0005{count} pending changes": {
     one: "{count} modification en attente",

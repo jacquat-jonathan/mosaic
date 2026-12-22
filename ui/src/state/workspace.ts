@@ -8,7 +8,7 @@
 
 import { create } from "zustand";
 import { mirrorAgentsSoon } from "../sync";
-import { isSpecialTab } from "../views/specialTabs";
+import { currentTab, isSpecialTab } from "../views/specialTabs";
 import { api } from "../ipc/api";
 import { errorMessage, isCoreError } from "../ipc/types";
 import { useVault } from "./vault";
@@ -725,6 +725,15 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         set({ panes: [{ id, tabs: [], active: null }], focused: id, buffers: {}, direction: "row" });
         return;
       }
+      // A tab of a view this version no longer has opens the one that replaced it, once per pane.
+      saved.panes = saved.panes.map((p) =>
+        withPins({
+          ...p,
+          tabs: [...new Set(p.tabs.map(currentTab))],
+          active: p.active && currentTab(p.active),
+          pinned: p.pinned?.map(currentTab),
+        }),
+      );
       // Tabs of files gone since the vault was last open are dropped, not shown as empty tabs. The
       // tree was listed just before; hidden files and views (Board, Calendar) aren't in it.
       const vault = useVault.getState();

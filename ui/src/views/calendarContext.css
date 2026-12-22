@@ -29,51 +29,16 @@
   display: grid;
   gap: var(--mds-space-5);
 }
-.mosaic-ds.calendar-context .calendar-task {
+.mosaic-ds.calendar-context .calendar-task-link {
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
-  gap: var(--mds-space-3);
-  min-width: 0;
-  font-size: var(--mds-text-body);
-  line-height: var(--mds-leading);
-}
-.mosaic-ds.calendar-context .calendar-task input {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  margin: 3px 0 0;
-  accent-color: var(--mds-accent);
-}
-.mosaic-ds.calendar-context .calendar-task input:focus-visible {
-  outline: var(--mds-focus-width) solid var(--mds-accent);
-  outline-offset: var(--mds-focus-offset);
-}
-.mosaic-ds.calendar-context .calendar-task-text {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.mosaic-ds.calendar-context .calendar-task.status-done .calendar-task-text,
-.mosaic-ds.calendar-context .calendar-task.status-cancelled .calendar-task-text {
-  text-decoration: line-through;
-  color: var(--mds-text-muted);
-}
-.mosaic-ds.calendar-context .calendar-task.status-moved .calendar-task-text {
-  color: var(--mds-text-muted);
-}
-.mosaic-ds.calendar-context .calendar-progress {
-  font-size: var(--mds-text-small);
-  color: var(--mds-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-.mosaic-ds.calendar-context .calendar-note-link {
-  display: flex;
-  max-width: 100%;
+  width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: left;
-  justify-content: flex-start;
+}
+.mosaic-ds.calendar-context .calendar-task-due {
   color: var(--mds-text-muted);
-  padding: var(--mds-space-2);
   font-size: var(--mds-text-hint);
 }

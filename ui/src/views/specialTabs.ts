@@ -14,15 +14,17 @@ export function parseView(path: string): { kind: string; id: string } {
     return { kind, id: "" };
   }
 }
+/** Views that listed the checkboxes of notes as tasks, up to 1.2.0. */
+const CHECKBOX_VIEWS = ["tasks", "overdue", "projects", "planning"];
+/** A tab as this version names it: one saved for a list of checkboxes shows the Board, where tasks are. */
+export const currentTab = (path: string) =>
+  isSpecialTab(path) && CHECKBOX_VIEWS.includes(parseView(path).kind) ? viewPath("board") : path;
 const names: Record<string, MessageKey> = {
   calendar: msg("Calendar"),
   today: msg("Today"),
-  tasks: msg("Tasks"),
   board: msg("Task board"),
   todo: msg("To-do list"),
   week: msg("My week"),
-  overdue: msg("Overdue"),
-  projects: msg("Project tasks"),
   search: msgc("the Search area, as a tab or heading", "Search"),
   query: msg("Query"),
   chat: msg("Chat"),
@@ -37,14 +39,13 @@ const names: Record<string, MessageKey> = {
   notifications: msg("Notifications"),
   connections: msg("Connections"),
   settings: msg("Settings"),
-  planning: msg("Planning view"),
   graph: msg("Graph"),
 };
 export const specialTabName = (path: string) => {
   const { kind, id } = parseView(path);
   if (kind === "graph" && id) return t("Graph · {note}", { note: id.split("/").pop()!.replace(/\.md$/, "") });
   const name = names[kind] ? t(names[kind]) : kind;
-  return `${name}${id && ["workflow", "run", "planning"].includes(kind) ? ` · ${id}` : ""}`;
+  return `${name}${id && ["workflow", "run"].includes(kind) ? ` · ${id}` : ""}`;
 };
 export function contextKind(path: string | null): "note" | "chat" | "workflow" | "calendar" | null {
   if (!path) return null;

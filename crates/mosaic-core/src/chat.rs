@@ -303,6 +303,7 @@ const READ_ONLY_TOOLS: &[&str] = &[
     "outline",
     "search",
     "query",
+    "get_daily_note",
     "tasks_by_day",
     "list_agents",
     "list_planner_epics",

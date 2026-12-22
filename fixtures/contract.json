@@ -1486,6 +1486,36 @@
       ]
     },
     {
+      "name": "a day's note is looked up by its date",
+      "files": {
+        "Daily/2026-03-02.md": "# 2026-03-02\n\n- [ ] Open one\n",
+        "Notes/2026-03-02.md": "Another note for the day.\n"
+      },
+      "steps": [
+        {
+          "cmd": "daily_note",
+          "args": {
+            "day": "2026-03-02"
+          },
+          "result": "Daily/2026-03-02.md"
+        },
+        {
+          "cmd": "daily_note",
+          "args": {
+            "day": "2026-03-03"
+          },
+          "result": null
+        },
+        {
+          "cmd": "daily_note",
+          "args": {
+            "day": "tomorrow"
+          },
+          "error": "invalid"
+        }
+      ]
+    },
+    {
       "name": "carry-over moves open tasks to the new day and marks them moved",
       "files": {
         "Daily/2026-03-02.md": "# 2026-03-02\n\n- [ ] Open one\n    - [ ] Nested open\n- [x] Finished\n- [ ] Open two\n"

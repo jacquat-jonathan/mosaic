@@ -9,7 +9,7 @@ afterEach(() => vi.useRealTimers());
 test("the selected day moves on to today when the date changes while the app stays open", () => {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   vi.setSystemTime(new Date(2026, 11, 10, 23, 59, 30));
-  usePlanning.getState().restore("/vault");
+  usePlanning.getState().restore();
   expect(usePlanning.getState().selectedDay).toBe("2026-12-10");
   const view = renderHook(() => useFollowToday());
   vi.advanceTimersByTime(60_000);

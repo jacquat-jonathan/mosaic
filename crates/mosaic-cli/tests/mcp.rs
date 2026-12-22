@@ -547,7 +547,7 @@ fn a_server_limited_to_some_tool_sets_offers_only_those() {
     // when a new tool changes a number here, check it went where it belongs, then update the
     // number and the sizes in the README.
     for (set, count) in [
-        ("notes", 56),
+        ("notes", 57),
         ("planner", 35),
         ("calendar", 23),
         ("workflows", 8),

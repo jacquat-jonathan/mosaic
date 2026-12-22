@@ -215,6 +215,8 @@ export const api = {
   tesseraPendingApprovals: (generation = sessionGeneration()) => cmd.tesseraPendingApprovals(generation),
   tesseraApprove: (items: WorkflowApproval[], generation = sessionGeneration()) =>
     cmd.tesseraApprove(items, generation),
+  /** The daily note of `day` (2026-10-04), or null when it has none. */
+  dailyNote: (day: string) => cmd.dailyNote(day),
   /** Each day's tasks from `from` to `to` (2026-10-04; at most 62 days), and overdue dated tasks. */
   days: (from: string, to: string, today: string) => cmd.days(from, to, today),
   /** Moves the open tasks of the last daily note before `day` into `path` (created with `newNote`). */

@@ -67,6 +67,13 @@ struct QueryArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct DailyNoteArgs {
+    /// The day, `2026-10-04`. Default: today.
+    day: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct DaysArgs {
     /// First day, `2026-10-01`. Default: today.
     from: Option<String>,
@@ -547,7 +554,24 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Markdown checkbox tasks by day, separate from the app-only planner: for each day from `from` to `to` (default: today and the 6 days after), its daily note (a note named after the date, e.g. `Daily/2026-10-04.md`) and its tasks — the daily note's checkboxes (daily: true) plus tasks in other notes due that day with `📅 2026-10-04` (daily: false). Each task has path, line, status (open, done, moved, cancelled), text, depth and parent (subtasks). Also `overdue`: dated tasks still open after their day. Use it to plan or summarise a week.",
+        description = "The path of a day's daily note (default today), or null when it has none yet; then name it from get_vault_preferences (daily_folder, daily_format).",
+        annotations(
+            title = "Get daily note",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn get_daily_note(&self, Parameters(a): Parameters<DailyNoteArgs>) -> ToolResult {
+        self.fresh();
+        let day = a.day.unwrap_or_else(mosaic_core::days::today);
+        let path = self.ws().daily_note(&day).map_err(err)?;
+        ok(serde_json::json!({ "date": day, "path": path }))
+    }
+
+    #[tool(
+        description = "Markdown checkbox tasks by day, separate from the app-only planner: for each day from `from` to `to` (default: today and the 6 days after), its daily note and its tasks — the note's checkboxes (daily: true) plus tasks in other notes due that day with `📅 2026-10-04` (daily: false). Also `overdue` dated tasks.",
         annotations(
             title = "Tasks by day",
             read_only_hint = true,

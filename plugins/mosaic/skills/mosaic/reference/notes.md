@@ -111,8 +111,9 @@ The person can save a query in Bookmarks; agents can do the same with `add_bookm
 **Days.** `tasks_by_day` (CLI: `mosaic days [from] [to]`) gives the person's calendar: for each day, its
 daily note (any note named after its date, like `Daily/2026-10-04.md`) with that note's tasks, plus tasks in
 other notes due that day (`📅 2026-10-04`), and `overdue` dated tasks. `carry_over` (CLI: `mosaic carry-over
-[day]`) does what the app does when the person opens today's note: the open tasks of the last daily note
-move into the day's note with their open subtasks, and the old note keeps them as `- [>] task`.
+[day]`) moves the open tasks of the last daily note into the day's note with their open subtasks, and the
+old note keeps them as `- [>] task`; the app itself never moves them. `get_daily_note` gives the path of a
+day's daily note.
 
 **Tasks.** `task:open` (or `done`, `moved` for `[>]`, `cancelled` for `[-]`, `all`; `task:open|moved` for
 several) lists checkbox tasks (`- [ ] text`, subtasks indented under them) instead of notes. Each row then

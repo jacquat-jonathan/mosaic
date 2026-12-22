@@ -344,6 +344,7 @@ names in Notes are proposals for the slice, not commitments.
 | `query_notes` | `query` | |
 | `set_task` | `set_task` | tick a Markdown checkbox by line |
 | `set_task_workflow` | `set_task_workflow` | no UI caller yet; takes the `task.workflow` of a `query` row |
+| `daily_note` | `get_daily_note` | |
 | `days` | `tasks_by_day` | |
 | `carry_over` | `carry_over` | |
 | `planner_summary` | `get_planner_summary` | |
@@ -628,6 +629,7 @@ doesn't take a partial run for a whole one. A dry run only reports and exits wit
 | `get_agent_rules` | `mosaic call` (settings, changed in the app) |
 | `get_backlinks` | `mosaic backlinks` |
 | `get_calendar_overlay` | `mosaic call` (calendar subscriptions are set up in the app) |
+| `get_daily_note` | `mosaic call` (the app opens daily notes) |
 | `get_index_health` | `mosaic index` |
 | `get_open_notes` | `mosaic open` |
 | `get_planner_calendar` | `mosaic calendar` |

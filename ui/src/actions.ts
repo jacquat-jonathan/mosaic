@@ -300,8 +300,8 @@ export async function newOfKind(dir: string, kind: (typeof NEW_KINDS)[number]) {
 }
 
 /**
- * Opens a day's daily note (default today), creating it from the template if needed. For today,
- * the unfinished tasks of the last daily note move into it first (see `ensureDailyNote`).
+ * Opens a day's daily note (default today), creating it from the template if needed (see
+ * `ensureDailyNote`).
  */
 export async function openDailyNote(d = new Date(), opts: { newTab?: boolean } = {}) {
   if (!vaultPrefs().daily_notes_enabled) return;

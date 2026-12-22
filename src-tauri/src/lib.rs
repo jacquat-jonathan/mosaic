@@ -930,6 +930,12 @@ fn mirror_agents(
 
 #[tauri::command(async)]
 #[specta::specta]
+fn daily_note(state: State<AppState>, day: String) -> CmdResult<Option<String>> {
+    state.get()?.daily_note(&day)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
 fn days(
     state: State<AppState>,
     from: String,
@@ -1298,6 +1304,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             query_notes,
             set_task,
             set_task_workflow,
+            daily_note,
             days,
             carry_over,
             planner::planner_summary,

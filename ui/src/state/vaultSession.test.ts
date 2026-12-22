@@ -5,8 +5,6 @@ import { useVault } from "./vault";
 import { isCurrentSession, vaultOperation } from "./vaultSession";
 import { useWorkspace } from "./workspace";
 import { useVaultPreferences, DEFAULT_VAULT_PREFS } from "./vaultPreferences";
-import { usePlanning } from "./planning";
-import { useUi } from "./ui";
 import { useChat } from "./chat";
 import { useReview } from "./review";
 const activate = (root: string, generation: string) => {
@@ -164,17 +162,4 @@ test("a delayed chat failure cannot alter a restored same-root conversation", as
   reject(new Error("old activation failure"));
   await pending;
   expect(useChat.getState().chats[id]).toBe(restored);
-});
-
-test("an old planning dialog cannot create a view after same-root reactivation", async () => {
-  usePlanning.getState().restore("/a");
-  const answer = deferred<string | null>();
-  const ask = vi.spyOn(useUi.getState(), "askText").mockReturnValueOnce(answer.promise);
-  const pending = usePlanning.getState().create();
-  activate("/a", "2");
-  usePlanning.getState().restore("/a");
-  answer.resolve("Old view");
-  await pending;
-  expect(ask).toHaveBeenCalledTimes(1);
-  expect(usePlanning.getState().views).toEqual([]);
 });

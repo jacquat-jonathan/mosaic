@@ -103,7 +103,7 @@ const taskDueSoon: NotificationSource = {
           detail: overdue ? t("Was due {due}.", { due }) : undefined,
           // Deadlines have no event time; order by the due date so the most urgent sorts first.
           at: new Date(`${due}T00:00:00`).getTime(),
-          target: { view: "tasks" },
+          target: { view: "board", id: task.id },
         };
       });
   },

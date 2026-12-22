@@ -1,5 +1,7 @@
 import { expect, test, vi } from "vitest";
 import shared from "../../fixtures/daily-notes.json";
+import { api } from "./ipc/api";
+import { resetMock } from "./ipc/mock";
 import { dailyDate, dailyPath, dayStamp, ensureDailyNote, fillTemplate } from "./daily";
 
 const day = new Date(2026, 9, 2, 9, 5);
@@ -35,4 +37,21 @@ test("a daily note template that isn't there is reported, quoted, and the note s
   });
   expect(path).toBe("Daily/2031-01-15.md");
   expect(warn).toHaveBeenCalledWith("The daily note template “Templates/Gone” wasn't found; the note starts empty.");
+});
+
+test("a new daily note leaves the unchecked boxes of the last one where they are", async () => {
+  resetMock();
+  await api.openVault("/mock/vault");
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const before = dailyPath("Journal", yesterday);
+  const content = "# Before\n\n- [ ] Not finished\n- [x] Finished\n";
+  await api.create(before, content);
+  const path = await ensureDailyNote(new Date(), {
+    prefs: { daily_folder: "Journal", daily_template: "", daily_format: "YYYY-MM-DD" },
+    entries: [],
+    warn: vi.fn(),
+  });
+  expect((await api.read(before)).content).toBe(content);
+  expect((await api.read(path)).content).not.toContain("Not finished");
 });

@@ -1,8 +1,8 @@
-// Task list items, read as core reads them (crates/mosaic-core/src/parse.rs `TASK`, query.rs
-// `task_status`): any one character between the brackets makes a task line. `[ ]` is open, `[x]`
-// or `[X]` done, `[>]` moved to another day, `[-]` cancelled; any other mark (`[/]`, …) is open.
-// Only `[ ]`, `[x]` and `[X]` are checkboxes you can click. fixtures/markdown.json `taskLines`
-// holds the cases both sides run.
+// Checklist items in notes: how the editor formats and toggles them. They are not tasks (those are on
+// the Board), and core doesn't read them. Any one character between the brackets makes a checklist
+// line. `[ ]` is open, `[x]` or `[X]` done, `[>]` moved to another day, `[-]` cancelled; any other
+// mark (`[/]`, …) is open. Only `[ ]`, `[x]` and `[X]` are checkboxes you can click.
+// fixtures/markdown.json `taskLines` holds the cases.
 
 /** A task's box with any mark, for building patterns: `[ ]`, `[x]`, `[>]`, `[-]`, … */
 export const TASK_BOX = String.raw`\[.\]`;

@@ -142,7 +142,6 @@ const CALLS: Record<string, string> = {
   make_dir: "a folder dropped into the note",
   import_file: "a pasted image, a dropped file, an exported HTML or Confluence file",
   append_file: "a PDF highlight added to its notes file",
-  set_task: "a task ticked in a query block",
   planner_create_task: "a canvas card made a Board task",
   planner_archive_task: "a task card's menu on a canvas",
   planner_trash_task: "a task card's menu on a canvas",

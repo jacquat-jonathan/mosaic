@@ -1,15 +1,13 @@
-// The mock's index, open, tasks and days, search, backlinks, graph, tags, aliases and mentions.
+// The mock's index, open, daily notes, search, backlinks, graph, tags, aliases and mentions.
 
 import type { Backlink, SearchHit, SimilarNote, GraphEdge, GraphNode } from "../../types";
 import type { commands } from "../../bindings";
 import { kindOf } from "../../kinds";
 import { markdownUrlFor, parseWikiLink, resolveLink, wikiSafe } from "../../../links";
-import { annotatedTask, taskLabel, type WorkflowState, WORKFLOW_STATES } from "../../../views/taskBoardModel";
 import { M, DEFAULT_ROOT } from "../state";
 import { mockSession, emit } from "../events";
-import { files, storedPath, err, norm, hash, write, checkGeneration, fileEntries, notInMock } from "../files";
-import { track } from "../history";
-import { mockWorkflow, mockCarryOver, mockDailyNote, mockDays } from "../days";
+import { files, err, norm, write, checkGeneration, fileEntries, notInMock } from "../files";
+import { mockDailyNote } from "../days";
 import { frontmatterStrings, mockFrontmatter, mockPropsAndTags, mockQuery } from "../query";
 import { vaultName, switchVault } from "../vault";
 
@@ -45,48 +43,7 @@ export const indexCommands = {
     const a: Record<string, unknown> = { query };
     return mockQuery(String(a.query ?? ""));
   },
-  setTask: async (path, line, text, done, generation) => {
-    checkGeneration(generation);
-    const a: Record<string, unknown> = { path, line, text, done };
-    {
-      const f = files.get(a.path as string);
-      if (!f) throw err("not_found", String(a.path));
-      const lines = f.content.split("\n");
-      const i = (a.line as number) - 1;
-      const m = /^(\s*(?:[-*+]|\d+[.)])\s+\[)(.)(\].*)$/.exec(lines[i] ?? "");
-      if (!m || taskLabel(m[3].slice(1).trim()) !== a.text) throw err("conflict", String(a.path));
-      lines[i] =
-        `${m[1]}${a.done ? "x" : " "}${a.done ? m[3] : m[3].replace(/\s*<!--\s*mosaic:state=done\s*-->/g, "")}`;
-      return write(storedPath(path), lines.join("\n"));
-    }
-  },
-  setTaskWorkflow: async (path, line, text, expectedState, next, generation) => {
-    checkGeneration(generation);
-    const a: Record<string, unknown> = { path, line, text, expectedState, next };
-    {
-      const f = files.get(a.path as string);
-      if (!f) throw err("not_found", String(a.path));
-      if (!WORKFLOW_STATES.some((s) => s.id === a.next)) throw err("invalid", "Unknown workflow state");
-      const lines = f.content.split("\n");
-      const i = Number(a.line) - 1;
-      const m = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\]\s*)(.*)$/.exec(lines[i] ?? "");
-      const state = m && mockWorkflow(m[4], m[2]);
-      if (!m || taskLabel(m[4]) !== a.text || state !== a.expectedState) throw err("conflict", String(a.path));
-      lines[i] = `${m[1]}${a.next === "done" ? "x" : " "}${m[3]}${annotatedTask(m[4], a.next as WorkflowState)}`;
-      write(String(a.path), lines.join("\n"));
-      track(String(a.path), "edited", lines.join("\n"));
-      return { path, hash: hash(files.get(path)!.content) };
-    }
-  },
   dailyNote: async (day) => mockDailyNote(day),
-  days: async (from, to, today) => {
-    const a: Record<string, unknown> = { from, to, today };
-    return mockDays(a.from as string, a.to as string, a.today as string);
-  },
-  carryOver: async (day, path, newNote, generation) => {
-    checkGeneration(generation);
-    return mockCarryOver(day, path, newNote);
-  },
   unlinkedMentions: async (path) => {
     const a: Record<string, unknown> = { path };
     {

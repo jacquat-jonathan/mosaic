@@ -121,20 +121,8 @@ enum Cmd {
     /// Filters: tag:, folder:, kind:, links-to:, linked-from:, has: (prefix - to negate); field=value,
     /// != > >= < <= ~ (contains) on frontmatter fields, title, name, folder, tags, modified; a|b for
     /// either; today, today-7 as dates. Uppercase OR separates alternative groups. Also sort:field / sort:-field, limit:N, show:a,b, and words
-    /// for full-text search. `task:open` (done, moved, cancelled, all) lists Markdown checkbox tasks
-    /// (not app-only planner tasks),
-    /// with their own fields text, status, due (📅 date) and line, e.g. `task:open folder:Daily`.
+    /// for full-text search.
     Query { query: Vec<String> },
-    /// Markdown checkbox tasks by day: each day's daily note tasks plus tasks due that day (📅 date),
-    /// and overdue ones. Does not include app-only planner tasks. Dates as 2026-10-04; default today
-    /// and the next 6 days.
-    Days {
-        from: Option<String>,
-        to: Option<String>,
-    },
-    /// Move unfinished Markdown checkbox tasks from the last daily note before a day (default today)
-    /// into that day's note; the old note keeps them as `- [>]`. Planner tasks are not changed.
-    CarryOver { day: Option<String> },
     /// Create a new file; content from --content or stdin.
     Create {
         path: String,
@@ -319,7 +307,7 @@ enum Cmd {
         path: Option<String>,
     },
     /// Run any of the MCP server's tools: `mosaic call list_planner_epics`, or with arguments,
-    /// `mosaic call set_task '{"path":"Notes/Plan.md","line":4,"done":true}'`.
+    /// `mosaic call get_daily_note '{"day":"2026-10-04"}'`.
     Call {
         /// A tool's name, from `mosaic tools`.
         tool: String,
@@ -1012,8 +1000,6 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Search { .. }
             | Cmd::Replace { .. }
             | Cmd::Query { .. }
-            | Cmd::Days { .. }
-            | Cmd::CarryOver { .. }
             | Cmd::Backlinks { .. }
             | Cmd::Similar { .. }
             | Cmd::Tags { .. }
@@ -1135,17 +1121,7 @@ fn run(cli: Cli) -> Result<()> {
                         .iter()
                         .map(|c| format!("{c}: {}", row.cell(c)))
                         .collect();
-                    let head = match &row.task {
-                        Some(t) => format!(
-                            "{}- [{}] {}   ({}:{})",
-                            "    ".repeat(t.depth),
-                            t.mark,
-                            t.text,
-                            row.path,
-                            t.line
-                        ),
-                        None => row.path.clone(),
-                    };
+                    let head = row.path.clone();
                     if cells.is_empty() {
                         head
                     } else {
@@ -1160,13 +1136,7 @@ fn run(cli: Cli) -> Result<()> {
                     r.total
                 ));
             } else if r.rows.is_empty() {
-                lines.push(
-                    if r.rows.is_empty() && query.iter().any(|q| q.contains("task:")) {
-                        "no matching tasks".into()
-                    } else {
-                        "no matching notes".into()
-                    },
-                );
+                lines.push("no matching notes".into());
             }
             lines.join("\n")
         }),
@@ -1199,57 +1169,6 @@ fn run(cli: Cli) -> Result<()> {
                     })
                     .collect::<Vec<_>>()
                     .join("\n")
-            })
-        }
-        Cmd::Days { from, to } => {
-            let today = mosaic_core::days::today();
-            let from = from.unwrap_or_else(|| today.clone());
-            let to = match to {
-                Some(t) => t,
-                None => mosaic_core::days::plus_days(&from, 6)?,
-            };
-            print(json, &ws.days(&from, &to, &today)?, |r| {
-                let task = |t: &mosaic_core::days::DayTask| {
-                    let place = if t.daily {
-                        String::new()
-                    } else {
-                        format!("   ({})", t.path)
-                    };
-                    format!(
-                        "  {}- [{}] {}{place}",
-                        "    ".repeat(t.depth),
-                        t.mark,
-                        t.text
-                    )
-                };
-                let mut out = Vec::new();
-                if !r.overdue.is_empty() {
-                    out.push("Overdue".to_string());
-                    out.extend(r.overdue.iter().map(task));
-                }
-                for d in &r.days {
-                    let note = d
-                        .note
-                        .as_deref()
-                        .map_or(String::new(), |n| format!("   {n}"));
-                    out.push(format!("{}{note}", d.date));
-                    out.extend(d.tasks.iter().map(task));
-                }
-                out.join("\n")
-            })
-        }
-        Cmd::CarryOver { day } => {
-            let day = day.unwrap_or_else(mosaic_core::days::today);
-            print(json, &ws.carry_over(&day, None, None)?, |c| {
-                match (&c.from, c.moved) {
-                    (Some(from), n) if n > 0 => format!(
-                        "moved {n} task{} from {from} to {}{}",
-                        if n == 1 { "" } else { "s" },
-                        c.to,
-                        if c.created { " (created)" } else { "" }
-                    ),
-                    _ => "nothing to carry over".into(),
-                }
             })
         }
         Cmd::Create { path, content } => {

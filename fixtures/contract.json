@@ -1486,6 +1486,28 @@
       ]
     },
     {
+      "name": "a task: query says checkboxes are not tasks",
+      "files": {
+        "Tasks.md": "- [ ] Write report\n"
+      },
+      "steps": [
+        {
+          "cmd": "query_notes",
+          "args": {
+            "query": "task:open"
+          },
+          "error": "invalid"
+        },
+        {
+          "cmd": "query_notes",
+          "args": {
+            "query": "-task:done sort:due"
+          },
+          "error": "invalid"
+        }
+      ]
+    },
+    {
       "name": "a day's note is looked up by its date",
       "files": {
         "Daily/2026-03-02.md": "# 2026-03-02\n\n- [ ] Open one\n",
@@ -1512,81 +1534,6 @@
             "day": "tomorrow"
           },
           "error": "invalid"
-        }
-      ]
-    },
-    {
-      "name": "carry-over moves open tasks to the new day and marks them moved",
-      "files": {
-        "Daily/2026-03-02.md": "# 2026-03-02\n\n- [ ] Open one\n    - [ ] Nested open\n- [x] Finished\n- [ ] Open two\n"
-      },
-      "steps": [
-        {
-          "cmd": "carry_over",
-          "args": {
-            "day": "2026-03-03",
-            "path": null,
-            "newNote": null
-          },
-          "expect": {
-            "from": "Daily/2026-03-02.md",
-            "to": "Daily/2026-03-03.md",
-            "moved": 3,
-            "created": true
-          }
-        },
-        {
-          "cmd": "read_file",
-          "args": {
-            "path": "Daily/2026-03-03.md"
-          },
-          "expect": {
-            "content": "# 2026-03-03\n\n- [ ] Open one\n    - [ ] Nested open\n- [ ] Open two\n"
-          }
-        },
-        {
-          "cmd": "read_file",
-          "args": {
-            "path": "Daily/2026-03-02.md"
-          },
-          "expect": {
-            "content": "# 2026-03-02\n\n- [>] Open one\n    - [>] Nested open\n- [x] Finished\n- [>] Open two\n"
-          }
-        },
-        {
-          "cmd": "days",
-          "args": {
-            "from": "2026-03-02",
-            "to": "2026-03-03",
-            "today": "2026-03-03"
-          },
-          "expect": {
-            "days": [
-              {
-                "date": "2026-03-02",
-                "note": "Daily/2026-03-02.md"
-              },
-              {
-                "date": "2026-03-03",
-                "note": "Daily/2026-03-03.md"
-              }
-            ],
-            "overdue": []
-          }
-        },
-        {
-          "cmd": "carry_over",
-          "args": {
-            "day": "2026-03-03",
-            "path": null,
-            "newNote": null
-          },
-          "expect": {
-            "from": "Daily/2026-03-02.md",
-            "to": "Daily/2026-03-03.md",
-            "moved": 0,
-            "created": false
-          }
         }
       ]
     },
@@ -5321,227 +5268,6 @@
               "# {{title}}\n\n## Prompt\n\n## Constraints\n\n## Ideas\n\n## Themes\n\n## Promising directions\n\n## Next experiments\n"
             ]
           ]
-        }
-      ]
-    },
-    {
-      "name": "tasks in a note are ticked and moved through workflow states",
-      "files": {
-        "Tasks.md": "# Tasks\n- [ ] Write report\n  - [x] Draft outline\n* [ ] Review\n1. [ ] Ship ^abc\n"
-      },
-      "steps": [
-        {
-          "cmd": "set_task",
-          "args": {
-            "path": "Tasks.md",
-            "line": 2,
-            "text": "Write report",
-            "done": true
-          },
-          "expect": {
-            "path": "Tasks.md"
-          }
-        },
-        {
-          "cmd": "read_file",
-          "args": {
-            "path": "Tasks.md"
-          },
-          "expect": {
-            "content": "# Tasks\n- [x] Write report\n  - [x] Draft outline\n* [ ] Review\n1. [ ] Ship ^abc\n"
-          }
-        },
-        {
-          "cmd": "set_task",
-          "args": {
-            "path": "Tasks.md",
-            "line": 2,
-            "text": "Something else",
-            "done": false
-          },
-          "error": "conflict"
-        },
-        {
-          "cmd": "set_task",
-          "args": {
-            "path": "Tasks.md",
-            "line": 99,
-            "text": "Write report",
-            "done": false
-          },
-          "error": "conflict"
-        },
-        {
-          "cmd": "set_task",
-          "args": {
-            "path": "Tasks.md",
-            "line": 1,
-            "text": "Tasks",
-            "done": true
-          },
-          "error": "conflict"
-        },
-        {
-          "cmd": "set_task",
-          "args": {
-            "path": "Missing.md",
-            "line": 1,
-            "text": "x",
-            "done": true
-          },
-          "error": "not_found"
-        },
-        {
-          "cmd": "set_task",
-          "args": {
-            "path": "Tasks.md",
-            "line": 3,
-            "text": "Draft outline",
-            "done": false
-          },
-          "expect": {
-            "path": "Tasks.md"
-          }
-        },
-        {
-          "cmd": "read_file",
-          "args": {
-            "path": "Tasks.md"
-          },
-          "expect": {
-            "content": "# Tasks\n- [x] Write report\n  - [ ] Draft outline\n* [ ] Review\n1. [ ] Ship ^abc\n"
-          }
-        },
-        {
-          "cmd": "set_task_workflow",
-          "args": {
-            "path": "Tasks.md",
-            "line": 4,
-            "text": "Review",
-            "expectedState": "new",
-            "next": "in-progress"
-          },
-          "expect": {
-            "path": "Tasks.md"
-          }
-        },
-        {
-          "cmd": "read_file",
-          "args": {
-            "path": "Tasks.md"
-          },
-          "expect": {
-            "content": "# Tasks\n- [x] Write report\n  - [ ] Draft outline\n* [ ] Review <!-- mosaic:state=in-progress -->\n1. [ ] Ship ^abc\n"
-          }
-        },
-        {
-          "cmd": "set_task_workflow",
-          "args": {
-            "path": "Tasks.md",
-            "line": 4,
-            "text": "Review",
-            "expectedState": "new",
-            "next": "in-qa"
-          },
-          "error": "conflict"
-        },
-        {
-          "cmd": "set_task_workflow",
-          "args": {
-            "path": "Tasks.md",
-            "line": 4,
-            "text": "Review",
-            "expectedState": "in-progress",
-            "next": "later"
-          },
-          "error": "invalid"
-        },
-        {
-          "cmd": "set_task_workflow",
-          "args": {
-            "path": "Tasks.md",
-            "line": 4,
-            "text": "Review",
-            "expectedState": "in-progress",
-            "next": "done"
-          },
-          "expect": {
-            "path": "Tasks.md"
-          }
-        },
-        {
-          "cmd": "read_file",
-          "args": {
-            "path": "Tasks.md"
-          },
-          "expect": {
-            "content": "# Tasks\n- [x] Write report\n  - [ ] Draft outline\n* [x] Review\n1. [ ] Ship ^abc\n"
-          }
-        },
-        {
-          "cmd": "set_task",
-          "args": {
-            "path": "Tasks.md",
-            "line": 4,
-            "text": "Review",
-            "done": false
-          },
-          "expect": {
-            "path": "Tasks.md"
-          }
-        },
-        {
-          "cmd": "read_file",
-          "args": {
-            "path": "Tasks.md"
-          },
-          "expect": {
-            "content": "# Tasks\n- [x] Write report\n  - [ ] Draft outline\n* [ ] Review\n1. [ ] Ship ^abc\n"
-          }
-        },
-        {
-          "cmd": "set_task_workflow",
-          "args": {
-            "path": "Tasks.md",
-            "line": 5,
-            "text": "Ship ^abc",
-            "expectedState": "new",
-            "next": "blocked"
-          },
-          "expect": {
-            "path": "Tasks.md"
-          }
-        },
-        {
-          "cmd": "set_task_workflow",
-          "args": {
-            "path": "Tasks.md",
-            "line": 5,
-            "text": "Ship",
-            "expectedState": "new",
-            "next": "blocked"
-          },
-          "error": "conflict"
-        },
-        {
-          "cmd": "read_file",
-          "args": {
-            "path": "Tasks.md"
-          },
-          "expect": {
-            "content": "# Tasks\n- [x] Write report\n  - [ ] Draft outline\n* [ ] Review\n1. [ ] Ship <!-- mosaic:state=blocked --> ^abc\n"
-          }
-        },
-        {
-          "cmd": "set_task_workflow",
-          "args": {
-            "path": "Missing.md",
-            "line": 1,
-            "text": "x",
-            "expectedState": "new",
-            "next": "done"
-          },
-          "error": "not_found"
         }
       ]
     },

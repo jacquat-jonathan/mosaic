@@ -40,23 +40,6 @@ pub struct Heading {
     pub line: usize,
 }
 
-/// A checkbox list item: `- [ ] text`. Subtasks are checkboxes indented under another one.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Task {
-    /// 1-based line number.
-    pub line: usize,
-    /// The character between the brackets: ' ' open, 'x' done, '>' moved, '-' cancelled, …
-    pub mark: char,
-    /// The text after the checkbox.
-    pub text: String,
-    /// How many tasks it's nested under (0 = top level).
-    pub depth: usize,
-    /// Line of the task it's nested under.
-    pub parent: Option<usize>,
-    /// `📅 2026-10-05` in the text (the Obsidian Tasks plugin's due date).
-    pub due: Option<String>,
-}
-
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Parsed {
     /// Raw YAML between the `---` fences, if any.
@@ -66,7 +49,6 @@ pub struct Parsed {
     pub links: Vec<Link>,
     pub headings: Vec<Heading>,
     pub block_ids: Vec<String>,
-    pub tasks: Vec<Task>,
     /// Body text without frontmatter (for full-text search).
     #[serde(skip)]
     pub body: String,
@@ -93,11 +75,6 @@ static HEADING: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$").unwrap());
 static BLOCK_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\s\^([A-Za-z0-9-]+)\s*$").unwrap());
-static TASK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^([ \t]*)(?:[-*+]|\d+[.)])[ \t]+\[(.)\](?:[ \t]+(.*))?$").unwrap()
-});
-static TASK_DUE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"📅\s*(\d{4}-\d{2}-\d{2})").unwrap());
 static FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([ \t]*)(`{3,}|~{3,})").unwrap());
 /// A note for the AI on its own line (`<!-- ai: … -->`, see docs/AGENTS.md): a request about the
 /// block below, not part of the note's content, so its links and tags are not indexed. See `is_ai_note`.
@@ -250,29 +227,7 @@ fn frontmatter_ranges(text: &str) -> Option<(usize, (usize, usize))> {
     })
 }
 
-/// `line` with its checkbox set to `mark`, if it's a task line whose text is `text`.
-pub fn with_task_mark(line: &str, text: &str, mark: char) -> Option<String> {
-    let c = TASK.captures(line)?;
-    let raw = c.get(3).map_or("", |m| m.as_str()).trim();
-    if raw != text.trim() && crate::task_board::label(raw) != text.trim() {
-        return None;
-    }
-    let m = c.get(2)?;
-    Some(format!("{}{mark}{}", &line[..m.start()], &line[m.end()..]))
-}
-
-/// Replace only a task's text, retaining the exact marker, spacing and trailing whitespace.
-pub fn with_task_text(line: &str, text: &str) -> Option<String> {
-    let c = TASK.captures(line)?;
-    if let Some(body) = c.get(3) {
-        let end = body.start() + body.as_str().trim_end().len();
-        Some(format!("{}{}{}", &line[..body.start()], text, &line[end..]))
-    } else {
-        Some(format!("{line} {text}"))
-    }
-}
-
-/// The #tags in one line of text (e.g. a task's).
+/// The #tags in one line of text.
 pub fn tags_in(text: &str) -> Vec<String> {
     TAG.captures_iter(text).map(|c| c[1].to_string()).collect()
 }
@@ -303,9 +258,6 @@ pub fn parse(text: &str) -> Parsed {
     let body_line_offset = text[..body_start].matches('\n').count();
     let mut offset = body_start;
     let mut fence: Option<String> = None;
-    // Open list items above the current line, as (indent width, task line): a task's parent is
-    // the nearest one indented less.
-    let mut task_stack: Vec<(usize, usize)> = Vec::new();
     // Inside a list item, a fence may be indented past 3 spaces and is still a fence.
     let mut in_list = false;
     for (i, raw_line) in text[body_start..].split_inclusive('\n').enumerate() {
@@ -351,25 +303,6 @@ pub fn parse(text: &str) -> Parsed {
         }
         if let Some(b) = BLOCK_ID.captures(line) {
             p.block_ids.push(b[1].to_string());
-        }
-        if let Some(t) = TASK.captures(line) {
-            let indent = indent_width(&t[1]);
-            while task_stack.last().is_some_and(|(w, _)| *w >= indent) {
-                task_stack.pop();
-            }
-            let text = t.get(3).map_or("", |m| m.as_str()).trim().to_string();
-            p.tasks.push(Task {
-                line: line_no,
-                mark: t[2].chars().next().unwrap_or(' '),
-                due: TASK_DUE.captures(&text).map(|d| d[1].to_string()),
-                text,
-                depth: task_stack.len(),
-                parent: task_stack.last().map(|(_, l)| *l),
-            });
-            task_stack.push((indent, line_no));
-        } else if !line.starts_with([' ', '\t']) && !line.trim().is_empty() {
-            // Unindented text ends the list.
-            task_stack.clear();
         }
 
         let scan = blank_inline_code(line);
@@ -477,16 +410,6 @@ mod tests {
                 c["why"]
             );
         }
-        for c in cases["taskLines"].as_array().unwrap() {
-            let task = TASK.captures(c["line"].as_str().unwrap()).map(|t| {
-                json!({
-                    "mark": &t[2],
-                    "text": t.get(3).map_or("", |m| m.as_str()).trim(),
-                    "status": crate::query::task_status(t[2].chars().next().unwrap()),
-                })
-            });
-            assert_eq!(task.unwrap_or(Value::Null), c["task"], "{}", c["why"]);
-        }
         for c in cases["aiNotes"].as_array().unwrap() {
             assert_eq!(
                 is_ai_note(c["line"].as_str().unwrap()),
@@ -532,42 +455,7 @@ mod tests {
                     .collect();
                 assert_eq!(&json!(got), links, "{why}");
             }
-            if let Some(tasks) = c.get("tasks") {
-                let got: Vec<Value> = p
-                    .tasks
-                    .iter()
-                    .map(|t| json!([t.line, t.mark.to_string(), t.text]))
-                    .collect();
-                assert_eq!(&json!(got), tasks, "{why}");
-            }
         }
-    }
-
-    #[test]
-    fn tasks_with_subtasks_marks_and_due_dates() {
-        let p = parse(
-            "# Day\n- [ ] Write report 📅 2026-10-05\n    - [x] Outline\n    - [ ] Draft\n\t\t- [>] Deep\n- [-] Cancelled\n\nText\n  - [ ] after text\n1. [ ] numbered\n- [ ]\n```\n- [ ] in code\n```\n- plain item\n",
-        );
-        let t: Vec<(usize, char, &str, usize, Option<usize>)> = p
-            .tasks
-            .iter()
-            .map(|t| (t.line, t.mark, t.text.as_str(), t.depth, t.parent))
-            .collect();
-        assert_eq!(
-            t,
-            [
-                (2, ' ', "Write report 📅 2026-10-05", 0, None),
-                (3, 'x', "Outline", 1, Some(2)),
-                (4, ' ', "Draft", 1, Some(2)),
-                (5, '>', "Deep", 2, Some(4)),
-                (6, '-', "Cancelled", 0, None),
-                (9, ' ', "after text", 0, None),
-                (10, ' ', "numbered", 0, None),
-                (11, ' ', "", 0, None),
-            ]
-        );
-        assert_eq!(p.tasks[0].due.as_deref(), Some("2026-10-05"));
-        assert_eq!(p.tasks[1].due, None);
     }
 
     #[test]

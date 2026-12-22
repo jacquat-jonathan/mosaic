@@ -142,111 +142,6 @@ fn sync_lets_writes_in_between_batches() {
 }
 
 #[test]
-fn board_states_preserve_tasks_and_reject_stale_cards() {
-    let (_d, w) = ws();
-    w.files.create("Board.md", "# Board\r\n1. [ ] Ship [[Plan]] 📅 2026-10-10 ^ship\r\n\t- [ ] Review #urgent  \r\n- [>] Moved\r\n```\n- [ ] Fake\n```\n").unwrap();
-    w.files
-        .set_task_workflow(
-            "Board.md",
-            2,
-            "Ship [[Plan]] 📅 2026-10-10 ^ship",
-            "new",
-            "in-progress",
-        )
-        .unwrap();
-    assert!(text(&w, "Board.md").contains(
-        "1. [ ] Ship [[Plan]] 📅 2026-10-10 <!-- mosaic:state=in-progress --> ^ship\r\n"
-    ));
-    assert!(matches!(
-        w.files.set_task_workflow(
-            "Board.md",
-            2,
-            "Ship [[Plan]] 📅 2026-10-10 ^ship",
-            "new",
-            "blocked"
-        ),
-        Err(Error::Conflict { .. })
-    ));
-    w.files
-        .set_task_workflow("Board.md", 3, "Review #urgent", "new", "done")
-        .unwrap();
-    assert!(text(&w, "Board.md").contains("\t- [x] Review #urgent  \r\n"));
-    let result = w.query("task:all workflow=done").unwrap();
-    assert_eq!(result.rows.len(), 1);
-    let task = result.rows[0].task.as_ref().unwrap();
-    assert_eq!(task.text, "Review #urgent");
-    assert_eq!(task.parent, Some(2));
-    w.files
-        .set_task("Board.md", 3, "Review #urgent", false)
-        .unwrap();
-    assert!(text(&w, "Board.md").contains("\t- [ ] Review #urgent  \r\n"));
-    assert!(
-        w.files
-            .set_task_workflow("Board.md", 4, "Moved", "new", "blocked")
-            .is_err()
-    );
-    assert!(
-        w.files
-            .set_task_workflow("Board.md", 6, "Fake", "new", "blocked")
-            .is_err()
-    );
-    assert!(
-        w.files
-            .set_task_workflow("Board.md", 2, "Changed label", "in-progress", "done")
-            .is_err()
-    );
-    assert!(
-        w.files
-            .set_task_workflow(
-                "Board.md",
-                2,
-                "Ship [[Plan]] 📅 2026-10-10 ^ship",
-                "in-progress",
-                "unknown"
-            )
-            .is_err()
-    );
-    w.files
-        .set_task_workflow(
-            "Board.md",
-            2,
-            "Ship [[Plan]] 📅 2026-10-10 ^ship",
-            "in-progress",
-            "new",
-        )
-        .unwrap();
-    assert!(!text(&w, "Board.md").contains("mosaic:state="));
-}
-
-#[test]
-fn ticking_a_task_from_a_query() {
-    let (d, w) = ws();
-    w.files
-        .create("Day.md", "# Day\r\n- [ ] Write\r\n    - [ ] Sub\r\n")
-        .unwrap();
-    w.files.set_task("Day.md", 3, "Sub", true).unwrap();
-    assert_eq!(
-        std::fs::read_to_string(d.path().join("Day.md")).unwrap(),
-        "# Day\r\n- [ ] Write\r\n    - [x] Sub\r\n"
-    );
-    w.files.set_task("Day.md", 3, "Sub", false).unwrap();
-    // The line moved or holds another task: refused, nothing written.
-    assert!(matches!(
-        w.files.set_task("Day.md", 2, "Sub", true),
-        Err(Error::Conflict { .. })
-    ));
-    assert!(matches!(
-        w.files.set_task("Day.md", 9, "Sub", true),
-        Err(Error::Conflict { .. })
-    ));
-    assert!(
-        std::fs::read_to_string(d.path().join("Day.md"))
-            .unwrap()
-            .contains("- [ ] Sub")
-    );
-}
-
-#[test]
 fn writes_are_indexed_immediately() {
     let (_d, w) = ws();
     w.files
@@ -2002,7 +1897,7 @@ fn an_agents_undo_outside_its_allowlist_is_proposed() {
 }
 
 #[test]
-fn hidden_files_read_as_missing_to_task_version_undo_and_alias_tools() {
+fn hidden_files_read_as_missing_to_version_undo_and_alias_tools() {
     let (_d, w) = agent_ws();
     w.files
         .patch("Ideas.md", "Ideas", "Thoughts", None)
@@ -2013,11 +1908,6 @@ fn hidden_files_read_as_missing_to_task_version_undo_and_alias_tools() {
         rule("Ideas.md", Access::Hidden),
         rule("Home.md", Access::Hidden),
     ]);
-    // A stale line would be a conflict carrying the file's hash; hidden, it is just missing.
-    assert!(matches!(
-        w.files.set_task("Ideas.md", 1, "no such task", true),
-        Err(Error::NotFound(_))
-    ));
     assert!(
         matches!(w.files.version_content(id), Err(Error::NotFound(m)) if m == format!("version {id}"))
     );

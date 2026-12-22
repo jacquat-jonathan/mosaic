@@ -785,7 +785,6 @@ const catalogue = {
   "Couldn't undo: {error}": "Widerrufen nicht möglich: {error}",
   "Couldn't undo: “{name}” exists again. Rename or move it, then try again.":
     "Widerrufen nicht möglich: „{name}“ existiert wieder. Du kannst es umbenennen oder verschieben und es dann noch einmal versuchen.",
-  "Couldn't update this task: {error}": "Diese Aufgabe konnte nicht aktualisiert werden: {error}",
   "Couldn’t load more results: {pageProblem}": "Weitere Ergebnisse konnten nicht geladen werden: {pageProblem}",
   Create: "Erstellen",
   "Create a flowchart block": "Flussdiagramm-Block erstellen",
@@ -1744,7 +1743,6 @@ const catalogue = {
   "Move {title} up": "{title} nach oben verschieben",
   "Move “{name}” to the Trash?": "„{name}“ in den Papierkorb legen?",
   "Move “{name}” to…": "„{name}“ verschieben nach…",
-  Moved: "Verschoben",
   "Moved epic to the Trash": "Epic in den Papierkorb gelegt",
   "Moved event to a synced calendar": "Termin in einen synchronisierten Kalender verschoben",
   "Moved event to the Trash": "Termin in den Papierkorb gelegt",
@@ -1881,7 +1879,6 @@ const catalogue = {
   "No matching folders.": "Keine passenden Ordner.",
   "No matching notes.": "Keine passenden Notizen.",
   "No matching settings.": "Keine passenden Einstellungen.",
-  "No matching tasks.": "Keine passenden Aufgaben.",
   "No more folders are available to add.": "Es sind keine weiteren Ordner zum Hinzufügen verfügbar.",
   "No notes match this folder and tag.": "Keine Notizen passen zu diesem Ordner und Schlagwort.",
   "No notes match this search.": "Keine Notizen passen zu dieser Suche.",
@@ -1927,7 +1924,6 @@ const catalogue = {
   "Not available with “Run when a Markdown note is created”: {reason}":
     "Nicht verfügbar mit „Ausführen, wenn eine Markdown-Notiz erstellt wird“: {reason}",
   "Not cached yet": "Noch nicht im Cache",
-  "Not done: {task}": "Nicht erledigt: {task}",
   "Not found in the vault: it may have been renamed or moved outside Mosaic. Choose its folder again or remove the rule.":
     "Nicht im Vault gefunden: Der Ordner wurde vielleicht außerhalb von Mosaic umbenannt oder verschoben. Wähle seinen Ordner erneut aus oder entferne die Regel.",
   "Not installed.": "Nicht installiert.",
@@ -3074,8 +3070,6 @@ const catalogue = {
     "Die maximale Zahl an Karten, die {title} enthalten soll, in allen Epics, für alle, die diesen Vault öffnen. Aktuell enthält die Spalte {count}. Eine Karte in eine volle Spalte zu verschieben, funktioniert trotzdem; die Spalte zeigt dann, dass sie über ihrem Limit ist.",
   "The note changed on disk since. Restore them to compare with what is on disk.":
     "Die Notiz hat sich seitdem auf der Festplatte geändert. Wenn du die Änderungen wiederherstellst, kannst du sie mit der Version auf der Festplatte vergleichen.",
-  "The note changed: this task isn't on that line any more. Reload the results.":
-    "Die Notiz hat sich geändert: Diese Aufgabe steht nicht mehr in dieser Zeile. Lade die Ergebnisse neu.",
   "The note isn't on disk any more. Restore them to save it again.":
     "Die Notiz ist nicht mehr auf der Festplatte. Wenn du die Änderungen wiederherstellst, kannst du sie erneut sichern.",
   "The previous answer was interrupted. Send a message to continue.":
@@ -3372,7 +3366,6 @@ const catalogue = {
   "Updated {when}": "Aktualisiert {when}",
   Updates: "Updates",
   "Updating file…": "Datei wird aktualisiert…",
-  "Updating task…": "Aufgabe wird aktualisiert…",
   "Updating template settings…": "Vorlageneinstellungen werden aktualisiert…",
   "Updating vault settings…": "Vault-Einstellungen werden aktualisiert…",
   "Updating workflows…": "Workflows werden aktualisiert…",

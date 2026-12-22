@@ -10,12 +10,8 @@ export const commands = {
 	indexHealth: (generation: string) => __TAURI_INVOKE<IndexHealth>("index_health", { generation }),
 	/**  Requests an asynchronous full reindex. Does not reopen the vault or replace editor buffers. */
 	rebuildIndex: (generation: string) => __TAURI_INVOKE<null>("rebuild_index", { generation }),
-	queryNotes: (query: string) => __TAURI_INVOKE<QueryResult_Serialize>("query_notes", { query }),
-	setTask: (path: string, line: number, text: string, done: boolean, generation: string) => __TAURI_INVOKE<Written_Serialize>("set_task", { path, line, text, done, generation }),
-	setTaskWorkflow: (path: string, line: number, text: string, expectedState: string, next: string, generation: string) => __TAURI_INVOKE<Written_Serialize>("set_task_workflow", { path, line, text, expectedState, next, generation }),
+	queryNotes: (query: string) => __TAURI_INVOKE<QueryResult>("query_notes", { query }),
 	dailyNote: (day: string) => __TAURI_INVOKE<string | null>("daily_note", { day }),
-	days: (from: string, to: string, today: string) => __TAURI_INVOKE<Days>("days", { from, to, today }),
-	carryOver: (day: string, path: string | null, newNote: string | null, generation: string) => __TAURI_INVOKE<CarryOver>("carry_over", { day, path, newNote, generation }),
 	plannerSummary: (generation: string) => __TAURI_INVOKE<PlannerSummary>("planner_summary", { generation }),
 	/**  The Board's columns with their card counts and work-in-progress limits. */
 	plannerBoardColumns: (generation: string) => __TAURI_INVOKE<BoardColumn[]>("planner_board_columns", { generation }),
@@ -708,17 +704,6 @@ export type CalendarWorkSession = {
 	color: string | null,
 };
 
-export type CarryOver = {
-	/**  The daily note the tasks came from (`None`: there was none before this day). */
-	from: string | null,
-	/**  The day's note they went to. */
-	to: string,
-	/**  How many tasks moved (subtasks included). */
-	moved: number,
-	/**  True when the day's note was created for them. */
-	created: boolean,
-};
-
 export type ChatEvent =
 /**  The session started (or resumed); `mosaic` says whether Mosaic's tools are connected. */
 { kind: "started"; session_id: string; mosaic: boolean } |
@@ -822,40 +807,9 @@ export type CreatedNote_Serialize = {
 
 export type DailyFormat = "YYYY-MM-DD" | "DD-MM-YYYY" | "YYYYMMDD";
 
-export type Day = {
-	/**  `2026-10-04`. */
-	date: string,
-	/**  The day's daily note, if there is one. */
-	note: string | null,
-	tasks: DayTask[],
-};
-
-export type DayTask = {
-	/**  The note it's in. */
-	path: string,
-	/**  1-based line in that note. */
-	line: number,
-	/**  "open", "done", "moved" or "cancelled". */
-	status: string,
-	mark: string,
-	text: string,
-	depth: number,
-	/**  Line of the task it's nested under. */
-	parent: number | null,
-	due: string | null,
-	/**  True when it's in the day's daily note; false for a dated task from another note. */
-	daily: boolean,
-};
-
 export type DayWorkload = {
 	date: string,
 	minutes: number,
-};
-
-export type Days = {
-	days: Day[],
-	/**  Open dated tasks whose day is before `today`. */
-	overdue: DayTask[],
 };
 
 export type DesktopState =
@@ -1368,27 +1322,15 @@ export type ProposedLink = {
 	review: number,
 };
 
-export type QueryResult = QueryResult_Serialize | QueryResult_Deserialize;
-
-export type QueryResult_Deserialize = {
+export type QueryResult = {
 	/**  Fields worth showing next to each note: `show:`, or the fields the query filters and sorts on. */
 	columns: string[],
-	rows: QueryRow_Deserialize[],
+	rows: QueryRow[],
 	/**  Matches before `limit`. */
 	total: number,
 };
 
-export type QueryResult_Serialize = {
-	/**  Fields worth showing next to each note: `show:`, or the fields the query filters and sorts on. */
-	columns: string[],
-	rows: QueryRow_Serialize[],
-	/**  Matches before `limit`. */
-	total: number,
-};
-
-export type QueryRow = QueryRow_Serialize | QueryRow_Deserialize;
-
-export type QueryRow_Deserialize = {
+export type QueryRow = {
 	path: string,
 	title: string,
 	/**  Milliseconds since the Unix epoch. */
@@ -1396,20 +1338,6 @@ export type QueryRow_Deserialize = {
 	tags: string[],
 	/**  The note's frontmatter. */
 	props: unknown,
-	/**  Set for task queries (`task:`): the row is this task, in the note above. */
-	task: TaskRow | null,
-};
-
-export type QueryRow_Serialize = {
-	path: string,
-	title: string,
-	/**  Milliseconds since the Unix epoch. */
-	modified: number,
-	tags: string[],
-	/**  The note's frontmatter. */
-	props: unknown,
-	/**  Set for task queries (`task:`): the row is this task, in the note above. */
-	task?: TaskRow | null,
 };
 
 export type RawRule = {
@@ -2160,23 +2088,6 @@ export type TagRenamed = {
 	 *  anything.
 	 */
 	operation: number | null,
-};
-
-/**  A task row's own fields. */
-export type TaskRow = {
-	workflow: string,
-	/**  1-based line in the note. */
-	line: number,
-	/**  "open", "done", "moved" or "cancelled". */
-	status: string,
-	/**  The checkbox character as written. */
-	mark: string,
-	text: string,
-	depth: number,
-	/**  Line of the task it's nested under. */
-	parent: number | null,
-	/**  Its own due date (`📅`), if it has one. */
-	due: string | null,
 };
 
 /**

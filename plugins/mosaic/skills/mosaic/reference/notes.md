@@ -47,13 +47,10 @@ still apply. Unknown placeholders are preserved; supported ones are `{{title}}`,
   quote has the `pdf` and `page` it quotes. Scanned PDFs (no text layer) are found by name only.
 - Tags: `#tag`, nested `#area/work`.
 - Block ids: end a line with ` ^my-id` to make it linkable.
-- Tasks: `- [ ] todo`, `- [x] done`. These are Markdown tasks used by note queries, daily-note tools
-  and legacy task views; the independent Plan Board does not synchronize them. Other workflow states
-  are portable comments on the task line:
-  `- [ ] Review <!-- mosaic:state=blocked -->` (also `in-progress` and `in-qa`). Keep the
-  comment before a trailing `^block-id`. Queries expose `workflow`, e.g.
-  `task:open workflow=blocked show:workflow,due`. Calendar and query task labels omit the comment.
-  Changing a card's state keeps its parent/nesting; completing a parent doesn't complete its subtasks.
+- Checklists: `- [ ] to do`, `- [x] done`, with sub-items indented under them. They are part of the
+  note's text, not tasks: nothing lists, counts or moves them. Tick one with `patch_file`. Older
+  notes may also hold `- [>]` (moved), `- [-]` (cancelled), `📅 2026-10-05` or a
+  `<!-- mosaic:state=blocked -->` comment on such a line: leave them as they are.
 - Tables: GFM pipe tables. Mosaic may put a widths comment on the line directly above a table,
   `<!-- widths 20 30 50 -->`: one whole percentage per column, adding up to 100. Keep it with its
   table when you move the table. After adding or removing a column you may delete it (the table then
@@ -108,28 +105,11 @@ and full frontmatter, plus `columns` (the fields worth showing) and `total` (mat
 The person can save a query in Bookmarks; agents can do the same with `add_bookmark` and a
 `query:<query>` value.
 
-**Days.** `tasks_by_day` (CLI: `mosaic days [from] [to]`) gives the person's calendar: for each day, its
-daily note (any note named after its date, like `Daily/2026-10-04.md`) with that note's tasks, plus tasks in
-other notes due that day (`📅 2026-10-04`), and `overdue` dated tasks. `carry_over` (CLI: `mosaic carry-over
-[day]`) moves the open tasks of the last daily note into the day's note with their open subtasks, and the
-old note keeps them as `- [>] task`; the app itself never moves them. `get_daily_note` gives the path of a
-day's daily note.
+`task:` queries (`task:open`) no longer work and return an error: checkboxes in notes are not tasks. For
+tasks, use `list_planner_tasks`.
 
-**Tasks.** `task:open` (or `done`, `moved` for `[>]`, `cancelled` for `[-]`, `all`; `task:open|moved` for
-several) lists checkbox tasks (`- [ ] text`, subtasks indented under them) instead of notes. Each row then
-has a `task`: `line`, `status`, `mark`, `text`, `depth` and `parent` (the line of the task it's nested
-under), `due`. Every filter applies per task: first the task's own `text`, `status`, `due` (a
-`📅 2026-10-05` on its line, else the note's `due`) and `line`, then its note's fields. `tag:` matches
-#tags in the task or the note's frontmatter tags; plain words must appear in the task's text. Examples:
-`task:open folder:Daily`, `task:open due<=today sort:due`, `task:open tag:project show:status`. To tick a
-task, call `set_task` with the row's `path`, `task.line` and `task.text` and `done: true` (or false to
-untick it); it is refused with `conflict` when the line changed since you queried.
-
-**Workflow states.** Each task row also has `task.workflow`: `new`, `blocked`, `in-progress`, `in-qa` or
-`done`. Mosaic keeps the state on the task's line as `<!-- mosaic:state=in-progress -->`; `done` is the
-ticked checkbox. Move a task with `set_task_workflow`: pass `path`, `task.line`, `task.text` (as
-returned, annotation included) and `task.workflow` as `expected_state`, plus the new `state`. Don't
-write the annotation by hand.
+**Daily notes.** `get_daily_note` gives the path of a day's daily note (any note named after its date, like
+`Daily/2026-10-04.md`; default today), or null when that day has none.
 
 ## Links, aliases and moves
 

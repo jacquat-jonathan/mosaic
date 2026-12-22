@@ -152,7 +152,6 @@ pub fn rename_in_markdown(text: &str, rename: &TagRename) -> Result<Option<Rewri
     let same_rest = after.aliases == parsed.aliases
         && after.headings.len() == parsed.headings.len()
         && after.links.len() == parsed.links.len()
-        && after.tasks.len() == parsed.tasks.len()
         && after.block_ids == parsed.block_ids
         && other_properties(&after) == other_properties(&parsed);
     if after.tags != expected || !same_rest {

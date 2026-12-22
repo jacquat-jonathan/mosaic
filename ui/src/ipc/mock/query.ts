@@ -2,11 +2,9 @@
 
 import type { QueryResult, QueryRow } from "../types";
 import { parse as parseYaml } from "yaml";
-import { taskLabel } from "../../views/taskBoardModel";
-import { taskStatus } from "../../taskMarks";
-import { files } from "./files";
+import { err, files } from "./files";
 import { TAG_RE } from "../../links";
-import { mockDay, mockTasks, mockWorkflow } from "./days";
+import { mockDay } from "./days";
 
 /** `tags` without repeats, ignoring case; the first spelling stays. */
 export function uniqueTags(tags: string[]): string[] {
@@ -116,30 +114,16 @@ export function mockQuery(q: string): QueryResult {
   const columns: string[] = [];
   const sort: [string, boolean][] = [];
   let limit = 100;
-  const taskToken = tokens.find((t) => t.startsWith("task:"));
-  if (taskToken) {
-    const wanted = taskToken.slice(5).split("|");
-    rows = rows.flatMap((r) =>
-      mockTasks(r.path, files.get(r.path)!.content)
-        .filter((t) => wanted.includes("all") || wanted.includes(taskStatus(t.mark)))
-        .map((t) => ({
-          ...r,
-          task: { ...t, status: taskStatus(t.mark), text: taskLabel(t.text), workflow: mockWorkflow(t.text, t.mark) },
-        })),
+  if (tokens.some((token) => /^-?task:/.test(token)))
+    throw err(
+      "invalid",
+      "task: no longer works in queries: checkboxes in notes are not tasks. Tasks are on the Board.",
     );
-  }
   const value = (r: QueryRow, f: string) =>
-    f === "title"
-      ? r.title
-      : f === "path"
-        ? r.path
-        : r.task && f in r.task
-          ? r.task[f as keyof typeof r.task]
-          : (r.props as Record<string, unknown>)[f];
+    f === "title" ? r.title : f === "path" ? r.path : (r.props as Record<string, unknown>)[f];
   for (const tok of tokens) {
     const t = tok.replace(/"/g, "");
     let m: RegExpExecArray | null;
-    if (t.startsWith("task:")) continue;
     if ((m = /^(-?)tag:(.+)$/.exec(t))) {
       const want = m[2].split("|");
       rows = rows.filter(
@@ -168,8 +152,7 @@ export function mockQuery(q: string): QueryResult {
                 ? x < y && x !== ""
                 : x.includes(y);
       });
-    } else
-      rows = rows.filter((r) => (r.task?.text ?? files.get(r.path)!.content).toLowerCase().includes(t.toLowerCase()));
+    } else rows = rows.filter((r) => files.get(r.path)!.content.toLowerCase().includes(t.toLowerCase()));
   }
   for (const [f, desc] of sort.reverse())
     rows.sort((a, b) => String(value(a, f) ?? "").localeCompare(String(value(b, f) ?? "")) * (desc ? -1 : 1));

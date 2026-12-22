@@ -25,8 +25,12 @@ criteria. If this document and the vault note disagree, stop and reconcile them 
 - Calendar supports local timed/all-day events and simple recurrence.
 - External calendars support automatically refreshed read-only iCalendar overlays and one-time `.ics`
   import. There is no two-way synchronization.
-- Existing Markdown tasks stay unchanged and continue to work in notes, queries, CLI and MCP. Import
-  into the planner is explicit and does not create ongoing synchronization.
+- Existing Markdown checkboxes stay unchanged in notes. Import into the planner is explicit and does
+  not create ongoing synchronization.
+
+**Superseded:** this plan kept checkboxes as a second kind of task in queries, the CLI and MCP. They no
+longer are: `task:` queries, `days`, `carry-over` and the checkbox tools are gone, and the parts below
+that retain them are history.
 
 ## Current implementation to replace or retain
 

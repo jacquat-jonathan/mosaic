@@ -1,5 +1,5 @@
 {
-  "about": "Markdown parsing cases shared by crates/mosaic-core/src/parse.rs and ui/src/parse.test.ts, so the Rust parser and the UI's copies of its patterns can't drift apart. `wikiInner` and `lineTags` run on both sides (parse.rs split_wiki_inner and tags_in; links.ts parseWikiLink, WIKI_RE and TAG_RE). `aiNotes` runs on both sides (parse.rs is_ai_note; aiNotes.ts aiNoteText): whether a line is a note for the AI. `taskLines` runs on both sides (parse.rs TASK and query.rs task_status; taskMarks.ts parseTaskLine and taskStatus): which lines are tasks, with which mark and status. `notes` runs whole notes through parse.rs only, because the UI reads links, tags and tasks from the index rather than parsing notes itself. Add a case here, not in one suite.",
+  "about": "Markdown parsing cases shared by crates/mosaic-core/src/parse.rs and ui/src/parse.test.ts, so the Rust parser and the UI's copies of its patterns can't drift apart. `wikiInner` and `lineTags` run on both sides (parse.rs split_wiki_inner and tags_in; links.ts parseWikiLink, WIKI_RE and TAG_RE). `aiNotes` runs on both sides (parse.rs is_ai_note; aiNotes.ts aiNoteText): whether a line is a note for the AI. `taskLines` runs in the UI only (taskMarks.ts parseTaskLine and taskStatus): which lines have a checkbox, with which mark and status; the core doesn't read checkboxes. `notes` runs whole notes through parse.rs only, because the UI reads links and tags from the index rather than parsing notes itself. Add a case here, not in one suite.",
   "wikiInner": [
     { "why": "plain target", "inner": "Plan", "target": "Plan", "heading": null, "block": null, "alias": null },
     { "why": "alias", "inner": "Plan|the plan", "target": "Plan", "heading": null, "block": null, "alias": "the plan" },
@@ -33,8 +33,7 @@
       "why": "a fence indented inside a list item is code",
       "text": "- step\n\n    ```sh\n    #include x\n    [[ -f x ]]\n    - [ ] sample\n    ```\n- [ ] real\n",
       "tags": [],
-      "links": [],
-      "tasks": [[8, " ", "real"]]
+      "links": []
     },
     {
       "why": "links and tags inside code are ignored",
@@ -49,16 +48,6 @@
         { "target": "diagram.png", "heading": null, "alias": null, "embed": true, "targetText": "diagram.png" },
         { "target": "Spec", "heading": "Rollout", "alias": "r", "embed": false, "targetText": "Spec" },
         { "target": "My Note.md", "heading": "Part", "alias": "doc", "embed": false, "targetText": "My%20Note.md" }
-      ]
-    },
-    {
-      "why": "task marks, nesting, due dates and state comments",
-      "text": "- [ ] Write 📅 2026-10-05 <!-- mosaic:state=doing -->\n    - [x] Outline\n- [>] Moved\n- [-] Dropped\n",
-      "tasks": [
-        [1, " ", "Write 📅 2026-10-05 <!-- mosaic:state=doing -->"],
-        [2, "x", "Outline"],
-        [3, ">", "Moved"],
-        [4, "-", "Dropped"]
       ]
     },
     {

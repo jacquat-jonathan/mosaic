@@ -105,14 +105,14 @@ test("bookmarks support keyboard opening, saved queries, reordering and menu foc
   await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(save).toBeFocused();
   await save.click();
-  await page.getByRole("dialog").getByRole("textbox").fill("task:open");
+  await page.getByRole("dialog").getByRole("textbox").fill("tag:project");
   await page.getByRole("dialog").getByRole("button", { name: "OK", exact: true }).click();
-  const query = panel.getByTitle("Query: task:open", { exact: true });
+  const query = panel.getByTitle("Query: tag:project", { exact: true });
   await expect(query).toBeVisible();
   await query.press("Alt+ArrowUp");
-  await expect(panel.getByRole("listitem").first()).toContainText("task:open");
+  await expect(panel.getByRole("listitem").first()).toContainText("tag:project");
   await expect(query).toBeFocused();
-  const actions = panel.getByRole("button", { name: "Actions for bookmark task:open", exact: true });
+  const actions = panel.getByRole("button", { name: "Actions for bookmark tag:project", exact: true });
   await actions.click();
   await page.keyboard.press("Escape");
   await expect(actions).toBeFocused();

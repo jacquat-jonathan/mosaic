@@ -18,14 +18,10 @@
 //! - Other words are full-text search terms, as in `search`. Uppercase `OR` separates groups;
 //!   terms inside a group are ANDed, so `tag:work status=active OR tag:idea priority>2` matches
 //!   either complete group.
-//! - `task:open` (or `done`, `moved`, `cancelled`, `all`; `a|b` for several) lists checkbox tasks
-//!   instead of notes. Every filter then applies per task: the task's own fields (`text`, `status`,
-//!   `due` from a `📅 2026-10-05` on its line, `line`) come first, the rest from its note (so a task
-//!   in a `due:` note has that due date unless it sets its own). `tag:` matches #tags in the task
-//!   or the note's frontmatter tags; other words must all appear in the task's text.
+//! - `task:` once listed checkboxes. They are not tasks any more, so it is an error that says so.
 
 use crate::error::{Error, Result};
-use crate::index::{Index, NoteMeta, TaskMeta};
+use crate::index::{Index, NoteMeta};
 use chrono::{Local, TimeZone};
 use regex::Regex;
 use serde::Serialize;
@@ -77,8 +73,6 @@ pub struct Query {
     sort: Vec<(String, bool)>,
     limit: Option<usize>,
     show: Vec<String>,
-    /// `task:`: list tasks with these statuses instead of notes.
-    tasks: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -88,40 +82,11 @@ struct QueryGroup {
     text: Vec<String>,
 }
 
-type Keep<'a> = Box<dyn Fn(&NoteMeta, Option<&TaskMeta>) -> bool + 'a>;
+type Keep<'a> = Box<dyn Fn(&NoteMeta) -> bool + 'a>;
 type GroupKeeps<'a> = Vec<Vec<(Keep<'a>, bool)>>;
 
-const TASK_STATUSES: [&str; 4] = ["open", "done", "moved", "cancelled"];
-
-/// A task's status from its checkbox mark: `[x]` done, `[>]` moved (to another day), `[-]`
-/// cancelled, anything else (`[ ]`, `[/]` in progress, …) open.
-pub fn task_status(mark: char) -> &'static str {
-    match mark {
-        'x' | 'X' => "done",
-        '>' => "moved",
-        '-' => "cancelled",
-        _ => "open",
-    }
-}
-
-/// A task row's own fields.
-#[derive(Debug, Clone, Serialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub struct TaskRow {
-    pub workflow: String,
-    /// 1-based line in the note.
-    pub line: usize,
-    /// "open", "done", "moved" or "cancelled".
-    pub status: &'static str,
-    /// The checkbox character as written.
-    pub mark: char,
-    pub text: String,
-    pub depth: usize,
-    /// Line of the task it's nested under.
-    pub parent: Option<usize>,
-    /// Its own due date (`📅`), if it has one.
-    pub due: Option<String>,
-}
+const NO_TASK_QUERIES: &str = "task: no longer works in queries: checkboxes in notes are not tasks. \
+     Tasks are on the Board.";
 
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -134,23 +99,11 @@ pub struct QueryRow {
     /// The note's frontmatter.
     #[cfg_attr(feature = "specta", specta(type = specta_typescript::Unknown))]
     pub props: Value,
-    /// Set for task queries (`task:`): the row is this task, in the note above.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub task: Option<TaskRow>,
 }
 
 impl QueryRow {
     /// A column's value as plain text (lists joined with ", "; empty when missing).
     pub fn cell(&self, column: &str) -> String {
-        if let Some(t) = &self.task {
-            match column {
-                "text" => return t.text.clone(),
-                "status" => return t.status.to_string(),
-                "line" => return t.line.to_string(),
-                "due" if t.due.is_some() => return t.due.clone().unwrap_or_default(),
-                _ => {}
-            }
-        }
         match column {
             "title" => self.title.clone(),
             "path" => self.path.clone(),
@@ -296,32 +249,7 @@ pub fn parse(q: &str) -> Result<Query> {
                 "links-to" => Filter::LinksTo(one()?),
                 "linked-from" => Filter::LinkedFrom(one()?),
                 "has" => Filter::Has(one()?),
-                "task" => {
-                    let mut wanted: Vec<String> = Vec::new();
-                    for v in vals.iter().map(|v| v.to_lowercase()) {
-                        match v.as_str() {
-                            "all" | "any" => wanted.extend(TASK_STATUSES.map(String::from)),
-                            s if TASK_STATUSES.contains(&s) => wanted.push(v),
-                            _ => {
-                                return Err(Error::Invalid(format!(
-                                    "task:{v}: expected open, done, moved, cancelled or all"
-                                )));
-                            }
-                        }
-                    }
-                    if wanted.is_empty() {
-                        wanted.push("open".into());
-                    }
-                    if neg {
-                        wanted = TASK_STATUSES
-                            .iter()
-                            .filter(|s| !wanted.iter().any(|w| w == *s))
-                            .map(|s| s.to_string())
-                            .collect();
-                    }
-                    query.tasks = Some(wanted);
-                    continue;
-                }
+                "task" => return Err(Error::Invalid(NO_TASK_QUERIES.into())),
                 "sort" => {
                     for f in unquote(raw).split(',').filter(|f| !f.is_empty()) {
                         match f.strip_prefix('-') {
@@ -516,27 +444,6 @@ fn compare(vals: &[Scalar], op: Op, targets: &[String]) -> bool {
     }
 }
 
-/// A field of a task: its own (`text`, `status`, `line`, `due` when it has one), else its note's.
-fn task_field(n: &NoteMeta, t: &TaskMeta, name: &str) -> Vec<Scalar> {
-    match name {
-        "text" => vec![Scalar::Text(crate::task_board::label(&t.text))],
-        "workflow" => vec![Scalar::Text(
-            crate::task_board::state(&t.text, t.mark).into(),
-        )],
-        "status" => vec![Scalar::Text(task_status(t.mark).into())],
-        "line" => vec![Scalar::Num(t.line as f64)],
-        "due" if t.due.is_some() => vec![Scalar::Text(t.due.clone().unwrap_or_default())],
-        _ => field(n, name),
-    }
-}
-
-fn subject_field(n: &NoteMeta, t: Option<&TaskMeta>, name: &str) -> Vec<Scalar> {
-    match t {
-        Some(t) => task_field(n, t, name),
-        None => field(n, name),
-    }
-}
-
 fn sort_key_cmp(a: &[Scalar], b: &[Scalar]) -> Ordering {
     match (a.first(), b.first()) {
         (None, None) => Ordering::Equal,
@@ -566,7 +473,6 @@ impl Query {
                 })
                 .chain(self.sort.iter().map(|(f, _)| f.clone()))
                 .filter(|f| f != "title" && f != "path")
-                .filter(|f| self.tasks.is_none() || (f != "text" && f != "status"))
                 .collect()
         } else {
             self.show.clone()
@@ -591,45 +497,25 @@ impl Query {
                 .filter(|p| visible(p))
                 .ok_or_else(|| Error::NotFound(format!("no note named {target:?}")))
         };
-        // Each filter checks a note, or a task in it (task queries).
         let mut group_keeps: GroupKeeps<'_> = Vec::new();
         for group in &self.groups {
             let mut keeps: Vec<(Keep, bool)> = Vec::new();
             for (f, neg) in &group.filters {
                 let keep: Keep = match f {
-                    Filter::Tag(tags) => Box::new(move |n: &NoteMeta, t: Option<&TaskMeta>| {
-                        // A task has its own #tags and its note's frontmatter tags; a #tag written
-                        // next to another task in the note isn't one of them.
-                        let found = match t {
-                            Some(t) => {
-                                let mut v = crate::parse::tags_in(&t.text);
-                                for key in ["tags", "tag"] {
-                                    let mut out = Vec::new();
-                                    if let Some(p) = prop(&n.props, key) {
-                                        scalars(p, &mut out);
-                                    }
-                                    v.extend(
-                                        out.iter()
-                                            .map(|s| s.text().trim_start_matches('#').to_string()),
-                                    );
-                                }
-                                v
-                            }
-                            None => n.tags.clone(),
-                        };
-                        found.iter().any(|t| {
+                    Filter::Tag(tags) => Box::new(move |n: &NoteMeta| {
+                        n.tags.iter().any(|t| {
                             let t = t.to_lowercase();
                             tags.iter()
                                 .any(|w| t == *w || t.starts_with(&format!("{w}/")))
                         })
                     }),
-                    Filter::Folder(folders) => Box::new(move |n: &NoteMeta, _| {
+                    Filter::Folder(folders) => Box::new(move |n: &NoteMeta| {
                         let p = n.path.to_lowercase();
                         folders
                             .iter()
                             .any(|f| f.is_empty() || p.starts_with(&format!("{f}/")))
                     }),
-                    Filter::Kind(kinds) => Box::new(move |n: &NoteMeta, _| kinds.contains(&n.kind)),
+                    Filter::Kind(kinds) => Box::new(move |n: &NoteMeta| kinds.contains(&n.kind)),
                     Filter::LinksTo(target) => {
                         let to = resolve(target)?;
                         let sources: HashSet<String> = index
@@ -637,7 +523,7 @@ impl Query {
                             .into_iter()
                             .map(|b| b.source)
                             .collect();
-                        Box::new(move |n: &NoteMeta, _| sources.contains(&n.path))
+                        Box::new(move |n: &NoteMeta| sources.contains(&n.path))
                     }
                     Filter::LinkedFrom(target) => {
                         let from = resolve(target)?;
@@ -646,23 +532,16 @@ impl Query {
                             .into_iter()
                             .filter_map(|l| l.resolved)
                             .collect();
-                        Box::new(move |n: &NoteMeta, _| targets.contains(&n.path))
+                        Box::new(move |n: &NoteMeta| targets.contains(&n.path))
                     }
-                    Filter::Has(name) => Box::new(move |n: &NoteMeta, t: Option<&TaskMeta>| {
-                        !subject_field(n, t, name).is_empty()
-                    }),
+                    Filter::Has(name) => Box::new(move |n: &NoteMeta| !field(n, name).is_empty()),
                     Filter::Compare(name, op, targets) => {
-                        Box::new(move |n: &NoteMeta, t: Option<&TaskMeta>| {
-                            compare(&subject_field(n, t, name), *op, targets)
-                        })
+                        Box::new(move |n: &NoteMeta| compare(&field(n, name), *op, targets))
                     }
                 };
                 keeps.push((keep, *neg));
             }
             group_keeps.push(keeps);
-        }
-        if let Some(statuses) = &self.tasks {
-            return self.run_tasks(index, notes, statuses, &group_keeps);
         }
         // Full-text terms narrow their OR group and give the default order (best match first).
         let text_hits: Vec<Option<std::collections::HashMap<String, usize>>> = self
@@ -684,7 +563,7 @@ impl Query {
             })
             .collect::<Result<_>>()?;
         let matches_group = |n: &NoteMeta, i: usize| {
-            group_keeps[i].iter().all(|(k, neg)| k(n, None) != *neg)
+            group_keeps[i].iter().all(|(k, neg)| k(n) != *neg)
                 && text_hits[i]
                     .as_ref()
                     .is_none_or(|hits| hits.contains_key(&n.path))
@@ -700,81 +579,25 @@ impl Query {
             });
         }
         if !self.sort.is_empty() {
-            notes.sort_by(|a, b| {
-                self.order(a, None, b, None)
-                    .then_with(|| a.path.cmp(&b.path))
-            });
+            notes.sort_by(|a, b| self.order(a, b).then_with(|| a.path.cmp(&b.path)));
         }
         let total = notes.len();
         notes.truncate(self.limit.unwrap_or(DEFAULT_LIMIT));
         Ok(QueryResult {
             columns: self.columns(),
-            rows: notes.into_iter().map(|n| row_of(n, None)).collect(),
+            rows: notes.into_iter().map(row_of).collect(),
             total,
         })
     }
 
-    /// `task:` queries: the tasks of the notes, each checked against every filter.
-    fn run_tasks(
-        &self,
-        index: &Index,
-        notes: Vec<NoteMeta>,
-        statuses: &[String],
-        group_keeps: &GroupKeeps<'_>,
-    ) -> Result<QueryResult> {
-        let by_path: std::collections::HashMap<String, NoteMeta> =
-            notes.into_iter().map(|n| (n.path.clone(), n)).collect();
-        let words: Vec<Vec<String>> = self
-            .groups
-            .iter()
-            .map(|g| g.text.iter().map(|w| unquote(w).to_lowercase()).collect())
-            .collect();
-        let mut found: Vec<(&NoteMeta, TaskMeta)> = index
-            .tasks()?
-            .into_iter()
-            .filter_map(|t| Some((by_path.get(&t.path)?, t)))
-            .filter(|(_, t)| statuses.iter().any(|s| s == task_status(t.mark)))
-            .filter(|(n, t)| {
-                let text = crate::task_board::label(&t.text).to_lowercase();
-                group_keeps.iter().zip(&words).any(|(keeps, words)| {
-                    keeps.iter().all(|(k, neg)| k(n, Some(t)) != *neg)
-                        && words.iter().all(|w| text.contains(w.as_str()))
-                })
-            })
-            .collect();
-        // Index order (by note, then line) unless sorted.
-        if !self.sort.is_empty() {
-            found.sort_by(|(na, ta), (nb, tb)| {
-                self.order(na, Some(ta), nb, Some(tb))
-                    .then_with(|| (&ta.path, ta.line).cmp(&(&tb.path, tb.line)))
-            });
-        }
-        let total = found.len();
-        found.truncate(self.limit.unwrap_or(DEFAULT_LIMIT));
-        Ok(QueryResult {
-            columns: self.columns(),
-            rows: found
-                .into_iter()
-                .map(|(n, t)| row_of(n.clone(), Some(t)))
-                .collect(),
-            total,
-        })
-    }
-
-    /// Compares two notes (or tasks) by the `sort:` fields.
-    fn order(
-        &self,
-        a: &NoteMeta,
-        ta: Option<&TaskMeta>,
-        b: &NoteMeta,
-        tb: Option<&TaskMeta>,
-    ) -> Ordering {
+    /// Compares two notes by the `sort:` fields.
+    fn order(&self, a: &NoteMeta, b: &NoteMeta) -> Ordering {
         for (name, desc) in &self.sort {
             let o = if name == "modified" {
                 let o = a.mtime.cmp(&b.mtime);
                 if *desc { o.reverse() } else { o }
             } else {
-                let (fa, fb) = (subject_field(a, ta, name), subject_field(b, tb, name));
+                let (fa, fb) = (field(a, name), field(b, name));
                 match (fa.is_empty(), fb.is_empty()) {
                     // Without the field: last, in either direction.
                     (true, false) => Ordering::Greater,
@@ -791,23 +614,13 @@ impl Query {
     }
 }
 
-fn row_of(n: NoteMeta, t: Option<TaskMeta>) -> QueryRow {
+fn row_of(n: NoteMeta) -> QueryRow {
     QueryRow {
         path: n.path,
         title: n.title,
         modified: n.mtime,
         tags: n.tags,
         props: n.props,
-        task: t.map(|t| TaskRow {
-            line: t.line,
-            status: task_status(t.mark),
-            mark: t.mark,
-            workflow: crate::task_board::state(&t.text, t.mark).into(),
-            text: crate::task_board::label(&t.text),
-            depth: t.depth,
-            parent: t.parent,
-            due: t.due,
-        }),
     }
 }
 
@@ -934,104 +747,28 @@ mod tests {
         assert!(parse("tag:project OR").is_err());
     }
 
-    fn tasks(q: &str, idx: &Index) -> Vec<String> {
-        parse(q)
-            .unwrap()
-            .run(idx, |_| true)
-            .unwrap()
-            .rows
-            .into_iter()
-            .map(|r| {
-                let t = r.task.expect("a task row");
-                format!("{}:{} {}", r.path, t.line, t.text)
-            })
-            .collect()
-    }
-
     #[test]
-    fn task_queries() {
+    fn task_queries_say_checkboxes_are_not_tasks() {
+        for q in [
+            "task:open",
+            "-task:done",
+            "tag:work OR task:all sort:due",
+            "task:",
+        ] {
+            let message = parse(q).unwrap_err().to_string();
+            assert!(
+                message.contains("checkboxes in notes are not tasks"),
+                "{q}: {message}"
+            );
+        }
+        // Only the filter is refused: a note's own `task` property and the word still work.
         let (_d, idx) = vault(&[
-            (
-                "Daily/2026-10-02.md",
-                "# Fri\n- [x] Standup\n- [>] Write report\n- [ ] Call Anna #urgent 📅 2026-10-05\n",
-            ),
-            (
-                "Daily/2026-10-03.md",
-                "# Sat\n- [ ] Write report\n    - [x] Outline\n    - [ ] Draft\n- [-] Gym\n",
-            ),
-            (
-                "Projects/Site.md",
-                "---\ndue: 2026-10-20\ntags: [project]\n---\n- [ ] Wireframes\n- [ ] Copy 📅 2026-10-04\n",
-            ),
-            ("Plain.md", "No tasks here.\n"),
+            ("A.md", "---\ntask: ship\n---\n- [ ] Write the task list\n"),
+            ("B.md", "Nothing.\n"),
         ]);
-        assert_eq!(
-            tasks("task:open folder:Daily", &idx),
-            [
-                "Daily/2026-10-02.md:4 Call Anna #urgent 📅 2026-10-05",
-                "Daily/2026-10-03.md:2 Write report",
-                "Daily/2026-10-03.md:4 Draft",
-            ]
-        );
-        assert_eq!(
-            tasks("task:done|moved", &idx),
-            [
-                "Daily/2026-10-02.md:2 Standup",
-                "Daily/2026-10-02.md:3 Write report",
-                "Daily/2026-10-03.md:3 Outline",
-            ]
-        );
-        assert_eq!(tasks("-task:open folder:Daily", &idx).len(), 4);
-        // A task's own date first, else its note's.
-        assert_eq!(
-            tasks("task:open due<=2026-10-05 sort:due", &idx),
-            [
-                "Projects/Site.md:6 Copy 📅 2026-10-04",
-                "Daily/2026-10-02.md:4 Call Anna #urgent 📅 2026-10-05",
-            ]
-        );
-        assert_eq!(
-            tasks("task:open tag:project -has:nothing sort:-due", &idx),
-            [
-                "Projects/Site.md:5 Wireframes",
-                "Projects/Site.md:6 Copy 📅 2026-10-04",
-            ]
-        );
-        // Tags written in the task, and words in its text.
-        assert_eq!(
-            tasks("task:all tag:urgent", &idx),
-            ["Daily/2026-10-02.md:4 Call Anna #urgent 📅 2026-10-05"]
-        );
-        assert_eq!(tasks("task:all report", &idx).len(), 2);
-        assert_eq!(
-            tasks("task:all text~gym", &idx),
-            ["Daily/2026-10-03.md:5 Gym"]
-        );
-        assert_eq!(
-            tasks("task:open tag:urgent OR task:open text~wire", &idx),
-            [
-                "Daily/2026-10-02.md:4 Call Anna #urgent 📅 2026-10-05",
-                "Projects/Site.md:5 Wireframes",
-            ]
-        );
-        // Subtasks know their parent.
-        let r = parse("task:all folder:Daily name=2026-10-03")
-            .unwrap()
-            .run(&idx, |_| true)
-            .unwrap();
-        let draft = r.rows[2].task.as_ref().unwrap();
-        assert_eq!(
-            (draft.text.as_str(), draft.depth, draft.parent, draft.status),
-            ("Draft", 1, Some(2), "open")
-        );
-        assert_eq!(r.rows[2].cell("status"), "open");
-        // Hidden notes' tasks stay hidden; a bad status is an error.
-        let hidden = parse("task:all")
-            .unwrap()
-            .run(&idx, |p| !p.starts_with("Daily/"))
-            .unwrap();
-        assert_eq!(hidden.total, 2);
-        assert!(parse("task:later").is_err());
+        assert_eq!(paths("task=ship", &idx), ["A.md"]);
+        assert_eq!(paths("task", &idx), ["A.md"]);
+        assert_eq!(paths("\"task list\"", &idx), ["A.md"]);
     }
 
     #[test]

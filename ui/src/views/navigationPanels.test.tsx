@@ -41,7 +41,7 @@ test("bookmark helpers and panel cover files, folders, searches, queries and mis
   const setBookmarks = vi.spyOn(api, "setBookmarks").mockResolvedValue(null);
   const toggleBookmark = vi.fn(async () => {});
   useVault.setState({
-    bookmarks: ["Folder", "Folder/Plan.md", "Missing.md", "search:release", "query:task:open"],
+    bookmarks: ["Folder", "Folder/Plan.md", "Missing.md", "search:release", "query:tag:project"],
     toggleBookmark,
   });
   const open = vi.spyOn(useWorkspace.getState(), "open").mockResolvedValue();
@@ -59,8 +59,8 @@ test("bookmark helpers and panel cover files, folders, searches, queries and mis
   expect(useUi.getState().menu?.items.filter((item) => item.label === "Remove bookmark")).toHaveLength(1);
   fireEvent.click(screen.getByTitle("Search: release"));
   expect(useUi.getState().searchQuery).toBe("release");
-  fireEvent.click(screen.getByTitle("Query: task:open"));
-  expect(open).toHaveBeenCalledWith("mosaic:query/task%3Aopen");
+  fireEvent.click(screen.getByTitle("Query: tag:project"));
+  expect(open).toHaveBeenCalledWith("mosaic:query/tag%3Aproject");
   await waitFor(() => expect(screen.getByRole("group", { name: "Bookmarks" }).getAttribute("aria-busy")).toBe("false"));
 
   const transfer = {
@@ -82,13 +82,13 @@ test("bookmark helpers and panel cover files, folders, searches, queries and mis
 });
 
 test("bookmark panel saves a validated structured query", async () => {
-  vi.spyOn(useUi.getState(), "askText").mockResolvedValue("  task:open  ");
+  vi.spyOn(useUi.getState(), "askText").mockResolvedValue("  tag:project  ");
   vi.spyOn(api, "query").mockResolvedValue({ columns: [], rows: [], total: 0 });
   const setBookmarks = vi.spyOn(api, "setBookmarks").mockResolvedValue(null);
   useVault.setState({ bookmarks: [] });
   render(<BookmarksPanel />);
   await userEvent.click(screen.getByRole("button", { name: /Save query/ }));
-  await waitFor(() => expect(setBookmarks).toHaveBeenCalledWith(["query:task:open"]));
+  await waitFor(() => expect(setBookmarks).toHaveBeenCalledWith(["query:tag:project"]));
 });
 
 test("bookmark writes serialize, retain saved order on failure and ignore foreign drops", async () => {
@@ -128,7 +128,7 @@ test("a delayed saved-query choice cannot change a different vault", async () =>
   fireEvent.click(screen.getByRole("button", { name: /Save query/ }));
   unmount();
   useVault.setState({ vault: { root: "/second", name: "Second" } });
-  await act(async () => resolve("task:open"));
+  await act(async () => resolve("tag:project"));
   expect(query).not.toHaveBeenCalled();
   expect(write).not.toHaveBeenCalled();
 });

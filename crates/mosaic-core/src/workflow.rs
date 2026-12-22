@@ -457,7 +457,7 @@ pub struct DailyNotes {
 
 impl DailyNotes {
     /// For `day`, with the note that already is its daily note (`existing`), if any. Named and
-    /// placed like the app's own (`ui/src/daily.ts` `dailyPath`, `Workspace::carry_over`).
+    /// placed like the app's own (`ui/src/daily.ts` `dailyPath`).
     pub fn new(
         preferences: &crate::preferences::VaultPreferences,
         day: chrono::NaiveDate,

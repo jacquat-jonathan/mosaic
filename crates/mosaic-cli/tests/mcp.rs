@@ -205,9 +205,10 @@ fn fixture() -> tempfile::TempDir {
 /// `list_ai_activity`, 1,617 bytes together: without them renaming a tag is a patch per note, and
 /// undoing it a call per note. Raised by 1,450 for `replace_in_files`, 1,452 bytes: without it a
 /// replace across the vault is a read and a patch per file, with no preview and no single undo.)
+/// Lowered to 93,500 when the four checkbox-task tools were removed.
 /// To go over it, trim descriptions elsewhere or raise it on purpose in the
 /// same change, and say why. Annotations and titles are not counted: clients read them, models don't.
-const TOOL_LIST_BUDGET_BYTES: usize = 97_970;
+const TOOL_LIST_BUDGET_BYTES: usize = 93_500;
 
 #[test]
 fn the_tool_list_stays_within_its_context_budget() {
@@ -547,7 +548,7 @@ fn a_server_limited_to_some_tool_sets_offers_only_those() {
     // when a new tool changes a number here, check it went where it belongs, then update the
     // number and the sizes in the README.
     for (set, count) in [
-        ("notes", 57),
+        ("notes", 53),
         ("planner", 35),
         ("calendar", 23),
         ("workflows", 8),
@@ -2998,7 +2999,7 @@ fn changes_in_a_reviewed_folder_become_proposals() {
 }
 
 #[test]
-fn agents_are_prompts_and_days_carry_over() {
+fn agents_are_prompts() {
     let dir = fixture();
     let mut c = Client::start(dir.path());
     let definition = "---\ndescription: Sum up the week\nschedule: fri 17:00\n---\nRead this week's daily notes.\n";
@@ -3037,33 +3038,6 @@ fn agents_are_prompts_and_days_carry_over() {
     );
     let missing = c.request("prompts/get", json!({ "name": "nope" }));
     assert!(missing["error"].is_object());
-
-    // Days and carry-over.
-    for (path, content) in [
-        (
-            "Daily/2026-10-02.md",
-            "- [x] Done\n- [ ] Report\n    - [ ] Draft\n",
-        ),
-        ("Projects/Site.md", "- [ ] Copy 📅 2026-10-03\n"),
-    ] {
-        assert!(
-            !c.call("create_file", json!({ "path": path, "content": content }))
-                .0
-        );
-    }
-    let (err, d) = c.call(
-        "tasks_by_day",
-        json!({ "from": "2026-10-02", "to": "2026-10-03" }),
-    );
-    assert!(!err, "{d}");
-    assert_eq!(d["days"][0]["tasks"].as_array().unwrap().len(), 3);
-    assert_eq!(d["days"][1]["tasks"][0]["daily"], false);
-    let (err, r) = c.call("carry_over", json!({ "day": "2026-10-03" }));
-    assert!(!err, "{r}");
-    assert_eq!(
-        (r["moved"].as_u64(), r["to"].as_str()),
-        (Some(2), Some("Daily/2026-10-03.md"))
-    );
 }
 
 /// The app's "Test connection" runs this probe against the bundled command, with a GUI-like
@@ -3382,25 +3356,12 @@ fn agent_rules(root: &std::path::Path, rules: Value) {
     }
 }
 
-/// The `query task:all` row of the task whose text contains `text`.
-fn task_row(c: &mut Client, text: &str) -> Value {
-    let (err, q) = c.call("query", json!({ "query": "task:all" }));
-    assert!(!err, "{q}");
-    q["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["task"]["text"].as_str().unwrap().contains(text))
-        .cloned()
-        .unwrap_or_else(|| panic!("no task {text}: {q}"))
-}
-
 fn read(root: &std::path::Path, p: &str) -> String {
     std::fs::read_to_string(root.join(p)).unwrap()
 }
 
 #[test]
-fn links_index_and_task_tools_work_end_to_end() {
+fn links_index_and_history_tools_work_end_to_end() {
     let (_dir, root) = vault_with(&[
         ("Home.md", "---\naliases: [Start]\n---\n# Home\n"),
         ("Ideas.md", "Mention Home here.\n"),
@@ -3417,8 +3378,6 @@ fn links_index_and_task_tools_work_end_to_end() {
     for expected in [
         "get_index_health",
         "rebuild_index",
-        "set_task",
-        "set_task_workflow",
         "list_aliases",
         "list_unlinked_mentions",
         "link_mention",
@@ -3461,48 +3420,27 @@ fn links_index_and_task_tools_work_end_to_end() {
     let (_, mentions) = c.call("list_unlinked_mentions", json!({ "path": "Home.md" }));
     assert_eq!(mentions, json!([]));
 
-    // Ticking a task, then its workflow state.
-    let row = task_row(&mut c, "Write report");
+    // A checkbox is ticked by editing the note, and is not a task.
     let (err, w) = c.call(
-        "set_task",
-        json!({ "path": row["path"], "line": row["task"]["line"], "text": row["task"]["text"], "done": true }),
+        "patch_file",
+        json!({ "path": "Tasks.md", "find": "- [ ] Write report", "replace": "- [x] Write report" }),
     );
     assert!(!err, "{w}");
-    assert!(read(&root, "Tasks.md").starts_with("- [x] Write report\n"));
-    let (err, stale) = c.call(
-        "set_task",
-        json!({ "path": "Tasks.md", "line": 1, "text": "Something else", "done": false }),
+    assert_eq!(
+        read(&root, "Tasks.md"),
+        "- [x] Write report\n- [ ] Ship it\n"
     );
-    assert!(err && stale["code"] == "conflict", "{stale}");
-
-    let row = task_row(&mut c, "Ship it");
-    assert_eq!(row["task"]["workflow"], "new");
-    let (err, w) = c.call(
-        "set_task_workflow",
-        json!({ "path": row["path"], "line": row["task"]["line"], "text": row["task"]["text"],
-                "expected_state": row["task"]["workflow"], "state": "in-progress" }),
-    );
-    assert!(!err, "{w}");
+    let (err, refused) = c.call("query", json!({ "query": "task:open" }));
+    assert!(err && refused["code"] == "invalid", "{refused}");
     assert!(
-        read(&root, "Tasks.md").contains("- [ ] Ship it <!-- mosaic:state=in-progress -->\n"),
-        "{}",
-        read(&root, "Tasks.md")
+        refused["message"]
+            .as_str()
+            .unwrap()
+            .contains("checkboxes in notes are not tasks"),
+        "{refused}"
     );
-    // The row now carries the annotation in its text; passing it as-is works.
-    let row = task_row(&mut c, "Ship it");
-    assert_eq!(row["task"]["workflow"], "in-progress");
-    let (err, w) = c.call(
-        "set_task_workflow",
-        json!({ "path": row["path"], "line": row["task"]["line"], "text": row["task"]["text"],
-                "expected_state": "in-progress", "state": "done" }),
-    );
-    assert!(!err, "{w}");
-    assert!(read(&root, "Tasks.md").contains("- [x] Ship it\n"));
-    let (err, stale) = c.call(
-        "set_task_workflow",
-        json!({ "path": "Tasks.md", "line": 2, "text": "Ship it", "expected_state": "new", "state": "blocked" }),
-    );
-    assert!(err && stale["code"] == "conflict", "{stale}");
+    let (err, tasks) = c.call("list_planner_tasks", json!({}));
+    assert!(!err && tasks == json!([]), "{tasks}");
 
     // History: activity, an old version, undo.
     let (err, activity) = c.call("list_ai_activity", json!({}));
@@ -3582,14 +3520,14 @@ fn note_edits_and_undo_outside_may_change_become_proposals() {
         );
     };
     let (err, w) = c.call(
-        "set_task",
-        json!({ "path": "Note.md", "line": 2, "text": "Task one", "done": true }),
+        "patch_file",
+        json!({ "path": "Note.md", "find": "- [ ] Task one", "replace": "- [x] Task one" }),
     );
     assert!(!err, "{w}");
     proposed(&w);
     let (err, w) = c.call(
-        "set_task_workflow",
-        json!({ "path": "Note.md", "line": 3, "text": "Task two", "expected_state": "new", "state": "blocked" }),
+        "patch_file",
+        json!({ "path": "Note.md", "find": "Task two", "replace": "Task two, blocked" }),
     );
     assert!(!err, "{w}");
     proposed(&w);
@@ -3609,15 +3547,12 @@ fn note_edits_and_undo_outside_may_change_become_proposals() {
     let (_, f) = c.call("read_file", json!({ "path": "Note.md" }));
     let content = f["content"].as_str().unwrap();
     assert!(content.contains("[[Home]]") && content.contains("- [x] Task one"));
-    assert!(
-        content.contains("Task two <!-- mosaic:state=blocked -->"),
-        "{content}"
-    );
+    assert!(content.contains("Task two, blocked"), "{content}");
 
     // Inside Daily, the same tool writes directly.
     let (err, w) = c.call(
-        "set_task",
-        json!({ "path": "Daily/Today.md", "line": 1, "text": "Daily task", "done": true }),
+        "patch_file",
+        json!({ "path": "Daily/Today.md", "find": "- [ ] Daily task", "replace": "- [x] Daily task" }),
     );
     assert!(!err && w["review"].is_null(), "{w}");
     assert_eq!(read(&root, "Daily/Today.md"), "- [x] Daily task\n");
@@ -3913,7 +3848,7 @@ fn text_is_replaced_across_the_vault_after_a_dry_run_and_undone_as_one_step() {
 }
 
 #[test]
-fn hidden_notes_stay_hidden_from_link_task_and_history_tools() {
+fn hidden_notes_stay_hidden_from_link_and_history_tools() {
     let (_dir, root) = vault_with(&[
         ("Home.md", "---\naliases: [Start]\n---\n# Home\n"),
         ("Ideas.md", "Mention Home here.\n"),
@@ -3954,14 +3889,6 @@ fn hidden_notes_stay_hidden_from_link_task_and_history_tools() {
     not_found(c.call(
         "link_mention",
         json!({ "source": "Ideas.md", "line": 1, "text": "Home", "target": "Private/Secret.md" }),
-    ));
-    not_found(c.call(
-        "set_task",
-        json!({ "path": "Private/Diary.md", "line": 9, "text": "x", "done": true }),
-    ));
-    not_found(c.call(
-        "set_task_workflow",
-        json!({ "path": "Private/Diary.md", "line": 9, "text": "x", "expected_state": "new", "state": "done" }),
     ));
     let (err, payload) = c.call("read_version", json!({ "id": change }));
     assert!(!payload.to_string().contains("Private"), "{payload}");

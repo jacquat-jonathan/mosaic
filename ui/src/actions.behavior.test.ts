@@ -502,13 +502,11 @@ describe("daily notes, diagrams and imports", () => {
   });
 });
 
-it("disabled daily notes do not read, create or carry over notes", async () => {
+it("disabled daily notes do not look up or create notes", async () => {
   useVaultPreferences.setState({ value: { ...DEFAULT_VAULT_PREFS, daily_notes_enabled: false } });
-  const days = vi.spyOn(api, "days");
+  const lookup = vi.spyOn(api, "dailyNote");
   const create = vi.spyOn(api, "create");
-  const carry = vi.spyOn(api, "carryOver");
   await openDailyNote();
-  expect(days).not.toHaveBeenCalled();
+  expect(lookup).not.toHaveBeenCalled();
   expect(create).not.toHaveBeenCalled();
-  expect(carry).not.toHaveBeenCalled();
 });

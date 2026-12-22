@@ -30,7 +30,6 @@ test("the app's own changes come back as one vault-changed a moment later", asyn
   await invoke("rename_path", { from: "Folder/B.md", to: "Folder/C.md" });
   await invoke("delete_path", { path: "Inbox.md" });
   await invoke("import_file", { path: "Pic.png", bytes: [1, 2] });
-  await invoke("set_task", { path: "A.md", line: 1, text: "task", done: true });
   expect(changes).toEqual([]);
   vi.advanceTimersByTime(100);
   expect(changes).toHaveLength(1);

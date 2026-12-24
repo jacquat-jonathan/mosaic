@@ -44,7 +44,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "vega": "^6.4.2",
-    "vega-embed": "^7.5.0",
+    "vega-embed": "^8.0.0",
     "vega-lite": "^6.5.0",
     "yaml": "^2.9.1",
     "zustand": "^5.1.0"

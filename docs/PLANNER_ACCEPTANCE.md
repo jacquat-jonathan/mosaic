@@ -16,7 +16,7 @@ publishing; a browser mock is useful evidence, but does not replace native file 
 | Copy a closed vault | Planner objects and activity history travel with the copy | `a_closed_vault_copy_keeps_planner_content_and_history` |
 | Open a planner from before task dependencies (schema v6) | Dependencies and repeat rules are added once, existing tasks are unchanged, and a second process finding the migration done skips it | `v7_adds_dependencies_and_repeats_to_a_v6_planner_once` |
 | Open a planner with Board column limits in Mosaic 1.2.0 | The limits live in an additive `board_columns` table made with the first limit, without a schema bump: 1.2.0 opens the schema-7 planner, its writes leave the limits alone, and a later version shows them again | `limits_keep_the_planner_readable_and_writable_by_mosaic_1_2_0` |
-| CLI/MCP note-task workflows | `query task:…`, `days` and `carry-over` retain their pre-planner behavior | Full Rust regression suite |
+| Open a vault whose index held checkbox tasks | The index is rebuilt without them; notes are not changed | `an_index_with_checkbox_tasks_is_rebuilt_without_them_and_leaves_notes_alone` |
 
 ## Performance budgets
 

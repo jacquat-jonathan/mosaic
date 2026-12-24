@@ -279,7 +279,6 @@
         "Finds this exact text, in any case. tag:x and path:folder narrow it.",
         "Use tag:x, path:folder, or an “exact phrase”.",
         "Ignored: <code>@import</code> and <code2>url()</code2> other than <code3>data:</code3> URLs, so nothing is loaded from the internet. Rely on the design tokens listed in the README; class names may change between versions. If a stylesheet makes Mosaic hard to use, choose View › Turn Off Custom CSS.",
-        "example query\u0004task:open tag:project",
         "query example\u0004tag:project status=active OR priority>2"
       ]
     },
@@ -407,7 +406,6 @@
           "A regular expression; ^ and $ are line ends. tag:x and path:folder narrow it.",
           "Finds this exact text, in any case. tag:x and path:folder narrow it.",
           "Use tag:x, path:folder, or an “exact phrase”.",
-          "example query\u0004task:open tag:project",
           "query example\u0004tag:project status=active OR priority>2"
         ],
         "it": []
@@ -518,9 +516,9 @@
       "de": { "word": "Aufgabe", "use": "*aufgabe*", "forbid": ["tasks?"] },
       "it": { "word": "attività", "use": "*attività", "forbid": ["compit[oi]"] },
       "exempt": {
-        "fr": ["example query\u0004task:open tag:project"],
-        "de": ["example query\u0004task:open tag:project"],
-        "it": ["example query\u0004task:open tag:project"]
+        "fr": [],
+        "de": [],
+        "it": []
       }
     },
     {
@@ -1328,9 +1326,9 @@
       "de": { "word": "Öffnen", "use": ["*öffn*", "*offen*"] },
       "it": { "word": "Apri", "use": ["apr(i|e|o|a)*", "apert*"] },
       "exempt": {
-        "fr": ["example query\u0004task:open tag:project"],
-        "de": ["example query\u0004task:open tag:project"],
-        "it": ["example query\u0004task:open tag:project"]
+        "fr": [],
+        "de": [],
+        "it": []
       }
     },
     {

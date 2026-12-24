@@ -413,7 +413,7 @@ export const useVault = create<VaultState>((set, get) => {
             set({ bookmarks });
             void api.mirrorAgents().catch(() => {});
             useChat.getState().restore(vault.root);
-            usePlanning.getState().restore(vault.root);
+            usePlanning.getState().restore();
             listenToChat();
             await useWorkspace.getState().restoreLayout(vault.root);
             if (!requested() || get().vault !== vault) return;

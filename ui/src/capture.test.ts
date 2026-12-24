@@ -8,7 +8,7 @@ import { startVaultSync } from "./sync";
 import { useVault } from "./state/vault";
 import { useWorkspace } from "./state/workspace";
 
-// Today at 09:05: the daily note is today's, so carry-over runs as it does for real.
+// Today at 09:05: the daily note is today's.
 const today = new Date();
 const at = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 9, 5);
 const read = async (path: string) => (await api.read(path)).content;

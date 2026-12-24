@@ -113,14 +113,14 @@ test("what a note window offers is never refused: paste, drop, embeds, tasks, ne
   await expect(editor).toContainText("Welcome to Mosaic");
   const toMain = await recordToMain(page);
   // Its own note, written as another program would: a task, a link to a note that isn't there, an
-  // embedded note, a query that lists another note's tasks, a note for the AI.
+  // embedded note, a query that lists other notes, a note for the AI.
   await page.evaluate(async () => {
     const m = window.__mosaic;
     await m.mockInvoke("write_file", {
       path: "Welcome.md",
       content:
         "# Welcome\n\nFirst paragraph.\n\n- [ ] a task of this note\n\n[[A note to come]]\n\n![[Ideas]]\n\n" +
-        "```query\ntask:open\n```\n\n<!-- ai: make this shorter -->\nLast paragraph.\n",
+        "```query\nfolder:Projects/Mosaic\n```\n\n<!-- ai: make this shorter -->\nLast paragraph.\n",
       expectedHash: null,
     });
     m.external(["Welcome.md"]);
@@ -140,20 +140,11 @@ test("what a note window offers is never refused: paste, drop, embeds, tasks, ne
   // What the note draws from other files has arrived: the embedded note's text, the query's rows.
   const embed = editor.locator(".cm-embed-note");
   await expect(embed.locator(".cm-embed-note-body")).toContainText("Ideas");
-  const listed = editor.getByRole("checkbox", { name: "Not done: Ship the calendar", exact: false });
-  await expect(listed).toBeVisible();
+  await expect(editor.locator(".editor-query .query-note-link").first()).toBeVisible();
 
   // A task of the note itself is an edit of the note.
   await editor.locator("input.cm-task").click();
   await expect.poll(() => saved(page, "Welcome.md")).toContain("- [x] a task of this note");
-  await settled();
-
-  // A task listed by a query is ticked where it is listed: in another note, through the one
-  // command that ticks a task (never a write of that note's file).
-  await listed.click();
-  // Done, so the query for open tasks lists it no more.
-  await expect(listed).toHaveCount(0);
-  await expect.poll(() => saved(page, "Projects/Mosaic/Tasks.md")).toContain("- [x] Ship the calendar");
   await settled();
 
   // An embedded note is shown, not edited in place: its text is the other note's, read; a click
@@ -280,7 +271,6 @@ test("what a note window offers is never refused: paste, drop, embeds, tasks, ne
   expect(await requested(page)).toEqual(
     expect.arrayContaining([
       "write_file",
-      "set_task",
       "import_file",
       "create_note",
       "create_file",

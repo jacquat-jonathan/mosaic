@@ -57,9 +57,6 @@ impl Host {
                 rebuild_index,
                 index_health,
                 link_mention,
-                set_task,
-                set_task_workflow,
-                carry_over,
                 set_template_config,
                 mirror_agents
             ])
@@ -313,7 +310,6 @@ fn vault_changes_made_before_switching_away_and_back_are_refused() {
     let back = state.install(open(root)).generation;
     assert_eq!(back, "3");
     std::fs::write(root.join("Tasks.md"), "- [ ] one\n").unwrap();
-    let task = json!({"path":"Tasks.md", "line":1, "text":"- [ ] one"});
     let with = |args: &Value, generation: &str| {
         let mut args = args.clone();
         args["generation"] = json!(generation);
@@ -329,21 +325,6 @@ fn vault_changes_made_before_switching_away_and_back_are_refused() {
         (
             "link_mention",
             json!({"source":"Note.md", "line":1, "text":"before", "target":"Other"}),
-        ),
-        ("set_task", {
-            let mut t = task.clone();
-            t["done"] = json!(true);
-            t
-        }),
-        ("set_task_workflow", {
-            let mut t = task.clone();
-            t["expectedState"] = json!("todo");
-            t["next"] = json!("done");
-            t
-        }),
-        (
-            "carry_over",
-            json!({"day":"2026-11-05", "path":null, "newNote":null}),
         ),
         ("create_note", json!({ "request": template })),
         (

@@ -128,6 +128,7 @@ describe("built-in sources", () => {
       "task-due-soon:today:2026-11-05",
     ]);
     expect(out.find((n) => n.id.includes("late"))).toMatchObject({
+      target: { view: "board", id: "late" },
       severity: "error",
       title: "Write report is overdue",
     });
@@ -149,7 +150,7 @@ describe("registry", () => {
         kind: "custom",
         label: "Custom thing" as MessageKey,
         derive: () => [
-          { id: "custom:1", kind: "custom", severity: "info", title: "Hello", at: 1, target: { view: "tasks" } },
+          { id: "custom:1", kind: "custom", severity: "info", title: "Hello", at: 1, target: { view: "board" } },
         ],
       }),
     );
@@ -170,7 +171,7 @@ describe("registry", () => {
     const off = registerNotificationSource({
       kind: "good",
       label: "Good" as MessageKey,
-      derive: () => [{ id: "good:1", kind: "good", severity: "info", title: "ok", at: 1, target: { view: "tasks" } }],
+      derive: () => [{ id: "good:1", kind: "good", severity: "info", title: "ok", at: 1, target: { view: "board" } }],
     });
     expect(kinds(snap({ proposals: [proposal({})] }))).toContain("good:1");
     expect(kinds(snap({ proposals: [proposal({})] }))).toContain(`review-needed:7:${now.getTime() - 5000}`);

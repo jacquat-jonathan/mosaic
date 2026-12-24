@@ -131,7 +131,7 @@ const CALLS: Record<string, string> = {
   chat_check: "read with the workflows' state",
   tessera_status: "read with the workflows' state",
   get_agent_rules: "whether a note is hidden from AI",
-  days: "the daily note a date link opens",
+  daily_note: "the daily note a date link opens",
   planner_epics: "task cards on a canvas",
   planner_tasks: "task cards on a canvas",
   // New files and lines beyond its own note, which any window may add.
@@ -142,8 +142,6 @@ const CALLS: Record<string, string> = {
   make_dir: "a folder dropped into the note",
   import_file: "a pasted image, a dropped file, an exported HTML or Confluence file",
   append_file: "a PDF highlight added to its notes file",
-  carry_over: "open tasks carried into a new daily note",
-  set_task: "a task ticked in a query block",
   planner_create_task: "a canvas card made a Board task",
   planner_archive_task: "a task card's menu on a canvas",
   planner_trash_task: "a task card's menu on a canvas",

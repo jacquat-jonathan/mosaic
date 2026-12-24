@@ -544,7 +544,6 @@ catalogue (the English is unchanged):
 | Unread | an unread notification · an unread run result |
 | Full, Medium | note width (Appearance) · a Board column at its limit · canvas card size |
 | Page | theme color (the PDF page keeps the plain key) |
-| Open tasks | command that opens the Tasks view (command palette) · heading of the tasks not done yet (the Calendar's tray). Split after the first catalogues, where one key had served both |
 
 Single words whose remaining uses share one meaning keep the plain key: Archive (a verb on every
 button), Daily, New, Review, Run, Schedule, Started. The translator's brief lists the rest.

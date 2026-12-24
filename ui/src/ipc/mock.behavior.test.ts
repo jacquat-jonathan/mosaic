@@ -196,7 +196,7 @@ describe("browser mock file and query behavior", () => {
     expect(await invoke<Array<unknown>>("unfinished_renames")).toEqual([]);
   });
 
-  it("covers query operators, task mutations, daily formats and preferences", async () => {
+  it("covers query operators, daily notes and preferences", async () => {
     await invoke("create_file", {
       path: "Coverage tasks.md",
       content:
@@ -211,55 +211,14 @@ describe("browser mock file and query behavior", () => {
       "priority>good",
       "priority<z",
       "priority~ig",
-      "task:all sort:path",
-      "task:open Open",
+      "sort:path Open",
     ]) {
       expect((await invoke<{ rows: unknown[] }>("query_notes", { query })).rows).toEqual(expect.any(Array));
     }
 
-    const overdue = await invoke<{ rows: { task: { text: string } }[] }>("query_notes", {
-      query: "task:open due<today",
-    });
-    expect(overdue.rows.some((row) => row.task.text.startsWith("Overdue review"))).toBe(true);
-    expect(overdue.rows.some((row) => row.task.text.startsWith("Ship the calendar"))).toBe(false);
-
-    await rejects("set_task", { path: "missing.md", line: 1, text: "x", done: true }, "not_found");
-    await rejects("set_task", { path: "Coverage tasks.md", line: 1, text: "wrong", done: true }, "conflict");
-    await invoke("set_task", { path: "Coverage tasks.md", line: 6, text: "Open task 📅 2026-10-20", done: true });
-    await invoke("set_task", { path: "Coverage tasks.md", line: 6, text: "Open task 📅 2026-10-20", done: false });
-    await rejects(
-      "set_task_workflow",
-      { path: "Coverage tasks.md", line: 6, text: "Open task 📅 2026-10-20", expectedState: "new", next: "wat" },
-      "invalid",
-    );
-    await invoke("set_task_workflow", {
-      path: "Coverage tasks.md",
-      line: 6,
-      text: "Open task 📅 2026-10-20",
-      expectedState: "new",
-      next: "in-progress",
-    });
-    await rejects(
-      "set_task_workflow",
-      { path: "Coverage tasks.md", line: 6, text: "Open task 📅 2026-10-20", expectedState: "new", next: "done" },
-      "conflict",
-    );
-
-    expect(
-      (
-        await invoke<{ days: unknown[]; overdue: unknown[] }>("days", {
-          from: "2026-10-19",
-          to: "2026-10-21",
-          today: "2026-10-28",
-        })
-      ).days,
-    ).toHaveLength(3);
-    expect(await invoke("carry_over", { day: "2026-10-20", path: null, newNote: null })).toMatchObject({
-      to: "Daily/2026-10-20.md",
-    });
-    expect(await invoke("carry_over", { day: "2026-10-20", path: "Daily/today.md", newNote: null })).toMatchObject({
-      to: "Daily/today.md",
-    });
+    await rejects("query_notes", { query: "task:open" }, "invalid");
+    await rejects("query_notes", { query: "-task:done sort:due" }, "invalid");
+    await rejects("daily_note", { day: "tomorrow" }, "invalid");
 
     await invoke("set_vault_preferences", {
       patch: { daily_format: "DD-MM-YYYY", folder_colors: { Coverage: "blue" } },
@@ -269,16 +228,14 @@ describe("browser mock file and query behavior", () => {
     await rejects("set_vault_preferences", { patch: {}, generation: "999" }, "stale_session");
     await invoke("create_file", { path: "Coverage/28-10-2026.md", content: "# Daily", root: "/mock/vault" });
     // A second note for the date no longer blocks the day (core picks the daily folder's note).
-    expect(await invoke("days", { from: "2026-10-28", to: "2026-10-28", today: "2026-10-28" })).toMatchObject({
-      days: [{ date: "2026-10-28" }],
-    });
+    expect(await invoke("daily_note", { day: "2026-10-28" })).toEqual(expect.any(String));
     await invoke("delete_path", { path: "Coverage/28-10-2026.md" });
     await invoke("set_vault_preferences", {
       patch: { daily_format: "YYYYMMDD" },
       root: "/mock/vault",
     });
     await invoke("create_file", { path: "Coverage/20261029.md", content: "# Daily", root: "/mock/vault" });
-    await invoke("days", { from: "2026-10-29", to: "2026-10-29", today: "2026-10-29" });
+    expect(await invoke("daily_note", { day: "2026-10-29" })).toBe("Coverage/20261029.md");
   });
 
   it("validates and renders template configurations", async () => {

@@ -4,7 +4,7 @@
 import { t } from "./i18n";
 import { date as formatDate } from "./i18n/format";
 import { api } from "./ipc/api";
-import { errorMessage, type Entry } from "./ipc/types";
+import type { Entry } from "./ipc/types";
 import { resolveLink } from "./links";
 import type { VaultPreferences } from "./state/vaultPreferences";
 
@@ -60,8 +60,7 @@ export function dailyDate(path: string, format = "YYYY-MM-DD"): string | null {
 
 /**
  * Makes sure a day's daily note (default today) exists, creating it from the template if needed, and
- * returns its path. For today, the unfinished tasks of the last daily note move into it first
- * (carry-over, crates/mosaic-core/src/days.rs). `warn` hears about what didn't work but didn't stop it.
+ * returns its path. `warn` hears about what didn't work but didn't stop it.
  */
 export async function ensureDailyNote(
   d: Date,
@@ -75,36 +74,21 @@ export async function ensureDailyNote(
     warn: (message: string) => void;
   },
 ): Promise<string> {
-  const existing = (await api.days(dayStamp(d), dayStamp(d), dayStamp())).days[0]?.note;
+  const existing = await api.dailyNote(dayStamp(d));
   const path = existing ?? dailyPath(prefs.daily_folder, d, prefs.daily_format);
-  let content: string | null = null;
-  if (!entries.some((e) => e.path === path)) {
-    let template = "";
-    if (prefs.daily_template) {
-      const found = resolveLink(prefs.daily_template, entries, null);
-      template = found ? ((await api.read(found)).content ?? "") : "";
-      if (!found)
-        warn(
-          t("The daily note template “{name}” wasn't found; the note starts empty.", { name: prefs.daily_template }),
-        );
-    }
-    content = fillTemplate(template || "# {{title}}\n\n", d);
+  if (existing || entries.some((e) => e.path === path)) return path;
+  let template = "";
+  if (prefs.daily_template) {
+    const found = resolveLink(prefs.daily_template, entries, null);
+    template = found ? ((await api.read(found)).content ?? "") : "";
+    if (!found)
+      warn(t("The daily note template “{name}” wasn't found; the note starts empty.", { name: prefs.daily_template }));
   }
-  let created = false;
-  if (dayStamp(d) === dayStamp()) {
-    try {
-      created = (await api.carryOver(dayStamp(d), path, content)).created;
-    } catch (e) {
-      warn(t("Unfinished tasks weren't carried over: {error}", { error: errorMessage(e) }));
-    }
-  }
-  if (!created && content !== null) {
-    try {
-      await api.create(path, content);
-    } catch (e) {
-      // Created meanwhile (another window or an agent): it's there, which is all that matters.
-      if ((e as { code?: string }).code !== "already_exists") throw e;
-    }
+  try {
+    await api.create(path, fillTemplate(template || "# {{title}}\n\n", d));
+  } catch (e) {
+    // Created meanwhile (another window or an agent): it's there, which is all that matters.
+    if ((e as { code?: string }).code !== "already_exists") throw e;
   }
   return path;
 }

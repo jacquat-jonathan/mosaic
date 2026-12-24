@@ -16,14 +16,14 @@ use std::sync::{Arc, RwLock};
 mod similar;
 pub use similar::{MAX_SIMILAR, SimilarNote};
 
-/// The searchable text kept per file; links, tags and tasks are read from the whole file.
+/// The searchable text kept per file; links and tags are read from the whole file.
 const MAX_INDEXED_BYTES: usize = 2 * 1024 * 1024;
 /// Text files above this size are listed but not read at all (counted as `too_large`).
 const MAX_READ_BYTES: u64 = 32 * 1024 * 1024;
 /// Bump when the tables or what's extracted from files change: the index is then rebuilt from scratch.
 /// 2: Excalidraw text only, canvas backlink context, chart data files as embeds.
 /// 3: frontmatter properties as JSON (`files.props`), for queries.
-/// 4: checkbox tasks (`tasks`), for task queries.
+/// 4: checkbox tasks (gone in 11).
 /// 5: escaped-pipe aliases in tables, anchor links, fences in list items, byte order marks.
 /// 6: substring search for CJK text (`fts_cjk`).
 /// 7: tags folded to lower case in Rust (`tags.key`), for non-ASCII tags.
@@ -32,7 +32,8 @@ const MAX_READ_BYTES: u64 = 32 * 1024 * 1024;
 /// 10: audio and video files have kinds of their own (`audio`, `video`). A sync only looks again
 ///     at files whose size or time changed, so their rows would have stayed `other` for
 ///     `kind:` queries.
-const SCHEMA_VERSION: i64 = 10;
+/// 11: no `tasks` table: a checkbox in a note is not a task.
+const SCHEMA_VERSION: i64 = 11;
 
 pub struct Index {
     conn: Connection,
@@ -51,7 +52,7 @@ pub struct SyncStats {
     /// Files and folders that couldn't be read: kept as they were in the index (a folder) or
     /// listed without their content (a file), and tried again on the next sync.
     pub unreadable: usize,
-    /// Text files too large to read: listed, but their content, links, tags and tasks aren't indexed.
+    /// Text files too large to read: listed, but their content, links and tags aren't indexed.
     pub too_large: usize,
 }
 
@@ -252,18 +253,6 @@ pub struct NoteMeta {
     /// Frontmatter as a JSON object (empty without frontmatter).
     pub props: serde_json::Value,
     pub tags: Vec<String>,
-}
-
-/// A checkbox task in a note, for task queries.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct TaskMeta {
-    pub path: String,
-    pub line: usize,
-    pub mark: char,
-    pub text: String,
-    pub depth: usize,
-    pub parent: Option<usize>,
-    pub due: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -887,11 +876,7 @@ impl Index {
              CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(path, title, body, tokenize = 'unicode61 remove_diacritics 2');
              CREATE TABLE IF NOT EXISTS fts_paths (rowid INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE);
              CREATE VIRTUAL TABLE IF NOT EXISTS fts_cjk USING fts5(body, tokenize = 'trigram');
-             CREATE VIRTUAL TABLE IF NOT EXISTS fts_vocab USING fts5vocab(fts, row);
-             CREATE TABLE IF NOT EXISTS tasks (
-                path TEXT NOT NULL, line INTEGER NOT NULL, mark TEXT NOT NULL, text TEXT NOT NULL,
-                depth INTEGER NOT NULL, parent INTEGER, due TEXT);
-             CREATE INDEX IF NOT EXISTS tasks_path ON tasks(path, line);",
+             CREATE VIRTUAL TABLE IF NOT EXISTS fts_vocab USING fts5vocab(fts, row);",
         )
         .map_err(sql_err)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)
@@ -1165,7 +1150,6 @@ impl Index {
             "DELETE FROM files WHERE path = ?1",
             "DELETE FROM links WHERE src = ?1",
             "DELETE FROM tags WHERE path = ?1",
-            "DELETE FROM tasks WHERE path = ?1",
             "DELETE FROM fts WHERE rowid = (SELECT rowid FROM fts_paths WHERE path = ?1)",
             "DELETE FROM fts_cjk WHERE rowid = (SELECT rowid FROM fts_paths WHERE path = ?1)",
             "DELETE FROM fts_paths WHERE path = ?1",
@@ -1320,21 +1304,6 @@ impl Index {
             tx.execute(
                 "INSERT INTO tags (path, tag, key) VALUES (?1, ?2, ?3)",
                 params![e.path, t, t.to_lowercase()],
-            )
-            .map_err(sql_err)?;
-        }
-        for t in &ex.parsed.tasks {
-            tx.execute(
-                "INSERT INTO tasks (path, line, mark, text, depth, parent, due) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    e.path,
-                    t.line as i64,
-                    t.mark.to_string(),
-                    t.text,
-                    t.depth as i64,
-                    t.parent.map(|l| l as i64),
-                    t.due,
-                ],
             )
             .map_err(sql_err)?;
         }
@@ -2049,44 +2018,6 @@ impl Index {
         self.tag_counts(|_| true)
     }
 
-    /// Every checkbox task, in note order (for task queries in `crate::query`).
-    pub fn tasks(&self) -> Result<Vec<TaskMeta>> {
-        self.tasks_where("1", "[]")
-    }
-
-    /// The tasks with a due date or in one of `paths`, in note order (for the calendar).
-    pub fn tasks_due_or_in(&self, paths: &[String]) -> Result<Vec<TaskMeta>> {
-        let paths = serde_json::to_string(paths).unwrap_or_else(|_| "[]".into());
-        self.tasks_where(
-            "due IS NOT NULL OR path IN (SELECT value FROM json_each(?1))",
-            &paths,
-        )
-    }
-
-    fn tasks_where(&self, condition: &str, arg: &str) -> Result<Vec<TaskMeta>> {
-        let mut stmt = self
-            .conn
-            .prepare_cached(&format!(
-                "SELECT path, line, mark, text, depth, parent, due FROM tasks
-                 WHERE ({condition}) AND ?1 IS NOT NULL ORDER BY path, line"
-            ))
-            .map_err(sql_err)?;
-        stmt.query_map([arg], |r| {
-            Ok(TaskMeta {
-                path: r.get(0)?,
-                line: r.get::<_, i64>(1)? as usize,
-                mark: r.get::<_, String>(2)?.chars().next().unwrap_or(' '),
-                text: r.get(3)?,
-                depth: r.get::<_, i64>(4)? as usize,
-                parent: r.get::<_, Option<i64>>(5)?.map(|l| l as usize),
-                due: r.get(6)?,
-            })
-        })
-        .map_err(sql_err)?
-        .collect::<std::result::Result<_, _>>()
-        .map_err(sql_err)
-    }
-
     /// The paths of indexed Markdown notes, in path order.
     pub fn note_paths(&self) -> Result<Vec<String>> {
         let mut stmt = self
@@ -2319,6 +2250,48 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_index_with_checkbox_tasks_is_rebuilt_without_them_and_leaves_notes_alone() {
+        let text =
+            "- [ ] Open 📅 2026-10-05\r\n- [>] Moved <!-- mosaic:state=blocked -->\r\n- [-] No\r\n";
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Note.md"), text).unwrap();
+        let v = Vault::open(dir.path()).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let db = cache.path().join("index.db");
+        let mut idx = Index::open_at(&db).unwrap();
+        idx.sync(&v, |_, _| {}).unwrap();
+        drop(idx);
+        // The index as version 10 left it.
+        let raw = Connection::open(&db).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE tasks (path TEXT NOT NULL, line INTEGER NOT NULL, mark TEXT NOT NULL,
+                text TEXT NOT NULL, depth INTEGER NOT NULL, parent INTEGER, due TEXT);
+             CREATE INDEX tasks_path ON tasks(path, line);
+             INSERT INTO tasks VALUES ('Note.md', 1, ' ', 'Open', 0, NULL, '2026-10-05');",
+        )
+        .unwrap();
+        raw.pragma_update(None, "user_version", 10).unwrap();
+        drop(raw);
+        let mut idx = Index::open_at(&db).unwrap();
+        let stats = idx.sync(&v, |_, _| {}).unwrap();
+        assert_eq!((stats.indexed, stats.unchanged), (1, 0));
+        assert!(!idx.search("Moved", 5).unwrap().is_empty());
+        let tables: i64 = idx
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'tasks%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 0);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Note.md")).unwrap(),
+            text
+        );
+    }
+
+    #[test]
     fn a_damaged_or_foreign_index_file_is_handled() {
         let (_d, v) = fixture();
         let cache = tempfile::tempdir().unwrap();
@@ -2404,11 +2377,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn large_files_keep_links_tags_and_tasks() {
+    fn large_files_keep_links_and_tags() {
         let (d, v, mut idx) = synced();
-        // Past the searchable-text cap: links, tags and tasks still count; only search stops early.
+        // Past the searchable-text cap: links and tags still count; only search stops early.
         let big = format!(
-            "early-word\n{}\nlate-word [[Ideas]] #bigtag\n- [ ] Big task\n",
+            "early-word\n{}\nlate-word [[Ideas]] #bigtag\n",
             "filler text line\n".repeat(200_000)
         );
         assert!(big.len() > MAX_INDEXED_BYTES);
@@ -2421,7 +2394,6 @@ pub(crate) mod tests {
                 .any(|b| b.source == "Big.md")
         );
         assert_eq!(idx.paths_with_tag("bigtag").unwrap(), ["Big.md"]);
-        assert!(idx.tasks().unwrap().iter().any(|t| t.path == "Big.md"));
         assert!(
             idx.search("early-word", 5)
                 .unwrap()

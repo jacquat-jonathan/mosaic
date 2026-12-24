@@ -400,8 +400,21 @@ test("work session editor follows themes and fills narrow panes", async ({ page 
   await page.screenshot({ path: testInfo.outputPath("work-session-narrow.png") });
 });
 
-test("calendar details retain overdue completion, focus and daily-note opening", async ({ page }) => {
+test("calendar details list Board tasks, never checkboxes, and open them and the daily note", async ({ page }) => {
   await openCalendar(page);
+  await page.evaluate(async () => {
+    await window.__mosaic.mockInvoke("planner_create_task", {
+      input: {
+        epic_id: null,
+        parent_id: null,
+        title: "Late on the Board",
+        description: "",
+        status: "new",
+        due_date: "2020-01-02",
+        estimate_minutes: null,
+      },
+    });
+  });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page
     .getByRole("navigation", { name: "Settings sections" })
@@ -410,11 +423,17 @@ test("calendar details retain overdue completion, focus and daily-note opening",
   await page.getByRole("switch", { name: "Enable daily notes", exact: true }).click();
   await page.getByRole("tab", { name: "Today Close tab", exact: true }).click();
   const details = page.getByRole("group", { name: "Calendar details", exact: true });
-  await details.getByRole("checkbox", { name: /^Overdue review/ }).press("Space");
-  await expect(details.getByText("No overdue tasks.")).toBeVisible();
-  await expect(details.getByRole("heading", { name: "Overdue", exact: true })).toBeFocused();
+  const late = details.getByRole("button", { name: /^Late on the Board/ });
+  await expect(late).toBeVisible();
+  // The vault has a dated, unticked checkbox: not a task.
+  await expect(details.getByText(/Overdue review/)).toHaveCount(0);
+  await expect(details.getByRole("checkbox")).toHaveCount(0);
+  await late.click();
+  await expect(page.getByRole("tab", { name: "Task board Close tab", exact: true })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: /Late on the Board/ })).toBeVisible();
+  await page.getByRole("tab", { name: "Today Close tab", exact: true }).click();
   await details.getByRole("button", { name: "Open daily note", exact: true }).click();
-  await expect(page.locator(".cm-content")).toContainText("Write the release notes");
+  await expect(page.locator(".cm-content")).toBeVisible();
   await expect(details).toHaveCount(0);
 });
 test("calendar details follow themes and fit the scaled context drawer", async ({ page }, testInfo) => {

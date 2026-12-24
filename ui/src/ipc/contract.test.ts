@@ -131,15 +131,14 @@ test("the mock reads every binding's command name and argument order from bindin
     "plannerCompleteTask",
     ["id", "expectedRevision", "allowIncompleteSubtasks", "futureSessions", "generation"],
   ]);
-  expect(table.get("carry_over")).toEqual(["carryOver", ["day", "path", "newNote", "generation"]]);
   expect(table.get("planner_summary")).toEqual(["plannerSummary", ["generation"]]);
 });
 
 test("bindings are read as written and as a minifier writes them", () => {
   // biome-ignore lint/suspicious/noExplicitAny: stand-ins for generated bindings
   const invoke = (..._: any[]) => null;
-  expect(bindingCall((path: string, line: number) => invoke("set_task", { path, line }))).toEqual({
-    cmd: "set_task",
+  expect(bindingCall((path: string, line: number) => invoke("link_note", { path, line }))).toEqual({
+    cmd: "link_note",
     params: ["path", "line"],
   });
   expect(bindingCall(new Function("i", 'return (a,b)=>i("move_todo",{beforeId:b,id:a})')(invoke))).toEqual({

@@ -22,7 +22,7 @@ const ActivityPanel = lazy(() => import("./ActivityPanel").then((m) => ({ defaul
 const Settings = lazy(() => import("./Settings").then((m) => ({ default: m.Settings })));
 const TaskBoard = lazy(() => import("./TaskBoard").then((m) => ({ default: m.TaskBoard })));
 const TodoView = lazy(() => import("./planner/TodoView").then((m) => ({ default: m.TodoView })));
-const TaskQueryView = lazy(() => import("./TaskQueryView").then((m) => ({ default: m.TaskQueryView })));
+const QueryView = lazy(() => import("./QueryView").then((m) => ({ default: m.QueryView })));
 const NotificationsView = lazy(() => import("./NotificationsView").then((m) => ({ default: m.NotificationsView })));
 const GraphView = lazy(() => import("./GraphView").then((m) => ({ default: m.GraphView })));
 
@@ -80,12 +80,8 @@ function View({ path }: { path: string }) {
       return <TodoView key={root} />;
     case "board":
       return <TaskBoard key={root} />;
-    case "tasks":
-    case "overdue":
-    case "projects":
-    case "planning":
     case "query":
-      return <TaskQueryView key={`${root}/${kind}/${id}`} kind={kind} id={id} />;
+      return <QueryView key={`${root}/${id}`} query={id} />;
     default:
       return (
         <DesignSystemScope className="empty workspace-empty">

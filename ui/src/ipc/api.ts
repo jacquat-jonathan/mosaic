@@ -215,22 +215,8 @@ export const api = {
   tesseraPendingApprovals: (generation = sessionGeneration()) => cmd.tesseraPendingApprovals(generation),
   tesseraApprove: (items: WorkflowApproval[], generation = sessionGeneration()) =>
     cmd.tesseraApprove(items, generation),
-  /** Each day's tasks from `from` to `to` (2026-10-04; at most 62 days), and overdue dated tasks. */
-  days: (from: string, to: string, today: string) => cmd.days(from, to, today),
-  /** Moves the open tasks of the last daily note before `day` into `path` (created with `newNote`). */
-  carryOver: (day: string, path: string | null, newNote: string | null, generation = sessionGeneration()) =>
-    cmd.carryOver(day, path, newNote, generation),
-  /** Ticks or unticks the task on `line` of a note; `conflict` when that line changed. */
-  setTask: (path: string, line: number, text: string, done: boolean, generation = sessionGeneration()) =>
-    cmd.setTask(path, line, text, done, generation),
-  setTaskWorkflow: (
-    path: string,
-    line: number,
-    text: string,
-    expectedState: string,
-    next: string,
-    generation = sessionGeneration(),
-  ) => cmd.setTaskWorkflow(path, line, text, expectedState, next, generation),
+  /** The daily note of `day` (2026-10-04), or null when it has none. */
+  dailyNote: (day: string) => cmd.dailyNote(day),
   plannerSummary: (generation = sessionGeneration()) => cmd.plannerSummary(generation),
   plannerBoardColumns: (generation = sessionGeneration()) => cmd.plannerBoardColumns(generation),
   plannerSetColumnLimit: (status: PlannerTaskStatus, limit: number | null, generation = sessionGeneration()) =>

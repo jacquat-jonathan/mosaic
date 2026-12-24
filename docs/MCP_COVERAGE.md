@@ -26,8 +26,8 @@ These follow the existing tools in `crates/mosaic-cli/src/mcp/` (one module per 
 | `set_` / `clear_` | Replace a setting or a flag; `clear_` removes it | `set_vault_preferences`, `set_planner_task_reminder`, `clear_planner_task_reminder` |
 
 Objects the app owns in its planner database carry a `planner_` infix (`list_planner_epics`), which
-keeps them apart from Markdown tools: `tasks_by_day` and `carry_over` work on Markdown checkboxes,
-`*_planner_task` on Board tasks. Calendar tools follow the same pattern (`list_planner_events`,
+keeps them apart from the tools that work on notes. Checkboxes in notes are not tasks: `set_task`,
+`set_task_workflow`, `tasks_by_day` and `carry_over`, which worked on them, were removed. Calendar tools follow the same pattern (`list_planner_events`,
 `create_planner_event`). Older names that break these rules (`rename`, `delete_file` moving to the
 Trash, `restore_version`) stay as they are; renaming a tool breaks every agent that uses it. The two
 tools that change many files at once say so in their name: `rename_tag`, `replace_in_files`.
@@ -65,8 +65,8 @@ per write:
 
 | Class | Tools | Without `--may-change` | With `--may-change` |
 |---|---|---|---|
-| Read | `list_*`, `get_*` (including `get_tessera_status`), `preview_ical_import`, `export_ical`, `export_planner`, `read_file`, `read_files`, `read_version`, `outline`, `search`, `query`, `similar_notes`, `tasks_by_day`, `render`, `render_template`, `file_history`, `planner_task_history`, `vault_guide` | Allowed, minus hidden folders | Same |
-| Vault file write | `create_file`, `create_note`, `edit_file`, `patch_file`, `append_to_file`, `rename`, `move_files`, `copy_file`, `delete_file`, `import_file`, `restore_version`, `carry_over`, `set_task`, `set_task_workflow`, `link_mention`, `fix_links`, `undo_change`, `rename_tag`, `replace_in_files`, `undo_operation` | Direct, unless the folder is read-only (refused) or in review (becomes a proposal) | Direct only inside the listed paths; elsewhere a proposal |
+| Read | `list_*`, `get_*` (including `get_tessera_status`), `preview_ical_import`, `export_ical`, `export_planner`, `read_file`, `read_files`, `read_version`, `outline`, `search`, `query`, `similar_notes`, `render`, `render_template`, `file_history`, `planner_task_history`, `vault_guide` | Allowed, minus hidden folders | Same |
+| Vault file write | `create_file`, `create_note`, `edit_file`, `patch_file`, `append_to_file`, `rename`, `move_files`, `copy_file`, `delete_file`, `import_file`, `restore_version`, `link_mention`, `fix_links`, `undo_change`, `rename_tag`, `replace_in_files`, `undo_operation` | Direct, unless the folder is read-only (refused) or in review (becomes a proposal) | Direct only inside the listed paths; elsewhere a proposal |
 | Empty folder | `create_folder` (and the destination `move_files` makes) | Direct, unless the folder is read-only or in review: **refused**, since an empty folder can't be proposed (a proposed file brings its folder when accepted) | Direct only inside the listed paths; elsewhere **refused** |
 | Derived index | `rebuild_index` | Direct | Direct (no scope) |
 | App-state write, scope `planner:` | `*_planner_task`, `*_planner_task_dependency`, `*_planner_event`, `*_planner_event_occurrence`, `*_planner_work_session`, `*_planner_epic`, `import_ical` | Direct | **Refused** (`denied`) unless `planner:` is listed; then direct |
@@ -259,7 +259,8 @@ rows below from `planned` to the tool names, adds tests, and updates the README 
      refuses to move the templates folder (those rules' templates live there). When the templates
      folder itself is hidden, both are refused.
    - Paths an agent names that are hidden from it read as `not_found`, like a read.
-4. **M6 Links, index and tasks.** Index health and rebuild, Markdown task ticking and workflow state,
+4. **M6 Links, index and tasks.** Index health and rebuild, Markdown task ticking and workflow state
+   (both since removed),
    aliases, unlinked mentions and linking them, link repair after interrupted renames, reading an old
    version, AI activity, and `undo_change` (an agent's undo goes through review like any write).
 5. **M4 Calendar subscriptions.** M4a moved the subscription logic into core
@@ -342,10 +343,7 @@ names in Notes are proposals for the slice, not commitments.
 | `index_health` | `get_index_health` | this server's own index state, plus whether the app's watcher keeps it current |
 | `rebuild_index` | `rebuild_index` | synchronous in MCP (no watcher); see [Writes](#writes-and---may-change) |
 | `query_notes` | `query` | |
-| `set_task` | `set_task` | tick a Markdown checkbox by line |
-| `set_task_workflow` | `set_task_workflow` | no UI caller yet; takes the `task.workflow` of a `query` row |
-| `days` | `tasks_by_day` | |
-| `carry_over` | `carry_over` | |
+| `daily_note` | `get_daily_note` | |
 | `planner_summary` | `get_planner_summary` | |
 | `planner_board_columns` | `get_planner_summary` | its `columns`: each Board column's cards and work-in-progress limit |
 | `planner_set_column_limit` | `set_planner_column_limit` | null `limit` removes it |
@@ -606,7 +604,6 @@ doesn't take a partial run for a whole one. A dry run only reports and exits wit
 | `archive_planner_task` | `mosaic call` (task details are edited on the Board) |
 | `cancel_planner_event_occurrence` | `mosaic call` (events are edited on the Calendar) |
 | `cancel_planner_work_session` | `mosaic call` (work sessions are scheduled on the Calendar) |
-| `carry_over` | `mosaic carry-over` |
 | `clear_planner_task_reminder` | `mosaic call` (reminders are set in the app) |
 | `clear_planner_todo_reminder` | `mosaic call` (reminders are set in the app) |
 | `complete_planner_task` | `mosaic board done` |
@@ -628,6 +625,7 @@ doesn't take a partial run for a whole one. A dry run only reports and exits wit
 | `get_agent_rules` | `mosaic call` (settings, changed in the app) |
 | `get_backlinks` | `mosaic backlinks` |
 | `get_calendar_overlay` | `mosaic call` (calendar subscriptions are set up in the app) |
+| `get_daily_note` | `mosaic call` (the app opens daily notes) |
 | `get_index_health` | `mosaic index` |
 | `get_open_notes` | `mosaic open` |
 | `get_planner_calendar` | `mosaic calendar` |
@@ -696,12 +694,9 @@ doesn't take a partial run for a whole one. A dry run only reports and exits wit
 | `set_planner_column_limit` | `mosaic board limit` |
 | `set_planner_task_reminder` | `mosaic call` (reminders are set in the app) |
 | `set_planner_todo_reminder` | `mosaic call` (reminders are set in the app) |
-| `set_task` | `mosaic call` (needs the path, line and text of a `mosaic query` row) |
-| `set_task_workflow` | `mosaic call` (needs the path, line and text of a `mosaic query` row) |
 | `set_template_config` | `mosaic call` (settings, changed in the app) |
 | `set_vault_preferences` | `mosaic call` (settings, changed in the app) |
 | `similar_notes` | `mosaic similar` |
-| `tasks_by_day` | `mosaic days` |
 | `trash_planner_epic` | `mosaic call` (epics are edited on the Board) |
 | `trash_planner_event` | `mosaic call` (events are edited on the Calendar) |
 | `trash_planner_task` | `mosaic call` (task details are edited on the Board) |

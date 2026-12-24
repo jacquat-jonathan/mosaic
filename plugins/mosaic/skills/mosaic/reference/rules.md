@@ -69,11 +69,10 @@ write shows up in the app within a second.
   ISO daily names remain recognized, while due dates and date placeholders always use ISO. Two
   notes representing the same date are an error to repair, never a reason to overwrite either.
 - **Find notes by their properties with `query`** rather than reading many files: see "Queries" below.
-- **Planner data is app-owned.** Board tasks, epics, work sessions and local events are separate from
-  Markdown checkboxes and live under `.mosaic/`. CLI/MCP `task:` queries, `tasks_by_day` and
-  `carry_over` operate only on Markdown tasks. Use the `*_planner_task` tools for Board tasks and
-  the `*_planner_epic` tools for their epics; never inspect or edit `.mosaic/planner.sqlite3` directly,
-  and do not imply that changing a checkbox changes an independent planner item.
+- **Planner data is app-owned.** Board tasks, epics, work sessions and local events live under
+  `.mosaic/`, not in notes. A checkbox (`- [ ]`) in a note is a box to tick, never a task: when the
+  person asks about their tasks, use the `*_planner_task` tools (and the `*_planner_epic` tools for
+  their epics). Never inspect or edit `.mosaic/planner.sqlite3` directly.
 - **Several files at once:** `move_files` moves a list into one folder in a single call; `import_file`
   adds an image or other binary file from base64 (never overwrites).
 - **Deleting is safe but visible:** files go to the macOS Trash.

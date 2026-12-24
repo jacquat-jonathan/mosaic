@@ -39,7 +39,6 @@ const icons: Record<string, LucideIcon> = {
   activity: Inbox,
   connections: Plug,
   settings: Settings,
-  planning: PanelsTopLeft,
   graph: Waypoints,
 };
 

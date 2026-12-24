@@ -52,33 +52,20 @@ fn vault_preferences_are_scoped_preserved_and_used_by_the_core() {
     wa.mirror_agents().unwrap();
     assert!(a.path().join(".claude/skills/review/SKILL.md").exists());
     wa.files
-        .create("Journal/07-10-2026.md", "# 2026-10-07\n- [ ] Carry me\n")
+        .create("Journal/07-10-2026.md", "# 2026-10-07\n")
         .unwrap();
     assert_eq!(
-        wa.days("2026-10-07", "2026-10-08", "2026-10-08")
-            .unwrap()
-            .days[0]
-            .note
-            .as_deref(),
+        wa.daily_note("2026-10-07").unwrap().as_deref(),
         Some("Journal/07-10-2026.md")
     );
-    let carried = wa.carry_over("2026-10-08", None, None).unwrap();
-    assert_eq!(carried.to, "Journal/08-10-2026.md");
-    assert_eq!(carried.moved, 1);
+    // A second note for the date: the daily folder's note stays the day's note.
     wa.files
-        .create("Legacy/2026-10-08.md", "Legacy daily\n")
+        .create("Legacy/2026-10-07.md", "Legacy daily\n")
         .unwrap();
-    // A second note for the date: the daily folder's note stays the day's note, but carrying
-    // tasks into the ambiguous day is refused.
     assert_eq!(
-        wa.days("2026-10-08", "2026-10-08", "2026-10-08")
-            .unwrap()
-            .days[0]
-            .note
-            .as_deref(),
-        Some("Journal/08-10-2026.md")
+        wa.daily_note("2026-10-07").unwrap().as_deref(),
+        Some("Journal/07-10-2026.md")
     );
-    assert!(wa.carry_over("2026-10-08", None, None).is_err());
     wa.files.rename("People", "Staff", true).unwrap();
     assert_eq!(wa.vault_preferences().unwrap().agents_folder, "Staff");
     assert_eq!(

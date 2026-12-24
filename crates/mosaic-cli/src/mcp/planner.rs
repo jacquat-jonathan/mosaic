@@ -828,7 +828,7 @@ impl MosaicMcp {
 #[tool_router(router = planner_router, vis = "pub(super)")]
 impl MosaicMcp {
     #[tool(
-        description = "List planner epics with their IDs, colors, positions, revisions and lifecycle state. Use an epic ID when assigning a planner task. These are app-owned planner items, separate from Markdown checkboxes.",
+        description = "List planner epics with their IDs, colors, positions, revisions and lifecycle state. Use an epic ID when assigning a planner task. These are app-owned planner items, not notes.",
         annotations(
             title = "List planner epics",
             read_only_hint = true,
@@ -846,7 +846,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "List app-owned planner tasks, including IDs, hierarchy, epic, status, due date, estimate, reminder (remind_at, UTC), the tasks each one waits on (blocked_by), its repeat rule (recurrence_rule, with repeated_as once its next task exists), board position and revision. Separate from Markdown checkbox tasks. Include archived or trashed tasks only when requested.",
+        description = "List app-owned planner tasks, including IDs, hierarchy, epic, status, due date, estimate, reminder (remind_at, UTC), the tasks each one waits on (blocked_by), its repeat rule (recurrence_rule, with repeated_as once its next task exists), board position and revision. Checkboxes in notes are not tasks. Include archived or trashed tasks only when requested.",
         annotations(
             title = "List planner tasks",
             read_only_hint = true,
@@ -1721,7 +1721,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "The planner calendar for a range of days (from/to as YYYY-MM-DD, default today and the 6 days after; at most 371 days). Returns `events`: every occurrence in the range, recurring series expanded, cancelled occurrences left out and replaced ones shown as their replacement on its own dates (replacement: event_id differs from series_id); each has series_id, series_revision and occurrence_key (the key of the occurrence in its series: for a moved occurrence, its original slot's key, not the date it is shown on; pass it back unchanged), which is what update_planner_event, cancel_planner_event_occurrence and replace_planner_event_occurrence take. Also `work_sessions` (Board tasks scheduled in the range: session id and revision, task_id, task title and status), `due_markers` (Board tasks due in the range) and `workload` (scheduled minutes per day). Times are RFC 3339 in UTC; all-day values are dates with an exclusive end. Separate from Markdown checkbox tasks (tasks_by_day).",
+        description = "The planner calendar for a range of days (from/to as YYYY-MM-DD, default today and the 6 days after; at most 371 days). Returns `events`: every occurrence in the range, recurring series expanded, cancelled occurrences left out and replaced ones shown as their replacement on its own dates (replacement: event_id differs from series_id); each has series_id, series_revision and occurrence_key (the key of the occurrence in its series: for a moved occurrence, its original slot's key, not the date it is shown on; pass it back unchanged), which is what update_planner_event, cancel_planner_event_occurrence and replace_planner_event_occurrence take. Also `work_sessions` (Board tasks scheduled in the range: session id and revision, task_id, task title and status), `due_markers` (Board tasks due in the range) and `workload` (scheduled minutes per day). Times are RFC 3339 in UTC; all-day values are dates with an exclusive end.",
         annotations(
             title = "Get planner calendar",
             read_only_hint = true,

@@ -1,6 +1,6 @@
 // ```query blocks in notes: the notes matching a structured query (crates/mosaic-core/src/query.rs),
 // as a table that refreshes when the vault changes. Same language as `mosaic query` and the agents'
-// `query` tool. Task queries (`task:open`) list checkbox tasks instead, which can be ticked here.
+// `query` tool.
 
 import { api, onVaultChanged } from "../ipc/api";
 import { editorScope } from "./designSystemDom";
@@ -16,14 +16,6 @@ const prop = (props: Record<string, unknown>, name: string) =>
 
 /** A column's value as text, like the CLI shows it. */
 export function cell(row: QueryRow, column: string): string {
-  const t = row.task;
-  if (t) {
-    if (column === "text") return t.text;
-    if (column === "status") return t.status;
-    if (column === "workflow") return t.status === "done" ? "done" : (t.workflow ?? "new");
-    if (column === "line") return String(t.line);
-    if (column === "due" && t.due) return t.due;
-  }
   if (column === "title") return row.title;
   if (column === "path") return row.path;
   if (column === "tags") return row.tags.map((t) => `#${t}`).join(" ");
@@ -38,23 +30,9 @@ export function cell(row: QueryRow, column: string): string {
   return typeof v === "object" ? JSON.stringify(v) : String(v);
 }
 
-/** Whether a query lists tasks (`task:…`) rather than notes. */
-export const isTaskQuery = (query: string) => /(^|\s)-?task:/.test(query);
-
 // Same link markup as wikilinks, so clicks open the note in the editor and in canvas cards.
 const noteLink = (row: QueryRow) =>
   `<button type="button" class="mds-button mds-button--quiet cm-wikilink md-wikilink query-note-link" data-target="${esc(row.path.replace(/\.md$/i, ""))}" title="${esc(row.path)}">${esc(row.title)}</button>`;
-
-function taskCell(row: QueryRow): string {
-  const task = row.task!;
-  // Moved and cancelled tasks are closed on purpose: shown, not tickable from here.
-  const tickable = task.status === "open" || task.status === "done";
-  const label =
-    task.status === "done" ? t("Done: {task}", { task: task.text }) : t("Not done: {task}", { task: task.text });
-  const box = `<input type="checkbox" class="query-task-box"${task.status === "done" ? " checked" : ""}${tickable ? "" : " disabled"} data-path="${esc(row.path)}" data-line="${task.line}" data-text="${esc(task.text)}" aria-label="${esc(label)}">`;
-  const mark = task.status === "moved" ? `<span class="query-task-mark" title="${esc(t("Moved"))}">→</span>` : "";
-  return `<td class="query-task status-${task.status}" style="padding-left:${task.depth * 18}px">${box}${mark}<span class="query-task-text">${esc(task.text) || "&nbsp;"}</span></td>`;
-}
 
 export interface QuerySort {
   column: string;
@@ -104,22 +82,13 @@ const sortHead = (label: string, column: string, sort: QuerySort | null) => {
   return `<th><button type="button" class="mds-button mds-button--quiet query-sort${active ? " active" : ""}" data-query-sort="${esc(column)}" aria-label="${esc(name)}">${esc(label)}${arrow}</button></th>`;
 };
 
-export function queryTable(
-  r: QueryResult,
-  tasks = r.rows.some((row) => row.task),
-  sort: QuerySort | null = null,
-): string {
-  if (!r.rows.length)
-    return `<div class="query-empty" role="status">${esc(tasks ? t("No matching tasks.") : t("No matching notes."))}</div>`;
-  const head = tasks
-    ? `<tr>${sortHead(t("Task"), "text", sort)}${sortHead(tc("query table column", "Note"), "title", sort)}${r.columns.map((c) => sortHead(c, c, sort)).join("")}</tr>`
-    : `<tr>${sortHead(tc("query table column", "Note"), "title", sort)}${r.columns.map((c) => sortHead(c, c, sort)).join("")}</tr>`;
+export function queryTable(r: QueryResult, sort: QuerySort | null = null): string {
+  if (!r.rows.length) return `<div class="query-empty" role="status">${esc(t("No matching notes."))}</div>`;
+  const head = `<tr>${sortHead(tc("query table column", "Note"), "title", sort)}${r.columns.map((c) => sortHead(c, c, sort)).join("")}</tr>`;
   const body = r.rows
     .map((row) => {
       const cols = r.columns.map((c) => `<td>${esc(cell(row, c))}</td>`).join("");
-      return row.task
-        ? `<tr>${taskCell(row)}<td>${noteLink(row)}</td>${cols}</tr>`
-        : `<tr><td>${noteLink(row)}</td>${cols}</tr>`;
+      return `<tr><td>${noteLink(row)}</td>${cols}</tr>`;
     })
     .join("");
   // The query syntax to type, the same in every language.
@@ -137,7 +106,7 @@ export function queryTable(
 
 const sortFocus = new WeakMap<HTMLElement, { index: number; source: string; column: string }>();
 
-/** Renders query results with readable controls and scoped read/write state. */
+/** Renders query results with readable controls and scoped read state. */
 export async function renderQuery(
   source: string,
   el: HTMLElement,
@@ -150,12 +119,10 @@ export async function renderQuery(
     request = 0,
     disposed = false,
     reading = false;
-  let readError: string | null = null,
-    writeError: string | null = null;
+  let readError: string | null = null;
   let off: (() => void) | undefined,
     pending: ReturnType<typeof setTimeout> | undefined,
     observer: MutationObserver | undefined;
-  const saving = new Set<string>();
   const queryText = () =>
     current
       .split("\n")
@@ -163,7 +130,6 @@ export async function renderQuery(
       .filter((line) => line && !line.startsWith("//"))
       .join(" ");
   const active = () => !disposed && el.isConnected && useVault.getState().vault?.root === root;
-  const key = (box: HTMLInputElement) => JSON.stringify([box.dataset.path, box.dataset.line, box.dataset.text]);
   const feedback = document.createElement("div"),
     results = document.createElement("div");
   feedback.className = "query-feedback";
@@ -171,7 +137,7 @@ export async function renderQuery(
   el.replaceChildren(feedback, results);
   const status = () => {
     feedback.replaceChildren();
-    el.setAttribute("aria-busy", String(reading || saving.size > 0));
+    el.setAttribute("aria-busy", String(reading));
     const notice = (text: string, error = false) => {
       const node = document.createElement("div");
       node.className = `mds-notice mds-notice--${error ? "error" : "neutral"}`;
@@ -180,34 +146,23 @@ export async function renderQuery(
       feedback.append(node);
     };
     if (reading) notice(t("Loading query results…"));
-    if (saving.size) notice(t("Updating task…"));
     if (readError) notice(t("Couldn't load query results: {error}", { error: readError }), true);
-    if (writeError) notice(writeError, true);
-    if (readError || writeError) {
+    if (readError) {
       const retry = document.createElement("button");
       retry.type = "button";
       retry.className = "mds-button mds-button--secondary";
       retry.textContent = t("Reload results");
       retry.disabled = reading;
-      retry.addEventListener("click", () => {
-        writeError = null;
-        void refresh();
-      });
+      retry.addEventListener("click", () => void refresh());
       feedback.append(retry);
     }
     for (const button of results.querySelectorAll<HTMLButtonElement>("[data-query-sort]")) button.disabled = reading;
-    for (const box of results.querySelectorAll<HTMLInputElement>(".query-task-box")) {
-      const busy = saving.has(key(box));
-      box.disabled = busy || box.closest(".status-moved,.status-cancelled") !== null;
-      box.setAttribute("aria-busy", String(busy));
-    }
   };
   const draw = (result: QueryResult) => {
     const focused = document.activeElement as HTMLElement | null;
     const inside = !!focused && results.contains(focused);
-    const checkbox = focused?.matches(".query-task-box") ? key(focused as HTMLInputElement) : null;
     const sort = focused?.dataset.querySort;
-    results.innerHTML = queryTable(result, isTaskQuery(queryText()), querySort(current));
+    results.innerHTML = queryTable(result, querySort(current));
     status();
     const host = el.closest<HTMLElement>(".cm-content"),
       intent = host && sortFocus.get(host);
@@ -219,12 +174,10 @@ export async function renderQuery(
           .find((button) => button.dataset.querySort === intent.column)
           ?.focus();
     } else if (inside) {
-      const target = checkbox
-        ? [...results.querySelectorAll<HTMLInputElement>(".query-task-box")].find((box) => key(box) === checkbox)
-        : [...results.querySelectorAll<HTMLButtonElement>("[data-query-sort]")].find(
-            (button) => button.dataset.querySort === sort,
-          );
-      (target ?? results.querySelector<HTMLElement>(".query-task-box:not(:disabled),[data-query-sort]"))?.focus();
+      const target = [...results.querySelectorAll<HTMLButtonElement>("[data-query-sort]")].find(
+        (button) => button.dataset.querySort === sort,
+      );
+      (target ?? results.querySelector<HTMLElement>("[data-query-sort]"))?.focus();
     }
   };
   async function refresh(initial = false) {
@@ -262,41 +215,6 @@ export async function renderQuery(
     replaceSource?.(current);
     if (active()) void refresh();
   };
-  const change = async (event: Event) => {
-    const box = event.target as HTMLInputElement;
-    if (!box.classList.contains("query-task-box") || !active() || saving.has(key(box))) return;
-    const id = key(box),
-      wanted = box.checked,
-      restoreFocus = document.activeElement === box;
-    saving.add(id);
-    writeError = null;
-    status();
-    try {
-      await api.setTask(box.dataset.path!, Number(box.dataset.line), box.dataset.text!, wanted);
-      if (active()) await refresh();
-    } catch (cause) {
-      if (active()) {
-        box.checked = !wanted;
-        box.title =
-          (cause as { code?: string }).code === "conflict"
-            ? t("The note changed: this task isn't on that line any more. Reload the results.")
-            : errorMessage(cause);
-        writeError = t("Couldn't update this task: {error}", { error: box.title });
-        await refresh();
-      }
-    } finally {
-      saving.delete(id);
-      if (active()) {
-        status();
-        if (restoreFocus && (document.activeElement === document.body || el.contains(document.activeElement)))
-          (
-            [...results.querySelectorAll<HTMLInputElement>(".query-task-box:not(:disabled)")].find(
-              (next) => key(next) === id,
-            ) ?? results.querySelector<HTMLElement>(".query-task-box:not(:disabled),[data-query-sort]")
-          )?.focus();
-      }
-    }
-  };
   const dispose = () => {
     disposed = true;
     request++;
@@ -304,12 +222,10 @@ export async function renderQuery(
     off?.();
     observer?.disconnect();
     el.removeEventListener("click", sort);
-    el.removeEventListener("change", change);
   };
   await refresh(true);
   if (!active()) return;
   el.addEventListener("click", sort);
-  el.addEventListener("change", change);
   observer = new MutationObserver(() => {
     if (!active()) dispose();
   });

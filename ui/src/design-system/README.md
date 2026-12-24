@@ -518,10 +518,8 @@ distinct from empty results and expose retries; mention writes serialize and gua
 The context header has its own sibling scope for all detail types. Its close action restores
 workspace focus, while Calendar context content remains for its own migration.
 
-`views/TaskQueryView.tsx` adopts Tasks, Overdue, Project tasks, saved queries, and planning views. Shared actions and notices
-wrap native completion checkboxes and readable result metadata. Requests guard the active
-vault, writes serialize until acknowledged, and removed rows return focus to the results.
-Saved planning titles and queries retain their vault-local storage; unavailable saved views stay explicit.
+`views/QueryView.tsx` adopts saved queries: a list of the notes a query finds, with readable result
+metadata and shared notices. Requests guard the active vault.
 
 `views/planner/BoardView.tsx` scopes board controls/cards and onboarding independently
 from the task/epic editors. Shared labelled fields, actions, notices, and token-based

@@ -930,60 +930,8 @@ fn mirror_agents(
 
 #[tauri::command(async)]
 #[specta::specta]
-fn days(
-    state: State<AppState>,
-    from: String,
-    to: String,
-    today: String,
-) -> CmdResult<mosaic_core::days::Days> {
-    state.get()?.days(&from, &to, &today)
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-fn carry_over(
-    state: State<AppState>,
-    day: String,
-    path: Option<String>,
-    new_note: Option<String>,
-    generation: String,
-) -> CmdResult<mosaic_core::days::CarryOver> {
-    state
-        .get_for(&generation)?
-        .carry_over(&day, path.as_deref(), new_note.as_deref())
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-fn set_task(
-    state: State<AppState>,
-    path: String,
-    line: usize,
-    text: String,
-    done: bool,
-    generation: String,
-) -> CmdResult<Written> {
-    state
-        .get_for(&generation)?
-        .files
-        .set_task(&path, line, &text, done)
-}
-
-#[tauri::command(async)]
-#[specta::specta]
-fn set_task_workflow(
-    state: State<AppState>,
-    path: String,
-    line: usize,
-    text: String,
-    expected_state: String,
-    next: String,
-    generation: String,
-) -> CmdResult<Written> {
-    state
-        .get_for(&generation)?
-        .files
-        .set_task_workflow(&path, line, &text, &expected_state, &next)
+fn daily_note(state: State<AppState>, day: String) -> CmdResult<Option<String>> {
+    state.get()?.daily_note(&day)
 }
 
 #[tauri::command(async)]
@@ -1296,10 +1244,7 @@ pub(crate) fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             index_health,
             rebuild_index,
             query_notes,
-            set_task,
-            set_task_workflow,
-            days,
-            carry_over,
+            daily_note,
             planner::planner_summary,
             planner::planner_board_columns,
             planner::planner_set_column_limit,

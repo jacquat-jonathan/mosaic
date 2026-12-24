@@ -156,7 +156,7 @@ pub(crate) const ANY: &[&str] = &[
     // Reads.
     "index_health",
     "query_notes",
-    "days",
+    "daily_note",
     "planner_summary",
     "planner_board_columns",
     "planner_activity",
@@ -223,10 +223,6 @@ pub(crate) const ANY: &[&str] = &[
     "make_dir",
     "import_file",
     "append_file",
-    "carry_over",
-    // A task ticked where it is listed (a query in a note, the calendar).
-    "set_task",
-    "set_task_workflow",
     // Planner items: a canvas shows and edits task cards, quick capture adds a task.
     "planner_create_epic",
     "planner_update_epic",

@@ -216,7 +216,7 @@ export const insertions: Insertion[] = [
     group: "Blocks",
     icon: "?",
     // i18n-ignore: Markdown inserted into the note (content stays English)
-    text: "```query\ntask:open\n```\n",
+    text: "```query\nmodified>=today-7 sort:-modified\n```\n",
     cursor: 9,
   },
   {

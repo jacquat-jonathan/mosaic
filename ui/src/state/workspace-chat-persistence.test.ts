@@ -56,6 +56,25 @@ test("mixed workspace splits and active pane restore from the original layout", 
   expect(useWorkspace.getState().panes[2].active).toBe("mosaic:settings");
   expect(JSON.parse(storage.get("mosaic:layout:example")!).version).toBe(2);
 });
+test("tabs of the old checkbox task lists restore as the Board, once per pane", async () => {
+  storage.set("mosaic:planning:example", JSON.stringify([{ id: "mine", title: "Mine", query: "task:open" }]));
+  storage.set(
+    "mosaic:layout:example",
+    JSON.stringify({
+      panes: [
+        { id: "a", tabs: ["mosaic:tasks", "mosaic:calendar", "mosaic:planning/mine"], active: "mosaic:planning/mine" },
+        { id: "b", tabs: ["mosaic:overdue", "mosaic:projects"], active: "mosaic:overdue" },
+      ],
+      focused: "a",
+      direction: "row",
+    }),
+  );
+  await useWorkspace.getState().restoreLayout("example");
+  expect(useWorkspace.getState().panes.map((p) => [p.tabs, p.active])).toEqual([
+    [["mosaic:board", "mosaic:calendar"], "mosaic:board"],
+    [["mosaic:board"], "mosaic:board"],
+  ]);
+});
 test("layout migration repairs malformed fields without losing valid tabs", () => {
   expect(
     migrateLayout({

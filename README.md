@@ -69,8 +69,8 @@ Links you click open in your browser.
   New, Blocked, In progress, In QA and Done, or see them as bars on a timeline with their dependencies;
   open an epic as a canvas of live task cards; schedule multiple work sessions, create recurring local
   events (change or delete one occurrence, that one and the following ones, or the entire series),
-  import/export `.ics`, and add read-only iCalendar overlays. Existing Markdown checkboxes stay
-  separate from planner tasks. Each Board column can have a work-in-progress limit, shared by
+  import/export `.ics`, and add read-only iCalendar overlays. Checkboxes in notes are
+  not tasks and stay in the note. Each Board column can have a work-in-progress limit, shared by
   everyone who opens the vault: its header shows `3 / 5`, and says **Full** or **Over limit**
   (moving a card in is never blocked). Both work without a mouse: see
   [Calendar and Board from the keyboard](#calendar-and-board-from-the-keyboard).
@@ -343,8 +343,8 @@ The server's tools (a test checks this list against the server):
 <!-- mcp-tools:start -->
 - Guide and settings: `vault_guide`, `get_vault_preferences`, `set_vault_preferences` (folder
   colors included), `get_agent_rules` (read only), `list_agents`.
-- Read: `list_files`, `read_file` (whole, one section or a range of lines), `read_files` (several
-  at once), `outline`, `search`, `query` (notes by tag, frontmatter field, date or links), `get_backlinks`, `list_tags`, `render` (a PNG of a canvas, so the agent can check
+- Read: `list_files`, `get_daily_note`, `read_file` (whole, one section or a range of lines),
+  `read_files` (several at once), `outline`, `search`, `query` (notes by tag, frontmatter field, date or links), `get_backlinks`, `list_tags`, `render` (a PNG of a canvas, so the agent can check
   what it drew).
 - Write: `create_file`, `edit_file`, `patch_file`, `append_to_file`, `rename`, `move_files`,
   `copy_file`, `delete_file`, `create_folder`, `import_file`, `rename_tag` (a tag renamed in every
@@ -364,8 +364,6 @@ The server's tools (a test checks this list against the server):
 - The app's windows: `get_open_notes` (the notes open in Mosaic's tabs and in windows of their own,
   and the one in front, so "this note" means something), `open_in_app` (show a note in a tab, or
   bring the window it has to the front).
-- Markdown tasks: `tasks_by_day`, `carry_over`, `set_task` (tick a checkbox), `set_task_workflow`
-  (new, blocked, in progress, in QA, done).
 - Planner (revision-safe Board tasks and epics): `get_planner_summary`, `list_planner_activity`
   (the activity feed), `list_planner_epics`, `create_planner_epic`, `update_planner_epic`,
   `archive_planner_epic`, `restore_planner_epic`, `trash_planner_epic`, `list_planner_tasks`,
@@ -409,9 +407,9 @@ A test keeps them in step with the app's own list of tools that only read.
   `read_files` reads several files in one call, and `search` pages with `offset`.
 - *A connection can offer fewer tools.* A client loads the description of every tool it is offered
   into each session. `mosaic mcp --tools notes,planner` offers only those groups: `notes` (files,
-  links, history: 56 tools, about 38 KB of descriptions), `planner` (Board and to-dos: 35 tools,
+  links, history: 53 tools, about 34 KB of descriptions), `planner` (Board and to-dos: 35 tools,
   31 KB), `calendar` (events, iCal, subscriptions: 23 tools, 25 KB) and `workflows` (8 tools, 5 KB),
-  against 119 tools and 98 KB for everything. The switches under **AI › Connections** add the flag
+  against 116 tools and 93 KB for everything. The switches under **AI › Connections** add the flag
   to the Claude Code command and to Claude Desktop's entry for you. `vault_guide` is always offered.
 
 Each agent in `Agents/` is also an MCP prompt (`/mosaic:<name>` in Claude Code), and notes are MCP
@@ -455,14 +453,14 @@ mosaic calendar add Dentist --start "2026-12-21 09:00"   # a date alone is an al
 mosaic index                              # the search index's health; `mosaic index rebuild` starts it over
 mosaic links unfinished                   # moves whose links weren't all rewritten; `mosaic links fix <id>`
 mosaic open                               # the notes open in the app's tabs and windows; `mosaic open Projects/Plan.md` shows one there
-mosaic tools                              # every MCP tool; `mosaic tools set_task` describes one
-mosaic call set_task '{"path":"Inbox.md","line":4,"text":"follow up","done":true}'   # run any tool
+mosaic tools                              # every MCP tool; `mosaic tools patch_file` describes one
+mosaic call get_daily_note '{"day":"2026-12-21"}'   # run any tool
 mosaic doctor                             # check versions, the vault, the index and AI connections
 mosaic completions zsh > ~/.zfunc/_mosaic # shell completion (bash, zsh, fish, …)
 ```
 
 The vault is chosen by `--vault`, then `$MOSAIC_VAULT`, then the vault last opened in the app.
-CLI and MCP task queries, `days`, and `carry-over` continue to operate on Markdown checkboxes only.
+Checkboxes in notes are not tasks: no command lists them.
 The planner tools, and the `board`, `todo` and `calendar` commands built on them, operate on the
 separate Board tasks and calendar events and push external changes into an open Board or Calendar. Every change to an existing task, event or work session requires the
 revision returned by the latest read, so concurrent changes fail with a conflict instead of being

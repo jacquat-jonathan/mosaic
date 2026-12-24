@@ -743,7 +743,6 @@ const catalogue = {
   Cost: "Kosten",
   "Could not load this view": "Diese Ansicht konnte nicht geladen werden",
   "Could not save search “{query}”: {error}": "Suche „{query}“ konnte nicht gesichert werden: {error}",
-  "Could not update task": "Aufgabe konnte nicht aktualisiert werden",
   "Couldn't compare this file: {error}": "Diese Datei konnte nicht verglichen werden: {error}",
   "Couldn't copy for Confluence: {error}": "Kopieren für Confluence fehlgeschlagen: {error}",
   "Couldn't copy image: {error}": "Bild konnte nicht kopiert werden: {error}",
@@ -786,7 +785,6 @@ const catalogue = {
   "Couldn't undo: {error}": "Widerrufen nicht möglich: {error}",
   "Couldn't undo: “{name}” exists again. Rename or move it, then try again.":
     "Widerrufen nicht möglich: „{name}“ existiert wieder. Du kannst es umbenennen oder verschieben und es dann noch einmal versuchen.",
-  "Couldn't update this task: {error}": "Diese Aufgabe konnte nicht aktualisiert werden: {error}",
   "Couldn’t load more results: {pageProblem}": "Weitere Ergebnisse konnten nicht geladen werden: {pageProblem}",
   Create: "Erstellen",
   "Create a flowchart block": "Flussdiagramm-Block erstellen",
@@ -1031,7 +1029,6 @@ const catalogue = {
   Ember: "Glut",
   Empty: "Leer",
   "Empty note": "Leere Notiz",
-  "Empty task": "Leere Aufgabe",
   "Enable daily notes": "Tagesnotizen aktivieren",
   "Encrypt with a passphrase": "Mit einer Passphrase verschlüsseln",
   "Encrypted backup saved.": "Verschlüsseltes Backup erstellt.",
@@ -1746,7 +1743,6 @@ const catalogue = {
   "Move {title} up": "{title} nach oben verschieben",
   "Move “{name}” to the Trash?": "„{name}“ in den Papierkorb legen?",
   "Move “{name}” to…": "„{name}“ verschieben nach…",
-  Moved: "Verschoben",
   "Moved epic to the Trash": "Epic in den Papierkorb gelegt",
   "Moved event to a synced calendar": "Termin in einen synchronisierten Kalender verschoben",
   "Moved event to the Trash": "Termin in den Papierkorb gelegt",
@@ -1780,7 +1776,6 @@ const catalogue = {
     "Wenn du sie in ein anderes Epic verschiebst, wird sie zu einer Aufgabe der obersten Ebene.",
   "Moving {from} to {to} didn't finish: some links may still point to the old name.":
     "Das Verschieben von {from} nach {to} wurde nicht abgeschlossen: Einige Links verweisen vielleicht noch auf den alten Namen.",
-  "My project": "Mein Projekt",
   "My theme": "Mein Farbschema",
   "My vault": "Mein Vault",
   "My week": "Meine Woche",
@@ -1884,7 +1879,6 @@ const catalogue = {
   "No matching folders.": "Keine passenden Ordner.",
   "No matching notes.": "Keine passenden Notizen.",
   "No matching settings.": "Keine passenden Einstellungen.",
-  "No matching tasks.": "Keine passenden Aufgaben.",
   "No more folders are available to add.": "Es sind keine weiteren Ordner zum Hinzufügen verfügbar.",
   "No notes match this folder and tag.": "Keine Notizen passen zu diesem Ordner und Schlagwort.",
   "No notes match this search.": "Keine Notizen passen zu dieser Suche.",
@@ -1895,6 +1889,8 @@ const catalogue = {
   "No other notes link here yet.": "Noch keine anderen Notizen verlinken hierher.",
   "No other notes mention this one without a link.": "Keine anderen Notizen erwähnen diese ohne Link.",
   "No output recorded.": "Keine Ausgabe aufgezeichnet.",
+  "Tasks due this day": "An diesem Tag fällige Aufgaben",
+  "No tasks due this day.": "An diesem Tag sind keine Aufgaben fällig.",
   "No overdue tasks.": "Keine überfälligen Aufgaben.",
   "No pending reviews": "Keine ausstehenden Prüfungen",
   "No planner tasks yet. Use New task or add one inside an epic.":
@@ -1914,7 +1910,6 @@ const catalogue = {
   "No tags yet. Add #tags to your notes.": "Noch keine Schlagwörter. Füge deinen Notizen #Schlagwörter hinzu.",
   "No task matches your search or filters.": "Keine Aufgabe entspricht deiner Suche oder deinen Filtern.",
   "No tasks": "Keine Aufgaben",
-  "No tasks match this view.": "Keine Aufgaben passen zu dieser Ansicht.",
   "No tasks with a due date or planned work sessions match.":
     "Keine passenden Aufgaben mit Fälligkeitsdatum oder geplanten Arbeitsblöcken.",
   "No update to download": "Kein Update zum Laden",
@@ -1929,7 +1924,6 @@ const catalogue = {
   "Not available with “Run when a Markdown note is created”: {reason}":
     "Nicht verfügbar mit „Ausführen, wenn eine Markdown-Notiz erstellt wird“: {reason}",
   "Not cached yet": "Noch nicht im Cache",
-  "Not done: {task}": "Nicht erledigt: {task}",
   "Not found in the vault: it may have been renamed or moved outside Mosaic. Choose its folder again or remove the rule.":
     "Nicht im Vault gefunden: Der Ordner wurde vielleicht außerhalb von Mosaic umbenannt oder verschoben. Wähle seinen Ordner erneut aus oder entferne die Regel.",
   "Not installed.": "Nicht installiert.",
@@ -2061,13 +2055,11 @@ const catalogue = {
     "Öffne Notizen in Tabs und teile Bereiche mit ⌘\\, um sie nebeneinander zu vergleichen.",
   "Open notifications": "Mitteilungen öffnen",
   "Open on Board": "Auf dem Board öffnen",
-  "Open overdue": "Überfällige öffnen",
   "Open run log": "Ausführungsprotokoll öffnen",
   "Open runs": "Ausführungen öffnen",
   "Open search in workspace": "Suche im Arbeitsbereich öffnen",
   "Open settings": "Einstellungen öffnen",
   "Open task board": "Aufgaben-Board öffnen",
-  "command that opens the Tasks view\u0004Open tasks": "Aufgaben öffnen",
   "heading of the tasks not done yet\u0004Open tasks": "Offene Aufgaben",
   "Open tasks that aren't in the list yet, grouped by epic.":
     "Offene Aufgaben, die noch nicht in der Liste sind, nach Epic gruppiert.",
@@ -2171,11 +2163,8 @@ const catalogue = {
   "Planner lifecycle view": "Planer-Lebenszyklus",
   "Planner unavailable. Your notes remain available. {message}":
     "Planer nicht verfügbar. Deine Notizen sind weiterhin verfügbar. {message}",
-  Planning: "Planung",
   "Planning template": "Planungsvorlage",
   "Planning template in use": "Planungsvorlage wird verwendet",
-  "Planning view": "Planungsansicht",
-  "Planning view name": "Name der Planungsansicht",
   "Preferred width {count} pixel\u0005Preferred width {count} pixels": {
     one: "Bevorzugte Breite {count} Pixel",
     other: "Bevorzugte Breite {count} Pixel",
@@ -2206,7 +2195,6 @@ const catalogue = {
   Produces: "Erzeugt",
   "Project registrations live in that project's shared <code>.mcp.json</code>; check with your team before removing it.":
     "Projektregistrierungen stehen in der gemeinsamen <code>.mcp.json</code> des Projekts; sprich dich mit deinem Team ab, bevor du sie entfernst.",
-  "Project tasks": "Projektaufgaben",
   Projects: "Projekte",
   Promote: "Hochstufen",
   "Promote and move": "Hochstufen und verschieben",
@@ -2633,7 +2621,6 @@ const catalogue = {
   "Saving HTML preview policy…": "Richtlinie für HTML-Vorschauen wird gesichert…",
   "Saving folder rules…": "Ordnerregeln werden gesichert…",
   "Saving startup note…": "Startnotiz wird gesichert…",
-  "Saving task…": "Aufgabe wird gesichert…",
   "Saving the workflow time limit…": "Zeitlimit für Workflows wird gesichert…",
   "Saving vault preferences…": "Vault-Einstellungen werden gesichert…",
   "Saving workflow chain depth…": "Tiefe der Workflow-Ketten wird gesichert…",
@@ -2971,8 +2958,6 @@ const catalogue = {
   "Task due soon": "Aufgabe bald fällig",
   "Task no longer available": "Aufgabe nicht mehr verfügbar",
   "Task not found": "Aufgabe nicht gefunden",
-  "Task query": "Aufgabenabfrage",
-  Tasks: "Aufgaben",
   "Teaches Claude Code how to work in a vault: the rules that prevent damage, and Mosaic's guide by topic, read only when the work needs it. Until Claude uses it, it costs a session one line. It works with the connection above, or with the <code>mosaic</code> command alone.":
     "Bringt Claude Code bei, wie es in einem Vault arbeitet: die Regeln, die Schäden verhindern, und der Leitfaden von Mosaic nach Thema, der nur gelesen wird, wenn die Arbeit es erfordert. Solange Claude ihn nicht verwendet, kostet er eine Sitzung nur eine Zeile. Er funktioniert mit der Verbindung oben oder allein mit dem Befehl <code>mosaic</code>.",
   "Team calendar": "Teamkalender",
@@ -3085,8 +3070,6 @@ const catalogue = {
     "Die maximale Zahl an Karten, die {title} enthalten soll, in allen Epics, für alle, die diesen Vault öffnen. Aktuell enthält die Spalte {count}. Eine Karte in eine volle Spalte zu verschieben, funktioniert trotzdem; die Spalte zeigt dann, dass sie über ihrem Limit ist.",
   "The note changed on disk since. Restore them to compare with what is on disk.":
     "Die Notiz hat sich seitdem auf der Festplatte geändert. Wenn du die Änderungen wiederherstellst, kannst du sie mit der Version auf der Festplatte vergleichen.",
-  "The note changed: this task isn't on that line any more. Reload the results.":
-    "Die Notiz hat sich geändert: Diese Aufgabe steht nicht mehr in dieser Zeile. Lade die Ergebnisse neu.",
   "The note isn't on disk any more. Restore them to save it again.":
     "Die Notiz ist nicht mehr auf der Festplatte. Wenn du die Änderungen wiederherstellst, kannst du sie erneut sichern.",
   "The previous answer was interrupted. Send a message to continue.":
@@ -3351,7 +3334,6 @@ const catalogue = {
   "Undo this change": "Diese Änderung widerrufen",
   "Undoing…": "Wird widerrufen…",
   Undone: "Widerrufen",
-  "Unfinished tasks weren't carried over: {error}": "Unerledigte Aufgaben wurden nicht übernommen: {error}",
   'Unknown "run-on" value: {values}. The rest of this workflow still works.\u0005Unknown "run-on" values: {values}. The rest of this workflow still works.':
     {
       one: "Unbekannter „run-on“-Wert: {values}. Der Rest dieses Workflows funktioniert weiterhin.",
@@ -3384,7 +3366,6 @@ const catalogue = {
   "Updated {when}": "Aktualisiert {when}",
   Updates: "Updates",
   "Updating file…": "Datei wird aktualisiert…",
-  "Updating task…": "Aufgabe wird aktualisiert…",
   "Updating template settings…": "Vorlageneinstellungen werden aktualisiert…",
   "Updating vault settings…": "Vault-Einstellungen werden aktualisiert…",
   "Updating workflows…": "Workflows werden aktualisiert…",
@@ -3757,7 +3738,6 @@ const catalogue = {
   "duration\u0004{seconds}s": "{seconds} s",
   "event archive view\u0004Archive": "Archiv",
   "event archive view\u0004Deleted": "Gelöscht",
-  "example query\u0004task:open tag:project": "task:open tag:projekt",
   "example reason\u0004e.g. keep the old wording": "z. B. alte Formulierung beibehalten",
   "file history\u0004as it was before": "vorheriger Stand",
   "file history\u0004changed outside Mosaic": "außerhalb von Mosaic geändert",
@@ -3916,7 +3896,6 @@ const catalogue = {
   "task status\u0004In QA": "In QA",
   "task status\u0004In progress": "In Arbeit",
   "task status\u0004New": "Neu",
-  "task without text\u0004(empty task)": "(leere Aufgabe)",
   "tasks that wait on this one\u0004Blocks": "Blockiert",
   "templates problem\u0004choose a Templates folder.": "wähle einen Vorlagenordner.",
   "templates problem\u0004choose a different destination folder for each default.":
@@ -4078,7 +4057,6 @@ const catalogue = {
   },
   "{count} notifications, {unread} unread": "{count} Mitteilungen, {unread} ungelesen",
   "{count} on the Board, limit {limit}": "{count} auf dem Board, Limit {limit}",
-  "{count} open tasks\u0005{count} open tasks": { one: "{count} offene Aufgabe", other: "{count} offene Aufgaben" },
   "{count} page\u0005{count} pages": { one: "{count} Seite", other: "{count} Seiten" },
   "{count} pending change\u0005{count} pending changes": {
     one: "1 ausstehende Änderung",

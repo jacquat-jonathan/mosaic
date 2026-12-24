@@ -1,5 +1,5 @@
 //! File and note tools: the vault guide, listing, reading, searching and querying, creating,
-//! editing, moving, importing, copying and deleting files, rendering, tasks, templates, vault
+//! editing, moving, importing, copying and deleting files, rendering, templates, vault
 //! preferences, agent rules and days. In a tool router merged into the server's (like `planner.rs`).
 
 use super::*;
@@ -67,17 +67,8 @@ struct QueryArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct DaysArgs {
-    /// First day, `2026-10-01`. Default: today.
-    from: Option<String>,
-    /// Last day (at most 62 days after `from`). Default: `from` plus 6 days.
-    to: Option<String>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct CarryOverArgs {
-    /// The day to carry tasks into, `2026-10-04`. Default: today.
+struct DailyNoteArgs {
+    /// The day, `2026-10-04`. Default: today.
     day: Option<String>,
 }
 
@@ -231,58 +222,6 @@ struct CopyArgs {
     from: String,
     /// Vault-relative path of the new copy. Must not exist yet.
     to: String,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct SetTaskArgs {
-    /// Vault-relative path of the note, from the `query` row.
-    path: String,
-    /// 1-based line of the task (`task.line` in a `query task:…` row).
-    line: usize,
-    /// The task's text as `query` returned it (`task.text`); refused with `conflict` if the line
-    /// no longer holds it.
-    text: String,
-    /// true ticks it (`- [x]`), false unticks it (`- [ ]`).
-    done: bool,
-}
-
-#[derive(Clone, Copy, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-enum TaskWorkflowArg {
-    New,
-    Blocked,
-    InProgress,
-    InQa,
-    Done,
-}
-
-impl TaskWorkflowArg {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::New => "new",
-            Self::Blocked => "blocked",
-            Self::InProgress => "in-progress",
-            Self::InQa => "in-qa",
-            Self::Done => "done",
-        }
-    }
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct SetTaskWorkflowArgs {
-    /// Vault-relative path of the note, from the `query` row.
-    path: String,
-    /// 1-based line of the task (`task.line`).
-    line: usize,
-    /// The task's text as `query` returned it (`task.text`, with or without its
-    /// `<!-- mosaic:state=… -->` annotation).
-    text: String,
-    /// The state you read (`task.workflow`); refused with `conflict` if it changed since.
-    expected_state: TaskWorkflowArg,
-    /// The new state. `done` ticks the checkbox; the others untick it.
-    state: TaskWorkflowArg,
 }
 
 /// The most hits one `search` call returns; `offset` reaches the rest.
@@ -532,7 +471,7 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Structured query over the vault's notes: by tag, folder, frontmatter field, date and links. More precise than search. Filters (prefix - to negate): tag:project (nested tags match; tag:a|b for either), folder:Projects, kind:markdown|canvas, links-to:Note (notes linking to it), linked-from:Note (notes it links to), has:field. Comparisons on frontmatter fields and on title, name, folder, tags, modified: status=active, status!=done, priority>2, due<=today+7, title~draft (contains); a|b matches either; list fields match if any item does; dates as 2026-10-02, today, today-7. Uppercase OR separates alternative AND groups, e.g. `tag:work status=active OR tag:idea priority>2`. Also sort:due or sort:-modified (descending), limit:N (default 100), show:a,b (columns), and plain words for full-text search. Quote values with spaces: status=\"in progress\". Returns matching notes with title, modified time, tags and frontmatter, the columns worth showing, and the total before limit. Tasks: task:open (or done, moved, cancelled, all; task:open|moved) returns Markdown checkbox tasks (`- [ ] text`) instead of notes, not the app-only planner's tasks. Each row has a `task` (line, status, mark, text, workflow, depth, parent line, due). Filters then apply per task: its own text, status, due (from 📅 2026-10-05 on its line, else the note's due) and line, then its note's fields; tag: matches #tags in the task or the note's frontmatter tags; plain words must appear in the task text. E.g. task:open folder:Daily, task:open due<=today sort:due. Tick one with set_task; move it between workflow states (task.workflow) with set_task_workflow.",
+        description = "Structured query over the vault's notes: by tag, folder, frontmatter field, date and links. More precise than search. Filters (prefix - to negate): tag:project (nested tags match; tag:a|b for either), folder:Projects, kind:markdown|canvas, links-to:Note (notes linking to it), linked-from:Note (notes it links to), has:field. Comparisons on frontmatter fields and on title, name, folder, tags, modified: status=active, status!=done, priority>2, due<=today+7, title~draft (contains); a|b matches either; list fields match if any item does; dates as 2026-10-02, today, today-7. Uppercase OR separates alternative AND groups, e.g. `tag:work status=active OR tag:idea priority>2`. Also sort:due or sort:-modified (descending), limit:N (default 100), show:a,b (columns), and plain words for full-text search. Quote values with spaces: status=\"in progress\". Returns matching notes with title, modified time, tags and frontmatter, the columns worth showing, and the total before limit.",
         annotations(
             title = "Query notes",
             read_only_hint = true,
@@ -547,43 +486,20 @@ impl MosaicMcp {
     }
 
     #[tool(
-        description = "Markdown checkbox tasks by day, separate from the app-only planner: for each day from `from` to `to` (default: today and the 6 days after), its daily note (a note named after the date, e.g. `Daily/2026-10-04.md`) and its tasks — the daily note's checkboxes (daily: true) plus tasks in other notes due that day with `📅 2026-10-04` (daily: false). Each task has path, line, status (open, done, moved, cancelled), text, depth and parent (subtasks). Also `overdue`: dated tasks still open after their day. Use it to plan or summarise a week.",
+        description = "The path of a day's daily note (default today), or null when it has none yet; then name it from get_vault_preferences (daily_folder, daily_format).",
         annotations(
-            title = "Tasks by day",
+            title = "Get daily note",
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
             open_world_hint = false
         )
     )]
-    async fn tasks_by_day(&self, Parameters(a): Parameters<DaysArgs>) -> ToolResult {
-        self.fresh();
-        let today = mosaic_core::days::today();
-        let from = a.from.unwrap_or_else(|| today.clone());
-        let to = match a.to {
-            Some(t) => t,
-            None => mosaic_core::days::plus_days(&from, 6).map_err(err)?,
-        };
-        self.ws().days(&from, &to, &today).map_err(err).and_then(ok)
-    }
-
-    #[tool(
-        description = "Carry unfinished Markdown checkbox tasks over to a day (default today), without changing app-only planner tasks: the open tasks of the most recent daily note before that day move into the day's note (created beside it if missing), each with its open subtasks; the old note keeps them as `- [>] task`. Returns from, to, moved (count) and created. Running it again moves nothing more.",
-        annotations(
-            title = "Carry over tasks",
-            read_only_hint = false,
-            destructive_hint = true,
-            idempotent_hint = false,
-            open_world_hint = false
-        )
-    )]
-    async fn carry_over(&self, Parameters(a): Parameters<CarryOverArgs>) -> ToolResult {
+    async fn get_daily_note(&self, Parameters(a): Parameters<DailyNoteArgs>) -> ToolResult {
         self.fresh();
         let day = a.day.unwrap_or_else(mosaic_core::days::today);
-        self.ws()
-            .carry_over(&day, None, None)
-            .map_err(err)
-            .and_then(ok)
+        let path = self.ws().daily_note(&day).map_err(err)?;
+        ok(serde_json::json!({ "date": day, "path": path }))
     }
 
     #[tool(
@@ -989,50 +905,5 @@ impl MosaicMcp {
                 })])
             }
         })
-    }
-
-    #[tool(
-        description = "Tick or untick one Markdown checkbox task (`- [ ] …` in a note, not an app-only planner task). Pass path, task.line and task.text from a `query task:…` row; refused with conflict when that line no longer holds the task. Normal history, folder permissions and review apply.",
-        annotations(
-            title = "Tick or untick task",
-            read_only_hint = false,
-            destructive_hint = false,
-            idempotent_hint = false,
-            open_world_hint = false
-        )
-    )]
-    async fn set_task(&self, Parameters(a): Parameters<SetTaskArgs>) -> ToolResult {
-        self.ws()
-            .files
-            .set_task(&a.path, a.line, &a.text, a.done)
-            .map_err(err)
-            .and_then(written)
-    }
-
-    #[tool(
-        description = "Move one Markdown checkbox task between workflow states: new, blocked, in-progress, in-qa, done (`query` rows show it as task.workflow). The state is kept on the task's line as `<!-- mosaic:state=… -->`, which Mosaic shows as a board; done ticks the checkbox, any other state unticks it. Pass path, task.line, task.text and task.workflow (as expected_state) from a `query task:…` row; refused with conflict when the task or its state changed since. Normal history, folder permissions and review apply.",
-        annotations(
-            title = "Set task workflow state",
-            read_only_hint = false,
-            destructive_hint = false,
-            idempotent_hint = false,
-            open_world_hint = false
-        )
-    )]
-    async fn set_task_workflow(
-        &self,
-        Parameters(a): Parameters<SetTaskWorkflowArgs>,
-    ) -> ToolResult {
-        self.ws()
-            .files
-            .set_task_workflow(
-                &a.path,
-                a.line,
-                &mosaic_core::task_board::label(&a.text),
-                a.expected_state.as_str(),
-                a.state.as_str(),
-            )
-            .map_err(err)
-            .and_then(written)
     }
 }

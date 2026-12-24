@@ -51,22 +51,3 @@
   font-size: var(--mds-text-small);
   color: var(--mds-text-muted);
 }
-.mosaic-ds.editor-query .query-task {
-  gap: var(--mds-space-4);
-}
-.mosaic-ds.editor-query .query-task-box {
-  width: 16px;
-  height: 16px;
-  accent-color: var(--mds-accent);
-}
-.mosaic-ds.editor-query .query-task-box:focus-visible {
-  outline: var(--mds-focus-width) solid var(--mds-accent);
-  outline-offset: var(--mds-focus-offset);
-}
-.mosaic-ds.editor-query .query-task-text {
-  font-size: var(--mds-text-body);
-}
-.mosaic-ds.editor-query .query-task.status-done .query-task-text {
-  opacity: 1;
-  color: var(--mds-text-muted);
-}

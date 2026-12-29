@@ -10,6 +10,7 @@ import { sanitizeSvg } from "../sanitizeSvg";
 import { decodeLinkUrl } from "../markdownSource";
 import { cacheGet, cacheSet } from "../renderCache";
 import { t } from "../i18n";
+import "./chartStyles.css";
 
 function resolveRelative(fromFile: string, rel: string): string {
   const parts = parentOf(fromFile).split("/").filter(Boolean);
@@ -116,6 +117,9 @@ export async function renderChart(source: string, el: HTMLElement, fromFile: str
   el.appendChild(target);
   const result = await embed(target, spec as never, {
     actions: false,
+    // Both libraries' own stylesheets need Safari 16.4; chartStyles.css has the rules charts use.
+    defaultStyle: false,
+    tooltip: { disableDefaultStyle: true },
     // Use Vega's expression interpreter instead of generated functions. Tauri's CSP deliberately
     // disallows `unsafe-eval`, so the default code-generation path cannot run in the app webview.
     ast: true,

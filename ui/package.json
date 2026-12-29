@@ -23,7 +23,7 @@
     "@codemirror/language-data": "^6.5.2",
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.4",
+    "@codemirror/view": "^6.44.5",
     "@dagrejs/dagre": "^3.1.5",
     "@excalidraw/excalidraw": "^0.18.1",
     "@lezer/common": "^1.5.7",

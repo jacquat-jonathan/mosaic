@@ -80,7 +80,8 @@ export async function mermaidToCanvas(src: string): Promise<CanvasDoc> {
     if (kind === "class") return classCanvas(src, host, box);
     const shapes = kind === "flowchart" ? flowchartShapes(src) : new Map<string, string>();
     const nodes: CanvasNode[] = [];
-    const byMermaidId = new Map<string, CanvasNode>();
+    // By Mermaid's name for each node (`data-ast="n:<name>"`), which its edges use for their ends.
+    const byMermaidName = new Map<string, CanvasNode>();
     for (const g of host.querySelectorAll("g.cluster")) {
       const b = box(g);
       nodes.push({
@@ -93,10 +94,8 @@ export async function mermaidToCanvas(src: string): Promise<CanvasDoc> {
         label: g.textContent?.trim() ?? "",
       });
     }
-    for (const g of host.querySelectorAll("g.node")) {
-      const m = /(?:flowchart|state)-(.+)-\d+$/.exec(g.id);
-      if (!m) continue;
-      const id = m[1];
+    for (const g of host.querySelectorAll<SVGGElement>("g.node[data-id]")) {
+      const id = g.dataset.id!;
       const b = box(g);
       const text = g.textContent?.trim() ?? "";
       let shape = shapes.get(id) ?? "rounded";
@@ -116,35 +115,29 @@ export async function mermaidToCanvas(src: string): Promise<CanvasDoc> {
         shape,
       };
       nodes.push(node);
-      byMermaidId.set(id, node);
+      byMermaidName.set((g.dataset.ast ?? id).replace(/^n:/, ""), node);
     }
     const centre = (n: CanvasNode) => ({ x: n.x + n.width / 2, y: n.y + n.height / 2 });
     const nearest = (p: { x: number; y: number }) =>
-      [...byMermaidId.values()].reduce((best, n) =>
+      [...byMermaidName.values()].reduce((best, n) =>
         Math.hypot(centre(n).x - p.x, centre(n).y - p.y) < Math.hypot(centre(best).x - p.x, centre(best).y - p.y)
           ? n
           : best,
       );
     const labels = new Map<string, string>();
-    for (const l of host.querySelectorAll(".edgeLabel [data-id]"))
+    for (const l of host.querySelectorAll(".edgeLabel[data-id]"))
       labels.set(l.getAttribute("data-id")!, l.textContent?.trim() ?? "");
     const edges: CanvasEdge[] = [];
-    for (const p of host.querySelectorAll<SVGPathElement>("path[data-edge]")) {
-      const dataId = p.dataset.id ?? "";
-      let from: CanvasNode | undefined;
-      let to: CanvasNode | undefined;
-      // Flowchart edges are named L_<from>_<to>_<n>; node ids may contain "_", so try every split.
-      const named = /^L_(.+)_\d+$/.exec(dataId);
-      if (named) {
-        const parts = named[1].split("_");
-        for (let i = 1; i < parts.length && !from; i++) {
-          const a = byMermaidId.get(parts.slice(0, i).join("_"));
-          const b = byMermaidId.get(parts.slice(i).join("_"));
-          if (a && b) [from, to] = [a, b];
-        }
-      }
-      if ((!from || !to) && byMermaidId.size) {
-        // State diagram edges aren't named after their ends: match the path's ends to the nearest states.
+    for (const g of host.querySelectorAll<SVGGElement>(".edgePaths > g[data-id]")) {
+      const p = g.querySelector<SVGPathElement>(":scope > path:not(.marker)");
+      if (!p) continue;
+      // `data-ast` is `e:<from>><to>`.
+      const [fromName, toName] = (g.dataset.ast ?? "").replace(/^e:/, "").split(">");
+      let from = byMermaidName.get(fromName);
+      let to = byMermaidName.get(toName);
+      if ((!from || !to) && byMermaidName.size) {
+        // An end that isn't a node (a subgraph, a composite state, a note): match the path's ends to the
+        // nearest nodes.
         const ctm = p.getCTM();
         const at = (len: number) => {
           const pt = p.getPointAtLength(len).matrixTransform(ctm ?? undefined);
@@ -154,16 +147,19 @@ export async function mermaidToCanvas(src: string): Promise<CanvasDoc> {
         to = nearest(at(p.getTotalLength()));
       }
       if (!from || !to) continue;
-      const cls = p.getAttribute("class") ?? "";
-      const end = (marker: string | null) => (!marker ? "none" : /circle/i.test(marker) ? "circle" : "arrow");
+      const cls = g.getAttribute("class") ?? "";
+      // The ends are drawn as shapes after the line: the start's, if it has one, then the end's.
+      const markers = [...g.querySelectorAll(":scope > .marker")];
+      const end = (marker: Element | undefined) =>
+        !marker ? "none" : marker.localName === "circle" ? "circle" : "arrow";
       const e: CanvasEdge = { id: newId(), fromNode: from.id, toNode: to.id };
-      const toEnd = end(p.getAttribute("marker-end"));
-      const fromEnd = end(p.getAttribute("marker-start"));
+      const toEnd = end(markers.at(-1));
+      const fromEnd = end(markers.length > 1 ? markers[0] : undefined);
       if (toEnd !== "arrow") e.toEnd = toEnd;
       if (fromEnd !== "none") e.fromEnd = fromEnd;
       if (/pattern-(dotted|dashed)/.test(cls)) e.line = "dashed";
       if (/thickness-thick/.test(cls)) e.thickness = 4;
-      const label = labels.get(dataId);
+      const label = labels.get(g.dataset.id!);
       if (label) e.label = label;
       edges.push(e);
     }
@@ -273,10 +269,7 @@ function classCanvas(
 ): CanvasDoc {
   const { classes, relations } = parseClassDiagram(src);
   const placed = new Map<string, { x: number; y: number; w: number; h: number }>();
-  for (const g of host.querySelectorAll("g.node")) {
-    const m = /classId-(.+)-\d+$/.exec(g.id);
-    if (m) placed.set(m[1], box(g));
-  }
+  for (const g of host.querySelectorAll<SVGGElement>("g.node[data-id]")) placed.set(g.dataset.id!, box(g));
   const nodes: CanvasNode[] = [];
   const ids = new Map<string, string>();
   classes.forEach((c, i) => {

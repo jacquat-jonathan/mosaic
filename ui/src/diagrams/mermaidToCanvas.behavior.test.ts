@@ -44,14 +44,23 @@ afterEach(() => {
 describe("Mermaid SVG conversion", () => {
   it("converts flowchart clusters, named edges, shapes, styles and labels", async () => {
     renderMermaid.mockResolvedValue(
+      // Mermaid 13's markup: names in `data-id` and `data-ast`, line ends as shapes after the line.
       svg(`
-        <g class="cluster" data-box="15,25,300,180"><text>Area</text></g>
-        <g class="node" id="flowchart-A_one-0" data-box="30,40,80,30"><text>Start</text></g>
-        <g class="node" id="flowchart-B_two-1" data-box="240,160,90,35"><text>Finish</text></g>
-        <g class="node" id="unrecognized"><text>Skip</text></g>
-        <g class="edgeLabel"><g data-id="L_A_one_B_two_0"><text>yes</text></g></g>
-        <path data-edge data-id="L_A_one_B_two_0" class="flowchart-link pattern-dotted thickness-thick" marker-start="url(#circle)" marker-end="url(#circle)" />
-        <path data-edge data-id="L_missing_B_two_1" />
+        <g class="clusters"><g class="cluster" data-id="Area" data-ast="s:Area" data-box="15,25,300,180"><text>Area</text></g></g>
+        <g class="edgePaths">
+          <g class="edge flowchart-link edge-thickness-thick edge-pattern-dotted" data-id="L_A_one_B_two_0" data-ast="e:A_one&gt;B_two">
+            <path d="M0,0L1,1" /><circle class="marker" /><circle class="marker" />
+          </g>
+          <g class="edge flowchart-link" data-id="L_Area_B_two_0" data-ast="e:Area&gt;B_two">
+            <path d="M0,0L1,1" data-points="30,40,250,180" />
+          </g>
+        </g>
+        <g class="edgeLabels"><g class="edgeLabel" data-id="L_A_one_B_two_0"><text>yes</text></g></g>
+        <g class="nodes">
+          <g class="node default" data-id="A_one" data-ast="n:A_one" data-box="30,40,80,30"><text>Start</text></g>
+          <g class="node default" data-id="B_two" data-ast="n:B_two" data-box="240,160,90,35"><text>Finish</text></g>
+          <g class="node"><text>Skip</text></g>
+        </g>
       `),
     );
     const doc = await mermaidToCanvas("flowchart LR\nA_one{Start} -->|yes| B_two([Finish])");
@@ -64,25 +73,40 @@ describe("Mermaid SVG conversion", () => {
     );
     expect(doc.edges).toEqual([
       expect.objectContaining({ fromEnd: "circle", toEnd: "circle", line: "dashed", thickness: 4, label: "yes" }),
-      expect.any(Object),
+      // An end that isn't a node goes to the nearest one; a line without a head stays without.
+      expect.objectContaining({
+        fromNode: doc.nodes.find((n) => n.text === "Start")!.id,
+        toNode: doc.nodes.find((n) => n.text === "Finish")!.id,
+        toEnd: "none",
+      }),
     ]);
     expect(document.body.children).toHaveLength(0);
   });
 
-  it("converts state nodes and resolves unnamed edges by path endpoints", async () => {
+  it("converts state nodes and joins the start and end marks", async () => {
     renderMermaid.mockResolvedValue(
       svg(`
-        <g class="node" id="state-root_start-0" data-box="20,30,10,10"><text></text></g>
-        <g class="node" id="state-Working-1" data-box="100,80,120,45"><text>Working</text></g>
-        <g class="node" id="state-root_end-2" data-box="300,180,10,10"><text></text></g>
-        <path data-edge data-id="edge-0" data-points="20,30,310,190" marker-end="url(#arrow)" />
-        <path data-edge data-id="edge-1" data-points="110,90,310,190" marker-start="url(#triangle)" />
+        <g class="edgePaths">
+          <g class="transition" data-id="edge0" data-ast="e:[*]start&gt;Working"><path d="M0,0L1,1" /><path class="marker" /></g>
+          <g class="transition" data-id="edge1" data-ast="e:Working&gt;[*]end">
+            <path d="M0,0L1,1" /><path class="marker" /><path class="marker" />
+          </g>
+        </g>
+        <g class="nodes">
+          <g class="node default" data-id="root_start" data-ast="n:[*]start" data-box="20,30,10,10"></g>
+          <g class="node statediagram-state" data-id="Working" data-ast="n:Working" data-box="100,80,120,45"><text>Working</text></g>
+          <g class="node default" data-id="root_end" data-ast="n:[*]end" data-box="300,180,10,10"></g>
+        </g>
       `),
     );
     const doc = await mermaidToCanvas("stateDiagram-v2\n[*] --> Working\nWorking --> [*]");
     expect(doc.nodes.map((node) => node.shape)).toEqual(["initial", "pill", "final"]);
     expect(doc.nodes[0]).toMatchObject({ width: 30, height: 30 });
-    expect(doc.edges).toHaveLength(2);
+    const [start, working, end] = doc.nodes.map((node) => node.id);
+    expect(doc.edges.map((edge) => [edge.fromNode, edge.toNode])).toEqual([
+      [start, working],
+      [working, end],
+    ]);
     expect(doc.edges[0].toEnd).toBeUndefined();
     expect(doc.edges[1].fromEnd).toBe("arrow");
   });
@@ -90,8 +114,8 @@ describe("Mermaid SVG conversion", () => {
   it("converts class diagrams with placed and fallback classes plus every relation decoration", async () => {
     renderMermaid.mockResolvedValue(
       svg(`
-        <g class="node" id="classId-Order-0" data-box="40,50,120,70"><text>Order</text></g>
-        <g class="node" id="bad"><text>ignored</text></g>
+        <g class="node default" data-id="Order" data-ast="n:Order" data-box="40,50,120,70"><text>Order</text></g>
+        <g class="node"><text>ignored</text></g>
       `),
     );
     const doc = await mermaidToCanvas(`classDiagram

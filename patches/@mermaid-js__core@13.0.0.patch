@@ -1,0 +1,99 @@
+diff --git a/dist/text/label.js b/dist/text/label.js
+index 5a0444f9d1fcb5ac973e030f3cbc173c3095f2dd..403f73af3d0d9a40bb2ddfd14f532ef2cd01652b 100644
+--- a/dist/text/label.js
++++ b/dist/text/label.js
+@@ -470,12 +470,26 @@ const DASH_AFTER = '\u2010\u2012\u2013';
+ const NO_START = `\\s${HINT}"'/\\u2010-\\u2013${CLOSE}`;
+ const OPEN_BEFORE = `\\s<${OPEN}`;
+ const CURRENCY = '€£¥¢°±‰';
+-const RE_BREAK = new RegExp(`(?<=[^${OPEN_BEFORE}-])-(?=[^\\d$${NO_START}-])|` +
+-    `(?:(?<=[^${OPEN_BEFORE}])[${DASH_AFTER}]|…)(?=[^-${NO_START}])|` +
++// Mosaic patch: no lookbehind, which WebKit before Safari 16.4 rejects. The alternatives that had
++// one come last, in groups 1 (`-`) and 2 (other dashes); `nextBreak` checks the character before.
++const RE_BREAK = new RegExp(`…(?=[^-${NO_START}])|` +
+     `(?=[^${OPEN_BEFORE}—]—).|—(?=[^-—${NO_START}])|\\?(?=[^${NO_START}])|` +
+     `[!"#%&)-,.:;=>\\\\\\]|}~](?=[([{<])|` +
+     `\\$(?=[%${CURRENCY}])|[%${CURRENCY}](?=[$%${CURRENCY}])|` +
+-    `[!.,:;)\\]}/](?=[${CURRENCY}¡¿])`, 'g');
++    `[!.,:;)\\]}/](?=[${CURRENCY}¡¿])|` +
++    `(-)(?=[^\\d$${NO_START}-])|([${DASH_AFTER}])(?=[^-${NO_START}])`, 'g');
++const RE_BEFORE_HYPHEN = new RegExp(`[^${OPEN_BEFORE}-]`);
++const RE_BEFORE_DASH = new RegExp(`[^${OPEN_BEFORE}]`);
++/** The index of the first break character in `s` at or after `at`, or `Infinity`. */
++function nextBreak(s, at) {
++    RE_BREAK.lastIndex = at;
++    for (let m = RE_BREAK.exec(s); m; m = RE_BREAK.exec(s)) {
++        const before = m[1] ? RE_BEFORE_HYPHEN : m[2] ? RE_BEFORE_DASH : undefined;
++        if (!before || (m.index > 0 && before.test(s[m.index - 1])))
++            return m.index;
++    }
++    return Infinity;
++}
+ /**
+  * Advances a monotonic UAX #14 break cursor `brk` (start at 0) to the next break position in `s`
+  * strictly after `from`, or `Infinity` when none remain. Scanning once per match keeps wrapping
+@@ -484,8 +498,7 @@ const RE_BREAK = new RegExp(`(?<=[^${OPEN_BEFORE}-])-(?=[^\\d$${NO_START}-])|` +
+ export function breakAt(s, from, brk) {
+     let at = brk;
+     while (at <= from || (at === from + 1 && `-${DASH_AFTER}`.includes(s[from]))) {
+-        RE_BREAK.lastIndex = at;
+-        at = (RE_BREAK.exec(s)?.index ?? Infinity) + 1;
++        at = nextBreak(s, at) + 1;
+     }
+     return at;
+ }
+diff --git a/dist/text/markdown-warning.js b/dist/text/markdown-warning.js
+index 890c348f01ca7034d353ea080726eaa13b062c5a..323c8515130263a36d23ce7545d7d80ff1d65d4f 100644
+--- a/dist/text/markdown-warning.js
++++ b/dist/text/markdown-warning.js
+@@ -18,11 +18,28 @@ export const HTML_NOT_RENDERED = {
+ // (group 1): the opening mark not after a letter, digit or `_`, the closing one not before them
+ // or a file extension, and neither next to a blank or another mark. So `snake_case`,
+ // `my_file_name.ts`, `__init__.py`, `2*3*4`, `a * b * c`, `[*]` and a lone `*` are text.
+-const RE_PAIR = /\$\$[\s\S]*?\$\$|`[^`]*`|(?<!\w)(\*\*?|__?)[^\s*_][^\n]*?(?<![\s*_])\1(?!\.?\w)/g;
++const RE_PAIR = /\$\$[\s\S]*?\$\$|`[^`]*`|(\*\*?|__?)[^\s*_](?:[^\n]*?[^\s*_])??\1(?!\.?\w)/g;
++// Mosaic patch: no lookbehind, which WebKit before Safari 16.4 rejects. This is `re.exec(text)`,
++// passing over a match that starts with one of `marks` right after a character `before` matches.
++function execAfter(re, text, marks, before) {
++    let m = re.exec(text);
++    while (m && m.index > 0 && marks.includes(m[0][0]) && before.test(text[m.index - 1])) {
++        re.lastIndex = m.index + 1;
++        m = re.exec(text);
++    }
++    return m;
++}
++function matchesPair(text) {
++    RE_PAIR.lastIndex = 0;
++    for (let m = execAfter(RE_PAIR, text, '*_', /\w/); m; m = execAfter(RE_PAIR, text, '*_', /\w/))
++        if (m[1])
++            return true;
++    return false;
++}
+ // A pair's match starts with its mark, `*` or `_`, which sort between math's `$` and a code
+ // span's backtick. Plain labels without `*` or `_` skip the regex altogether.
+ const hasPair = (text) => (text.includes('*') || text.includes('_')) &&
+-    (text.match(RE_PAIR)?.some((m) => m > '%' && m < '`') ?? false);
++    matchesPair(text);
+ const RE_BR = /<br\s*\/?>/iy;
+ const RE_BR_OR_NL = /<br\s*\/?>|[\r\n]/i;
+ const RE_NL = /[\r\n]/;
+@@ -130,8 +147,8 @@ const hasMarkdown = (text, images) => hasPair(text) || hasLink(text, images);
+ // `s`/`strike`/`del`, `sub`, `sup`, `a`); `img` is checked separately against `imageLabels`.
+ // cspell:disable-next-line
+ const HTML_ONLY_TAGS = new Set('blockquote button code dd div dl dt font form h1 h2 h3 h4 h5 h6 header hr iframe input kbd label li main mark nav ol p pre script section small span style svg table tbody td th thead tr ul'.split(' '));
+-const RE_HTML = /\$\$[\s\S]*?\$\$|`[^`\r\n]*`|(?<!<)<(\/?)([a-z][a-z0-9]*)(?=[\s/>])([^<>]*)>/gi;
+-const RE_HTML_MD = /\\[!-/:-@[-`{-~]|\$\$[\s\S]*?\$\$|`[^`\r\n]*`|(?<!<)<(\/?)([a-z][a-z0-9]*)(?=[\s/>])([^<>]*)>/gi;
++const RE_HTML = /\$\$[\s\S]*?\$\$|`[^`\r\n]*`|<(\/?)([a-z][a-z0-9]*)(?=[\s/>])([^<>]*)>/gi;
++const RE_HTML_MD = /\\[!-/:-@[-`{-~]|\$\$[\s\S]*?\$\$|`[^`\r\n]*`|<(\/?)([a-z][a-z0-9]*)(?=[\s/>])([^<>]*)>/gi;
+ function linkMetaToken(line, i, marks) {
+     const ch = line[i];
+     if (ch === '\\' && RE_ESCAPABLE.test(line[i + 1] ?? ''))
+@@ -176,7 +193,7 @@ function hasHtmlOnlyTag(text, markdown, images) {
+     const scan = markdown && text.includes('](') ? stripMdLinkMeta(text) : text;
+     const re = markdown ? RE_HTML_MD : RE_HTML;
+     re.lastIndex = 0;
+-    for (let m = re.exec(scan); m; m = re.exec(scan)) {
++    for (let m = execAfter(re, scan, '<', /</); m; m = execAfter(re, scan, '<', /</)) {
+         const name = m[2];
+         if (name === undefined)
+             continue;

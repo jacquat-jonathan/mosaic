@@ -26,30 +26,18 @@ registerBlockRenderer(["mermaid"], async (src, el) => {
 
 /**
  * Hovering a node of a rendered Mermaid flowchart animates its connections in their direction and
- * dims the rest, like on canvases. Flowchart edges are named `L_<from>_<to>_<n>`.
+ * dims the rest, like on canvases. Mermaid names what it drew in `data-ast`: `n:<id>`, `e:<from>><to>`.
  */
 export function addFlowHover(root: HTMLElement): void {
-  const svg = root.querySelector("svg");
+  const svg = root.querySelector("svg.mermaid-flowchart");
   if (!svg) return;
   const nodes = new Map<string, Element>();
-  for (const g of svg.querySelectorAll("g.node")) {
-    const m = /flowchart-(.+)-\d+$/.exec(g.id);
-    if (m) nodes.set(m[1], g);
-  }
+  for (const g of svg.querySelectorAll('g.node[data-ast^="n:"]')) nodes.set(g.getAttribute("data-ast")!.slice(2), g);
   if (!nodes.size) return;
-  const edges: { path: Element; from: string; to: string }[] = [];
-  for (const p of svg.querySelectorAll<SVGPathElement>("path[data-edge]")) {
-    const named = /^L_(.+)_\d+$/.exec(p.dataset.id ?? "");
-    if (!named) continue;
-    const parts = named[1].split("_");
-    for (let i = 1; i < parts.length; i++) {
-      const from = parts.slice(0, i).join("_");
-      const to = parts.slice(i).join("_");
-      if (nodes.has(from) && nodes.has(to)) {
-        edges.push({ path: p, from, to });
-        break;
-      }
-    }
+  const edges: { line: Element; from: string; to: string }[] = [];
+  for (const line of svg.querySelectorAll('g.edge[data-ast^="e:"]')) {
+    const [from, to] = line.getAttribute("data-ast")!.slice(2).split(">");
+    if (nodes.has(from) && nodes.has(to)) edges.push({ line, from, to });
   }
   for (const [id, g] of nodes) {
     g.addEventListener("mouseenter", () => {
@@ -58,7 +46,7 @@ export function addFlowHover(root: HTMLElement): void {
       svg.classList.add("flow-hover");
       g.classList.add("flow-near");
       for (const e of mine) {
-        e.path.classList.add("flow-on");
+        e.line.classList.add("flow-on");
         nodes.get(e.from)!.classList.add("flow-near");
         nodes.get(e.to)!.classList.add("flow-near");
       }

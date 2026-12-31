@@ -16,6 +16,13 @@ export function renderMath(src: string, display: boolean): string {
   );
 }
 
+/** Mermaid with its math plugin, which draws `$$…$$` in labels and loads its typesetter only for those. */
+async function loadMermaid() {
+  const [{ default: mermaid }, { math }] = await Promise.all([import("mermaid"), import("@mermaid-js/plugin-math")]);
+  await mermaid.registerPlugins([math]);
+  return mermaid;
+}
+
 let mermaidReady: Promise<typeof import("mermaid").default> | null = null;
 let mermaidTheme = "";
 const mermaidCache = new Map<string, string>();
@@ -68,10 +75,21 @@ export async function renderMermaid(src: string): Promise<string> {
   const key = `${visual}\n${src}`;
   const hit = cacheGet(mermaidCache, key);
   if (hit) return hit;
-  mermaidReady ??= import("mermaid").then((m) => m.default);
+  mermaidReady ??= loadMermaid();
   const mermaid = await mermaidReady;
   if (mermaidTheme !== visual) {
-    mermaid.initialize({ startOnLoad: false, securityLevel: "strict", fontFamily: "inherit", ...mermaidColors() });
+    // Mermaid sizes boxes by measuring text in this font: "inherit" can't be measured, and labels then
+    // run out of their boxes.
+    const fontFamily = getComputedStyle(document.documentElement).fontFamily || "sans-serif";
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: "strict",
+      fontFamily,
+      // Plain colours: with variables, Mermaid derives label colours in CSS that needs Safari 16.4, and on
+      // macOS 12 they turned black in dark mode.
+      output: { cssVariables: false },
+      ...mermaidColors(),
+    });
     mermaidTheme = visual;
   }
   // Mermaid's strict mode still lets labels carry links, form controls and styles: clean it like any

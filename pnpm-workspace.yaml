@@ -16,3 +16,7 @@ overrides:
   # test-exclude 7, which declares glob ^10. No release of these reaches the patched versions.
   "glob@>=9.0.0 <14.0.2": ^14.0.2
   "minimatch@>=7.0.0 <11.0.1": ^11.0.1
+# Mermaid 13 without regex lookbehind, which macOS 12.0-13.2's WebKit rejects (docs/DEPENDENCIES.md).
+patchedDependencies:
+  "@mermaid-js/core@13.0.0": patches/@mermaid-js__core@13.0.0.patch
+  "@mermaid-js/shared@13.0.0": patches/@mermaid-js__shared@13.0.0.patch

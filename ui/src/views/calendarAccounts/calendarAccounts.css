@@ -56,6 +56,10 @@
   gap: var(--mds-space-4);
   margin-top: var(--mds-space-6);
 }
+/* Settings cards have no bottom padding of their own. */
+.mosaic-ds.calendar-accounts .mds-settings-group > .calendar-account-actions {
+  padding-bottom: var(--mds-space-6);
+}
 .mosaic-ds.calendar-accounts ul {
   list-style: none;
   margin: var(--mds-space-6) 0 0;
@@ -159,6 +163,10 @@
   font-weight: var(--mds-weight-strong);
 }
 
+/* Room for the first control's focus ring, which the scrolling body would clip. */
+.mosaic-ds.calendar-accounts-dialog .mds-dialog-body {
+  padding-top: calc(var(--mds-focus-width) + var(--mds-focus-offset));
+}
 .mosaic-ds.calendar-accounts-dialog .calendar-account-form {
   display: grid;
   gap: var(--mds-space-6);
@@ -170,6 +178,7 @@
 }
 .mosaic-ds.calendar-accounts-dialog .calendar-account-kinds .mds-button {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--mds-space-2);
   height: auto;
   padding: var(--mds-space-6);

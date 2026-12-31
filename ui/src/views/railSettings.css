@@ -200,5 +200,5 @@
   background: color-mix(in srgb, var(--mds-accent) 8%, transparent);
 }
 .mosaic-ds .rail-settings-actions {
-  padding-top: var(--mds-space-4);
+  padding-block: var(--mds-space-4) var(--mds-space-6);
 }

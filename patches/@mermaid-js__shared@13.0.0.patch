@@ -1,0 +1,13 @@
+diff --git a/dist/ascii/styles.js b/dist/ascii/styles.js
+index 72402db2d6f2cc16b56f0cdf48f720d0291bfd85..04c7b95843eeeb599e15539854d8ad6cd34f06f3 100644
+--- a/dist/ascii/styles.js
++++ b/dist/ascii/styles.js
+@@ -129,7 +129,7 @@ export function flatRuns(lines, collapse) {
+ export function titleMarker(mark, label, top, style) {
+     if (!mark || !label)
+         return undefined;
+-    const tokens = flatRuns(label.lines, false).flatMap((run) => run.text.split(/(?<=\u200b)/u).map((text) => ({ ...run, text })));
++    const tokens = flatRuns(label.lines, false).flatMap((run) => (run.text.match(/[^\u200b]*\u200b|[^\u200b]+/gu) ?? ['']).map((text) => ({ ...run, text })));
+     let next = 0;
+     function take(piece) {
+         // wrapTitle keeps one ordinary space from a gap, with the first source space's style.

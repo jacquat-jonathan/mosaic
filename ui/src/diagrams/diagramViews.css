@@ -75,17 +75,17 @@
 
 /* Hover flow on rendered Mermaid flowcharts (blocks.ts › addFlowHover). */
 svg.flow-hover g.node:not(.flow-near),
-svg.flow-hover path[data-edge]:not(.flow-on),
+svg.flow-hover g.edge:not(.flow-on),
 svg.flow-hover .edgeLabel {
   opacity: 0.25;
   transition: opacity 0.15s;
 }
-svg path.flow-on {
+svg g.flow-on > path:not(.marker) {
   stroke-dasharray: 9 6 !important;
   animation: edge-flow 0.7s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  svg path.flow-on {
+  svg g.flow-on > path:not(.marker) {
     animation: none;
     stroke-dasharray: none !important;
   }

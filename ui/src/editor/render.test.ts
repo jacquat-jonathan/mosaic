@@ -2,7 +2,10 @@
 import { expect, test, vi } from "vitest";
 
 const render = vi.hoisted(() => vi.fn());
-vi.mock("mermaid", () => ({ default: { initialize: vi.fn(), render } }));
+const initialize = vi.hoisted(() => vi.fn());
+const registerPlugins = vi.hoisted(() => vi.fn());
+vi.mock("mermaid", () => ({ default: { initialize, render, registerPlugins } }));
+vi.mock("@mermaid-js/plugin-math", () => ({ math: "math" }));
 
 import { cacheGet, cacheSet, RENDER_CACHE_SIZE, renderMath, renderMermaid } from "./render";
 
@@ -16,6 +19,11 @@ test("Mermaid output is sanitised before it is cached and shown", async () => {
   // A second render of the same source comes from the cache.
   expect(await renderMermaid("graph TD; A-->B")).toBe(svg);
   expect(render).toHaveBeenCalledTimes(1);
+  expect(registerPlugins).toHaveBeenCalledWith(["math"]);
+  // Label colours derived in CSS need Safari 16.4; the app supports macOS 12.
+  expect(initialize).toHaveBeenCalledWith(
+    expect.objectContaining({ securityLevel: "strict", output: { cssVariables: false } }),
+  );
 });
 
 test("render caches keep only the most recently used drawings", async () => {

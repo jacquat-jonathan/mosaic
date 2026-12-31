@@ -4,6 +4,7 @@ What changed in each version of Mosaic. Settings › About & updates shows the s
 
 ## Unreleased
 
+- **Mermaid diagrams have a new look:** Mermaid 13 draws them with clearer lines and more colour, in light and dark mode. Hovering a flowchart, formulas in labels and **Open as diagram** work as before.
 - **Checkboxes in notes are no longer tasks:** the Board and the to-do list are where tasks live, and a `- [ ]` in a note is a box you can tick. **Calendar details** now shows the Board tasks due on the chosen day and the overdue ones, and a click opens one on the Board. The Tasks, Overdue and Project tasks lists of checkboxes are gone (a tab left open on one shows the Board). Your notes are not changed. To track something you had as a checkbox, add it to the Board.
 - **Daily notes stay as you left them:** opening today's note no longer moves the unticked boxes of the last daily note into it.
 - **Queries, the `mosaic` command and AI tools no longer read checkboxes as tasks (this can break your own workflows):** a `task:` query, in a note or a bookmark, now says that checkboxes are not tasks; other queries work as before. `mosaic days` and `mosaic carry-over` are gone, and so are the AI tools `tasks_by_day`, `carry_over`, `set_task` and `set_task_workflow`. If a workflow you wrote uses one of them, change it to use the Board tasks (`list_planner_tasks`) and `get_daily_note`; an AI app ticks a box by editing the note. The search index is rebuilt once after the update.

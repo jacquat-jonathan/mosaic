@@ -19,6 +19,15 @@ test("renders Vega-Lite with the CSP-safe expression interpreter", async () => {
   );
 });
 
+test("charts take their styles from the app, not from stylesheets Safari 15 can't adopt", async () => {
+  await renderChart('{"data":{"values":[{"x":1}]},"mark":"bar"}', document.createElement("div"), "chart.vl.json");
+  expect(embed).toHaveBeenLastCalledWith(
+    expect.any(HTMLElement),
+    expect.any(Object),
+    expect.objectContaining({ defaultStyle: false, tooltip: { disableDefaultStyle: true } }),
+  );
+});
+
 test("chart data URLs with % or encoded punctuation load the named vault file", async () => {
   const { api } = await import("../ipc/api");
   const read = vi.spyOn(api, "read").mockImplementation(async (path) => ({

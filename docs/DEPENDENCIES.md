@@ -46,6 +46,8 @@ Cargo audit still reports informational maintenance/unsoundness/yanked warnings 
 | --- | --- | --- |
 | `@mermaid-js/core` 13.0.0, `@mermaid-js/shared` 13.0.0 | Five regular expressions use lookbehind (`(?<=`, `(?<!`). WebKit on macOS 12.0 to 13.2 rejects the whole script for that, so no Mermaid diagram would draw, and `scripts/check-ui-bundle.mjs` fails the build. The patch checks the character before a match in code instead. Its results were the same as the original's on 1.8 million rounds of random text (31 December 2026). | Mermaid releases a version without lookbehind. To update Mermaid before that, redo the patch for the new version with `pnpm patch`. |
 
+Mermaid 13 was also checked for newer built-ins: the newest it calls unconditionally are `Array.prototype.at` and `Object.hasOwn` (Safari 15.4), which Mermaid 12 already used, as Mosaic's own code uses `at`. `output.cssVariables: false` in `ui/src/editor/render.ts` keeps `color(from …)` and `color-mix()` out of the drawings. `ui/tsconfig.json` names ES2024 because Mosaic's own code already used those types (`findLast` in the chat, `withResolvers` in the smoke diagnostics) and got them only through Mermaid 12's type files.
+
 ## Backup encryption (`age`, `tar`, `rpassword`)
 
 Optional passphrase encryption of backup bundles ([RECOVERY.md](RECOVERY.md)) uses the age file format through the `age` crate rather than cryptography written here, so a bundle can also be opened with the stock `age` tool. Review at the time it was added (20 December 2026):
